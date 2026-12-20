@@ -869,6 +869,8 @@ def check_extra_word_abi(library):
                                      ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
         "vault_extra_word_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
                                       ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_prepare_from_root": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+                                                ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
         "vault_extra_word_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                     LifecycleResult),
         "vault_extra_word_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,

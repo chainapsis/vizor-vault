@@ -244,13 +244,14 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             )
         }
         activeSwitch = relay
-        val begun = relay.begin(target.wire.toInt(), activity.admissionFacts())
-        if (!begun.acceptedFor(relay.ticket)) {
+        // Rust reserves the selected identity here. The storage binding is
+        // checked on the worker before either authorization or staging.
+        relay.admitBound(target.wire.toInt(), activity.admissionFacts(), switchWork.ticket)?.let { failure ->
             relay.close()
             if (activeSwitch === relay) activeSwitch = null
-            switchWork.end(begun.releaseConfirmed())
+            switchWork.end(failure != VaultFailureCode.STORAGE)
             expectedSession.fill(0)
-            result.error(androidVaultChannelCode(protectedFailureCode(begun.reply)), null, null)
+            result.error(androidVaultChannelCode(failure), null, null)
             return
         }
         switchWork.protectedDeadline = true
@@ -341,7 +342,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 else complete(reply == LifecycleReply.SETTLED)
             }
         }
-        scope.credential = try { credentialAdmission.admitNative(::current, {
+        val credential = try { credentialAdmission.admitNative(::current, {
             cancelled = true
             // The coordinator reports completion only after its exact credential
             // worker and pending ACK drain. Pre-admission work observes current().
@@ -350,6 +351,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }, sharedWork = switchWork) } catch (failure: Exception) {
             finish(failure); return
+        }
+        scope.credential = credential
+        if (credential.ticket != relay.ticket) {
+            finish(VaultFailure(VaultFailureCode.CANCELLED))
+            return
         }
         probeExecutor.execute {
             val staged = runCatching {

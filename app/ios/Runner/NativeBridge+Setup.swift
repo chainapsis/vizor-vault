@@ -50,6 +50,11 @@ extension NativeBridge {
         guard let self else { root.abandon(); return }
         if case .failure(.storage) = outcome { root.block() }
         self.flowContext.passphraseAdmission.finish(outcome)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if case .success = outcome, self.vault.passphraseContextKind() == .passphrase {
+          CoverageDevice.post("hidden-opened")
+        }
+        #endif
         self.flowContext.activeExtraWordTicket = 0
         if self.flowContext.extraWordInput?.ticket == ticket { self.flowContext.extraWordInput = nil }
         root.close()

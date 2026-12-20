@@ -1047,3 +1047,58 @@ pub extern "C" fn vault_extra_word_effects_done(
         finalize_after_worker(ticket, 0, now_ms)
     })
 }
+
+/// Resolves the one-use context inside Rust without exporting its token or payload.
+///
+/// # Safety
+/// `root` must remain readable and unchanged for `len` bytes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_extra_word_prepare_from_root(
+    ticket: u64,
+    revision: u32,
+    root: *const u8,
+    len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    if ticket == 0
+        || root.is_null()
+        || len != 64
+        || crate::round_api::validate_now_ms(now_ms).is_err()
+    {
+        return invalid_result();
+    }
+    let snapshot = vault_extra_word_snapshot(ticket);
+    if snapshot.ticket != ticket
+        || snapshot.revision != revision
+        || snapshot.action != VAULT_EXTRA_WORD_ACTION_PREPARE
+    {
+        return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
+    }
+    // SAFETY: caller lends the checked 64-byte root until this function returns.
+    let root = unsafe { std::slice::from_raw_parts(root, len) };
+    match catch_unwind(AssertUnwindSafe(|| {
+        selected_payload_for_native(ticket, root)
+    })) {
+        Ok(Ok(payload)) => {
+            // SAFETY: the zeroizing owner lives through prepare, which rechecks
+            // the exact live revision before it consumes the borrowed record.
+            unsafe {
+                vault_extra_word_prepare(ticket, revision, payload.as_ptr(), payload.len(), now_ms)
+            }
+        }
+        Ok(Err(status)) => {
+            let outcome = match status {
+                VaultNativeStatus::InvalidHandle | VaultNativeStatus::ViewingStale => {
+                    VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+                }
+                VaultNativeStatus::Pending => VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE,
+                _ => VAULT_EXTRA_WORD_OUTCOME_STORAGE,
+            };
+            vault_extra_word_fail(ticket, revision, outcome, now_ms)
+        }
+        Err(_) => {
+            erase_after_panic();
+            VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
+        }
+    }
+}

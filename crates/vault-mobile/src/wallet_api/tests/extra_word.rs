@@ -8,6 +8,15 @@ const FRONT: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE | VAULT_FACT_U
 
 #[test]
 fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
+    exercise_extra_word_read(false);
+}
+
+#[test]
+fn extra_word_root_read_requires_the_current_prepare_revision() {
+    exercise_extra_word_read(true);
+}
+
+fn exercise_extra_word_read(from_root: bool) {
     let _global = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra.to_vec();
@@ -77,9 +86,39 @@ fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
     };
     assert_eq!(submitted.reply, 0);
     let prepare_rev = crate::vault_extra_word_snapshot(ticket).revision;
-    // SAFETY: The read payload remains readable for this exact call.
-    let prepared = unsafe {
-        crate::vault_extra_word_prepare(ticket, prepare_rev, payload.as_ptr(), payload.len(), 1_002)
+    let prepared = if from_root {
+        // SAFETY: the test owns the immutable root for both synchronous calls.
+        unsafe {
+            let stale = crate::vault_extra_word_prepare_from_root(
+                ticket,
+                prepare_rev + 1,
+                root.as_ptr(),
+                root.len(),
+                1_002,
+            );
+            assert_eq!(
+                stale.reply,
+                crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_STALE
+            );
+            crate::vault_extra_word_prepare_from_root(
+                ticket,
+                prepare_rev,
+                root.as_ptr(),
+                root.len(),
+                1_002,
+            )
+        }
+    } else {
+        // SAFETY: The read payload remains readable for this exact call.
+        unsafe {
+            crate::vault_extra_word_prepare(
+                ticket,
+                prepare_rev,
+                payload.as_ptr(),
+                payload.len(),
+                1_002,
+            )
+        }
     };
     assert_eq!(prepared.reply, 0);
     let commit_rev = crate::vault_extra_word_snapshot(ticket).revision;

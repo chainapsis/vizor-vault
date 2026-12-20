@@ -510,6 +510,9 @@ extension NativeBridge {
       var presented: IOSPhraseDisplayOwner!
       let securityLogTicket = routing.securityLogObserver.beginPhraseView()
       let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if CoverageDevice.enabled { CoverageDevice.post("phrase-published") }
+        #endif
         guard let self, !phrasePublished, securityLogTicket != 0 else { return }
         phrasePublished = true
         self.routing.securityLogObserver.endPhraseView(securityLogTicket)
@@ -557,6 +560,9 @@ extension NativeBridge {
           self.routing.phraseAuthorizationReady = nil
           guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
           authenticated = true
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          if CoverageDevice.enabled { CoverageDevice.post("phrase-authorized") }
+          #endif
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
         self.routing.phraseAuthorizationReady?()

@@ -109,7 +109,12 @@ class NativeSettingsAndPresentationTest {
         override fun work(ticket: Long): NativeSlotWork =
             if (workQueue.isNotEmpty()) workQueue.removeFirst() else currentWork
         override fun token(ticket: Long): ByteArray = tokenBytes.copyOf()
-        override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult = ok()
+        var submitted: ByteArray? = null
+        override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult {
+            assertTrue(token.contentEquals(tokenBytes))
+            submitted = token
+            return ok()
+        }
         override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int, nowMs: Long): LifecycleResult {
             probeLengths.add(credentialLength)
             return ok()
@@ -457,6 +462,7 @@ class NativeSettingsAndPresentationTest {
             steps.add(it)
         }
         effects.drain()
+        assertTrue(checkNotNull(backend.submitted).all { it == 0.toByte() })
         assertEquals(listOf(6, 6), backend.probeLengths)
         val retry = steps.last() as CredentialOperationStep.Need
         assertEquals("mismatch", retry.feedback)

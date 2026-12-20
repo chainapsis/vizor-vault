@@ -837,6 +837,16 @@ final class AppFlowUITests: XCTestCase {
     // Vault password keyboard became the fresh-install default, run as an
     // installation that explicitly turned it off; host tests cover the default.
     app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
+    if name.contains("testWalletJourney") {
+      app.launchArguments.append("--wallet-journey")
+      if name.contains("PasswordChange") || name.contains("QuizExposure") {
+        app.launchArguments += ["--vault-presentation-preferences-e2e", "--vault-presentation-fresh"]
+      } else {
+        app.launchArguments.append("--wallet-fresh")
+      }
+      if name.contains("DurableLock") { app.launchArguments.append("--interrupt-change") }
+      if name.contains("PolicyReadback") { app.launchArguments.append("--interrupt-policy") }
+    }
     if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
        signingRoundProfile == "voting-single" ||
          name.contains("testCanonicalSigningRoundOrdinaryDone") {
@@ -1855,24 +1865,38 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
-  func testCanonicalSigningRoundReviewBackgroundDrain() throws {
+  private func prepareImmediateSigningLock() {
     prepareCanonicalSigningRoundWallet()
+    openSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.immediately")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  func testCanonicalSigningRoundReviewBackgroundDrain() throws {
+    prepareImmediateSigningLock()
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
+    let drained = DarwinSignal(test: self,
+      name: "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete", oneShot: true)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
       app.state == .runningBackgroundSuspended)
+    wait(for: [drained.expectation], timeout: 15)
     app.activate()
-    waitForLockedHome()
+    waitForStandalonePIN()
+    journeyHome()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundRetainedResponseBackgroundDrain() throws {
-    prepareCanonicalSigningRoundWallet()
+    prepareImmediateSigningLock()
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
@@ -1885,11 +1909,15 @@ final class AppFlowUITests: XCTestCase {
     finishResponseToHome()
     waitForLockedHome()
 
+    let drained = DarwinSignal(test: self,
+      name: "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete", oneShot: true)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
       app.state == .runningBackgroundSuspended)
+    wait(for: [drained.expectation], timeout: 15)
     app.activate()
-    waitForLockedHome()
+    waitForStandalonePIN()
+    journeyHome()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
@@ -1936,8 +1964,12 @@ final class AppFlowUITests: XCTestCase {
     // The page compares the raw entries. Rust normalizes the word they share.
     rejectMismatchedExtraWords(nfkd: true)
     fillFlutterExtraWordFixture(nfkd: true)
+    wait(identifier: "vault.extraWord.submit", requireEnabled: true)
+    let opened = journeySignal("hidden-opened")
     tap(identifier: "vault.extraWord.submit")
+    wait(for: [opened.expectation], timeout: 15)
     waitForExtraWordVaultSettings()
+    wait(identifier: "vault.passphrase.entry", requireEnabled: true)
 
     tap(identifier: "vault.action.back")
     waitForPassphraseHome(baseVaultID: baseVaultID)
@@ -3972,6 +4004,453 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-home-after-back.png")
+  }
+
+  private func changeJourney(password: Bool) {
+    let initial = ["alpha", "pass", "1"].joined(separator: "-")
+    let replacement = ["beta", "pass", "2"].joined(separator: "-")
+    let newDigits = (1...6).reversed().map(String.init).joined()
+    if password {
+      restoreFixture(deferFixtureNetworkSelection: true, setupPassword: initial, useSystemKeyboardKeys: true)
+    } else { journeyHome() }
+    openSettings()
+    tap(identifier: "vault.settings.unlock_method")
+    tap(identifier: "vault.settings.change_passcode")
+    let changed = journeySignal("changed")
+    if password {
+      wait("Enter your current password")
+      enterVaultPassword(initial)
+      wait("Set a password")
+      element(identifier: "vault.credential.password.primary").tap()
+      tapPublicFixtureKeyboardText(replacement)
+      element(identifier: "vault.credential.password.confirmation").tap()
+      tapPublicFixtureKeyboardText(replacement + "\n")
+    } else {
+      enterSelectedWalletPIN(expectedPrompt: nil, title: "Enter your current PIN")
+      wait("Set a PIN")
+      enterFlowMotionPIN(newDigits)
+      wait("Confirm PIN")
+      enterFlowMotionPIN(newDigits)
+    }
+    wait(for: [changed.expectation], timeout: 15)
+    wait(identifier: "vault.settings.change_passcode", requireEnabled: true)
+    app.terminate()
+    app.launchArguments.removeAll { $0 == "--wallet-fresh" || $0 == "--vault-presentation-fresh" }
+    app.launchArguments.append(password ? "--vault-presentation-resume" : "--wallet-reopen")
+    app.launch()
+    waitForStandalonePIN()
+    if password {
+      switchCredentialMethod()
+      enterVaultPassword(initial)
+      wait("That password didn’t open a vault.")
+      XCTAssertFalse(element(identifier: "vault.screen.home").exists)
+      enterVaultPassword(replacement)
+    } else {
+      enterFlowMotionPIN((1...6).map(String.init).joined())
+      wait("That PIN didn’t open a vault.")
+      XCTAssertFalse(element(identifier: "vault.screen.home").exists)
+      enterFlowMotionPIN(newDigits)
+    }
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  func testWalletJourneyPasscodeChange() { changeJourney(password: false) }
+  func testWalletJourneyPasswordChange() { changeJourney(password: true) }
+  func testWalletJourneyDurableLock() { changeJourney(password: false) }
+
+  private func decodeVisibleQR(_ element: XCUIElement) throws -> String {
+    let image = try XCTUnwrap(CIImage(image: element.screenshot().image))
+    let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+      options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+    let features = detector.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    XCTAssertEqual(features.count, 1)
+    return try XCTUnwrap(features.first)
+  }
+
+  private func journeyNetworkSwitch(_ expected: String) throws -> XCUIElement {
+    let id = "vault.settings.testnet"
+    wait(identifier: "vault.screen.settings")
+    reveal(identifier: id)
+    // A tap during scroll deceleration only stops the Settings list.
+    var previous: CGRect?
+    var settled: XCUIElement?
+    let ready = expectation(for: NSPredicate { _, _ in
+      guard let control = self.identifiedSettingsSwitch(identifier: id),
+            control.value as? String == expected else { previous = nil; return false }
+      let frame = control.frame
+      defer { previous = frame }
+      guard frame == previous else { return false }
+      settled = control
+      return true
+    }, evaluatedWith: app)
+    wait(for: [ready], timeout: 15)
+    return try XCTUnwrap(settled)
+  }
+
+  private func toggleJourneyNetwork(from expected: String = "0") throws {
+    let control = try journeyNetworkSwitch(expected)
+    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+  }
+
+  func testWalletJourneyProtectedRevealSwitch() throws {
+    journeyHome()
+    tap(identifier: "vault.home.connect_wallet")
+    tap(identifier: "vault.account_export.shielded_only")
+    tap(identifier: "vault.account_export.approve")
+    wait("Enter your PIN")
+    waitForCredentialExit()
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    exitCredential()
+    wait(identifier: "vault.screen.account_export")
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    let account = journeySignal("reveal-acked")
+    tapAccountExportButton(credential: .pin((1...6).map(String.init).joined()))
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome(selectFixtureNetwork: false)
+    wait(for: [account.expectation], timeout: 10)
+    openSettings()
+    let id = "vault.settings.testnet"
+    func assertNetwork(_ expected: String) {
+      wait(identifier: "vault.screen.settings")
+      reveal(identifier: id)
+      let settled = expectation(for: NSPredicate { _, _ in
+        self.identifiedSettingsSwitch(identifier: id)?.value as? String == expected
+      }, evaluatedWith: app)
+      wait(for: [settled], timeout: 10)
+    }
+    assertNetwork("0")
+    try toggleJourneyNetwork()
+    wait("Enter your PIN")
+    exitCredential()
+    assertNetwork("0")
+    tap(identifier: "vault.action.back")
+    waitForLockedHome(selectFixtureNetwork: false)
+    openSettings()
+    assertNetwork("0")
+    let network = journeySignal("switch-acked")
+    try toggleJourneyNetwork()
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    wait(for: [network.expectation], timeout: 10)
+    assertNetwork("1")
+    try toggleJourneyNetwork(from: "1")
+    assertNetwork("0")
+    XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
+  }
+
+  private func addJourneyVault(_ offset: Int) -> String {
+    let digits = (1...6).map { String(($0 + offset) % 10) }.joined()
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    openAdditionWelcome()
+    restoreFlowMotionWallet(pin: digits, selectTestnet: false, additionalVault: true)
+    return digits
+  }
+
+  func testWalletJourneyCapacity() {
+    journeyHome()
+    for offset in 1...4 { _ = addJourneyVault(offset) }
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    let row = element(identifier: "vault.settings.add_wallet")
+    XCTAssertTrue(row.label.contains("5 of 5"))
+    journeyReadback("full")
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(element(identifier: "vault.screen.settings").exists)
+    XCTAssertFalse(element(identifier: "vault.setup.how_continue").exists)
+  }
+
+  func testWalletJourneyMultiWallet() {
+    journeyHome()
+    // Both slots restore the same public words, so compare slot number and count.
+    let digits = addJourneyVault(1)
+    journeyReadback("second")
+    lockFlowMotionWallet()
+    journeyHome()
+    journeyReadback("first")
+    lockFlowMotionWallet()
+    unlockPublicFixtureWithPIN(digits)
+    waitForLockedHome(selectFixtureNetwork: false)
+    journeyReadback("second")
+    openSettings()
+    openRemoval()
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait("Enter this vault’s PIN")
+    enterFlowMotionPIN(digits)
+    wait("Vault removed")
+    app.terminate()
+    app.launchArguments.removeAll { $0 == "--wallet-fresh" }
+    app.launchArguments.append("--wallet-reopen")
+    app.launch()
+    journeyHome()
+    journeyReadback("survivor")
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    XCTAssertTrue(element(identifier: "vault.settings.add_wallet").label.contains("1 of 5"))
+  }
+
+  func testWalletJourneyPhraseAndPQ() throws {
+    journeyHome()
+    openSettings()
+    journeyToggle(true)
+    journeyPolicy(true)
+    // Exercise the persisted policy on a newly unlocked selection. Consume
+    // the unlock factor before observing the separate disclosure challenge.
+    tap(identifier: "vault.settings.lock_wallet")
+    let unlock = journeySignal("factor")
+    journeyHome()
+    wait(for: [unlock.expectation], timeout: 10)
+    openSettings()
+    journeyReadback("double")
+    reveal(identifier: "vault.phrase.entry")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.phrase.entry"))
+    let factor = journeySignal("factor")
+    let authorized = journeySignal("phrase-authorized")
+    let published = journeySignal("phrase-published")
+    tap(identifier: "vault.phrase.entry")
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    // Darwin observers are unretained. Keep all registered until the
+    // credential and private-display callbacks have arrived in order.
+    withExtendedLifetime((factor, authorized, published)) {
+      wait(for: [factor.expectation, authorized.expectation, published.expectation],
+           timeout: 30, enforceOrder: true)
+    }
+    wait(identifier: "vault.wordDisplay.position.1")
+    wait(identifier: "vault.wordDisplay.done", requireEnabled: true)
+    assertJourneyWordDisplay()
+    tap(identifier: "vault.wordDisplay.done")
+    wait(identifier: "vault.screen.settings")
+    journeyToggle(false)
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyPQ() throws { try verifyPQ(testnet: false) }
+  func testWalletJourneyPQTestnet() throws { try verifyPQ(testnet: true) }
+
+  private func verifyPQ(testnet: Bool) throws {
+    journeyHome()
+    if testnet {
+      openSettings()
+      XCTAssertEqual(try journeyNetworkSwitch("0").value as? String, "0")
+      let network = journeySignal("switch-acked")
+      try toggleJourneyNetwork()
+      enterSelectedWalletPIN(expectedPrompt: nil)
+      wait(for: [network.expectation], timeout: 10)
+      wait(identifier: "vault.screen.settings")
+      XCTAssertEqual(try journeyNetworkSwitch("1").value as? String, "1")
+      tap(identifier: "vault.action.back")
+    }
+    tap(identifier: "vault.home.show_my_address")
+    tap(identifier: "vault.receive.address.kind.quantum_safe")
+    wait(identifier: "vault.receive_address.qr")
+    XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
+    let decoded = try decodeVisibleQR(element(identifier: "vault.receive_address.qr"))
+    XCTAssertTrue(!decoded.isEmpty && element(identifier: "vault.receive_address.value").label.contains(decoded))
+    try receiveAddressDockFrames().doneButton.tap()
+    tap(identifier: "vault.home.connect_wallet")
+    tap(identifier: "vault.account_export.quantum_safe")
+    tap(identifier: "vault.account_export.approve")
+    wait("Enter your PIN")
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    wait(identifier: "vault.screen.account_qr")
+    let prefix = "vault.qr.account.frame."
+    let frame = waitForQrFrame(identifierPrefix: prefix)
+    let count = try XCTUnwrap(Int(frame.label.split(separator: " ")[5].dropLast()))
+    XCTAssertTrue((1...12).contains(count))
+    var frames = Set<String>()
+    let deadline = Date().addingTimeInterval(30)
+    while frames.count < count && Date() < deadline {
+      let payload = try decodeVisibleQR(waitForQrFrame(identifierPrefix: prefix)).lowercased()
+      XCTAssertTrue(payload.hasPrefix("ur:"))
+      frames.insert(payload)
+    }
+    XCTAssertEqual(frames.count, count)
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  private func backgroundJourney(seconds: TimeInterval) {
+    let cover = journeySignal("covered")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    wait(for: [cover.expectation], timeout: 10)
+    if seconds > 0 { Thread.sleep(forTimeInterval: seconds) }
+    app.activate()
+  }
+
+  // Resolve all public position labels from one accessibility snapshot. Do
+  // not spend the finite display window polling 24 separate hierarchy trees.
+  private func assertJourneyWordDisplay() {
+    let prefix = "vault.wordDisplay.position."
+    let positions = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+    let ready = expectation(for: NSPredicate { _, _ in positions.count == 24 }, evaluatedWith: app)
+    wait(for: [ready], timeout: 10)
+    guard let root = try? app.snapshot() else { XCTFail("Word display unavailable"); return }
+    var seen = Set<Int>()
+    func visit(_ node: XCUIElementSnapshot) {
+      if node.identifier.hasPrefix(prefix) {
+        guard let index = Int(node.identifier.dropFirst(prefix.count)),
+              (1...24).contains(index), node.identifier == prefix + String(index),
+              seen.insert(index).inserted else { XCTFail("Invalid word position"); return }
+        XCTAssertTrue(node.label == "Word \(index)")
+        XCTAssertTrue(node.value == nil || node.value as? String == "")
+        XCTAssertTrue(!node.frame.isEmpty && root.frame.intersects(node.frame))
+      }
+      XCTAssertFalse(node.identifier == "vault.native.recovery.screen")
+      node.children.forEach(visit)
+    }
+    visit(root)
+    XCTAssertEqual(seen.count, 24)
+  }
+
+  private func showJourneyPhrase() {
+    tap(identifier: "vault.phrase.entry")
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    wait(identifier: "vault.wordDisplay.done")
+    assertJourneyWordDisplay()
+  }
+
+  private func simulateExposure(identifier: String) {
+    let exposed = journeySignal("exposed")
+    DarwinSignal.post("com.keplr.vizor.vault.coverage.screenshot")
+    wait(for: [exposed.expectation], timeout: 10)
+    let retired = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@", identifier)).firstMatch
+    XCTAssertTrue(retired.waitForNonExistence(timeout: 10))
+    XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
+    XCTAssertFalse(element(identifier: "vault.quizDisplay.option.1").exists)
+  }
+
+  func testWalletJourneyPhraseExposure() {
+    journeyHome()
+    openSettings()
+    showJourneyPhrase()
+    simulateExposure(identifier: "vault.wordDisplay.done")
+  }
+
+  func testWalletJourneyQuizExposure() {
+    launchRecoveryFromWelcome(entryIdentifier: "vault.setup.create", expectedAction: "Create Wallet")
+    tap(identifier: "vault.setup.backup.reveal_words")
+    wait(identifier: "vault.wordDisplay.continue")
+    assertJourneyWordDisplay()
+    XCTAssertTrue(waitForStableAction(identifier: "vault.wordDisplay.continue"))
+    tap(identifier: "vault.wordDisplay.continue")
+    XCTAssertTrue(element("Select word 1").waitForExistence(timeout: 15))
+    wait(identifier: "vault.quizDisplay.setup")
+    wait(identifier: "vault.quizDisplay.ready")
+    wait(identifier: "vault.quizDisplay.option.1", requireEnabled: true)
+    simulateExposure(identifier: "vault.quizDisplay.setup")
+    XCTAssertFalse(element(identifier: "vault.setup.backup.save").exists)
+  }
+
+  func testWalletJourneyLifecycle() {
+    journeyHome()
+    openSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.immediately")
+    tap(identifier: "vault.action.back")
+    backgroundJourney(seconds: 0)
+    waitForStandalonePIN()
+    journeyHome()
+    openSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.thirtySeconds")
+    tap(identifier: "vault.action.back")
+    showJourneyPhrase()
+    backgroundJourney(seconds: 31)
+    waitForStandalonePIN()
+    XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
+    journeyHome()
+  }
+
+  private func journeyHome() {
+    unlockPublicFixtureWithPIN(String((1...6).map(String.init).joined()))
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  private func journeySignal(_ event: String) -> DarwinSignal {
+    DarwinSignal(test: self, name: "com.keplr.vizor.vault.coverage." + event, oneShot: true)
+  }
+
+  private func journeyToggle(_ enabled: Bool) {
+    tap(identifier: "vault.settings.unlock_method")
+    tap(identifier: "vault.settings.biometrics")
+    let changed = expectation(for: NSPredicate { _, _ in
+      let row = self.element(identifier: "vault.settings.biometrics")
+      return row.exists && row.isEnabled && (row.value as? String) == (enabled ? "1" : "0")
+    }, evaluatedWith: app)
+    wait(for: [changed], timeout: 15)
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.screen.settings")
+  }
+
+  private func journeyPolicy(_ enabled: Bool, cancel: Bool = false, interrupt: Bool = false) {
+    tap(identifier: "vault.settings.signing")
+    tap(identifier: enabled ? "vault.settings.signing.biometrics" : "vault.settings.signing.credential")
+    tap(identifier: "vault.settings.signing.save")
+    let receipt = interrupt ? journeySignal("interrupted") : nil
+    if cancel {
+      waitForCredentialExit()
+      exitCredential()
+    } else {
+      enterSelectedWalletPIN(expectedPrompt: nil)
+    }
+    if let receipt { wait(for: [receipt.expectation], timeout: 15) }
+    wait(identifier: "vault.settings.signing.save")
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.settings.signing")
+    journeyReadback(enabled && !cancel ? "double" : "single")
+  }
+
+  private func journeyReadback(_ value: String) {
+    let receipt = journeySignal("readback")
+    DarwinSignal.post("com.keplr.vizor.vault.coverage." + value)
+    wait(for: [receipt.expectation], timeout: 10)
+  }
+
+  func testWalletJourneyBiometricEnrollment() {
+    journeyHome()
+    openSettings()
+    journeyToggle(true)
+    tap(identifier: "vault.settings.lock_wallet")
+    let receipt = journeySignal("factor")
+    journeyHome()
+    wait(for: [receipt.expectation], timeout: 10)
+    openSettings()
+    journeyPolicy(true)
+    journeyPolicy(false)
+    journeyToggle(false)
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyPolicyReadback() {
+    journeyHome()
+    openSettings()
+    journeyToggle(true)
+    journeyPolicy(true, cancel: true)
+    journeyPolicy(true, interrupt: true)
+    journeyToggle(false)
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyAccountAlias() throws {
+    journeyHome()
+    openSettings()
+    tap(identifier: "vault.settings.name")
+    let input = textField(identifier: "vault.settings.name.input")
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    let count = try XCTUnwrap(input.value as? String).utf16.count
+    input.tap()
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+    input.typeText("Field signer")
+    tap(identifier: "vault.settings.name.save")
+    wait(identifier: "vault.screen.settings")
+    XCTAssertTrue(element(identifier: "vault.settings.name").label.contains("Field signer"))
+    let receipt = journeySignal("alias-ok")
+    DarwinSignal.post("com.keplr.vizor.vault.coverage.alias")
+    wait(for: [receipt.expectation], timeout: 15)
   }
 
   func testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval() throws {
@@ -6564,6 +7043,10 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: "vault.screen.home")
     XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
     assertGeneratedWalletName(selectedWalletName())
+    let switched = expectation(for: NSPredicate { _, _ in
+      self.selectedVaultID() != baseVaultID
+    }, evaluatedWith: app)
+    wait(for: [switched], timeout: 10)
     XCTAssertNotEqual(selectedVaultID(), baseVaultID)
     XCTAssertFalse(element("Hidden vault").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)

@@ -164,16 +164,19 @@ internal class NativeSettingsOperation(
             command.token.fill(0); command.primary.fill(0); command.confirmation?.fill(0)
             reply(CredentialOperationStep.Failed(operationId, CredentialOperationFailure.STALE_OPERATION)); return
         }
-        clearToken(); command.token.fill(0); command.confirmation?.fill(0)
+        command.token.fill(0); command.confirmation?.fill(0)
         if (!safe() || !current() || command.primary.size > 64) {
-            command.primary.fill(0)
+            clearToken(); command.primary.fill(0)
             reply(CredentialOperationStep.Failed(operationId, CredentialOperationFailure.STALE_OPERATION))
             retire("background"); return
         }
         credential.clear(); credential.put(command.primary); credentialLength = command.primary.size
         command.primary.fill(0)
         pendingStepReply = reply
-        val res = try { backend.submit(ticket, tok, effects.now()) } catch (_: Exception) { LifecycleResult.lost }
+        issuedToken = null
+        val res = try { backend.submit(ticket, tok, effects.now()) }
+        catch (_: Exception) { LifecycleResult.lost }
+        finally { tok.fill(0) }
         effects.apply(res); dispatch()
     }
 

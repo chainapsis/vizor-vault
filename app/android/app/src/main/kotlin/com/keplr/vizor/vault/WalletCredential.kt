@@ -118,6 +118,16 @@ internal fun strictlyClosePendingBiometricMaterial(
     walletId?.fill(0)
     if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
 }
+internal interface BiometricPromptDevice {
+    fun createKey(alias: String): SecretKey
+    fun verifyKey(alias: String, key: SecretKey)
+    fun prompt(signal: CancellationSignal, respond: (Boolean) -> Unit)
+    fun policyWritten()
+}
+
+private fun promptDevice(context: Context): BiometricPromptDevice? =
+    if (BuildConfig.BUILD_TYPE == "e2e") (context as? MainActivity)?.biometricPromptDevice else null
+
 internal object AndroidVaultBiometrics {
     enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, LOCKED_OUT, STORAGE }
     internal fun providerFailure(failure: Exception): Outcome =
@@ -194,7 +204,7 @@ internal object AndroidVaultBiometrics {
     fun isAvailable(context: Context): Boolean {
         val visualOverride = context.packageName.endsWith(".e2e") &&
             (context as? Activity)?.intent?.getBooleanExtra("vaultBiometricVisualAvailable", false) == true
-        return visualOverride || android.os.Build.VERSION.SDK_INT >= 31 &&
+        return promptDevice(context) != null || visualOverride || android.os.Build.VERSION.SDK_INT >= 31 &&
             context.getSystemService(BiometricManager::class.java)
                 .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
@@ -295,7 +305,8 @@ internal object AndroidVaultBiometrics {
                 record.close()
                 return invalidated(activity, walletId, retireInvalidated) { walletId.fill(0); completed(it) }
             }
-            verifyBiometricKey(key, allowTestProvider(activity))
+            promptDevice(activity)?.verifyKey(alias(record.aliasId), key)
+                ?: verifyBiometricKey(key, allowTestProvider(activity))
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, record.iv))
             }
@@ -388,7 +399,7 @@ internal object AndroidVaultBiometrics {
         val aliasId = ByteArray(ALIAS_ID_BYTES).also(SecureRandom()::nextBytes)
         val keyName = alias(aliasId)
         val allowUnverifiedTestSecurityLevel = allowTestProvider(activity)
-        val key = try { generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
+        val key = try { promptDevice(activity)?.createKey(keyName) ?: generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
         catch (failure: Exception) {
             finishEnrollmentFailure(keyName, aliasId, failure, completed)
             return null
@@ -613,6 +624,12 @@ internal object AndroidVaultBiometrics {
             if (errorCode != null) runCatching { onError?.invoke(errorCode) }
             if (cancellation.isCanceled) completed(Outcome.CANCELLED, null)
             else completed(authenticationResult(outcome, authenticated != null), authenticated)
+        }
+        promptDevice(activity)?.let { device ->
+            device.prompt(cancellation) { matched ->
+                if (matched) finish(Outcome.SUCCESS, cipher) else finish(Outcome.CANCELLED, null)
+            }
+            return cancellation
         }
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle("Authenticate with Vizor Vault")

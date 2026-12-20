@@ -2294,6 +2294,8 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
 }
 
 enum IOSAppE2E {
+  static var observesSigningBackground: Bool { IOSSigningRoundE2E.lifecycleCase != nil }
+
   static var waitsForSigningRoundBackgroundDrain: Bool {
     IOSSigningRoundE2E.usesHiddenContext
   }
@@ -4147,7 +4149,7 @@ enum IOSAppE2E {
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
-    let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
+    let preservePresentationFixture = CoverageDevice.reopening || (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
     IOSSigningFaultE2E.prepare { keychain.deleteRootForFault() }
     captures = []
@@ -4258,7 +4260,7 @@ enum IOSAppE2E {
     }
     installed.wait()
     precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
-    if IOSSigningRoundE2E.preseeded {
+    if IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening {
       try! keychain.installSigningFixture(in: directory)
       precondition(e2eStartupHint() == true)
     }
@@ -4301,6 +4303,7 @@ enum IOSAppE2E {
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     configureFixtureNetwork(bridge)
+    CoverageDevice.install(bridge, store: multiWallet)
     IOSFirstScanProbe.configure()
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
     IOSBasicRecoveryGate.configure(keychain: keychain, runtime: { bridge.appE2ERuntimeSnapshot() },
@@ -5469,7 +5472,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 
   fileprivate func installSigningFixture(in directory: URL) throws {
-    precondition(IOSSigningRoundE2E.preseeded && record == nil && !IOSSystemKeychainE2E.enabled)
+    precondition((IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening) && record == nil && !IOSSystemKeychainE2E.enabled)
     let folder = Bundle.main.bundleURL.appendingPathComponent("vault-app-e2e/preseeded-wallet")
     let manifest = try JSONDecoder().decode([String: String].self,
       from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
@@ -5480,6 +5483,10 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       return data
     }
     for (name, size) in [("attempts.bin", 128), ("wallets.bin", 1652)] {
+      if CoverageDevice.reopening {
+        precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path))
+        continue
+      }
       var path = directory.appendingPathComponent(name)
       try read(name, count: size).write(to: path, options: [.withoutOverwriting, .completeFileProtection])
       try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
@@ -6465,4 +6472,92 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }
 }
+// Only the isolated Simulator target implements this OS prompt adapter.
+enum CoverageDevice {
+  static let enabled = ProcessInfo.processInfo.arguments.contains("--wallet-journey")
+  static let fresh = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-fresh")
+  static let reopening = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-reopen")
+  static let interruptChange = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-change")
+  static let interruptPolicy = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-policy")
+  static let domain = Data("simulator enrollment".utf8)
+  static let prefix = "com.keplr.vizor.vault.coverage."
+  static func post(_ event: String) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((prefix + event) as CFString), nil, nil, true)
+  }
+
+  static func install(_ bridge: NativeBridge, store: IOSMultiWalletStore) {
+    guard enabled else { return }
+    precondition(!IOSSigningRoundE2E.enabled && !IOSSystemKeychainE2E.enabled)
+    coverObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { _ in
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }.filter { $0.isKeyWindow }
+      guard windows.count == 1, let window = windows.first,
+            let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag),
+            cover.superview === window, !cover.isHidden, cover.alpha == 1,
+            cover.isOpaque, cover.frame.contains(window.bounds) else { return }
+      post("covered")
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in
+        DispatchQueue.main.async {
+          guard let scene = UIApplication.shared.connectedScenes.first?.delegate as? SceneDelegate else { return }
+          // Exercise the unconfirmed-shield branch without taking a screenshot.
+          scene.testScreenshotShieldConfirmed = { false }
+          defer { scene.testScreenshotShieldConfirmed = nil }
+          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+          CoverageDevice.post("exposed")
+        }
+      }, (prefix + "screenshot") as CFString, nil, .deliverImmediately)
+    if fresh { IOSVaultBiometrics.shared.resetCoverageEnrollment() }
+    for request in ["single", "double", "disabled", "first", "second", "survivor", "full"] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, name, _, _ in
+          guard let name else { return }
+          let key = name.rawValue as String
+          DispatchQueue.main.async { CoverageDevice.readback?(key) }
+        }, (prefix + request) as CFString, nil, .deliverImmediately)
+    }
+    readback = { key in
+      if let session = try? store.selectionSession(),
+         let selected = try? store.selectedWalletSummary(session: session) {
+        let expected = ["first": (1, 2), "second": (2, 2), "survivor": (1, 1), "full": (5, 5)]
+        if let pair = expected[String(key.dropFirst(prefix.count))],
+           selected.number == pair.0 && selected.count == pair.1 {
+          post("readback")
+          return
+        }
+      }
+      guard let identity = try? store.selectedCredentialIdentity(),
+            let value = try? IOSVaultBiometrics.shared.signingSettings(identity) else { return }
+      let actual = value.biometricEnabled ? (value.policy == .credential ? "single" : "double") : "disabled"
+      if key == prefix + actual { post("readback") }
+    }
+    aliasCheck = { [weak bridge] in
+      guard let bridge, (try? store.selectedPresentation().name) == "Field signer" else { return }
+      // IMEs may normalize text and Flutter disables empty saves. Send the two raw
+      // values through the live presentation relay on this exact selection.
+      bridge.testUpdateSelectedWalletPresentation(name: "Cafe\u{301}", avatar: nil) { result in
+        guard case .failure(.invalidInput) = result,
+              (try? store.selectedPresentation().name) == "Field signer" else { return }
+        bridge.testUpdateSelectedWalletPresentation(name: "", avatar: nil) { cleared in
+          guard case .success(let value) = cleared, value.name.isEmpty,
+                (try? store.selectedPresentation().name) == "" else { return }
+          bridge.testUpdateSelectedWalletPresentation(name: "Healthy", avatar: nil) { saved in
+            if case .success(let value) = saved, value.name == "Healthy" { post("alias-ok") }
+          }
+        }
+      }
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in DispatchQueue.main.async { CoverageDevice.aliasCheck?() } },
+      (prefix + "alias") as CFString, nil, .deliverImmediately)
+  }
+  private static var coverObserver: NSObjectProtocol?
+  private static var readback: ((String) -> Void)?
+  private static var aliasCheck: (() -> Void)?
+}
+
 #endif

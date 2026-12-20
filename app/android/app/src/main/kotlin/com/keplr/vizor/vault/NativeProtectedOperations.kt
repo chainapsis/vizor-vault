@@ -87,6 +87,9 @@ internal abstract class ProtectedRelay(
     private val onTerminal: (Int) -> Unit,
     private val onClose: () -> Unit = {},
 ) : AutoCloseable {
+    companion object {
+        @Volatile internal var observedAck: ((Boolean) -> Unit)? = null
+    }
     protected var closed = false
     protected var completed = false
         private set
@@ -124,7 +127,13 @@ internal abstract class ProtectedRelay(
                 if (isTerminal(snap) && (snap.flags and releasePendingFlag) == 0) {
                     if (terminalRevision == null || (retiring && terminalRevision != snap.revision)) {
                         terminalRevision = snap.revision
-                        apply(ackTerminal(snap.revision))
+                        val ack = ackTerminal(snap.revision)
+                        apply(ack)
+                        if (BuildConfig.BUILD_TYPE == "e2e" && snap.outcome == ProtectedOutcome.COMPLETED &&
+                            ack.status == VaultStatusCode.OK &&
+                            ack.dirtyOwners and (if (this is NativeRevealRelay) DirtyOwner.REVEAL else DirtyOwner.SWITCH) == 0) {
+                            observedAck?.invoke(this is NativeRevealRelay)
+                        }
                         if (recheck) continue
                     }
                     completed = snap.outcome == ProtectedOutcome.COMPLETED
@@ -231,6 +240,18 @@ internal class NativeSwitchRelay(
     ticket: Long, nowMs: () -> Long, apply: (LifecycleResult) -> Unit, onTerminal: (Int) -> Unit = {},
     private val backend: SwitchBackend = RustSwitchBackend, onClose: () -> Unit = {},
 ) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, SwitchAction.RETIRE, onTerminal, onClose) {
+    /** The credential child must share the ticket whose source binding Rust captured. */
+    fun admitBound(target: Int, facts: Int, credentialTicket: Long): VaultFailureCode? {
+        if (closed || ticket == 0L || ticket != credentialTicket) return VaultFailureCode.CANCELLED
+        val result = begin(target, facts)
+        return when {
+            !result.releaseConfirmed() -> VaultFailureCode.STORAGE
+            result.reply != ProtectedOutcome.NONE -> protectedFailureCode(result.reply)
+            result.ticket != ticket || closed -> VaultFailureCode.CANCELLED
+            else -> null
+        }
+    }
+
     private var retry: (() -> Unit)? = null
     private var due = false
 

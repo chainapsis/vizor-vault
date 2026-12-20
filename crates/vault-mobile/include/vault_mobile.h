@@ -2111,6 +2111,8 @@ VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
     uint64_t now_ms, uint32_t facts);
 VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket, uint32_t revision,
     const uint8_t *payload, size_t len, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_prepare_from_root(uint64_t ticket, uint32_t revision,
+    const uint8_t *root, size_t len, uint64_t now_ms);
 VaultLifecycleResult vault_extra_word_commit(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,

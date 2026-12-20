@@ -584,6 +584,26 @@ internal class E2EPublicBackupQuiz {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal fun flutterEngineForCoverage() = checkNotNull(flutterEngine)
+
+    @Volatile internal var changeInterrupted = false
+    internal fun coverageHeld(): Boolean {
+        val field = MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate")
+        field.isAccessible = true
+        return ((field.get(this) as Lazy<*>).value as AppPrivacyCover).held
+    }
+
+    internal override fun onDurableCredentialChange(cancel: () -> Unit) {
+        if (intent.getStringExtra("coverageCase") == "passcode-change-durable-lock") {
+            cancel()
+            changeInterrupted = true
+        }
+    }
+
+    internal override val biometricPromptDevice by lazy {
+        if (intent.hasExtra("coverageCase")) CoveragePromptDevice(this) else null
+    }
+
     private val privacyTransitions = mutableListOf<org.json.JSONObject>()
     internal fun privacyRuntimeDiagnostic(): org.json.JSONObject {
         val session = sessionSelection.driver.call(SessionCommand.STATE, 0)
@@ -717,8 +737,7 @@ class E2EMainActivity : MainActivity() {
         })
     }
 
-    private fun installPublicSigningWallet(profile: String) {
-        check(profile in setOf("independent", "pq16", "voting-single", "voting-multi", "camera-view"))
+    private fun installPublicWallet() {
         check(packageName == "com.keplr.vizor.vault.e2e" && !actualSystemStoreMode)
         val directory = testRoot.resolve("multi-wallet")
         Files.createDirectories(directory)
@@ -776,7 +795,12 @@ class E2EMainActivity : MainActivity() {
         if (creationMode) creationModeLaunches.incrementAndGet()
         intent.getStringExtra("vaultPreseededSigningProfile")?.let {
             check(savedInstanceState == null)
-            installPublicSigningWallet(it)
+            check(it in setOf("independent", "pq16", "voting-single", "voting-multi", "camera-view"))
+            installPublicWallet()
+        }
+        if (intent.getBooleanExtra("coverageFresh", false)) {
+            check(savedInstanceState == null && intent.hasExtra("coverageCase"))
+            installPublicWallet()
         }
         super.onCreate(savedInstanceState)
     }
@@ -1421,9 +1445,17 @@ class E2EMainActivity : MainActivity() {
     private val multiWalletKeys: MultiWalletRootKeys
         get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
 
+    internal val credentialKeyReads = java.util.concurrent.atomic.AtomicInteger()
+    private val credentialKeys by lazy {
+        object : MultiWalletRootKeys by multiWalletKeys {
+            override fun load(form: AndroidVaultStorageForm): VaultWrappingKey =
+                multiWalletKeys.load(form).also { credentialKeyReads.incrementAndGet() }
+        }
+    }
+
     internal override fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
         AndroidMultiWalletStore(
-            applicationContext, owner, keys = multiWalletKeys,
+            applicationContext, owner, keys = credentialKeys,
             ensureStorage = ::ensureE2EWalletStorage,
         )
 
@@ -1647,6 +1679,9 @@ class E2EMainActivity : MainActivity() {
                 pairingBoundaryDiagnostic.renderFailure(error)
                 throw error
             }
+            // The coordinator owns one export lease. Only ACCOUNT returns pairing
+            // CBOR. RECEIVE_ADDRESS returns the native display packet directly.
+            @Volatile private var activeExportKind = 0
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
                 val context = checkNotNull(nativeVault.walletContext())
                 val expectedName = if (context.kind == AndroidPassphraseContextKind.BASE) {
@@ -1658,7 +1693,8 @@ class E2EMainActivity : MainActivity() {
                 }
                 NativeBridge.vaultExportFinish(token).also { packet ->
                     pairingBoundaryDiagnostic.exportPacket(packet)
-                    if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                    if (activeExportKind == AndroidAccountExportKind.ACCOUNT.nativeValue &&
+                        packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                         pairingContextExport?.fill(0)
                         pairingContextExport = packet.copyOfRange(4, packet.size)
                         pairingContextName = expectedName
@@ -1670,7 +1706,9 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
-                NativeBridge.vaultExportBegin(kind, intent)
+                NativeBridge.vaultExportBegin(kind, intent).also { packet ->
+                    if (packet.size == 36 && ByteBuffer.wrap(packet).int == 0) activeExportKind = kind
+                }
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
             override fun passphraseStatus() = NativeBridge.passphraseStatus()
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
@@ -1685,6 +1723,7 @@ class E2EMainActivity : MainActivity() {
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
+                biometricPresenter = if (biometricPromptDevice != null) AndroidWalletBiometricPresenter(this) else MissingWalletBiometricPresenter,
                 credentialOwner = ::credentialForNativeOwner,
             )
     }

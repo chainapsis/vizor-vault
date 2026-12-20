@@ -28,6 +28,7 @@ CASES = (
     ("direct_address_check", "testCameraDirectAddressCheck"),
     ("direct_signing_scan_hidden_ack", "testCameraDirectSigningScanHiddenAck"),
     ("non_ascii_then_good_scan", "testCameraNonAsciiThenGoodScan"),
+    ("unicode_fold_then_good_scan", "testCameraUnicodeFoldThenGoodScan"),
     ("second_scan_same_process", "testCameraSecondScanSameProcess"),
 )
 

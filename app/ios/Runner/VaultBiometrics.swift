@@ -175,8 +175,22 @@ final class IOSVaultBiometrics {
     }
   }
 
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+  func resetCoverageEnrollment() {
+    precondition(CoverageDevice.fresh)
+    for service in [protectedService, markerService] {
+      let status = deleteItem([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+      precondition(status == errSecSuccess || status == errSecItemNotFound)
+    }
+  }
+  private let protectedService = CoverageDevice.enabled ?
+    "com.keplr.vizor.vault.coverage.protected" : "com.keplr.vizor.vault.biometric.v1"
+  private let markerService = CoverageDevice.enabled ?
+    "com.keplr.vizor.vault.coverage.marker" : "com.keplr.vizor.vault.biometric.marker.v1"
+  #else
   private let protectedService = "com.keplr.vizor.vault.biometric.v1"
   private let markerService = "com.keplr.vizor.vault.biometric.marker.v1"
+  #endif
 
   init(
     addItem: @escaping (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) },
@@ -423,6 +437,13 @@ final class IOSVaultBiometrics {
       return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
     }
     guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if CoverageDevice.enabled {
+      guard enrollment.domainState == CoverageDevice.domain else { return VAULT_CREDENTIAL_BIOMETRIC_STORAGE }
+      CoverageDevice.post("factor")
+      return VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
+    }
+    #endif
     let context = authenticationContext()
     let watch = ContextWatch()
     watch.start(context, current: current)
@@ -583,6 +604,18 @@ final class IOSVaultBiometrics {
     operation: UInt32,
     current: @escaping () -> Bool
   ) -> (outcome: UInt32, domainState: Data?) {
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if CoverageDevice.enabled {
+      guard current() else { return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil) }
+      if operation == VAULT_SETTINGS_OPERATION_ENABLE {
+        return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, CoverageDevice.domain)
+      }
+      guard (try? marker(identity)?.domainState) == CoverageDevice.domain else {
+        return (VAULT_SETTINGS_BIOMETRIC_STORAGE, nil)
+      }
+      return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, nil)
+    }
+    #endif
     if operation == VAULT_SETTINGS_OPERATION_ENABLE {
       let context = LAContext()
       context.localizedFallbackTitle = ""
@@ -660,6 +693,12 @@ final class IOSVaultBiometrics {
     guard randomStatus == errSecSuccess else { throw IOSVaultFailure.storage }
     var protected = query(service: protectedService, account: account)
     protected[kSecAttrAccessControl as String] = access
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if CoverageDevice.enabled {
+      protected.removeValue(forKey: kSecAttrAccessControl as String)
+      protected[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    }
+    #endif
     protected[kSecValueData as String] = secret
     guard addItem(protected as CFDictionary) == errSecSuccess else {
       throw IOSVaultFailure.storage
@@ -676,6 +715,9 @@ final class IOSVaultBiometrics {
   }
 
   static func isAvailable() -> Bool {
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if CoverageDevice.enabled { return true }
+    #endif
     var error: NSError?
     return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
   }
@@ -685,6 +727,9 @@ final class IOSVaultBiometrics {
   }
 
   static func presentation() -> Presentation {
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if CoverageDevice.enabled { return presentation(for: .faceID) }
+    #endif
     let context = LAContext()
     var error: NSError?
     _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)

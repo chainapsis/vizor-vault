@@ -1240,6 +1240,11 @@ final class IOSRustCredentialRelay {
     let handoffGrant = flow.parentCompletion != nil
     let changed = kind == VAULT_CREDENTIAL_KIND_CHANGE &&
       (outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED || outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if changed && CoverageDevice.interruptChange {
+      markCancelled(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_LOCK)
+    }
+    #endif
     let wasCancelled = changed ? nil : cancelReason(for: ticket)
     worker.async { [weak self] in
       guard let self else { return }
@@ -1405,6 +1410,9 @@ final class IOSRustCredentialRelay {
           rawTerminal = IOSCredentialOperationOwner.donePayload(
             flow.id, outcome: "completed", selectionSession: effects.selectedSession(),
             value: ["version": 1, "id": requestId, "status": "changed"], retired: Self.isRetired(outcome))
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          if CoverageDevice.enabled { CoverageDevice.post("changed") }
+          #endif
         }
       } else if outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED || outcome == VAULT_CREDENTIAL_OUTCOME_ABSENT {
         rawTerminal = IOSCredentialOperationOwner.donePayload(

@@ -1285,7 +1285,6 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
 /// Reads the selected wallet's protected payload for the active extra-word
 /// context. The context token stays inside Rust; only the 80-byte record is
 /// returned for the one synchronous prepare call.
-#[cfg(target_os = "android")]
 pub(crate) fn selected_payload_for_native(
     ticket: u64,
     root: &[u8],
@@ -1335,7 +1334,6 @@ pub(crate) fn selected_payload_for_native(
     parsed
 }
 
-#[cfg(target_os = "android")]
 fn parse_selected_payload(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     if bytes.len() < 56 {
         return Err(VaultNativeStatus::Internal);
