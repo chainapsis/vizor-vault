@@ -26,9 +26,9 @@ abstract final class AppCopy {
     AppMessage.nativeCapabilityInspectionUnavailable =>
       'Native capability inspection is unavailable.',
 
-    AppMessage.accountQrExpired =>
+    AppMessage.accountDisplayExpired =>
       'Account QR expired. Tap Show account QR to show a new QR.',
-    AppMessage.accountQrChoiceExpired =>
+    AppMessage.accountDisplayChoiceExpired =>
       'Account QR expired. Choose a QR again.',
     AppMessage.setupCompleted =>
       'Vault setup completed. Keep your secret passphrase safe.',
@@ -75,7 +75,7 @@ abstract final class AppCopy {
     AppMessage.phraseUnavailable => 'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     AppMessage.phraseIncompleteActive => 'Secret passphrase viewing did not complete. Try again while this app is active.',
     AppMessage.phraseIncompleteStorage => 'Your secret passphrase could not be shown. Check this vault before continuing.',
-    AppMessage.accountQrPresentationFailed =>
+    AppMessage.accountDisplayFailed =>
       'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
     AppMessage.accountRevealActive =>

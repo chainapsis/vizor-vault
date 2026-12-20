@@ -140,7 +140,7 @@ class _AccountScreenState extends State<AccountScreen> {
                   identical(controller.accountDisplay, display)) {
                 unawaited(
                   controller.closeAccountReveal(
-                    message: AppMessage.accountQrPresentationFailed,
+                    message: AppMessage.accountDisplayFailed,
                   ),
                 );
               }

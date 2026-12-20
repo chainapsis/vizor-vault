@@ -36,8 +36,8 @@ final class _AccountReveal {
       _app._privateOwner.isKind(PrivateOperationKind.account) &&
       _app._privateOwner.current!.phase == PrivateOperationPhase.closing;
   AppMessage get _expiredMessage => accountQuantumStorageAvailable
-      ? AppMessage.accountQrChoiceExpired
-      : AppMessage.accountQrExpired;
+      ? AppMessage.accountDisplayChoiceExpired
+      : AppMessage.accountDisplayExpired;
 
   String? get displayId {
     final display = this.display;
@@ -319,7 +319,7 @@ final class _AccountReveal {
       _app.connectionIntroductionPending = false;
       changed = true;
     }
-    if (_app.recoveryMessage == AppMessage.accountQrPresentationFailed) {
+    if (_app.recoveryMessage == AppMessage.accountDisplayFailed) {
       _app.recoveryMessage = null;
       changed = true;
     }
@@ -426,7 +426,7 @@ final class _AccountReveal {
       _app._settleOperation(lease, PrivateCloseOutcome.released);
       if (!_app._disposed && epoch == this.epoch) {
         if (returnHomeAfterCleanup) {
-          if (this.message == AppMessage.accountQrPresentationFailed) {
+          if (this.message == AppMessage.accountDisplayFailed) {
             _app.recoveryMessage = this.message;
           }
           _app._dispatch(AppEvent.closeAccount, from: route);
