@@ -19,7 +19,7 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
         let selected = Projection::from_local(&reference).unwrap().pin().unwrap();
         let current = reference.pq_keys.as_ref().unwrap();
         let label = "é".repeat(32);
-        for (mode, size) in [(Mode::Plain, 446), (Mode::Quantum, 608)] {
+        for (mode, size) in [(Mode::Plain, 446), (Mode::Quantum, 566)] {
             for name in [None, Some(label.as_str())] {
                 let candidate = SyntheticExport::restore(network, &selected, mode, name).unwrap();
                 assert_eq!(
@@ -45,8 +45,8 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                 let expected = match (mode, name.is_some()) {
                     (Mode::Plain, false) => [(2, 498, 73), (4, 276, 57), (8, 164, 45)],
                     (Mode::Plain, true) => [(2, 568, 77), (4, 310, 57), (8, 182, 49)],
-                    (Mode::Quantum, false) => [(2, 662, 85), (4, 356, 61), (8, 204, 49)],
-                    (Mode::Quantum, true) => [(2, 730, 85), (4, 390, 65), (8, 222, 53)],
+                    (Mode::Quantum, false) => [(2, 620, 81), (4, 336, 61), (8, 194, 49)],
+                    (Mode::Quantum, true) => [(2, 688, 85), (4, 370, 65), (8, 212, 49)],
                 };
                 assert_eq!(
                     measurements.map(|d| (d.frames, d.max_fragment_bytes, d.max_side)),

@@ -66,7 +66,7 @@ internal fun consumeNativeLeasePacket(packet: ByteArray): NativeLease =
 
 /** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
 internal enum class AndroidPqReveal(val purpose: Byte) {
-    /** The account QR with Quantum-Safe keys 0 and 1. */
+    /** The account QR with Quantum-Safe key 0 (ZIP 333 initial [0, 1) restriction). */
     ACCOUNT_QR(ReadPurpose.PQ_ACCOUNT_QR.wire),
 }
 

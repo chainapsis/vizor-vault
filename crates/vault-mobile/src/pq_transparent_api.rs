@@ -268,8 +268,8 @@ fn account_qr(
         .map_err(|_| VaultNativeStatus::ResponseLimit)
 }
 
-/// Returns the selected vault's account QR with Quantum storage keys 0 and 1
-/// for the selected network.
+/// Returns the selected vault's account QR with Quantum storage key 0 (ZIP 333
+/// initial `[0, 1)` single-key restriction) for the selected network.
 /// The caller passes the protected record from a fresh read with purpose 6.
 /// Nothing is stored.
 ///

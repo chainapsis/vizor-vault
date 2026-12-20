@@ -676,7 +676,8 @@ before pointer or length checks, so argument refusal uses it up too. The call
 checks that same grant after the network and selection. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's post-quantum
-public keys 0 and 1 and sign only their locally derived account binding
+public key 0 (ZIP 333 initial `[0, 1)` single-key restriction) and sign only
+its locally derived account binding
 ([keys 23 and 24](../crates/vault-protocol/PROTOCOL.md#quantum-safe-keys)) and
 returns only the account QR of the selected viewing export that carries them,
 which is neither stored nor logged. Ordinary account-disclosure authorization
@@ -1396,9 +1397,11 @@ against the signed A before broadcast.
 
 The account QR with Quantum-Safe keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
-Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
-field 23 and their [binding signature](../crates/vault-protocol/PROTOCOL.md#quantum-safe-keys) in field 24.
-The keys let the wallet construct and watch addresses for those two keys;
+Orchard + Sapling + P2PKH UFVK and account ID, plus public key 0 (ZIP 333
+initial `[0, 1)` single-key restriction) in field 23 and its
+[binding signature](../crates/vault-protocol/PROTOCOL.md#quantum-safe-keys) in field 24.
+The single key lets the wallet construct and watch the receive address for index 0
+(enabling scope 1 or additional indices requires a future `vv-account` version bump);
 the UFVK still discloses the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public
 keys; the extra word itself is not included in the QR

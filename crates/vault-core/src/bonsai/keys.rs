@@ -90,7 +90,7 @@ pub fn receive_address(seed: &[u8], account: &PqAccount) -> Result<String, PqErr
     ))
 }
 
-/// Keys 0 and 1 of the account, for an account QR to carry.
+/// Key 0 of the account (ZIP 333 initial `[0, 1)` restriction), for an account QR to carry.
 pub fn account_keys(seed: &[u8], account: &PqAccount) -> Result<AccountPqKeys, PqError> {
     let policy = PqKeyPolicy::first_slice();
     if (policy.scheme.code(), policy.profile.code()) != (PQ_SCHEME_BONSAI, PQ_PROFILE_REGULAR) {

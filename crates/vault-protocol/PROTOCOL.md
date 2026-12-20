@@ -216,16 +216,18 @@ in an entirely new account. A plain export supplies no PQ keys.
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
 account QR without key 23 keeps its exact bytes. The Vault sends keys 23 and 24 on either
-network when the user chooses Quantum-Safe keys, and then sends keys 0 and 1
-under fresh purpose-6 authorization. The plain choice remains available on
+network when the user chooses Quantum-Safe keys, and then sends key 0
+(ZIP 333 initial `[0, 1)` single-key restriction; `ACCOUNT_QR_PQ_KEYS = 1`)
+under fresh purpose-6 authorization. `MAX_PQ_KEYS = 10` remains for decoder
+schema extensibility; enabling scope 1 or additional indices requires a future
+`vv-account` version bump. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).
 The separate key-0 receive address is prepared during viewing
 installation and disclosed with the shielded receive address by viewing
 export kind 2, without a seed read or fresh authentication; no account keys are cached for either export.
 
-A wallet must give out only key 0's Quantum-Safe receive address. It watches
-one key beyond the last paid index, so the two exported keys cover payments
-to key 0. Funding key 1 would require the wallet to watch key 2.
+A wallet must give out only key 0's Quantum-Safe receive address. The exported
+key covers index 0 strictly under the ZIP 333 `[0, 1)` initial restriction.
 
 Every post-quantum output of a move-in that carries this seed's origin must pay
 key 0. A signed payment to an
@@ -819,8 +821,15 @@ allocation-free structural pass bounds every collection before the upstream
 parser runs, and the parsed fields must re-encode to the exact request bytes.
 
 - The global is version 7 with its group ID, the NU8 branch and the selected
-  network's coin type, lock time 0, no ZIP 233 amount, no modifiable flag and
-  no proprietary field. The NU8 expiry rules apply.
+  network's coin type, lock time 0, no ZIP 233 NSM amount (`zip233_amount != 0`
+  fails closed with `PqError::Unsupported` / `vault_unsupported_request`), no
+  modifiable flag and no proprietary field. The NU8 expiry rules apply.
+- NU8 v7 `(bundleType, bundleVariant)` admission is whitelisted to `(0, 0)`,
+  `(2, 0)`, `(3, 0)`, `(4, 0)`, `(5, 0)`, and `(6, 0)` — rejecting `(1, 0)`
+  (Coinbase) and any unknown pair — and requires `sighash variant 0`. The
+  explicit fee `(5, 0)` is bound into `Hreview` and `total leaving`.
+- v4 (Sprout) transactions, `dummy_sk`, and unsupported OrchardZSA asset fields
+  fail closed.
 - Sapling and Orchard bundles are forbidden. Ironwood-funded members pay
   Quantum-Safe outputs and have no ordinary transparent output.
   The Ironwood bundle has canonical flags. Every unsigned
