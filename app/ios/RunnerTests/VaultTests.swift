@@ -743,6 +743,8 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     if let channel = connections.removeValue(forKey: connection) { handlers[channel] = nil }
   }
 
+  var preserveContext = false
+
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
     let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
     var arguments = arguments
@@ -752,9 +754,10 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       fields["contextGeneration"] = context["generation"]
       arguments = fields
     }
+    let preserveContext = self.preserveContext
     let originalCompletion = completion
     let completion: (Any?) -> Void = { value in
-      if var fields = value as? [String: Any] { fields.removeValue(forKey: "context"); originalCompletion(fields) }
+      if !preserveContext, var fields = value as? [String: Any] { fields.removeValue(forKey: "context"); originalCompletion(fields) }
       else { originalCompletion(value) }
     }
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
@@ -1118,6 +1121,70 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [finished], timeout: 3)
     }
+  }
+
+  func testNetworkSwitchRejectsCoercionAndSurplusFields() {
+    let target: IOSVaultNetwork = IOSVaultNetwork.selected == .mainnet ? .testnet : .mainnet
+    let valid: [String: Any] = ["version": 2, "target": target.rawValue, "session": String(repeating: "a", count: 16)]
+    XCTAssertNotNil(IOSPresentationRequest.networkSwitch(valid))
+    for (key, value) in [("target", true as Any), ("target", Double(target.rawValue)), ("version", 2.0),
+                         ("version", true), ("target", -1), ("extra", 0)] {
+      var changed = valid
+      changed[key] = value
+      XCTAssertNil(IOSPresentationRequest.networkSwitch(changed))
+    }
+  }
+
+  func testSettingsChannelRejectsInvalidVersionAndShapeBeforeLookup() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let id = String(repeating: "a", count: 64)
+    onMain {
+      for method in ["revoke", "verify"] {
+        var fields: [String: Any] = ["version": 1, "operation": id]
+        if method == "verify" {
+          fields["confirmation"] = NSNull()
+          fields["method"] = "pin"
+          fields["token"] = FlutterStandardTypedData(bytes: Data(count: 32))
+          fields["primary"] = FlutterStandardTypedData(bytes: Data())
+        }
+        for (key, value) in [("extra", 1 as Any), ("version", true), ("version", 2), ("operation", "short")] {
+          var malformed = fields
+          malformed[key] = value
+          let data = FlutterStandardMethodCodec.sharedInstance().encode(FlutterMethodCall(methodName: method, arguments: malformed))
+          guard let packet = IOSCredentialWirePacket(data), let (_, parsed) = packet.methodCall() else {
+            XCTFail("Expected a decodable packet"); continue
+          }
+          defer { packet.finish() }
+          var code: String?
+          bridge.testRustSettingsRelay.handleChannel(method, fields: parsed, packet: packet) {
+            code = ($0 as? [String: Any])?["code"] as? String
+          }
+          XCTAssertEqual(code, "invalidRequest")
+        }
+      }
+    }
+  }
+
+  func testBusySharedSpendRetainsCheckedContext() throws {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: IOSVaultCoordinator(admission: admission), admission: admission,
+      testPresentationSafe: { true }, testSessionSnapshot: Self.syntheticSessionSnapshot())
+    let messenger = NativeBridgeTestMessenger()
+    let id = String(repeating: "a", count: 64)
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      XCTAssertTrue(bridge.testRustCredentialRelay.beginParent(id: id, method: "launchPhraseView",
+        parentID: nil, current: { true }, cancel: { _, _ in true }, reply: { _ in }))
+    }
+    defer { onMain { bridge.testRustCredentialRelay.completeParent(id: id, value: nil) } }
+    messenger.preserveContext = true
+    let response = try XCTUnwrap(bridgeCall(messenger, "finishSharedSpend", ["version": 1, "id": id,
+      "operation": String(repeating: "b", count: 64), "contextKind": "base", "contextGeneration": "9"]) as? [String: Any])
+    XCTAssertEqual((response["context"] as? [String: Any])?["generation"] as? String, "9")
+    XCTAssertEqual((response["result"] as? [String: Any])?["code"] as? String, "busy")
   }
 
   func testWalletDataContextMismatchRejectsBeforeCredentialOrPrivateOwnerAdmission() throws {

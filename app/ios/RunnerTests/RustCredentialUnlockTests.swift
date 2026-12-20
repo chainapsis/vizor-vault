@@ -273,7 +273,9 @@ final class RustCredentialUnlockTests: XCTestCase {
             done.fulfill()
           }
         let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance().encode(
-          FlutterMethodCall(methodName: "verify", arguments: ["version": 1, "operation": id]))))
+          FlutterMethodCall(methodName: "verify", arguments: ["version": 1, "operation": id,
+            "method": "pin", "primary": FlutterStandardTypedData(bytes: Data()),
+            "confirmation": NSNull(), "token": FlutterStandardTypedData(bytes: Data(count: 32))]))))
         defer { packet.finish() }
         let fields = try XCTUnwrap(packet.methodCall()).1
         var duplicate: String?

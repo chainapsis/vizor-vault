@@ -89,6 +89,17 @@ final class IOSWalletSecurityLogObserver {
     FlutterError(code: code, message: message, details: nil)
   }
 
+  // A prompt is not a completion. Follow the accepted ticket across secret-channel replies.
+  func credentialCompletion(_ call: FlutterMethodCall) -> ([String: Any]) -> Void {
+    let report = wrap(call) { _ in }
+    return { terminal in
+      guard terminal["next"] as? String == "done",
+            let result = terminal["result"] as? [String: Any],
+            result["outcome"] as? String == "completed" else { report(nil); return }
+      report(result["value"])
+    }
+  }
+
   func wrap(_ call: FlutterMethodCall, original: @escaping FlutterResult) -> FlutterResult {
     guard let source = Self.observedSources[call.method], let bridge else { return original }
     let ticket = event(VAULT_SECURITY_EVENT_BEGIN, facts: bridge.securityLogFacts(),
