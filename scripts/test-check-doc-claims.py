@@ -82,7 +82,7 @@ class DocClaims(unittest.TestCase):
     def test_platform_specific_order(self):
         self.drift(C.ARCH, "precedes the OS root borrow", "follows the OS root borrow")
         for path, first, second in (
-            (C.ANDROID, "relay.begin(", "reserveScope(ScopeKind.NETWORK,"),
+            (C.ANDROID, "relay.admitBound(", "reserveScope(ScopeKind.NETWORK,"),
             (C.IOS, "storageGate.reserveOwner()", "protectedRelay.beginSwitch("),
         ):
             with self.subTest(path=path):
