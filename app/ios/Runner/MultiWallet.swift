@@ -1247,7 +1247,6 @@ final class IOSMultiWalletStore {
       do {
         if (try? state()) == .absent { try prepareEmptyStoreForRecoveryEntry() }
         try requireDocument()
-        try roots.withFreshRoot { root in try authenticateStoredDocument(root: root) }
         return (VAULT_SETUP_WORK_RESULT_OK, Data())
       } catch { return (VAULT_SETUP_WORK_RESULT_STORAGE, Data()) }
     case VAULT_SETUP_WORK_SAVE_STAGE:
