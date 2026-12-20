@@ -109,9 +109,11 @@ S4c–S8d share this boundary across credentials, setup, protected operations,
 settings, scanning and camera delivery. Rust publishes setup phase, revision and
 permitted actions. The adapters perform biometric prompts, protected storage
 and bounded display transfers. The specialized switch and reveal flows use
-`ProtectedFlowCore` for ticket ownership. Switch reservation precedes the OS
-root borrow. A selected generation must be bound before proof and the adapter
-waits for settlement before reporting success.
+`ProtectedFlowCore` for ticket ownership. On Android, switch reservation
+precedes the OS root borrow; on iOS, `VaultStore.swift` reserves
+`storageGate.reserveOwner()` and binds the base cache before starting
+`protectedRelay.beginSwitch`. A selected generation must be bound before proof
+and the adapter waits for settlement before reporting success.
 
 ### Android adapters
 
