@@ -196,6 +196,7 @@ pub(super) fn apply_addition_result(
 /// Replaces pending terminal cleanup with owned tokens that must be released
 /// after the Viewing lock drops. No wallet command runs under the lock.
 pub(super) fn take_abandoned_tokens(flow: &mut SetupFlow) -> Vec<Zeroizing<Vec<u8>>> {
+    flow.save_claim = None;
     let mut tokens = Vec::new();
     if let Some(token) = flow.terminal_grant.take()
         && token.len() == 32

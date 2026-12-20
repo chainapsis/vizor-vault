@@ -925,6 +925,16 @@ pub(super) fn save_work_done(
     }
 }
 
+pub(super) fn discard_save_claim(ticket: u64, revision: u32) {
+    let mut owner = crate::viewing_api::cleanup_lock();
+    if let Some(flow) = owner.flows.setup.flow.as_mut()
+        && flow.ticket == ticket
+        && flow.revision == revision
+    {
+        flow.save_claim = None;
+    }
+}
+
 pub(crate) fn execute_save(
     ticket: u64,
     revision: u32,
@@ -933,19 +943,25 @@ pub(crate) fn execute_save(
     os: &[u8],
 ) -> Option<Zeroizing<Vec<u8>>> {
     use crate::wallet_api::steps;
-    crate::ensure_custody_healthy().ok()?;
     let (claim, restore, biometrics) = {
-        let mut owner = healthy_lock().ok()?;
+        // Even a poisoned owner may be opened for erasure, never execution.
+        let mut owner = match healthy_lock() {
+            Ok(owner) => owner,
+            Err(_) => {
+                discard_save_claim(ticket, revision);
+                return None;
+            }
+        };
         let flow = owner.flows.setup.flow.as_mut()?;
-        if flow.ticket != ticket
-            || flow.revision != revision
-            || flow.work_issued != Some(revision)
-            || flow.save_claim.as_ref()?.0 != work
-        {
+        if flow.ticket != ticket || flow.revision != revision {
+            return None; // A stale call must not consume a successor's claim.
+        }
+        let (kind, claim) = flow.save_claim.take()?;
+        if flow.work_issued != Some(revision) || kind != work {
             return None;
         }
         (
-            flow.save_claim.take()?.1,
+            claim,
             flow.mode == VAULT_SETUP_MODE_RESTORE,
             flow.use_biometrics,
         )
