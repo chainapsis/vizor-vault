@@ -34,6 +34,9 @@
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
+		7D4D57414C00000100000002 /* WalletNative.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000002 /* WalletNative.swift */; };
+		7D4D57414C00000100000003 /* WalletCredentialBuffers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* WalletCredentialBuffers.swift */; };
+		7D4D57414C00000100000004 /* WalletRootStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000004 /* WalletRootStore.swift */; };
 		7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D42494F4D00000200000001 /* VaultBiometrics.swift */; };
 		7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345434C00000200000001 /* WalletSecurityLog.swift */; };
 		7D4F52434800000100000002 /* IOSWalletSecurityLogObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4F52434800000200000002 /* IOSWalletSecurityLogObserver.swift */; };
@@ -215,6 +218,9 @@
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
+		7D4D57414C00000200000002 /* WalletNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletNative.swift; sourceTree = "<group>"; };
+		7D4D57414C00000200000003 /* WalletCredentialBuffers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletCredentialBuffers.swift; sourceTree = "<group>"; };
+		7D4D57414C00000200000004 /* WalletRootStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRootStore.swift; sourceTree = "<group>"; };
 		7D42494F4D00000200000001 /* VaultBiometrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultBiometrics.swift; sourceTree = "<group>"; };
 		7D5345434C00000200000001 /* WalletSecurityLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletSecurityLog.swift; sourceTree = "<group>"; };
 		7D4F52434800000200000002 /* IOSWalletSecurityLogObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSWalletSecurityLogObserver.swift; sourceTree = "<group>"; };
@@ -530,6 +536,9 @@
 				A52500000000000200000002 /* ScanPreviewRenderer.swift */,
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
+				7D4D57414C00000200000002 /* WalletNative.swift */,
+				7D4D57414C00000200000003 /* WalletCredentialBuffers.swift */,
+				7D4D57414C00000200000004 /* WalletRootStore.swift */,
 				4A4352454400000200000002 /* IOSAppPrivacyCover.swift */,
 				4A53534E5000000200000001 /* IOSSessionSnapshot.swift */,
 				F202612090000000200000001 /* IOSScreenshotShield.swift */,
@@ -910,6 +919,9 @@
 				A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */,
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
+				7D4D57414C00000100000002 /* WalletNative.swift in Sources */,
+				7D4D57414C00000100000003 /* WalletCredentialBuffers.swift in Sources */,
+				7D4D57414C00000100000004 /* WalletRootStore.swift in Sources */,
 				4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */,
 				4A53534E5000000100000001 /* IOSSessionSnapshot.swift in Sources */,
 				F202612090000000100000001 /* IOSScreenshotShield.swift in Sources */,
