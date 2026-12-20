@@ -4,6 +4,8 @@
 //! Viewing-only contexts grant no approval or signing authority.
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
+#![cfg_attr(not(test), deny(unsafe_code))]
+
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
