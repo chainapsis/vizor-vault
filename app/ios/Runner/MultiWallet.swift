@@ -1244,10 +1244,7 @@ final class IOSMultiWalletStore {
     }
     switch work {
     case VAULT_SETUP_WORK_SAVE_PREPARE:
-      do {
-        try prepareEmptyStoreForRecoveryEntry()
-        return (VAULT_SETUP_WORK_RESULT_OK, Data())
-      } catch { return (VAULT_SETUP_WORK_RESULT_STORAGE, Data()) }
+      return (VAULT_SETUP_WORK_RESULT_OK, Data())
     case VAULT_SETUP_WORK_SAVE_STAGE:
       guard input.count == 64 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
       let draftBytes = Array(input.prefix(32))
