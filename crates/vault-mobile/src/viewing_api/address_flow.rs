@@ -105,6 +105,10 @@ pub(super) struct AddressFlows {
 }
 
 impl AddressFlows {
+    pub(super) fn occupied(&self) -> bool {
+        self.current.is_some()
+    }
+
     fn exact(&mut self, ticket: u64) -> Option<&mut AddressFlow> {
         self.current.as_mut().filter(|flow| flow.ticket == ticket)
     }
@@ -127,17 +131,18 @@ impl AddressFlows {
 /// Whether `ticket` may carry a new flow of this kind.
 pub(crate) fn admits(owner: &ViewingOwner, ticket: u64, kind: u32) -> bool {
     owner
+        .scans
         .address_flows
         .current
         .as_ref()
         .is_none_or(|flow| flow.phase == FLOW_CLOSED)
-        && owner.private_work.live(ticket)
-        && owner.private_work.kinds_of(&[ticket]) == 1 << kind
+        && owner.lifecycle.private_work.live(ticket)
+        && owner.lifecycle.private_work.kinds_of(&[ticket]) == 1 << kind
 }
 
 /// Installs the flow that owns `handle` from now on.
 pub(crate) fn install(owner: &mut ViewingOwner, ticket: u64, handle: VaultNativeToken, phase: u32) {
-    owner.address_flows.current = Some(AddressFlow {
+    owner.scans.address_flows.current = Some(AddressFlow {
         ticket,
         handle,
         network: selected_network(),
@@ -181,11 +186,18 @@ fn faults(refusal: VaultNativeStatus) -> bool {
 /// Closes an open flow at once and returns its effects. Nothing here waits for
 /// native: the caller drops the returned session after the locks.
 fn close(owner: &mut ViewingOwner, refusal: VaultNativeStatus, cover: bool) -> (u32, SessionState) {
-    let Some(ticket) = owner.address_flows.current.as_ref().map(|flow| flow.ticket) else {
+    let Some(ticket) = owner
+        .scans
+        .address_flows
+        .current
+        .as_ref()
+        .map(|flow| flow.ticket)
+    else {
         return (0, SessionState::Idle);
     };
     let (refusal, session) = {
         let flow = owner
+            .scans
             .address_flows
             .current
             .as_mut()
@@ -200,12 +212,14 @@ fn close(owner: &mut ViewingOwner, refusal: VaultNativeStatus, cover: bool) -> (
         (refusal, session)
     };
     let covered = owner
+        .scans
         .address_flows
         .current
         .as_ref()
         .is_some_and(|flow| flow.covered);
     if faults(refusal) {
         owner
+            .lifecycle
             .session_control
             .report_work_fault(1 << VAULT_WORK_ADDRESS_SCAN);
     }
@@ -222,9 +236,9 @@ fn close(owner: &mut ViewingOwner, refusal: VaultNativeStatus, cover: bool) -> (
 
 /// Why an open flow may not go on, if anything. `Ok` is a plain cancel.
 fn interruption(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<VaultNativeStatus> {
-    if owner.session_control.cleanup_faulted() {
+    if owner.lifecycle.session_control.cleanup_faulted() {
         Some(VaultNativeStatus::Internal)
-    } else if !owner.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
+    } else if !owner.lifecycle.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
         Some(VaultNativeStatus::Ok)
     } else {
         None
@@ -316,7 +330,7 @@ fn step(
 ) -> SessionState {
     let interruption = interruption(owner, ticket, facts);
     let native_fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
-    let Some(flow) = owner.address_flows.exact(ticket) else {
+    let Some(flow) = owner.scans.address_flows.exact(ticket) else {
         result.status = VaultNativeStatus::InvalidHandle;
         return SessionState::Idle;
     };
@@ -386,7 +400,7 @@ fn step(
         }
         None => SessionState::Idle,
     };
-    let fault = native_fault || owner.session_control.cleanup_faulted();
+    let fault = native_fault || owner.lifecycle.session_control.cleanup_faulted();
     settle(owner, fault, result);
     session
 }
@@ -395,6 +409,7 @@ fn step(
 /// way covers a check whose deliberate cancel had skipped the plate.
 fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResult) {
     let Some(flow) = owner
+        .scans
         .address_flows
         .current
         .as_mut()
@@ -408,6 +423,7 @@ fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResu
             result.merge_scan(LIFECYCLE_EFFECT_FLOW_COVER);
         }
         owner
+            .lifecycle
             .session_control
             .report_work_fault(1 << VAULT_WORK_ADDRESS_SCAN);
     }
@@ -429,14 +445,14 @@ pub(super) fn follow_locked(
     now_ms: u64,
     result: &mut VaultLifecycleResult,
 ) {
-    let resend = std::mem::take(&mut owner.address_flows.resend);
+    let resend = std::mem::take(&mut owner.scans.address_flows.resend);
     if resend {
         result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
     }
-    let Some(flow) = owner.address_flows.current.as_ref() else {
+    let Some(flow) = owner.scans.address_flows.current.as_ref() else {
         return;
     };
-    let refusal = if !owner.private_work.live(flow.ticket) {
+    let refusal = if !owner.lifecycle.private_work.live(flow.ticket) {
         Some(VaultNativeStatus::Ok)
     } else if flow.phase == FLOW_VERIFYING && now_ms >= flow.expires {
         Some(VaultNativeStatus::Expired)
@@ -456,10 +472,11 @@ pub(super) fn follow_locked(
 
 /// The ticket's every resource drained, so no flow can outlive it.
 pub(super) fn ended(owner: &mut ViewingOwner, ticket: u64) -> SessionState {
-    if owner.address_flows.exact(ticket).is_none() {
+    if owner.scans.address_flows.exact(ticket).is_none() {
         return SessionState::Idle;
     }
     owner
+        .scans
         .address_flows
         .current
         .take()
@@ -471,13 +488,18 @@ pub(super) fn ended(owner: &mut ViewingOwner, ticket: u64) -> SessionState {
 #[cfg(test)]
 pub(crate) fn detach_for_test() -> Option<VaultNativeToken> {
     let mut owner = owner().lock().unwrap();
-    owner.address_flows.current.take().map(|flow| flow.handle)
+    owner
+        .scans
+        .address_flows
+        .current
+        .take()
+        .map(|flow| flow.handle)
 }
 
 /// JNI could not deliver a result. The next event repeats what it asked for.
 #[cfg(any(test, target_os = "android"))]
 pub(super) fn undelivered(owner: &mut ViewingOwner) {
-    let flows = &mut owner.address_flows;
+    let flows = &mut owner.scans.address_flows;
     flows.resend = true;
     if let Some(flow) = flows.current.as_mut().filter(|flow| !flow.claimed) {
         flow.worker = false;
@@ -489,6 +511,7 @@ pub(super) fn undelivered(owner: &mut ViewingOwner) {
 pub(crate) fn result_undelivered(ticket: u64) -> VaultNativeStatus {
     let session = healthy_lock().and_then(|mut owner| {
         let flow = owner
+            .scans
             .address_flows
             .exact(ticket)
             .ok_or(VaultNativeStatus::InvalidHandle)?;
@@ -522,14 +545,14 @@ pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
             let Ok(mut owner) = healthy_lock() else {
                 return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
             };
-            if let Some(flow) = owner.address_flows.exact(ticket) {
+            if let Some(flow) = owner.scans.address_flows.exact(ticket) {
                 return VaultFlowSnapshot {
                     phase: flow.phase,
                     refusal: flow.refusal as u32,
                     ..empty_snapshot(0, 0)
                 };
             }
-            if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
+            if let Some(snapshot) = owner.scans.unified_flows.snapshot(ticket) {
                 return snapshot;
             }
             empty_snapshot(FLOW_NONE, 0)
@@ -578,7 +601,8 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         return result;
     }
     let unified = healthy_lock().ok().is_some_and(|owner| {
-        !owner.address_flows.has_ticket(ticket) && super::unified_flow::owns_ticket(&owner, ticket)
+        !owner.scans.address_flows.has_ticket(ticket)
+            && super::unified_flow::owns_ticket(&owner, ticket)
     });
     if unified {
         if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
@@ -645,6 +669,7 @@ pub(super) fn fragment_bytes(
     };
     // The camera admission this frame passed already read the foreground.
     let Some(flow_handle) = owner
+        .scans
         .address_flows
         .exact(ticket)
         .filter(|flow| flow.phase == FLOW_SCANNING)
@@ -689,7 +714,7 @@ pub(super) fn fragment_bytes(
     };
     let session = match refusal {
         Ok(()) => {
-            if let Some(flow) = owner.address_flows.exact(ticket) {
+            if let Some(flow) = owner.scans.address_flows.exact(ticket) {
                 flow.phase = FLOW_STOPPING;
             }
             result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -719,6 +744,7 @@ pub extern "C" fn vault_address_verify(ticket: u64) -> address_api::VaultAddress
         || {
             let claimed = healthy_lock().and_then(|mut owner| {
                 let flow = owner
+                    .scans
                     .address_flows
                     .exact(ticket)
                     .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
@@ -745,7 +771,7 @@ pub extern "C" fn vault_address_verify(ticket: u64) -> address_api::VaultAddress
                 );
             }
             if let Ok(mut owner) = healthy_lock()
-                && let Some(flow) = owner.address_flows.exact(ticket)
+                && let Some(flow) = owner.scans.address_flows.exact(ticket)
             {
                 flow.outcome = Some(result.status);
             }

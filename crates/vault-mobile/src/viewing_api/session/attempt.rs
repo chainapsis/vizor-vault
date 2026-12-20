@@ -229,19 +229,21 @@ fn claim(
     keep_frame: bool,
 ) -> Result<u64, VaultNativeStatus> {
     owner
+        .lifecycle
         .private_work
         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
     owner
+        .flows
         .operation
         .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
-    let id = owner.session_control.claim(Some(now))?;
-    owner.session_control.policy.attempt = Some(Attempt {
+    let id = owner.lifecycle.session_control.claim(Some(now))?;
+    owner.lifecycle.session_control.policy.attempt = Some(Attempt {
         id,
         deadline: now.saturating_add(DRAIN_BUDGET_MS),
         user,
         keep_frame,
         joined: if user {
-            owner.private_work.tickets()
+            owner.lifecycle.private_work.tickets()
         } else {
             Vec::new()
         },
@@ -278,20 +280,23 @@ pub(in crate::viewing_api) fn user_lock_locked(
         // after the fence; a read already past its last check can still return
         // its record, as with automatic Lock. The worker locks behind the commit.
 
-        if user_lock_refused(facts, owner.private_work.kinds()) || owner.camera_permission.busy() {
-            let fault =
-                facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.session_control.cleanup_faulted();
+        if user_lock_refused(facts, owner.lifecycle.private_work.kinds())
+            || owner.scans.camera_permission.busy()
+        {
+            let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0
+                || owner.lifecycle.session_control.cleanup_faulted();
             return Ok(Err(if fault && facts & VAULT_FACT_FOREGROUND != 0 {
                 LIFECYCLE_REPLY_STORAGE
             } else {
                 LIFECYCLE_REPLY_BUSY
             }));
         }
-        let keep_frame =
-            painted && facts & VAULT_FACT_UNCOVERED != 0 && owner.private_work.kinds() == 0;
-        let live = owner.private_work.any_live();
-        let tickets = owner.private_work.tickets();
-        let policy = &mut owner.session_control.policy;
+        let keep_frame = painted
+            && facts & VAULT_FACT_UNCOVERED != 0
+            && owner.lifecycle.private_work.kinds() == 0;
+        let live = owner.lifecycle.private_work.any_live();
+        let tickets = owner.lifecycle.private_work.tickets();
+        let policy = &mut owner.lifecycle.session_control.policy;
         let joined = policy
             .attempt
             .as_mut()
@@ -306,7 +311,7 @@ pub(in crate::viewing_api) fn user_lock_locked(
             Some(id) => id,
             None => claim(owner, now, true, keep_frame)?,
         };
-        let policy = &mut owner.session_control.policy;
+        let policy = &mut owner.lifecycle.session_control.policy;
         policy.due = false;
         policy.user_retry = true;
         policy.foreground_retry = false;
@@ -328,20 +333,22 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
     let claimed = (|| {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        let failed_retire = owner.session_control.policy.failed_retire.take();
+        let failed_retire = owner.lifecycle.session_control.policy.failed_retire.take();
         // Without the fence a trusted Lock already drained, and `settle` says so.
         if failed_retire.is_none()
-            && owner.session_control.lock_pending
-            && std::mem::take(&mut owner.session_control.policy.due)
+            && owner.lifecycle.session_control.lock_pending
+            && std::mem::take(&mut owner.lifecycle.session_control.policy.due)
         {
             match claim(&mut owner, now, false, false) {
                 Ok(_) => {}
                 // A trusted caller drains this fence now. Look again after it.
-                Err(VaultNativeStatus::Pending) => owner.session_control.policy.due = true,
+                Err(VaultNativeStatus::Pending) => {
+                    owner.lifecycle.session_control.policy.due = true
+                }
                 Err(status) => return Err(status),
             }
         }
-        let control = &owner.session_control;
+        let control = &owner.lifecycle.session_control;
         let running = control.policy.running();
         Ok((
             running.filter(|a| a.drained.is_none()).map(|a| a.id),
@@ -363,7 +370,7 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
         let status = lock_step(id, Some(now));
         if status != VaultNativeStatus::Pending
             && let Ok(mut owner) = healthy_lock()
-            && let Some(attempt) = owner.session_control.policy.attempt.as_mut()
+            && let Some(attempt) = owner.lifecycle.session_control.policy.attempt.as_mut()
             && attempt.id == id
         {
             attempt.drained = Some(status);
@@ -376,7 +383,7 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
         let _ = super::super::vault_viewing_invalidate();
     }
     if let Ok(mut owner) = healthy_lock() {
-        owner.session_control.policy.drain_queued = false;
+        owner.lifecycle.session_control.policy.drain_queued = false;
     }
     claimed.is_ok()
 }
@@ -386,27 +393,32 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
 /// attests it.
 pub(in crate::viewing_api) fn settle(owner: &mut ViewingOwner, now: u64, facts: u32) -> u32 {
     {
-        let receipt = (owner.generation, owner.wallet_epoch);
-        let foreground = owner.auto_lock.is_foreground();
-        let Some((id, user, keep_frame, drained, expired, owed)) =
-            owner.session_control.policy.running().map(|attempt| {
+        let receipt = (owner.selection.generation, owner.selection.wallet_epoch);
+        let foreground = owner.lifecycle.auto_lock.is_foreground();
+        let Some((id, user, keep_frame, drained, expired, owed)) = owner
+            .lifecycle
+            .session_control
+            .policy
+            .running()
+            .map(|attempt| {
                 (
                     attempt.id,
                     attempt.user,
                     attempt.keep_frame,
                     attempt.drained,
                     now >= attempt.deadline,
-                    owner.private_work.kinds_of(&attempt.joined),
+                    owner.lifecycle.private_work.kinds_of(&attempt.joined),
                 )
             })
         else {
-            let control = &mut owner.session_control;
+            let control = &mut owner.lifecycle.session_control;
             if control.lock_pending || !std::mem::take(&mut control.policy.due) {
                 return 0;
             }
             return LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER;
         };
-        let current = owner.session_control.lock_receipt == Some((id, receipt.0, receipt.1));
+        let current =
+            owner.lifecycle.session_control.lock_receipt == Some((id, receipt.0, receipt.1));
         let drained = match drained {
             Some(status) => status,
             None if expired => VaultNativeStatus::Expired,
@@ -414,7 +426,7 @@ pub(in crate::viewing_api) fn settle(owner: &mut ViewingOwner, now: u64, facts: 
         };
         let interrupted = drained == VaultNativeStatus::ViewingStale
             || drained == VaultNativeStatus::Ok && !current;
-        let control = &mut owner.session_control;
+        let control = &mut owner.lifecycle.session_control;
         let faulted = facts & VAULT_FACT_CLEANUP_FAULT != 0 || control.cleanup_faulted();
         let cleaning = owed != 0 && drained == VaultNativeStatus::Ok && !interrupted && !expired;
         // After a fault no cleanup can change the answer, so nothing waits.

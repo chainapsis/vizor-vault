@@ -481,7 +481,7 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
         )
         .unwrap();
         let mut viewing = owner().lock().unwrap();
-        viewing.active_hidden = Some(crate::viewing_api::ActiveHiddenContext {
+        viewing.selection.active_hidden = Some(crate::viewing_api::ActiveHiddenContext {
             token: zeroize::Zeroizing::new([0x44; 32]),
             identity,
             authorization: std::sync::Arc::new(crate::viewing_api::HiddenAuthorization {
@@ -514,6 +514,7 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
         owner()
             .lock()
             .unwrap()
+            .lifecycle
             .session_control
             .presentation_flags()
             .1,
@@ -551,7 +552,7 @@ fn round_sign_expiry_keeps_hidden_context_open() {
         )
         .unwrap();
         let mut viewing = owner().lock().unwrap();
-        viewing.active_hidden = Some(crate::viewing_api::ActiveHiddenContext {
+        viewing.selection.active_hidden = Some(crate::viewing_api::ActiveHiddenContext {
             token: zeroize::Zeroizing::new([0x55; 32]),
             identity,
             authorization: std::sync::Arc::new(crate::viewing_api::HiddenAuthorization {
@@ -572,12 +573,13 @@ fn round_sign_expiry_keeps_hidden_context_open() {
         !owner()
             .lock()
             .unwrap()
+            .lifecycle
             .session_control
             .presentation_flags()
             .1,
         "ROUND_SIGN expiry must NOT close hidden context"
     );
-    assert!(owner().lock().unwrap().active_hidden.is_some());
+    assert!(owner().lock().unwrap().selection.active_hidden.is_some());
     let _ = vault_work_end(ticket);
 }
 
@@ -598,6 +600,7 @@ fn non_round_sign_expiry_with_no_hidden_context_is_noop() {
         !owner()
             .lock()
             .unwrap()
+            .lifecycle
             .session_control
             .presentation_flags()
             .1
@@ -695,7 +698,12 @@ fn network_switch_waits_through_inactive_but_cancels_on_background() {
 
     // Also verify background with 30s grace cancels as INACTIVE.
     setup_active_lifecycle();
-    owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .auto_lock
+        .set_delay_seconds(30);
     let ticket2 = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
         vault_protected_begin(
@@ -890,7 +898,12 @@ fn first_cancel_reason_wins_across_slot_events() {
         ),
     ] {
         setup_active_lifecycle();
-        owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+        owner()
+            .lock()
+            .unwrap()
+            .lifecycle
+            .auto_lock
+            .set_delay_seconds(30);
         let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
         assert_eq!(
             vault_protected_begin(

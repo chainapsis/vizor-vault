@@ -25,7 +25,7 @@ class NativeProtectedOperationsTest {
         override fun step(ticket: Long, step: Int, nowMs: Long) = LifecycleResult(status = VaultStatusCode.OK)
         override fun store(ticket: Long, bytes: ByteArray, nowMs: Long): LifecycleResult {
             stored = bytes.copyOf()
-            return LifecycleResult(status = VaultStatusCode.OK)
+            return LifecycleResult(status = VaultStatusCode.OK, ticket = ticket)
         }
         override fun read(ticket: Long, nowMs: Long): RevealReadResult {
             readCount++
@@ -106,6 +106,21 @@ class NativeProtectedOperationsTest {
             assertEquals(ProtectedOutcome.CANCELLED, terminal)
             assertEquals(1, backend.ackCalls)
         }
+    }
+
+    @Test fun onlyMatchingLostWorkRevokesTheWorkerBeforeReleaseAck() {
+        val backend = FakeRevealBackend()
+        val relay = NativeRevealRelay("01".repeat(32), 11L, Any(), { 100L }, {}, { true }, backend = backend)
+        val failures = mutableListOf<Pair<Long, VaultFailureCode>>()
+        relay.onFailure = { ticket, code -> failures.add(ticket to code) }
+        backend.lastSnap = ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
+            RevealAction.RETIRE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, RevealFlag.RELEASE_PENDING, 0, 0)
+        relay.nativeChanged()
+        assertTrue(failures.isEmpty())
+        backend.lastSnap = backend.lastSnap.copy(ticket = 11L)
+        repeat(2) { relay.nativeChanged() }
+        assertEquals(listOf(11L to VaultFailureCode.STORAGE), failures)
+        assertEquals(0, backend.ackCalls)
     }
 
     @Test fun completedRawRevealAllowsOnlyOneRenderedReadUntilClose() {

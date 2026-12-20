@@ -110,7 +110,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
         let baseline = metadata(prior.clone().into());
         let (prior_owner, operation_id) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = &viewing.round.accepted.as_ref().unwrap().accepted;
+            let accepted = &viewing.scans.round.accepted.as_ref().unwrap().accepted;
             (
                 Arc::downgrade(accepted),
                 accepted.binding.request.operation_id,
@@ -158,7 +158,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
             let viewing = viewing_api::owner().lock().unwrap();
             assert!(Arc::ptr_eq(
                 &prior_owner.upgrade().unwrap(),
-                &viewing.round.accepted.as_ref().unwrap().accepted
+                &viewing.scans.round.accepted.as_ref().unwrap().accepted
             ));
         }
         let valid = intake(&setup.request).unwrap();
@@ -192,7 +192,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
         assert_request_metadata(&setup.request, &baseline);
         let prior_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
-            Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+            Arc::downgrade(&viewing.scans.round.accepted.as_ref().unwrap().accepted)
         };
         let next = replacement(&setup.request);
         assert_ne!(
@@ -214,7 +214,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
             let viewing = viewing_api::owner().lock().unwrap();
             assert!(Arc::ptr_eq(
                 &prior_prefix.upgrade().unwrap(),
-                &viewing.round.accepted.as_ref().unwrap().accepted
+                &viewing.scans.round.accepted.as_ref().unwrap().accepted
             ));
         }
         let adopted = intake(&next).unwrap();

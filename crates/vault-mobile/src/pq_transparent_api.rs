@@ -216,7 +216,7 @@ fn authorized_read(
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
         let authorization =
-            viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
+            viewing_api::selected_authorization_claim(&viewing, viewing.selection.generation)?;
         check_reveal_grant(grant, purpose, payload, &viewing)?;
         authorization
     };

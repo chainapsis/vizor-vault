@@ -1,7 +1,8 @@
 package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val mode: Int, val method: Int, val feedback: Int, val round: Int, val triesLeft: Int, val quizEnd: Int, val cleanup: Int, val refusal: Int, val flags: Int, val savingRevision: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeSetupSnapshot {
+internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val mode: Int, val method: Int, val feedback: Int, val round: Int, val triesLeft: Int, val quizEnd: Int, val cleanup: Int, val refusal: Int, val flags: Int, val savingRevision: Int, val retryDelayMs: Long,
+    val publicPhase: Int = phase, val publicRevision: Int = revision, val permittedActions: Int = 0, ) { companion object { fun decode(packet: ByteArray?): NativeSetupSnapshot {
             val b = SetupSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
             return NativeSetupSnapshot(
                 ticket = b.ticket,
@@ -19,6 +20,7 @@ internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val a
                 refusal = b.refusal,
                 flags = b.flags,
                 savingRevision = b.savingRevision,
+                publicPhase = b.publicPhase, publicRevision = b.publicRevision, permittedActions = b.permittedActions,
                 retryDelayMs = b.retryDelayMs,
             )
         } } }

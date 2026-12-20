@@ -931,15 +931,15 @@ extension RecoveryTests {
       cleanupFailure: @escaping () -> Void = { XCTFail("Unexpected owner cleanup failure") },
       safe: @escaping () -> Bool = { true },
       transition: @escaping (IOSSetupBackupPhase) -> Void = { _ in },
-      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSRecoveryOwner {
-    let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
+      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSDraftInputFixture {
+    let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
       safe: safe, cleanupFailure: cleanupFailure, completion: completion)
     owner.configurePublicBackup(accepted: {}, transition: transition)
     try owner.start()
     return owner
   }
 
-  private func submitPublicInput(_ owner: IOSRecoveryOwner, operation: String,
+  private func submitPublicInput(_ owner: IOSDraftInputFixture, operation: String,
                                 token: IOSWalletBytes, valid: Bool = true) throws -> Bool {
     var indices = [UInt8](repeating: 0, count: 48)
     if valid { indices[47] = 102 } // Explicit public BIP39 test vector.
@@ -1049,7 +1049,7 @@ extension RecoveryTests {
         var disabled = prior
         var safe = true
         var phases: [IOSSetupBackupPhase] = []
-        let owner = IOSRecoveryOwner(
+        let owner = IOSDraftInputFixture(
           workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
           mode: .restore, native: RecoveryFaultNative(),
           committer: ManualRecoveryCommitter(), safe: { safe },
@@ -1089,7 +1089,7 @@ extension RecoveryTests {
       var disabled = false
       var shielded = true
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), screenshotShielded: { shielded }, safe: { true },
         cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
@@ -1109,7 +1109,7 @@ extension RecoveryTests {
     try onMain {
       var disabled = false
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), safe: { true }, cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
       owner.configurePublicBackup(accepted: {}, transition: { _ in })

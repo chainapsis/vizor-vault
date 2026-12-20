@@ -48,8 +48,8 @@ fn fixture() -> Fixture {
     budget.complete(attempt, now).unwrap();
     {
         let mut owner = owner().lock().unwrap();
-        owner.wallet = Some(Arc::new(selected));
-        owner.wallet_identity = owner.base_ready.clone();
+        owner.selection.wallet = Some(Arc::new(selected));
+        owner.selection.wallet_identity = owner.selection.base_ready.clone();
     }
     // NativePassphrase allocates one fixed 1,024-byte normalization buffer.
     // The first candidate is the one retained by the hidden authorization.
@@ -57,11 +57,11 @@ fn fixture() -> Fixture {
         open_hidden(&payload)
     });
     let owner = owner().lock().unwrap();
-    let hidden = owner.active_hidden.as_ref().unwrap();
+    let hidden = owner.selection.active_hidden.as_ref().unwrap();
     let fixture = Fixture {
         region,
-        wallet: Arc::downgrade(owner.wallet.as_ref().unwrap()),
-        base: Arc::downgrade(owner.base_ready.as_ref().unwrap()),
+        wallet: Arc::downgrade(owner.selection.wallet.as_ref().unwrap()),
+        base: Arc::downgrade(owner.selection.base_ready.as_ref().unwrap()),
         hidden: Arc::downgrade(&hidden.identity),
         authorization: Arc::downgrade(&hidden.authorization),
     };
@@ -79,12 +79,12 @@ fn fixture() -> Fixture {
 fn assert_erased(fixture: &Fixture) {
     let cleared = {
         let owner = owner().lock().unwrap();
-        owner.wallet.is_none()
-            && owner.wallet_identity.is_none()
-            && owner.base_ready.is_none()
-            && owner.pending_hidden.is_none()
-            && owner.active_hidden.is_none()
-            && owner.closing_hidden.is_none()
+        owner.selection.wallet.is_none()
+            && owner.selection.wallet_identity.is_none()
+            && owner.selection.base_ready.is_none()
+            && owner.selection.pending_hidden.is_none()
+            && owner.selection.active_hidden.is_none()
+            && owner.selection.closing_hidden.is_none()
     };
     // SAFETY: The test has synchronously released its last worker/borrow; the
     // allocator retains the observed region even after its owner drops.
@@ -103,7 +103,7 @@ fn assert_erased(fixture: &Fixture) {
 
 fn signing_claim() -> impl Sized {
     let mut owner = owner().lock().unwrap();
-    let authorization = selected_authorization_claim(&owner, owner.generation).unwrap();
+    let authorization = selected_authorization_claim(&owner, owner.selection.generation).unwrap();
     round_api::arm_worker_for_test(
         &mut owner,
         authorization.identity_arc(),
@@ -248,22 +248,23 @@ fn one_shot_lock_erases_owned_state_when_the_signing_ledger_is_faulted() {
     owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     assert_eq!(wallet_selection::lock(), VaultNativeStatus::Internal);
     {
         let owner = owner().lock().unwrap();
-        assert_eq!(owner.round.worker_count(), 1);
-        assert!(owner.active_hidden.is_none());
-        assert!(owner.session_control.cleanup_faulted());
+        assert_eq!(owner.scans.round.worker_count(), 1);
+        assert!(owner.selection.active_hidden.is_none());
+        assert!(owner.lifecycle.session_control.cleanup_faulted());
     }
     drop(claim);
     assert_erased(&fixture);
     let owner = owner().lock().unwrap();
-    assert_eq!(owner.round.worker_count(), 0);
-    assert!(owner.round.worker_faulted());
-    assert!(owner.session_control.cleanup_faulted());
-    assert!(!owner.session_control.lock_pending);
+    assert_eq!(owner.scans.round.worker_count(), 0);
+    assert!(owner.scans.round.worker_faulted());
+    assert!(owner.lifecycle.session_control.cleanup_faulted());
+    assert!(!owner.lifecycle.session_control.lock_pending);
 }
 
 #[test]
@@ -273,6 +274,7 @@ fn failed_lock_erases_owned_state_when_the_signing_ledger_is_faulted() {
     owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     let lock = lock_claim(0);
@@ -284,7 +286,7 @@ fn failed_lock_erases_owned_state_when_the_signing_ledger_is_faulted() {
     let failed = call(SESSION_STATE, 0, 0);
     assert_ne!(failed.flags & SESSION_LOCK_PENDING, 0);
     assert_ne!(failed.flags & SESSION_CLEANUP_FAULT, 0);
-    assert!(owner().lock().unwrap().round.worker_faulted());
+    assert!(owner().lock().unwrap().scans.round.worker_faulted());
 }
 
 #[test]
@@ -388,21 +390,21 @@ fn faulted_retirement_tracks_the_wallet_worker_until_release() {
     let marker = Arc::new(());
     {
         let mut owner = owner().lock().unwrap();
-        owner.wallet_worker = Arc::downgrade(&marker);
-        owner.round.set_worker_fault_for_test(true);
+        owner.selection.wallet_worker = Arc::downgrade(&marker);
+        owner.scans.round.set_worker_fault_for_test(true);
     }
 
     assert_eq!(wallet_selection::lock(), VaultNativeStatus::Internal);
-    let tracked = owner().lock().unwrap().wallet_worker.clone();
+    let tracked = owner().lock().unwrap().selection.wallet_worker.clone();
     assert!(tracked.ptr_eq(&Arc::downgrade(&marker)));
     assert_eq!(tracked.strong_count(), 1);
 
     drop(marker);
     assert_erased(&fixture);
     let owner = owner().lock().unwrap();
-    assert_eq!(owner.wallet_worker.strong_count(), 0);
-    assert!(owner.round.worker_faulted());
-    assert!(owner.session_control.cleanup_faulted());
+    assert_eq!(owner.selection.wallet_worker.strong_count(), 0);
+    assert!(owner.scans.round.worker_faulted());
+    assert!(owner.lifecycle.session_control.cleanup_faulted());
 }
 
 #[test]
@@ -414,6 +416,7 @@ fn faulted_retirement_preserves_live_native_admission_accounting() {
     owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     let lock = lock_claim(0);
@@ -423,7 +426,7 @@ fn faulted_retirement_preserves_live_native_admission_accounting() {
     );
     assert_erased(&fixture);
     assert_eq!(
-        owner().lock().unwrap().session_control.admissions,
+        owner().lock().unwrap().lifecycle.session_control.admissions,
         [admission.ticket]
     );
     assert_eq!(
@@ -443,11 +446,11 @@ fn review_pending_hidden_expiry_cannot_discard_failed_lock_retirement() {
     // derived public-fixture owners, without waiting two minutes in a test.
     {
         let mut owner = owner().lock().unwrap();
-        let active = owner.active_hidden.take().unwrap();
-        owner.pending_hidden = Some(PendingHiddenContext {
+        let active = owner.selection.active_hidden.take().unwrap();
+        owner.selection.pending_hidden = Some(PendingHiddenContext {
             opened_at: Instant::now(),
             token: active.token,
-            target_generation: owner.generation.wrapping_add(1),
+            target_generation: owner.selection.generation.wrapping_add(1),
             authorization: Some(active.authorization),
             staged: Some(active.identity),
         });
@@ -460,6 +463,7 @@ fn review_pending_hidden_expiry_cannot_discard_failed_lock_retirement() {
     owner()
         .lock()
         .unwrap()
+        .selection
         .pending_hidden
         .as_mut()
         .unwrap()
@@ -505,6 +509,7 @@ fn review_abandoned_retry_cannot_leave_retirement_draining_forever() {
     let draining = owner()
         .lock()
         .unwrap()
+        .lifecycle
         .session_control
         .retirement_owed
         .unwrap()
@@ -549,18 +554,21 @@ fn a_stale_retirement_debt_cannot_erase_a_successor_identity() {
     // may discard only its own marker, never detach this successor's identity.
     let retired = {
         let mut owner = owner().lock().unwrap();
-        owner.generation += 1;
-        owner.wallet_epoch += 1;
-        owner.base_ready = Some(Arc::clone(&successor));
-        owner.wallet_identity = Some(Arc::clone(&successor));
-        owner.closing_hidden.take()
+        owner.selection.generation += 1;
+        owner.selection.wallet_epoch += 1;
+        owner.selection.base_ready = Some(Arc::clone(&successor));
+        owner.selection.wallet_identity = Some(Arc::clone(&successor));
+        owner.selection.closing_hidden.take()
     };
     drop(retired);
     drop(claim);
     {
         let owner = owner().lock().unwrap();
-        assert!(Arc::ptr_eq(owner.base_ready.as_ref().unwrap(), &successor));
-        assert!(owner.session_control.retirement_owed.is_none());
+        assert!(Arc::ptr_eq(
+            owner.selection.base_ready.as_ref().unwrap(),
+            &successor
+        ));
+        assert!(owner.lifecycle.session_control.retirement_owed.is_none());
     }
     assert_eq!(fixture.authorization.strong_count(), 0);
     assert!(fixture.region.deallocation_requested());
@@ -590,6 +598,7 @@ fn retirement_debt_yields_to_the_fresh_exact_lock_executor() {
         owner()
             .lock()
             .unwrap()
+            .lifecycle
             .session_control
             .retirement_owed
             .is_none()

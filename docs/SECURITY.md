@@ -9,6 +9,22 @@ The [name projection](#wallet-custody-and-authorization) preserves access to
 names stored by TestFlight builds. [Old log cleanup](#local-security-activity)
 discards obsolete private data without importing it.
 
+## Lifecycle and display custody
+
+Rust computes activity under VIEWING. Observation never authorizes an action.
+A private-work registration can precede its own admission. Only its matching
+credential child may use the reserved parent slot. Uncertain cleanup blocks
+reuse. Native workers must drain before the storage root is released, including
+when a Rust deadline has already invalidated publication.
+
+Network switches bind the selected generation before proof. Reveal uses a
+purpose-bound ticket and one consuming read. The ordinary payload limit is
+1,536 bytes and the quantum account limit is 96 KiB. Erase raw bytes after
+transfer and separately retire the rendered view on cancellation or lock.
+Setup answers and display reads use the current Rust revision. A confirmed
+display erase precedes advancement. Retiring a stale display cannot authorize
+a later read.
+
 ## Threat model and evidence
 
 Use the [threat model and severity policy](../SECURITY.md#threat-model).

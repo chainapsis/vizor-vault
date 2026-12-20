@@ -12,27 +12,29 @@ pub(super) fn stage_base_identity(
     if expire_base(&mut owner, now) {
         return VaultNativeStatus::Expired;
     }
-    let expected = owner.generation.wrapping_add(1);
-    let Some(pending) = owner.pending.as_ref() else {
+    let expected = owner.selection.generation.wrapping_add(1);
+    let Some(pending) = owner.selection.pending.as_ref() else {
         return VaultNativeStatus::ViewingStale;
     };
     if *pending.token != install.bytes {
         return VaultNativeStatus::ViewingStale;
     }
     if pending.target_generation != expected {
-        owner.pending = None;
+        owner.selection.pending = None;
         return VaultNativeStatus::ViewingStale;
     }
-    if owner.wallet.is_some()
+    if owner.selection.wallet.is_some()
         && !owner
+            .selection
             .wallet_identity
             .as_ref()
             .is_some_and(|selected| selected.matches(&identity))
     {
-        owner.pending = None;
+        owner.selection.pending = None;
         return VaultNativeStatus::BindingMismatch;
     }
     owner
+        .selection
         .pending
         .as_mut()
         .expect("validated pending install")
@@ -46,21 +48,21 @@ pub extern "C" fn vault_viewing_install_begin() -> VaultViewingInstallResult {
     let result = catch_unwind(|| {
         let now = Instant::now();
         let mut owner = healthy_lock()?;
-        if owner.session_control.admission_blocked() {
+        if owner.lifecycle.session_control.admission_blocked() {
             return Err(VaultNativeStatus::Pending);
         }
         expire_base(&mut owner, now);
-        if owner.pending.is_some()
-            || owner.pending_hidden.is_some()
-            || owner.active_hidden.is_some()
-            || owner.closing_hidden.is_some()
+        if owner.selection.pending.is_some()
+            || owner.selection.pending_hidden.is_some()
+            || owner.selection.active_hidden.is_some()
+            || owner.selection.closing_hidden.is_some()
             || network::mutation_pending(&owner)
         {
             return Err(VaultNativeStatus::Pending);
         }
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-        let target_generation = owner.generation.wrapping_add(1);
-        owner.pending = Some(PendingInstall {
+        let target_generation = owner.selection.generation.wrapping_add(1);
+        owner.selection.pending = Some(PendingInstall {
             token: Zeroizing::new(token.bytes),
             opened_at: now,
             target_generation,
@@ -101,7 +103,7 @@ pub unsafe extern "C" fn vault_custody_viewing_install_prepare(
             if expire_base(&mut owner, now) {
                 return VaultNativeStatus::Expired;
             }
-            let Some(pending) = owner.pending.as_ref() else {
+            let Some(pending) = owner.selection.pending.as_ref() else {
                 return VaultNativeStatus::ViewingStale;
             };
             if *pending.token != install.bytes {
@@ -135,20 +137,20 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
-        if owner.session_control.admission_blocked() {
+        if owner.lifecycle.session_control.admission_blocked() {
             return Err(VaultNativeStatus::Pending);
         }
         if expire_base(&mut owner, now) {
             return Err(VaultNativeStatus::Expired);
         }
-        let Some(pending) = owner.pending.as_ref() else {
+        let Some(pending) = owner.selection.pending.as_ref() else {
             return Err(VaultNativeStatus::ViewingStale);
         };
         if *pending.token != install.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        if pending.target_generation != owner.generation.wrapping_add(1) {
-            owner.pending = None;
+        if pending.target_generation != owner.selection.generation.wrapping_add(1) {
+            owner.selection.pending = None;
             return Err(VaultNativeStatus::ViewingStale);
         }
         if pending.staged.is_none() {
@@ -156,17 +158,18 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         if matches!(session.state, SessionState::Round(_))
-            || owner.round.accepted.is_some()
-            || owner.round.closing.is_some()
+            || owner.scans.round.accepted.is_some()
+            || owner.scans.round.closing.is_some()
         {
             return Err(VaultNativeStatus::Pending);
         }
         let pending = owner
+            .selection
             .pending
             .take()
             .ok_or(VaultNativeStatus::ViewingStale)?;
-        owner.generation = pending.target_generation;
-        owner.base_ready = pending.staged;
+        owner.selection.generation = pending.target_generation;
+        owner.selection.base_ready = pending.staged;
         network::cache_installed(&mut owner);
         Ok(VaultNativeStatus::Ok)
     })
@@ -186,9 +189,9 @@ pub extern "C" fn vault_viewing_install_cancel(install: VaultNativeToken) -> Vau
         if expire_base(&mut owner, now) {
             return Err(VaultNativeStatus::Expired);
         }
-        match owner.pending.as_ref() {
+        match owner.selection.pending.as_ref() {
             Some(value) if *value.token == install.bytes => {
-                owner.pending = None;
+                owner.selection.pending = None;
                 Ok(VaultNativeStatus::Ok)
             }
             Some(_) => Err(VaultNativeStatus::InvalidHandle),
@@ -207,7 +210,7 @@ pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {
             expire_base(&mut owner, Instant::now());
             if selected_identity(&owner).is_some() {
                 VaultNativeStatus::Ok
-            } else if owner.pending.is_some() {
+            } else if owner.selection.pending.is_some() {
                 VaultNativeStatus::Pending
             } else {
                 VaultNativeStatus::ViewingUnavailable

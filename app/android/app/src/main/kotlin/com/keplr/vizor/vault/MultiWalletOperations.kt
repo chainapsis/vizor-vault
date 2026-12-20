@@ -108,7 +108,6 @@ internal sealed class MultiWalletOperations(
             if (!transferred) root.fill(0)
         }
     }
-    protected fun reconcileAuthenticated(root: ByteArray) = validateRoot(root)
     protected fun cancelPreparedMutation(token: ByteArray): Boolean =
         wallet.cancelChange(token) == WalletSettlementResult.UNCHANGED
     protected fun acknowledge(

@@ -488,3 +488,11 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securityLogRead<'
     }))
     .unwrap_or(ptr::null_mut())
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_activityFlags(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    crate::ffi_guard(|| crate::vault_activity_flags() as jint, || jint::MAX)
+}

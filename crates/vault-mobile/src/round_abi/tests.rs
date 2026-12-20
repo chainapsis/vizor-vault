@@ -336,9 +336,9 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     assert_eq!(resource.status, VaultNativeStatus::ResourceLimit);
     assert_eq!(resource.scan.bytes, [0; 32]);
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
-    assert!(!viewing.round.worker_faulted());
+    assert!(viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
+    assert!(!viewing.scans.round.worker_faulted());
     drop(viewing);
     crate::viewing_api::unified_flow::test_fresh_flow_available();
 }

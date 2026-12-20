@@ -159,10 +159,12 @@ pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
             let Ok(mut viewing) = owner().lock() else {
                 return 0;
             };
-            if viewing.session_control.admission_blocked() || viewing.private_work.inactive {
+            if viewing.lifecycle.session_control.admission_blocked()
+                || viewing.lifecycle.private_work.inactive
+            {
                 return 0;
             }
-            let registry = &mut viewing.private_work;
+            let registry = &mut viewing.lifecycle.private_work;
             let ticket = registry.last_ticket.saturating_add(1);
             if registry.pending.len() >= MAX_PENDING || ticket > i64::MAX as u64 {
                 return 0;
@@ -204,8 +206,9 @@ pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus
             let Ok(mut viewing) = owner().lock() else {
                 return VaultNativeStatus::Internal;
             };
-            let inactive = viewing.private_work.inactive;
+            let inactive = viewing.lifecycle.private_work.inactive;
             let Some(work) = viewing
+                .lifecycle
                 .private_work
                 .pending
                 .iter_mut()
@@ -257,6 +260,7 @@ pub extern "C" fn vault_work_retirement(ticket: u64) -> u32 {
             }
             owner().lock().map_or(u32::MAX, |viewing| {
                 viewing
+                    .lifecycle
                     .private_work
                     .pending
                     .iter()
@@ -277,7 +281,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             let Ok(mut viewing) = owner().lock() else {
                 return VaultNativeStatus::Internal;
             };
-            let registry = &mut viewing.private_work;
+            let registry = &mut viewing.lifecycle.private_work;
             let found = registry
                 .pending
                 .iter()
@@ -289,21 +293,23 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
                     super::addition_flow::work_ended(&mut viewing, ticket);
                     super::network::protected_switch::work_ended(&mut viewing, ticket);
                     super::reveal_flow::work_ended(&mut viewing, ticket);
-                    viewing.protected.work_ended(ticket);
+                    viewing.flows.protected.work_ended(ticket);
                     let address_session = super::address_flow::ended(&mut viewing, ticket);
                     let unified_session = super::unified_flow::ended(&mut viewing, ticket);
                     super::camera::drop_registered(&mut viewing, ticket);
-                    let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
-                    let presentation_identity = viewing.presentation_write.identity_for(ticket);
+                    let settings_ended = viewing.settings.biometric_settings.ticket_ended(ticket);
+                    let presentation_identity =
+                        viewing.settings.presentation_write.identity_for(ticket);
                     let presentation_session_current =
                         presentation_identity.is_some_and(|identity| {
-                            !viewing.session_control.lock_pending()
+                            !viewing.lifecycle.session_control.lock_pending()
                                 && super::wallet_settings_identity_current(&viewing, &identity)
                         });
                     let presentation_ended = viewing
+                        .settings
                         .presentation_write
                         .ticket_ended(ticket, presentation_session_current);
-                    let _ = viewing.words.release_owner_gone(ticket);
+                    let _ = viewing.flows.words.release_owner_gone(ticket);
                     let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
                     drop(viewing);
                     drop(address_session);
@@ -315,7 +321,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
                     VaultNativeStatus::Ok
                 }
                 None => {
-                    viewing.session_control.report_cleanup_fault();
+                    viewing.lifecycle.session_control.report_cleanup_fault();
                     VaultNativeStatus::InvalidHandle
                 }
             }
@@ -334,6 +340,7 @@ pub extern "C" fn vault_work_fault(kind: u32) -> VaultNativeStatus {
                 return VaultNativeStatus::Internal;
             };
             viewing
+                .lifecycle
                 .session_control
                 .report_work_fault(kind_bit(kind).unwrap_or(UNATTRIBUTED));
             if kind_bit(kind).is_some() {
@@ -355,9 +362,9 @@ pub extern "C" fn vault_work_faults() -> u32 {
             if crate::ensure_custody_healthy().is_err() {
                 return u32::MAX;
             }
-            owner()
-                .lock()
-                .map_or(u32::MAX, |viewing| viewing.session_control.cleanup_faults())
+            owner().lock().map_or(u32::MAX, |viewing| {
+                viewing.lifecycle.session_control.cleanup_faults()
+            })
         },
         || u32::MAX,
     )
@@ -370,7 +377,7 @@ pub extern "C" fn vault_work_pending() -> u32 {
         || {
             owner()
                 .lock()
-                .map_or(u32::MAX, |viewing| viewing.private_work.kinds())
+                .map_or(u32::MAX, |viewing| viewing.lifecycle.private_work.kinds())
         },
         || u32::MAX,
     )
@@ -381,8 +388,11 @@ pub(crate) fn reset_for_test() {
     let mut viewing = owner()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    viewing.private_work = Registry::default();
-    viewing.session_control.reset_work_faults_for_test();
+    viewing.lifecycle.private_work = Registry::default();
+    viewing
+        .lifecycle
+        .session_control
+        .reset_work_faults_for_test();
     drop(viewing);
     owner().clear_poison();
 }

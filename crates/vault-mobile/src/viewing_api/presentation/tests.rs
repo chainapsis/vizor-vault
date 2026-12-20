@@ -295,11 +295,18 @@ fn bounds_and_revision_exhaustion_never_publish_a_reset_revision() {
     assert_eq!(vault_session_snapshot(0).revision, prior);
     {
         let mut owner = owner().lock().unwrap();
-        owner.presentation.revision = i64::MAX as u64;
-        owner.presentation.previous = None;
+        owner.lifecycle.presentation.revision = i64::MAX as u64;
+        owner.lifecycle.presentation.previous = None;
     }
     let exhausted = vault_session_snapshot(0);
     assert_eq!(exhausted.status, VaultNativeStatus::Internal);
     assert_eq!(exhausted.revision, 0);
-    assert!(owner().lock().unwrap().session_control.cleanup_faulted());
+    assert!(
+        owner()
+            .lock()
+            .unwrap()
+            .lifecycle
+            .session_control
+            .cleanup_faulted()
+    );
 }

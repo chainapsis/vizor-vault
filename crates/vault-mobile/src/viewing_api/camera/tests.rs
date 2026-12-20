@@ -1670,9 +1670,9 @@ fn close_wake_steps_up_and_acknowledgement_ends_the_timer() {
     assert_eq!(acked.status, VaultNativeStatus::Ok);
     assert_ne!(acked.scan_commands() & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
     with_owner(|owner| {
-        assert_eq!(owner.camera.wake(500), None);
+        assert_eq!(owner.scans.camera.wake(500), None);
         assert_ne!(
-            owner.camera.pending_effects() & LIFECYCLE_EFFECT_CAMERA_CLOSE,
+            owner.scans.camera.pending_effects() & LIFECYCLE_EFFECT_CAMERA_CLOSE,
             0
         );
     });
@@ -1817,6 +1817,7 @@ fn poisoned_owner_with_a_held_slot_requests_the_close_effect() {
     assert_ne!(follow.scan_commands() & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
     assert!(
         crate::viewing_api::cleanup_lock()
+            .scans
             .camera
             .slot
             .as_ref()

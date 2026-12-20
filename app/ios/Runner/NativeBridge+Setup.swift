@@ -81,7 +81,7 @@ extension NativeBridge {
     }
   }
 
-  private func prepareRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
+  private func prepareRecovery(mode: IOSRecoveryMode, from presenter: UIViewController,
                        storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
                        preserveLockedAddition: Bool = false,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
@@ -110,15 +110,6 @@ extension NativeBridge {
       root.block()
       flowContext.recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return nil
     }
-    let ownerTicket = rustAdmission.ticket()
-    let directNative = IOSDirectRecoveryNative { [rustAdmission] in
-      rustAdmission.dispatch(ownerTicket) { root.isCurrent && IOSNativeOwner.reset() } ?? false
-    }
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-    let native: IOSRecoveryNative = IOSAppE2E.recoveryNative(directNative)
-    #else
-    let native: IOSRecoveryNative = directNative
-    #endif
     weak var presented: IOSRecoveryOwner?
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: flowContext.multiWallet, storageOwner: root, worker: rustQueue,
@@ -140,7 +131,7 @@ extension NativeBridge {
     #else
     let committer: IOSRecoveryCommitter = concreteCommitter
     #endif
-    let controller = IOSRecoveryOwner(workEffects: flowContext.privateWorkEffects, mode: mode, rustOwnsDraft: true, native: native,
+    let controller = IOSRecoveryOwner(mode: mode,
       committer: committer,
       screenshotShielded: { [weak self] in self?.screenshotShieldConfirmed() == true },
       safe: { [weak self, weak presenter] in
@@ -186,7 +177,7 @@ extension NativeBridge {
         ? error.channelCode : "vault_storage"
       reply(response("failed", ["code": code]))
     }
-    guard let parent = flowContext.setupFlow, let owner = flowContext.recoveryPresenter,
+    guard let parent = flowContext.setupFlow, flowContext.recoveryPresenter?.isCurrent == true,
           parent.id == id, parent.generation == generation else {
       if method == "recoveryInput.cancel" { reply(response("absent")) }
       else { failure(.cancelled) }
@@ -378,6 +369,7 @@ extension NativeBridge {
                   self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
               throw IOSVaultFailure.inactive
             }
+            guard controller.isCurrent else { throw IOSVaultFailure.cancelled }
           },
           workExecutor: { kind, rev, input, done in
             committer.executeRustSetupWork(work: kind, input: input, mode: mode, completion: done)
@@ -401,7 +393,6 @@ extension NativeBridge {
         accepted = owner
         registeredSetup = owner
         controller.configurePublicBackup(
-          accepted: { [weak owner] in owner?.acceptCreateSave() },
           quizExposed: { [weak self, weak owner] in owner?.quizScopeActive == true && self?.flowContext.privacyCover.requiresCover == false },
           transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase in
             guard let self, let owner else { return }
@@ -484,6 +475,7 @@ extension NativeBridge {
         reply(request.failed(IOSWordDisplayBorrow.code(failure))); flowContext.interruptWordDisplay(IOSWordDisplayBorrow.reason(failure)); return
       }
       do {
+        guard flowContext.recoveryPresenter?.isCurrent == true else { throw IOSVaultFailure.cancelled }
         let answer = try flow.chooseQuiz(request, slot: slot)
         var value = request.fields; value["status"] = "answered"
         value["feedback"] = answer.correct ? "correct" : "wrong"; value["triesLeft"] = answer.triesLeft
@@ -537,6 +529,7 @@ extension NativeBridge {
       self.flowContext.quizAdvancePending = false
       guard confirmed else { reply(request.failed("cleanupUncertain")); flow.interrupt(.storage); return }
       do {
+        guard self.flowContext.recoveryPresenter?.isCurrent == true else { throw IOSVaultFailure.cancelled }
         try flow.advanceDisplay(request)
         if flow.isQuizReady {
           var next = IOSWordDisplayRequest(id: flow.id, generation: flow.generation, revision: flow.revision)
@@ -622,7 +615,7 @@ extension NativeBridge {
               }
               guard item.status == 0 else { throw IOSVaultFailure.storage }
               if item.revision == UInt32(flow.revision), let ptr = item.bytes.data {
-                let dict = try IOSRecoveryDictionary.load(IOSDirectRecoveryNative().dictionary())
+                let dict = try IOSRecoveryDictionary.load(vault_custody_dictionary())
                 if request.round == nil && item.work == VAULT_SETUP_WORK_DRAFT_WORDS && item.bytes.len == 48 {
                   let packet = try IOSWordDisplayPacket(request: request, dictionary: dict) { pos in
                     (Int(ptr[pos * 2]) << 8) | Int(ptr[pos * 2 + 1])
@@ -659,7 +652,6 @@ extension NativeBridge {
             guard let flow = self.flowContext.setupFlow, flow.id == request.id, flow.generation == request.generation else {
               complete(false); return
             }
-            self.flowContext.recoveryPresenter?.retireWordDisplay()
             if reason == "continued" { complete(true); return }
             if reason == "suspended" {
               flow.suspendDisplay()
@@ -717,7 +709,7 @@ extension NativeBridge {
       if request.action == .resumeDisplay {
         guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
               flowContext.wordDisplayBorrow?.isOpen != true, !flowContext.quizAdvancePending,
-              !flowContext.wordDisplayCleanupFault, flowContext.recoveryPresenter != nil else {
+              !flowContext.wordDisplayCleanupFault, flowContext.recoveryPresenter?.isCurrent == true else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup display is not ready to resume.")); return
         }
         do { try flow.resumeDisplay(request) { result($0) } }

@@ -5,7 +5,6 @@ extension IOSVaultCoordinator {
   typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
   enum Intent {
-    case create(VaultNativeToken, IOSVaultAnswers, IOSViewingInstallOwner)
     case read(IOSVaultReadIntent)
     case exportAccount(IOSAccountExportOwner)
     case inspect
@@ -86,6 +85,7 @@ extension IOSVaultCoordinator {
     let current: () -> Bool
     let deadline: TimeInterval
     var token: VaultNativeToken?
+    var resume: ((Bool) -> Void)?
     var generation: IOSWalletBytes?
     init(
       target: IOSVaultNetwork,

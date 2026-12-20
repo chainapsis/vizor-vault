@@ -98,6 +98,7 @@ internal abstract class ProtectedRelay(
         private set
     private var dispatching = false
     private var recheck = false
+    var onFailure: ((Long, VaultFailureCode) -> Unit)? = null
     private var terminalRevision: Int? = null
     private var lastActionRevision: Int? = null
     protected abstract fun readSnapshot(): ProtectedSnapshot
@@ -114,7 +115,13 @@ internal abstract class ProtectedRelay(
             do {
                 recheck = false
                 val snap = runCatching(::readSnapshot).getOrNull() ?: return
-                if (snap.ticket != ticket || snap.retryDelayMs > 0L) return
+                if (snap.ticket != ticket) return
+                if (snap.outcome == ProtectedOutcome.EXPIRED || snap.outcome == ProtectedOutcome.STORAGE ||
+                    snap.outcome == ProtectedOutcome.CLEANUP_UNCERTAIN) {
+                    onFailure?.invoke(ticket, protectedFailureCode(snap.outcome))
+                    onFailure = null
+                }
+                if (snap.retryDelayMs > 0L) return
                 onAction(snap)
                 val retiring = snap.action == retireAction
                 if (retiring && (snap.flags and releasePendingFlag) != 0) return
@@ -154,9 +161,22 @@ internal class NativeRevealRelay(
     // Rust retires its raw buffer before Flutter reads the separately rendered image.
     private var rawConsumed = false
     private var displayConsumed = false
-    fun begin(intent: Int, facts: Int) { apply(backend.begin(ticket, intent, nowMs(), facts)); dispatch() }
-    fun step(step: Int) { apply(backend.step(ticket, step, nowMs())); dispatch() }
-    fun store(bytes: ByteArray) { try { apply(backend.store(ticket, bytes, nowMs())) } finally { bytes.fill(0) }; dispatch() }
+    fun begin(intent: Int, facts: Int) = backend.begin(ticket, intent, nowMs(), facts).also { apply(it); dispatch() }
+    private fun accept(result: LifecycleResult) {
+        apply(result)
+        dispatch()
+        if (!result.acceptedFor(ticket)) throw VaultFailure(protectedFailureCode(result.reply))
+    }
+    fun renderFailed(uncertain: Boolean) {
+        val snap = readSnapshot()
+        if (snap.ticket == ticket && (snap.phase == RevealPhase.RENDERING || snap.phase == RevealPhase.CANCELLING)) {
+            val step = if (uncertain) RevealStep.RENDER_UNCERTAIN else RevealStep.RENDER_FAILED
+            apply(backend.step(ticket, step, nowMs()))
+            dispatch()
+        }
+    }
+    fun step(step: Int) = accept(backend.step(ticket, step, nowMs()))
+    fun store(bytes: ByteArray) { try { accept(backend.store(ticket, bytes, nowMs())) } finally { bytes.fill(0) } }
     /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
     fun readRaw(candidate: Any?): ByteArray {
         if (candidate !== engine || closed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
@@ -221,3 +241,9 @@ internal class NativeSwitchRelay(
     override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())
     override fun cancelRemote(reason: Int) = backend.cancel(ticket, reason, nowMs())
 }
+
+internal fun LifecycleResult.acceptedFor(expected: Long) =
+    expected != 0L && ticket == expected && status == VaultStatusCode.OK && reply == ProtectedOutcome.NONE
+
+internal fun LifecycleResult.releaseConfirmed() = status == VaultStatusCode.OK &&
+    reply != ProtectedOutcome.STORAGE && reply != ProtectedOutcome.CLEANUP_UNCERTAIN

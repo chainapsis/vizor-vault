@@ -60,6 +60,7 @@ fn decode_rejection_aborts_only_the_exact_successor_or_replacement() {
             let viewing = viewing_api::owner().lock().unwrap();
             RoundTerminalCancelToken(
                 viewing
+                    .scans
                     .round
                     .accepted
                     .as_ref()
@@ -169,6 +170,7 @@ fn initial_commit_publishes_exact_immutable_review_and_one_receipt() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     assert!(matches!(
@@ -182,6 +184,7 @@ fn initial_commit_publishes_exact_immutable_review_and_one_receipt() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
     let approved = approve(committed.review(), candidate.binding, NOW_MS).unwrap();
@@ -209,7 +212,7 @@ fn staged_commit_destroys_response_only_after_commit_and_preserves_delivery_rule
         assert!(payload.upgrade().is_none());
         assert!(redisplay(&response, NOW_MS).is_err());
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
         drop(viewing);
         assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
         assert!(review(committed.review()).is_err());
@@ -233,6 +236,7 @@ fn original_scan_cleans_up_committed_but_undelivered_replacement() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -282,6 +286,7 @@ fn prepared_replay_keeps_exact_response_without_candidate_or_commit() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .commit_receipt
             .is_none()
@@ -375,6 +380,7 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     assert!(matches!(
@@ -386,6 +392,7 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .commit_receipt
             .is_none()
@@ -394,6 +401,7 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
@@ -412,6 +420,7 @@ fn commit_receipt_refuses_a_sticky_accounting_fault_at_the_final_drop_fence() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     release_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -423,6 +432,7 @@ fn commit_receipt_refuses_a_sticky_accounting_fault_at_the_final_drop_fence() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
     assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
@@ -452,6 +462,7 @@ fn exact_cancel_during_preparation_cannot_publish_a_candidate_or_rotate_predeces
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .commit_receipt
                 .is_none()
@@ -485,8 +496,8 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     let (_, candidate, response, payload) = stage(abi_next_request_successor);
     let generation = {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        let generation = viewing.generation;
-        viewing.generation += 1;
+        let generation = viewing.selection.generation;
+        viewing.selection.generation += 1;
         generation
     };
     assert!(matches!(
@@ -495,8 +506,8 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     ));
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.generation = generation;
-        viewing.round.accepted.as_mut().unwrap().delivery = RoundDeliveryState::DeliveryLost;
+        viewing.selection.generation = generation;
+        viewing.scans.round.accepted.as_mut().unwrap().delivery = RoundDeliveryState::DeliveryLost;
     }
     assert!(matches!(
         commit_prepared(&candidate.candidate, candidate.binding.as_bytes()),
@@ -505,6 +516,7 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .accepted
         .as_mut()
@@ -589,7 +601,7 @@ fn canonical_information_replay_reuses_exact_response_without_material_sign_or_c
     let metadata = redisplay(&response, NOW_MS).unwrap().metadata().to_vec();
     let predecessor = {
         let viewing = viewing_api::owner().lock().unwrap();
-        Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+        Arc::downgrade(&viewing.scans.round.accepted.as_ref().unwrap().accepted)
     };
     let activity = test_activity::counts();
     for malformed in [true, false, false] {
@@ -622,6 +634,7 @@ fn canonical_information_replay_reuses_exact_response_without_material_sign_or_c
                 viewing_api::owner()
                     .lock()
                     .unwrap()
+                    .scans
                     .round
                     .commit_receipt
                     .is_none()
@@ -631,7 +644,7 @@ fn canonical_information_replay_reuses_exact_response_without_material_sign_or_c
         assert_eq!(redisplay(&response, NOW_MS).unwrap().metadata(), metadata);
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(predecessor.ptr_eq(&Arc::downgrade(
-            &viewing.round.accepted.as_ref().unwrap().accepted
+            &viewing.scans.round.accepted.as_ref().unwrap().accepted
         )));
     }
     terminal_cancel(first.terminal_cancel()).unwrap();

@@ -86,7 +86,7 @@ internal class VaultNativePacketsSentinelTest {
         assertEquals(1234605616436508421L, value.retryDelayMs.toLong())
     }
     @Test fun decodeSetupSnapshot() {
-        val bytes = "11223344556677001020304110203042102030431020304410203045102030461020304710203048102030491020304a1020304b1020304c1020304d1020304e1020304f000000001122334455667710".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val bytes = "11223344556677001020304110203042102030431020304410203045102030461020304710203048102030491020304a1020304b1020304c1020304d1020304e1020304f000000001122334455667710102030511020305210203053".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         for (length in listOf(bytes.size - 1, bytes.size + 1)) {
             val bad = bytes.copyOf(length)
             assertNull(SetupSnapshotPacket.decode(bad))
@@ -111,6 +111,9 @@ internal class VaultNativePacketsSentinelTest {
         assertEquals(270544974L, value.savingRevision.toLong())
         assertEquals(270544975L, value.reserved.toLong())
         assertEquals(1234605616436508432L, value.retryDelayMs.toLong())
+        assertEquals(270544977L, value.publicPhase.toLong())
+        assertEquals(270544978L, value.publicRevision.toLong())
+        assertEquals(270544979L, value.permittedActions.toLong())
     }
     @Test fun decodeExtraWordSnapshot() {
         val bytes = "1122334455667700102030411020304210203043102030441020304510203046112233445566770711223344556677081122334455667709".chunked(2).map { it.toInt(16).toByte() }.toByteArray()

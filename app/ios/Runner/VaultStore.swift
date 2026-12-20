@@ -35,22 +35,23 @@ final class IOSVaultCoordinator {
   private let lifecycle = OperationLifecycle()
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
   private(set) lazy var protectedRelay = IOSRustProtectedRelay(
-    worker: worker,
     effects: .init(
-      acquireRoot: { [weak self] in
-        guard let self else { throw IOSVaultFailure.unavailable }
-        let owner = try self.storageGate.reserveOwner()
-        do {
-          let use = try owner.acquireUse()
-          return (owner, use)
-        } catch {
-          owner.close(); throw error
-        }
-      },
       applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
-      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) },
+      observeOutcome: { [weak self] ticket, outcome in
+        let fault = outcome == VAULT_PROTECTED_OUTCOME_STORAGE || outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        guard fault || outcome == VAULT_PROTECTED_OUTCOME_EXPIRED else { return }
+        if fault { self?.storageGate.block() }
+        DispatchQueue.main.async { self?.protectedFailed(ticket, fault ? .storage : .expired) }
+      }
     ))
   private var networkActivation: NetworkActivation?
+
+  func resumeNetworkActivation(active: Bool) {
+    let pending = networkActivation?.resume
+    networkActivation?.resume = nil
+    pending?(active)
+  }
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var selectedVerification: SelectedVerificationHandler?
 
@@ -269,12 +270,12 @@ final class IOSVaultCoordinator {
           _ = self.protectedRelay.cancelSwitch(ticket: ticket, reason: VAULT_PROTECTED_REASON_BACKGROUND)
         }) else { finish(.failure(.busy)); return }
         let begun = self.protectedRelay.beginSwitch(ticket: work.ticket, target: target.rawValue, facts: admissionFacts) {
-          [weak self] snap in
-          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
-            self?.storageGate.block()
+          [weak self, weak scope] snap in
+          if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE, let scope, self?.networkActivation === scope {
+            self?.resumeNetworkActivation(active: false)
           }
         }
-        guard begun.status == 0, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+        guard begun.status == 0, begun.ticket == work.ticket, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
           let fault = begun.reply == VAULT_PROTECTED_OUTCOME_STORAGE || begun.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
           if !work.end(confirmed: !fault) { root.block() }
           finish(.failure(fault ? .storage : .busy)); return
@@ -287,7 +288,9 @@ final class IOSVaultCoordinator {
           // LocalAuthentication may finish before the scene's active callback.
           // Keep the original owner/deadline; target custody starts on return.
           if self.lifetime.admissionFailure == .inactive {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: beginTarget)
+            scope.resume = { active in
+              if active { beginTarget() } else { finish(.failure(.cancelled)) }
+            }
             return
           }
           var authorization = scope.token.map { token in withUnsafeBytes(of: token) { Data($0) } } ?? Data()
@@ -361,6 +364,7 @@ final class IOSVaultCoordinator {
                                        diagnostics: IOSPhraseDiagnosticTrace?, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard networkActivation === scope else { return }
+    scope.resume = nil
     var outcome = outcome
     let work = scope.owner.privateWork
     if let work {
@@ -422,7 +426,12 @@ final class IOSVaultCoordinator {
       if let work {
         let snap = vault_protected_switch_snapshot(work.ticket)
         if snap.phase == VAULT_SWITCH_PHASE_SETTLING {
-          _ = self.advanceSwitch(scope, VAULT_SWITCH_STEP_SETTLED)
+          let settled = self.protectedRelay.switchStep(ticket: work.ticket, step: VAULT_SWITCH_STEP_SETTLED,
+                                                       status: VAULT_SWITCH_STEP_STATUS_OK)
+          if settled.status != 0 || settled.ticket != work.ticket || settled.reply != VAULT_PROTECTED_OUTCOME_COMPLETED {
+            self.storageGate.block()
+            outcome = .failure(.storage)
+          }
         }
         let final = vault_protected_switch_snapshot(work.ticket)
         let clean = final.ticket == work.ticket && final.phase == VAULT_SWITCH_PHASE_TERMINAL &&

@@ -14,12 +14,12 @@ pub(super) fn start_switch(
 ) -> Result<SwitchTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
-    if owner.wallet_transition || owner.session_control.lock_or_fault() {
+    if owner.selection.wallet_transition || owner.lifecycle.session_control.lock_or_fault() {
         return Err(VaultNativeStatus::Pending);
     }
     if setup.is_some_and(|ticket| {
-        owner.wallet.is_some()
-            || owner.wallet_epoch != ticket.epoch
+        owner.selection.wallet.is_some()
+            || owner.selection.wallet_epoch != ticket.epoch
             || crate::selected_network() != ticket.network
             || network::activation_epoch() != ticket.activation
     }) {
@@ -28,19 +28,23 @@ pub(super) fn start_switch(
     if action.is_some_and(|action| !matches_action(&owner, action)) {
         return Err(VaultNativeStatus::ViewingStale);
     }
-    owner.wallet_addition = None;
-    owner.wallet = None;
-    owner.wallet_identity = None;
-    owner.wallet_epoch = owner
+    owner.selection.wallet_addition = None;
+    owner.selection.wallet = None;
+    owner.selection.wallet_identity = None;
+    owner.selection.wallet_epoch = owner
+        .selection
         .wallet_epoch
         .checked_add(1)
         .ok_or(VaultNativeStatus::Internal)?;
-    owner.wallet_transition = true;
-    let epoch = owner.wallet_epoch;
-    owner.session_control.supersede_close_by_switch(epoch);
-    owner.generation = owner.generation.wrapping_add(1);
+    owner.selection.wallet_transition = true;
+    let epoch = owner.selection.wallet_epoch;
+    owner
+        .lifecycle
+        .session_control
+        .supersede_close_by_switch(epoch);
+    owner.selection.generation = owner.selection.generation.wrapping_add(1);
     let ticket = SwitchTicket {
-        epoch: owner.wallet_epoch,
+        epoch: owner.selection.wallet_epoch,
     };
     drop(owner);
     if discard_draft {
@@ -62,7 +66,7 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
             Ok(owner) => owner,
             Err(status) => return status,
         };
-        if owner.wallet_epoch != ticket.epoch || !owner.wallet_transition {
+        if owner.selection.wallet_epoch != ticket.epoch || !owner.selection.wallet_transition {
             return VaultNativeStatus::Ok;
         }
     }
@@ -74,9 +78,9 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
         Ok(owner) => owner,
         Err(status) => return status,
     };
-    if owner.wallet_epoch == ticket.epoch && owner.wallet_transition {
-        owner.wallet_transition = false;
-        owner.wallet_epoch = match owner.wallet_epoch.checked_add(1) {
+    if owner.selection.wallet_epoch == ticket.epoch && owner.selection.wallet_transition {
+        owner.selection.wallet_transition = false;
+        owner.selection.wallet_epoch = match owner.selection.wallet_epoch.checked_add(1) {
             Some(epoch) => epoch,
             None => return VaultNativeStatus::Internal,
         };
@@ -105,16 +109,16 @@ pub fn commit_switch(
             Ok(value) => value,
             Err(status) => return status,
         };
-        if owner.session_control.lock_or_fault()
-            || !owner.wallet_transition
-            || owner.wallet_epoch != ticket.epoch
+        if owner.lifecycle.session_control.lock_or_fault()
+            || !owner.selection.wallet_transition
+            || owner.selection.wallet_epoch != ticket.epoch
         {
             return VaultNativeStatus::ViewingStale;
         }
-        if owner.wallet_worker.strong_count() != 0 {
+        if owner.selection.wallet_worker.strong_count() != 0 {
             return VaultNativeStatus::Pending;
         }
-        owner.wallet_worker = Arc::downgrade(&marker);
+        owner.selection.wallet_worker = Arc::downgrade(&marker);
     }
     let identity = plaintext
         .into_material(crate::selected_network())
@@ -134,16 +138,16 @@ pub fn commit_switch(
         Ok(value) => value,
         Err(status) => return status,
     };
-    if owner.session_control.lock_or_fault()
-        || !owner.wallet_transition
-        || owner.wallet_epoch != ticket.epoch
+    if owner.lifecycle.session_control.lock_or_fault()
+        || !owner.selection.wallet_transition
+        || owner.selection.wallet_epoch != ticket.epoch
     {
         return VaultNativeStatus::ViewingStale;
     }
-    owner.wallet = Some(Arc::new(selected));
-    owner.wallet_identity = Some(Arc::clone(&identity));
-    owner.base_ready = Some(identity);
-    owner.wallet_transition = false;
-    owner.generation = owner.generation.wrapping_add(1);
+    owner.selection.wallet = Some(Arc::new(selected));
+    owner.selection.wallet_identity = Some(Arc::clone(&identity));
+    owner.selection.base_ready = Some(identity);
+    owner.selection.wallet_transition = false;
+    owner.selection.generation = owner.selection.generation.wrapping_add(1);
     VaultNativeStatus::Ok
 }

@@ -52,9 +52,9 @@ fn install(phase: StartPhase, now: u64) {
     flow.now_ms = now;
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        owner.setup.flow = Some(flow);
-        owner.setup.addition = ReleaseState::new();
-        owner.setup.addition_ticket = None;
+        owner.flows.setup.flow = Some(flow);
+        owner.flows.setup.addition = ReleaseState::new();
+        owner.flows.setup.addition_ticket = None;
     }
     if matches!(phase, StartPhase::RunningDecision) {
         finalize_deferred(now);
@@ -83,6 +83,7 @@ impl Sim {
         self.truth = self.truth.strongest(truth);
         let owner = crate::viewing_api::healthy_lock().unwrap();
         if let Some(flow) = owner
+            .flows
             .setup
             .flow
             .as_ref()
@@ -99,11 +100,11 @@ impl Sim {
     fn check_invariants(&self) {
         let running = {
             let owner = crate::viewing_api::healthy_lock().unwrap();
-            let running = owner.setup.addition.running();
+            let running = owner.flows.setup.addition.running();
             if running {
-                let wait = owner.setup.addition.pending_wait_ms(self.now);
+                let wait = owner.flows.setup.addition.pending_wait_ms(self.now);
                 assert!(wait > 0);
-                assert_eq!(owner.setup.wake(self.now), Some(wait));
+                assert_eq!(owner.flows.setup.wake(self.now), Some(wait));
                 assert_eq!(
                     setup_begin_refusal(&owner, OTHER, VAULT_FACT_FOREGROUND),
                     Some(VAULT_SETUP_OUTCOME_BUSY),
@@ -115,7 +116,7 @@ impl Sim {
         if running {
             let wait = {
                 let owner = crate::viewing_api::healthy_lock().unwrap();
-                owner.setup.addition.pending_wait_ms(self.now)
+                owner.flows.setup.addition.pending_wait_ms(self.now)
             };
             assert_eq!(setup_snapshot_inner(TICKET).retry_delay_ms, wait);
         }
@@ -163,12 +164,18 @@ impl Sim {
             EV_CANCEL | EV_SECOND_CANCEL | EV_WAKE => finalize_deferred(self.now),
             EV_LOCK => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                let ViewingOwner { setup, words, .. } = &mut *owner;
+                let ViewingOwner {
+                    flows: crate::viewing_api::FlowOwners { setup, words, .. },
+                    ..
+                } = &mut *owner;
                 setup.observe(words, AutoLockEvent::LockNow, self.now, true);
             }
             EV_BACKGROUND => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                let ViewingOwner { setup, words, .. } = &mut *owner;
+                let ViewingOwner {
+                    flows: crate::viewing_api::FlowOwners { setup, words, .. },
+                    ..
+                } = &mut *owner;
                 setup.observe(words, AutoLockEvent::Background, self.now, false);
             }
             EV_TICKET_END => {
@@ -199,7 +206,7 @@ impl Sim {
             if control::job_pending() {
                 let wait = {
                     let owner = crate::viewing_api::healthy_lock().unwrap();
-                    owner.setup.addition.pending_wait_ms(self.now).max(1)
+                    owner.flows.setup.addition.pending_wait_ms(self.now).max(1)
                 };
                 self.now = self.now.saturating_add(wait);
                 control::discard_job();
@@ -211,7 +218,7 @@ impl Sim {
             }
             let running = {
                 let owner = crate::viewing_api::healthy_lock().unwrap();
-                owner.setup.addition.running()
+                owner.flows.setup.addition.running()
             };
             if running {
                 // Result event after a pending attempt, or a failed spawn.
@@ -231,14 +238,15 @@ impl Sim {
             "addition decision job left pending"
         );
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        assert!(!owner.setup.addition.running());
-        assert_eq!(owner.setup.addition.attempts(), 0);
-        assert_eq!(owner.setup.addition.truth(), self.truth);
-        if owner.setup.addition.worker_result().is_some() {
-            assert_eq!(owner.setup.addition.worker_result(), Some(self.truth));
+        assert!(!owner.flows.setup.addition.running());
+        assert_eq!(owner.flows.setup.addition.attempts(), 0);
+        assert_eq!(owner.flows.setup.addition.truth(), self.truth);
+        if owner.flows.setup.addition.worker_result().is_some() {
+            assert_eq!(owner.flows.setup.addition.worker_result(), Some(self.truth));
         }
         assert!(self.result_applied, "decision must produce a result");
         let flow = owner
+            .flows
             .setup
             .flow
             .as_ref()
@@ -255,11 +263,11 @@ impl Sim {
             assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
         }
         assert!(self.effect_observed, "result must raise the setup effect");
-        let _ = owner.setup.follow(self.now);
+        let _ = owner.flows.setup.follow(self.now);
         // A fresh begin is no longer refused by the finished decision mark.
-        assert!(!owner.setup.addition.running());
-        owner.setup.flow = None;
-        owner.setup.addition_ticket = None;
+        assert!(!owner.flows.setup.addition.running());
+        owner.flows.setup.flow = None;
+        owner.flows.setup.addition_ticket = None;
     }
 }
 

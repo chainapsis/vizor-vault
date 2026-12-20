@@ -23,23 +23,24 @@ pub(super) fn retire_failed_lock(id: Option<u64>) {
             let retired = match healthy_lock() {
                 Ok(mut owner) => {
                     if id.map_or_else(
-                        || !owner.session_control.lock_pending,
-                        |id| !owner.session_control.owns_executor(id),
+                        || !owner.lifecycle.session_control.lock_pending,
+                        |id| !owner.lifecycle.session_control.owns_executor(id),
                     ) {
                         return;
                     }
                     if let Some(id) = id {
-                        owner.session_control.release_executor(id, true);
+                        owner.lifecycle.session_control.release_executor(id, true);
                     } else {
-                        owner.session_control.lock_failed = true;
+                        owner.lifecycle.session_control.lock_failed = true;
                     }
-                    owner.session_control.retirement_owed = Some(RetirementDebt {
+                    owner.lifecycle.session_control.retirement_owed = Some(RetirementDebt {
                         executor: id.unwrap_or(0),
                         generation: owner
+                            .lifecycle
                             .session_control
                             .lock_bumped_epoch
-                            .then_some(owner.generation),
-                        wallet_epoch: owner.wallet_epoch,
+                            .then_some(owner.selection.generation),
+                        wallet_epoch: owner.selection.wallet_epoch,
                         draining: false,
                     });
                     gate.invalidate_for_lock()
@@ -54,6 +55,7 @@ pub(super) fn retire_failed_lock(id: Option<u64>) {
             // The poisoned Gate erased itself; finish the remaining owners.
             // Native setup still needs its exact retirement and end receipt.
             cleanup_lock()
+                .lifecycle
                 .private_work
                 .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
             let _ = invalidate_viewing(None, true);
@@ -70,51 +72,52 @@ pub(super) fn retire_failed_lock(id: Option<u64>) {
 /// Erases only the failed owner. Debt settlement never publishes a Lock receipt
 /// or removes the failed admission fence. Call only after releasing owner guards.
 pub(crate) fn pay_retirement_owed() {
-    let ready = healthy_lock().is_ok_and(|owner| owner.session_control.retirement_owed.is_some());
+    let ready =
+        healthy_lock().is_ok_and(|owner| owner.lifecycle.session_control.retirement_owed.is_some());
     if !ready {
         return;
     }
     let attempt: Result<_, VaultNativeStatus> = (|| {
         let mut gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        let Some(mut debt) = owner.session_control.retirement_owed else {
+        let Some(mut debt) = owner.lifecycle.session_control.retirement_owed else {
             return Ok(None);
         };
         if debt
             .generation
-            .is_some_and(|generation| generation != owner.generation)
-            || debt.wallet_epoch != owner.wallet_epoch
-            || !owner.session_control.lock_pending
+            .is_some_and(|generation| generation != owner.selection.generation)
+            || debt.wallet_epoch != owner.selection.wallet_epoch
+            || !owner.lifecycle.session_control.lock_pending
         {
-            owner.session_control.retirement_owed = None;
+            owner.lifecycle.session_control.retirement_owed = None;
             return Ok(None);
         }
-        if debt.draining || owner.session_control.executor.is_some() {
+        if debt.draining || owner.lifecycle.session_control.executor.is_some() {
             return Ok(None);
         }
-        if owner.round.worker_faulted() {
-            owner.session_control.retirement_owed = None;
-            owner.session_control.report_cleanup_fault();
+        if owner.scans.round.worker_faulted() {
+            owner.lifecycle.session_control.retirement_owed = None;
+            owner.lifecycle.session_control.report_cleanup_fault();
             return Ok(Some((debt, gate.invalidate_for_lock(), None)));
         }
-        if !owner.session_control.admissions.is_empty() {
+        if !owner.lifecycle.session_control.admissions.is_empty() {
             return Ok(None);
         }
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         let retired_gate = gate.invalidate_for_lock();
         debt.draining = true;
-        owner.session_control.retirement_owed = Some(debt);
-        let bump = !owner.session_control.lock_bumped_epoch;
+        owner.lifecycle.session_control.retirement_owed = Some(debt);
+        let bump = !owner.lifecycle.session_control.lock_bumped_epoch;
         let retirement = begin_invalidation(&mut owner, &mut session, None, true, bump);
-        debt.wallet_epoch = owner.wallet_epoch;
+        debt.wallet_epoch = owner.selection.wallet_epoch;
         if retirement.is_ok() {
-            debt.generation = Some(owner.generation);
-            owner.session_control.lock_bumped_epoch = true;
+            debt.generation = Some(owner.selection.generation);
+            owner.lifecycle.session_control.lock_bumped_epoch = true;
         } else {
             debt.draining = false;
         }
-        owner.session_control.retirement_owed = Some(debt);
+        owner.lifecycle.session_control.retirement_owed = Some(debt);
         Ok(Some((debt, retired_gate, Some(retirement))))
     })();
     let (debt, retired_gate, retirement) = match attempt {
@@ -147,19 +150,19 @@ pub(crate) fn pay_retirement_owed() {
         // A concurrent invalidation may have advanced this exact debt while
         // payloads dropped. Only the stored debt can attest the new epoch.
         let debt = RetirementDebt {
-            wallet_epoch: owner.wallet_epoch,
+            wallet_epoch: owner.selection.wallet_epoch,
             ..debt
         };
-        if owner.session_control.retirement_owed != Some(debt)
-            || debt.generation != Some(owner.generation)
-            || !owner.session_control.lock_pending
+        if owner.lifecycle.session_control.retirement_owed != Some(debt)
+            || debt.generation != Some(owner.selection.generation)
+            || !owner.lifecycle.session_control.lock_pending
         {
             return Ok(None);
         }
-        if owner.session_control.executor.is_some() {
+        if owner.lifecycle.session_control.executor.is_some() {
             // A fresh executor can temporarily own the final fence. Preserve
             // the same owner's debt for its eventual abandon/release hook.
-            owner.session_control.retirement_owed = Some(RetirementDebt {
+            owner.lifecycle.session_control.retirement_owed = Some(RetirementDebt {
                 draining: false,
                 ..debt
             });
@@ -168,11 +171,11 @@ pub(crate) fn pay_retirement_owed() {
         let finished = finish_invalidation_inner(&mut owner, retirement, None, false);
         match finished {
             Ok(VaultNativeStatus::Ok) => {
-                owner.session_control.retirement_owed = None;
-                Ok(owner.closing_hidden.take())
+                owner.lifecycle.session_control.retirement_owed = None;
+                Ok(owner.selection.closing_hidden.take())
             }
             Ok(VaultNativeStatus::Pending) => {
-                owner.session_control.retirement_owed = Some(RetirementDebt {
+                owner.lifecycle.session_control.retirement_owed = Some(RetirementDebt {
                     draining: false,
                     ..debt
                 });
@@ -180,7 +183,7 @@ pub(crate) fn pay_retirement_owed() {
             }
             Ok(_) => unreachable!("invalidation returns only completed or pending"),
             Err(status) => {
-                owner.session_control.retirement_owed = Some(RetirementDebt {
+                owner.lifecycle.session_control.retirement_owed = Some(RetirementDebt {
                     draining: false,
                     ..debt
                 });
@@ -200,10 +203,13 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
     let begun = (|| {
         let mut gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        if owner.session_control.lock_receipt == Some((id, owner.generation, owner.wallet_epoch)) {
+        if owner.lifecycle.session_control.lock_receipt
+            == Some((id, owner.selection.generation, owner.selection.wallet_epoch))
+        {
             return Ok(None);
         }
         let Some(executor) = owner
+            .lifecycle
             .session_control
             .executor
             .as_ref()
@@ -220,10 +226,11 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
         if executor.stepping {
             return Err(VaultNativeStatus::Pending);
         }
-        if !owner.session_control.admissions.is_empty() {
+        if !owner.lifecycle.session_control.admissions.is_empty() {
             return Err(VaultNativeStatus::Pending);
         }
         owner
+            .lifecycle
             .session_control
             .executor
             .as_mut()
@@ -233,12 +240,12 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         let retired_gate = gate.invalidate_for_lock();
-        let bump_epoch = !owner.session_control.lock_bumped_epoch;
+        let bump_epoch = !owner.lifecycle.session_control.lock_bumped_epoch;
         let retired = begin_invalidation(&mut owner, &mut session, None, true, bump_epoch);
         if retired.is_ok() {
-            owner.session_control.lock_bumped_epoch = true;
+            owner.lifecycle.session_control.lock_bumped_epoch = true;
         } else {
-            owner.session_control.release_executor(id, true);
+            owner.lifecycle.session_control.release_executor(id, true);
         }
         drop(session);
         drop(owner);
@@ -267,25 +274,29 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
     (|| {
         let gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        if !owner.session_control.owns_executor(id) {
+        if !owner.lifecycle.session_control.owns_executor(id) {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let status = finish_invalidation(&mut owner, receipt, None)?;
         if status == VaultNativeStatus::Ok {
-            owner.session_control.retirement_owed = None;
-            owner.session_control.executor = None;
-            owner.session_control.lock_pending = false;
+            owner.lifecycle.session_control.retirement_owed = None;
+            owner.lifecycle.session_control.executor = None;
+            owner.lifecycle.session_control.lock_pending = false;
             // An Active event during the drain could not reactivate private work.
             // Only fresh work may start now. Retired tickets stay retired.
-            if owner.auto_lock.is_foreground() {
-                owner.private_work.active();
+            if owner.lifecycle.auto_lock.is_foreground() {
+                owner.lifecycle.private_work.active();
             }
-            owner.session_control.lock_failed = false;
-            owner.session_control.lock_receipt = Some((id, owner.generation, owner.wallet_epoch));
-            let generation = owner.generation;
-            owner.session_control.superseding_drain_finished(generation);
-            owner.session_control.touch();
-        } else if let Some(executor) = owner.session_control.executor.as_mut() {
+            owner.lifecycle.session_control.lock_failed = false;
+            owner.lifecycle.session_control.lock_receipt =
+                Some((id, owner.selection.generation, owner.selection.wallet_epoch));
+            let generation = owner.selection.generation;
+            owner
+                .lifecycle
+                .session_control
+                .superseding_drain_finished(generation);
+            owner.lifecycle.session_control.touch();
+        } else if let Some(executor) = owner.lifecycle.session_control.executor.as_mut() {
             executor.stepping = false;
         }
         drop(owner);
@@ -325,9 +336,10 @@ fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
                 super::setup_flow::lock_owner(&mut owner);
             }
             owner
+                .lifecycle
                 .private_work
                 .retire_all_except(private_work::VAULT_WORK_RETIRE_LOCK, preserve_setup_ticket);
-            owner.session_control.lock_pending
+            owner.lifecycle.session_control.lock_pending
         }
         Err(status) => return status,
     };
@@ -335,9 +347,9 @@ fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
         let status = invalidate_viewing(None, true);
         if status == VaultNativeStatus::Internal
             && let Ok(mut owner) = healthy_lock()
-            && owner.round.worker_faulted()
+            && owner.scans.round.worker_faulted()
         {
-            owner.session_control.report_cleanup_fault();
+            owner.lifecycle.session_control.report_cleanup_fault();
             drop(owner);
             erase_terminal_owned_state();
         } else {
@@ -348,9 +360,9 @@ fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
     let claim = (|| {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        let (id, claimed) = match owner.session_control.executor.as_ref() {
+        let (id, claimed) = match owner.lifecycle.session_control.executor.as_ref() {
             Some(executor) => (executor.id, false),
-            None => (owner.session_control.claim(None)?, true),
+            None => (owner.lifecycle.session_control.claim(None)?, true),
         };
         Ok((id, claimed))
     })();
@@ -373,6 +385,7 @@ fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
         && let Ok(mut owner) = healthy_lock()
     {
         let released = owner
+            .lifecycle
             .session_control
             .release_executor(id, status != VaultNativeStatus::Pending);
         drop(owner);

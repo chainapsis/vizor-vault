@@ -29,6 +29,7 @@ internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitio
 
 internal fun scriptedSessionDriver(body: (Int, Long) -> SessionTransitionResult) = object : SessionTransitionDriver {
     override fun call(command: Int, ticket: Long) = body(command, ticket)
+    override fun activityFlags() = 0
     override fun admission(purpose: Int, facts: Int) =
         scriptedAdmission(purpose, facts, body(SessionCommand.STATE, 0))
 }
@@ -65,6 +66,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     private var foreground = false
     private val permits = mutableSetOf<Long>()
 
+    override fun activityFlags() = 0
     override fun admission(purpose: Int, facts: Int) =
         scriptedAdmission(purpose, facts, call(SessionCommand.STATE, 0))
 

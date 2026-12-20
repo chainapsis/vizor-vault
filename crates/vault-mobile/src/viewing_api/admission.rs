@@ -75,7 +75,78 @@ const CREDENTIAL: u32 = 1 << VAULT_WORK_CREDENTIAL;
 const ROUND: u32 = 1 << VAULT_WORK_SIGNING_ROUND | 1 << VAULT_WORK_UNIFIED_SCAN;
 const SCANS: u32 = ROUND | 1 << VAULT_WORK_ADDRESS_SCAN;
 
+use super::presentation::{SNAPSHOT_PRIVATE_PRESENTATION, SNAPSHOT_RUST_OPERATION_ACTIVE};
+
+pub(super) struct ActivitySummary {
+    operation: bool,
+    presentation: bool,
+    fault: bool,
+    registered: u32,
+}
+
+impl ActivitySummary {
+    pub(super) fn flags(&self) -> u32 {
+        let active = self.operation || self.fault;
+        let private = active || self.presentation || self.registered != 0;
+        (u32::from(active) * SNAPSHOT_RUST_OPERATION_ACTIVE)
+            | (u32::from(private) * SNAPSHOT_PRIVATE_PRESENTATION)
+    }
+}
+
+impl ViewingOwner {
+    pub(super) fn activity_summary(&self) -> ActivitySummary {
+        self.activity_except(0)
+    }
+
+    fn activity_except(&self, credential_ticket: u64) -> ActivitySummary {
+        // A registered ticket alone may be the caller's own START or camera
+        // resume. Keep registration separate until the purpose is known.
+        ActivitySummary {
+            operation: self.flows.operation.busy()
+                || self.flows.protected.slot_busy_except(credential_ticket)
+                || self.settings.biometric_settings.active()
+                || self.settings.presentation_write.active()
+                || self.flows.setup.busy()
+                || self.flows.extra_word.active()
+                || self.flows.addition.active()
+                || self.flows.words.view().is_some()
+                || self.selection.wallet_transition,
+            // An ended settings ticket can drain its own late grant while a
+            // successor runs. Keep the presentation private during that drain.
+            presentation: self.settings.biometric_settings.busy()
+                || self.settings.presentation_write.busy()
+                || self.scans.camera.occupied()
+                || self.scans.camera_permission.busy()
+                || self.scans.address_flows.occupied()
+                || self.scans.unified_flows.occupied()
+                || self.scans.round.worker_count() != 0,
+            registered: self.lifecycle.private_work.kinds(),
+            fault: self.lifecycle.session_control.cleanup_faulted(),
+        }
+    }
+}
+
+/// Snapshot both observations atomically. An unavailable owner blocks disclosure.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_activity_flags() -> u32 {
+    const DENY: u32 = SNAPSHOT_RUST_OPERATION_ACTIVE | SNAPSHOT_PRIVATE_PRESENTATION;
+    crate::ffi_guard(
+        || super::healthy_lock().map_or(DENY, |owner| owner.activity_summary().flags()),
+        || DENY,
+    )
+}
+
 pub(super) fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
+    decide_except(owner, purpose, facts, 0)
+}
+
+/// Only the protected ticket's own credential may share that slot. Keep
+/// every other START gate, including native facts and registered work.
+pub(super) fn credential_start(owner: &ViewingOwner, facts: u32, ticket: u64) -> u32 {
+    decide_except(owner, VAULT_ADMIT_START, facts, ticket)
+}
+
+fn decide_except(owner: &ViewingOwner, purpose: u32, facts: u32, ticket: u64) -> u32 {
     use {
         VAULT_FACT_OPERATION as OPERATION, VAULT_FACT_PRESENTATION as PRESENTATION,
         VAULT_FACT_ROOT as ROOT,
@@ -90,19 +161,21 @@ pub(super) fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
         VAULT_ADMIT_OWNED => (0, u32::MAX),
         _ => return VAULT_ADMISSION_STORAGE,
     };
-    let session = &owner.session_control;
-    if facts & VAULT_FACT_CLEANUP_FAULT != 0 || session.cleanup_faulted() {
+    let activity = owner.activity_except(ticket);
+    let session = &owner.lifecycle.session_control;
+    if facts & VAULT_FACT_CLEANUP_FAULT != 0 || activity.fault {
         VAULT_ADMISSION_STORAGE
     } else if facts & VAULT_FACT_FOREGROUND == 0
         || facts & VAULT_FACT_STALE != 0
-        || !owner.auto_lock.admitted()
+        || !owner.lifecycle.auto_lock.admitted()
     {
         VAULT_ADMISSION_INACTIVE
     } else if session.admission_blocked()
-        || owner.wallet_transition
-        || owner.camera_permission.busy()
+        || owner.selection.wallet_transition
+        || owner.scans.camera_permission.busy()
         || facts & blocking != 0
-        || owner.private_work.kinds() & !(CREDENTIAL | allowed) != 0
+        || (activity.operation && blocking & OPERATION != 0)
+        || activity.registered & !(CREDENTIAL | allowed) != 0
     {
         VAULT_ADMISSION_BUSY
     } else {
@@ -150,7 +223,8 @@ pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
             }
             owner().lock().map_or(0, |owner| {
                 u32::from(
-                    !owner.session_control.cleanup_faulted() && owner.private_work.live(ticket),
+                    !owner.lifecycle.session_control.cleanup_faulted()
+                        && owner.lifecycle.private_work.live(ticket),
                 )
             })
         },

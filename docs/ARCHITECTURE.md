@@ -75,8 +75,9 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 - `VaultStore` owns the protected queue, custody admission and network activation
   in `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
   dispatches signing, export, passphrase, phrase and address requests.
-  `VaultOperationLifecycle` tracks the active operation, selected reauthorization,
-  delivery, interruption and cleanup on the same coordinator.
+  `VaultOperationLifecycle` tracks OS work and interruption. `VaultSelectedRead`
+  borrows the selected authorization and `VaultOperationDelivery` drains the
+  worker before delivering a result or returning the storage root.
   `VaultViewingReads` handles review
   and address reads. `AddressVerificationData` holds verification
   inputs and results. `VaultReadStatus` maps read statuses and `VaultFailure`
@@ -89,12 +90,37 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
   handles presentation reads. `SettingsGuidance` and `AppVersionMetadata`
   isolate OS settings and bundle queries.
 
+### Shared operation ownership
+
+`packet_schema.rs` generates the fixed-byte packet layouts and field sentinels.
+Lifecycle results carry `dirty_owners` independently of effects. Schedule the
+wake first, read each dirty snapshot and acknowledge its exact ticket and
+revision. RETIRE releases the adapter after cleanup. A stale acknowledgement
+cannot retire a successor.
+
+One VIEWING mutex protects `CustodySelection`, `SessionLifecycle`, `FlowOwners`,
+`WalletSettingsOwners` and `ScanOwners`. The lock order is Gate → Viewing →
+Session → Draft. `PostLockActions` runs deferred work outside the viewing lock.
+The activity flags (`vault_activity_flags`) project busy operation and private
+presentation together. Adapters add OS facts such as pending UI and worker drain.
+Rust checks admission again for each action.
+
+S4c–S8d share this boundary across credentials, setup, protected operations,
+settings, scanning and camera delivery. Rust publishes setup phase, revision and
+permitted actions. The adapters perform biometric prompts, protected storage
+and bounded display transfers. The specialized switch and reveal flows use
+`ProtectedFlowCore` for ticket ownership. Switch reservation precedes the OS
+root borrow. A selected generation must be bound before proof and the adapter
+waits for settlement before reporting success.
+
+### Android adapters
+
 Under the [Android vault package](../app/android/app/src/main/kotlin/com/keplr/vizor/vault),
 file names below omit `.kt`.
 
 - `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
-  `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
-  `RecoverySession`.
+  `VaultObservationChannel`. Setup uses `SetupFlowRelay` to forward
+  Rust snapshots and perform device work.
 - `AndroidWalletSession` coordinates scopes, network changes and lock settlement.
   `AndroidWalletActions` extends it with wallet entry, authenticated actions,
   disclosure and wallet command handling. The private adapter in `MainActivity`

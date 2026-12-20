@@ -308,8 +308,6 @@ open class MainActivity : FlutterActivity() {
             walletId.fill(0)
         }
     }
-    internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
-        DirectRecoveryNative(resetIfOwned)
     internal open fun resetNativeOwner(): Boolean = NativeBridge.resetOwner()
     internal open fun inspectNativeInventory(): AndroidVaultInventory = MultiWalletInventory.read(this)
     internal open fun inspectNativeCapacityReached(): Boolean =
@@ -410,14 +408,16 @@ open class MainActivity : FlutterActivity() {
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = credentialOperations?.hasPrivateWork == true || otherNativeOperationActive
+    internal val nativeOperationActive get() = otherNativeOperationActive ||
+        sessionSelection.driver.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
+    // Native launch and delivery windows can outlive the Rust ticket.
     private val otherNativeOperationActive get() =
         walletFlow != null || nativeVault.isBusy || recoveryStarting || setupBeginPending ||
-            setupFlow != null || phraseStarting || wordDisplay?.isTerminal == false ||
-            extraWordInput?.hasWork == true || additionFlow != null || accountRevealId != null ||
-            accountDisplayId != null
+            phraseStarting || accountDisplayId != null || accountRevealId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int = admissionFacts(nativeOperationActive)
+    // Lock joins actual OS owners. Never report a Rust fault as an unregistered OS worker.
+    internal fun osLifecycleFacts(): Int = admissionFacts(otherNativeOperationActive)
 
     // Rust tracks the credential itself. Only this same unlock's final READ
     // may proceed while its completed credential is waiting for the reply.

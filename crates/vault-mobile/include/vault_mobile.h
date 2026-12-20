@@ -72,6 +72,9 @@ typedef struct VaultSetupSnapshot {
   uint32_t saving_revision; /* revision that entered saving */
   uint32_t reserved; /* zero */
   uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+  uint32_t public_phase;
+  uint32_t public_revision;
+  uint32_t permitted_actions;
 } VaultSetupSnapshot;
 
 typedef struct VaultExtraWordSnapshot {
@@ -329,6 +332,8 @@ enum {
 #define VAULT_SESSION_CLEANUP_FAULT 32u
 #define VAULT_SNAPSHOT_LOCK_FAILED 1u
 #define VAULT_SNAPSHOT_ADDITION 2u
+#define VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE 4u
+#define VAULT_SNAPSHOT_PRIVATE_PRESENTATION 8u
 #define VAULT_LIFECYCLE_ACTIVE 1u
 #define VAULT_LIFECYCLE_INACTIVE 2u
 #define VAULT_LIFECYCLE_BACKGROUND 3u
@@ -1289,6 +1294,8 @@ uint32_t vault_work_pending(void);
  * it can see; Rust adds its session, Auto-lock and registered work. The order is
  * storage, inactive, busy. VAULT_FACT_STALE marks an interrupted read, which is
  * inactive. Unknown input reads as storage. */
+/* Atomic operation/private-presentation observations. Both bits set on fault. */
+uint32_t vault_activity_flags(void);
 uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 
 /* One while the registered round or scan may keep its display and continue.

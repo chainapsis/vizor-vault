@@ -45,7 +45,7 @@ fn test_wallet_root_and_doc(slots: usize) -> (RootRecord, Vec<u8>) {
         budget.complete(attempt, now).unwrap();
         if i == 0 {
             let mut owner = healthy_lock().unwrap();
-            owner.wallet = Some(std::sync::Arc::new(opened));
+            owner.selection.wallet = Some(std::sync::Arc::new(opened));
         }
     }
     let bytes = doc.prepare_write(&root).unwrap().bytes().to_vec();
@@ -145,7 +145,7 @@ fn capacity_full_returns_full_without_locking_source() {
         vault_addition_snapshot(ticket).phase,
         VAULT_ADDITION_PHASE_FULL
     );
-    assert!(healthy_lock().unwrap().wallet.is_some());
+    assert!(healthy_lock().unwrap().selection.wallet.is_some());
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -168,9 +168,9 @@ fn transfer_completes_and_registers_pending_addition_setup() {
         VAULT_ADDITION_PHASE_LOCKED
     );
     let owner = healthy_lock().unwrap();
-    assert!(owner.wallet.is_none());
+    assert!(owner.selection.wallet.is_none());
     assert!(matches!(
-        owner.wallet_addition,
+        owner.selection.wallet_addition,
         Some(wallet_selection::AdditionSetup::Pending(_))
     ));
     drop(owner);
@@ -194,7 +194,7 @@ fn pending_transfer_waits_by_wake_with_backoff() {
         "the next transfer is due at once"
     );
     // Hold a real export claim so poll_switch stays Pending.
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let r1 = transfer.revision;
     let p1 = vault_addition_step(ticket, r1, 1_010);
     assert_eq!(p1.reply, VAULT_ADDITION_OUTCOME_NONE);
@@ -210,7 +210,7 @@ fn pending_transfer_waits_by_wake_with_backoff() {
     let r2 = ready.revision;
     let p2 = vault_addition_step(ticket, r2, 1_020);
     assert_eq!(p2.wake_ms, 20);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 1_040, FRONT, 0);
     let r3 = vault_addition_snapshot(ticket).revision;
     let done = vault_addition_step(ticket, r3, 1_040);
@@ -227,7 +227,7 @@ fn stale_transfer_transitions_to_locking_and_locks_selection() {
     let cap_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, cap_rev, 1_001);
     // Clear selected wallet so begin_addition fails stale.
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr_rev = vault_addition_snapshot(ticket).revision;
     let stale = vault_addition_step(ticket, tr_rev, 1_002);
     assert_eq!(stale.reply, VAULT_ADDITION_OUTCOME_STALE);
@@ -240,8 +240,8 @@ fn stale_transfer_transitions_to_locking_and_locks_selection() {
         vault_addition_snapshot(ticket).phase,
         VAULT_ADDITION_PHASE_FAILED
     );
-    assert!(healthy_lock().unwrap().wallet.is_none());
-    assert!(healthy_lock().unwrap().wallet_addition.is_none());
+    assert!(healthy_lock().unwrap().selection.wallet.is_none());
+    assert!(healthy_lock().unwrap().selection.wallet_addition.is_none());
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -301,7 +301,7 @@ fn expiry_on_sleep_inclusive_clock_and_lock_timeout_faults() {
     assert_eq!(vault_addition_begin(ticket2, 0, 2_000, FRONT).reply, 0);
     let cap_rev2 = vault_addition_snapshot(ticket2).revision;
     vault_addition_step(ticket2, cap_rev2, 2_001);
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr_rev2 = vault_addition_snapshot(ticket2).revision;
     vault_addition_step(ticket2, tr_rev2, 2_002);
     assert_eq!(
@@ -402,7 +402,7 @@ fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let cap_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, cap_rev, 1_001);
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, tr_rev, 1_002);
     assert_eq!(
@@ -411,7 +411,7 @@ fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
     );
     // Keep command 6 pending across normal wakes up to the lock deadline: no
     // sleep gap, so the deadline itself latches cleanup uncertain.
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let mut now = 1_003;
     let mut timed_out = None;
     while now <= 121_003 {
@@ -432,7 +432,7 @@ fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
         VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
     );
     assert_ne!(vault_work_faults(), 0);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -444,10 +444,10 @@ fn long_sleep_with_pending_lock_cleans_up_inside_one_new_budget() {
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let cap_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, cap_rev, 1_001);
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, tr_rev, 1_002);
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     // The process slept past the lock deadline. One late attempt is announced,
     // its Pending answer starts one 10 s budget instead of latching a fault.
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
@@ -465,7 +465,7 @@ fn long_sleep_with_pending_lock_cleans_up_inside_one_new_budget() {
     assert_eq!(waiting.phase, VAULT_ADDITION_PHASE_LOCKING);
     assert_eq!(waiting.outcome, VAULT_ADDITION_OUTCOME_NONE);
     // The claim drops inside the budget; the next back-off locks cleanly.
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_012, FRONT, 0);
     let lock_rev = vault_addition_snapshot(ticket).revision;
     let locked = vault_addition_step(ticket, lock_rev, 121_012);
@@ -482,10 +482,10 @@ fn long_sleep_lock_budget_is_not_renewed_and_latches_at_its_end() {
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let cap_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, cap_rev, 1_001);
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr_rev = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, tr_rev, 1_002);
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
     let announced = vault_addition_snapshot(ticket);
     let first = vault_addition_step(ticket, announced.revision, 121_002);
@@ -507,7 +507,7 @@ fn long_sleep_lock_budget_is_not_renewed_and_latches_at_its_end() {
         VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
     );
     assert_ne!(vault_work_faults(), 0);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -524,7 +524,7 @@ fn ending_ticket_during_capacity_is_not_a_cleanup_fault() {
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(vault_addition_snapshot(ticket).ticket, 0);
     assert_eq!(vault_work_faults(), 0);
-    assert!(healthy_lock().unwrap().addition.flow.is_none());
+    assert!(healthy_lock().unwrap().flows.addition.flow.is_none());
 }
 
 fn viewing_payload() -> Zeroizing<Vec<u8>> {
@@ -580,7 +580,7 @@ fn extra_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleRes
 }
 
 fn inject_addition_flow(ticket: u64, painted: bool, now_ms: u64) {
-    healthy_lock().unwrap().addition.flow = Some(AdditionFlow::new(
+    healthy_lock().unwrap().flows.addition.flow = Some(AdditionFlow::new(
         ticket,
         painted,
         now_ms + ACTION_TIMEOUT_MS,
@@ -766,7 +766,7 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
     );
     let tr_snap = vault_addition_snapshot(addition_ticket);
     assert_eq!(tr_snap.phase, VAULT_ADDITION_PHASE_TRANSFERRING);
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let pending = vault_addition_step(addition_ticket, tr_snap.revision, 1_002);
     assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 10);
@@ -793,7 +793,7 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
         0
     );
     assert_eq!(extra_ack.wake_ms, 10);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     // Finish the cancelled transfer and lock the selection through real command 6.
     assert_eq!(
         vault_addition_cancel(addition_ticket, 1_020).reply,
@@ -831,7 +831,7 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
         0
     );
     assert!(matches!(
-        healthy_lock().unwrap().wallet_addition,
+        healthy_lock().unwrap().selection.wallet_addition,
         Some(wallet_selection::AdditionSetup::Pending(_))
     ));
     // The result was never acknowledged; losing the screen locks it back.
@@ -845,8 +845,8 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
     assert_eq!(revoked.action, VAULT_ADDITION_ACTION_LOCK);
     let locked_back = vault_addition_step(ticket, revoked.revision, 1_011);
     assert_eq!(locked_back.reply, VAULT_ADDITION_OUTCOME_INACTIVE);
-    assert!(healthy_lock().unwrap().wallet_addition.is_none());
-    assert!(healthy_lock().unwrap().wallet.is_none());
+    assert!(healthy_lock().unwrap().selection.wallet_addition.is_none());
+    assert!(healthy_lock().unwrap().selection.wallet.is_none());
     addition_effects_done(ticket, 0, 1_012);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(vault_work_faults(), 0);
@@ -874,7 +874,7 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
         VAULT_ADDITION_PHASE_LOCKED
     );
     assert!(matches!(
-        healthy_lock().unwrap().wallet_addition,
+        healthy_lock().unwrap().selection.wallet_addition,
         Some(wallet_selection::AdditionSetup::Pending(_))
     ));
     assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
@@ -917,8 +917,8 @@ fn lock_after_undelivered_finished_transfer_ends_inactive_without_extra_lock() {
         0
     );
     let owner = healthy_lock().unwrap();
-    assert!(owner.wallet.is_none());
-    assert!(owner.wallet_addition.is_none());
+    assert!(owner.selection.wallet.is_none());
+    assert!(owner.selection.wallet_addition.is_none());
     drop(owner);
     assert_eq!(vault_work_faults(), 0);
 }
@@ -1020,9 +1020,9 @@ fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     assert_eq!(done.phase, VAULT_ADDITION_PHASE_LOCKED);
     assert_eq!(done.outcome, VAULT_ADDITION_OUTCOME_LOCKED);
     let owner = healthy_lock().unwrap();
-    assert!(owner.wallet.is_none());
+    assert!(owner.selection.wallet.is_none());
     assert!(matches!(
-        owner.wallet_addition,
+        owner.selection.wallet_addition,
         Some(wallet_selection::AdditionSetup::Pending(_))
     ));
     drop(owner);
@@ -1049,7 +1049,7 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
         VAULT_ADDITION_OUTCOME_NONE
     );
     let tr_snap = vault_addition_snapshot(ticket);
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let pending = vault_addition_step(ticket, tr_snap.revision, 1_002);
     assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 10);
@@ -1065,7 +1065,7 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
     assert_eq!(locked_snap.action, VAULT_ADDITION_ACTION_RETIRE);
     // Clear the old claims, let the session drain finish, then prove the Lock
     // answer still waits while the addition work ticket is registered.
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, 1_011, FRONT, 0);
     let waiting = vault_lifecycle_event(LIFECYCLE_WAKE, 1_012, FRONT, lock.ticket);
     assert_eq!(
@@ -1087,8 +1087,8 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
         "terminal retire clears the work owner after its exact cleanup"
     );
     let owner = healthy_lock().unwrap();
-    assert!(owner.wallet.is_none());
-    assert!(owner.wallet_addition.is_none());
+    assert!(owner.selection.wallet.is_none());
+    assert!(owner.selection.wallet_addition.is_none());
 }
 
 #[test]
@@ -1169,13 +1169,13 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
     assert_eq!(vault_addition_begin(ticket, 0, start, FRONT).reply, 0);
     let cap = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, cap, start + 1);
-    healthy_lock().unwrap().wallet = None;
+    healthy_lock().unwrap().selection.wallet = None;
     let tr = vault_addition_snapshot(ticket).revision;
     vault_addition_step(ticket, tr, start + 2);
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     if !grace {
         let mut owner = healthy_lock().unwrap();
-        let flow = owner.addition.flow.as_mut().unwrap();
+        let flow = owner.flows.addition.flow.as_mut().unwrap();
         flow.lock_deadline = Some(CleanupDeadline::new(deadline - 500, deadline));
         flow.retry_at_ms = deadline + 10_000;
     }
@@ -1196,7 +1196,7 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
     } else {
         assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_NONE);
         let mut owner = healthy_lock().unwrap();
-        let flow = owner.addition.flow.as_mut().unwrap();
+        let flow = owner.flows.addition.flow.as_mut().unwrap();
         flow.retry_at_ms = 999_999;
         drop(owner);
         let before_grace = vault_addition_snapshot(ticket);
@@ -1213,7 +1213,7 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
         let ended = vault_addition_step(ticket, final_rev, wake + 10_000);
         assert_eq!(ended.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
     }
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let _ = vault_work_end(ticket);
 }
 
@@ -1306,13 +1306,13 @@ fn wake_only_driver_past_transfer_deadline_ends_the_addition_flow() {
         VAULT_ADDITION_OUTCOME_NONE
     );
     let deadline = 1_001 + 120_000;
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let transfer_rev = vault_addition_snapshot(ticket).revision;
     let pending = vault_addition_step(ticket, transfer_rev, deadline - 5);
     assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 5);
     assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let mut now = deadline - 5;
     let mut ended = false;
     for _ in 0..16 {

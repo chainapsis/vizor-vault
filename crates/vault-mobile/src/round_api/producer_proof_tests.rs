@@ -932,7 +932,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
     let metadata = Zeroizing::new(redisplay(&response, NOW_MS).unwrap().metadata().to_vec());
     let (published, payload, identity, generation, origin, delivery) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!("owner")
@@ -1077,7 +1077,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
         assert!(scan_status(&scan.scan).is_err());
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             let owner = OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &owner.state else {
                 panic!("retained owner")
@@ -1095,9 +1095,9 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
             assert_eq!(accepted.delivery, delivery);
             assert_eq!(responded.value.request_retire, first.request_retire.0);
             assert_eq!(responded.value.terminal_cancel, first.terminal_cancel.0);
-            assert!(viewing.round.commit_receipt.is_none());
-            assert!(viewing.round.closing.is_none());
-            assert_eq!(viewing.round.worker_count(), 0);
+            assert!(viewing.scans.round.commit_receipt.is_none());
+            assert!(viewing.scans.round.closing.is_none());
+            assert_eq!(viewing.scans.round.worker_count(), 0);
         }
         assert_eq!(
             redisplay(&response, NOW_MS).unwrap().metadata(),
@@ -1278,7 +1278,7 @@ fn prove_source_rejection(
     let metadata = redisplay(&response, NOW_MS).unwrap().metadata().to_vec();
     let (published, identity, generation, origin, delivery) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -1309,7 +1309,7 @@ fn prove_source_rejection(
     assert_eq!(redisplay(&response, NOW_MS).unwrap().metadata(), metadata);
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert!(published.ptr_eq(&Arc::downgrade(&accepted.accepted)));
         assert!(identity.ptr_eq(&Arc::downgrade(
             accepted.selected_identity.as_ref().unwrap()
@@ -1320,9 +1320,9 @@ fn prove_source_rejection(
         );
         assert_eq!(accepted.request_retire, first.request_retire.0);
         assert_eq!(accepted.terminal_cancel, first.terminal_cancel.0);
-        assert!(viewing.round.commit_receipt.is_none());
-        assert!(viewing.round.closing.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.commit_receipt.is_none());
+        assert!(viewing.scans.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
     terminal_cancel(first.terminal_cancel()).unwrap();
 }
