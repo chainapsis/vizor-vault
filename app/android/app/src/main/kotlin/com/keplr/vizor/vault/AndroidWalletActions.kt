@@ -565,8 +565,9 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     }
     /** Relays Rust's refusal. Only a replaced request or storage ticket is native's own interruption. */
     private fun inspectionInterrupted(requestEpoch: Long, result: MethodChannel.Result,
-        observed: Int = 0, current: () -> Boolean = { true }): Boolean {
-        val refusal = activity.admissionRefusal(Admit.READ, observed)
+        unlock: NativeCredentialOperation? = null, current: () -> Boolean = { true }): Boolean {
+        val refusal = (if (unlock == null) activity.admissionRefusal(Admit.READ)
+            else activity.unlockInspectionRefusal(unlock))
             ?: VaultFailureCode.INACTIVE.takeUnless { requestEpoch == vaultInspectEpoch && current() } ?: return false
         result.error(androidVaultChannelCode(refusal), "Vault inspection was interrupted.", null)
         return true
@@ -604,8 +605,12 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         inspectVaultNativeEntry().first
                     } else null
                     activity.runOnUiThread {
-                        // The credential prompt may still be leaving the foreground.
-                        if (inspectionInterrupted(requestEpoch, result, AdmissionFact.FOREGROUND) {
+                        val unlock = (result as? CredentialOperationAdmission)?.nativeOwner
+                        if (unlock == null) {
+                            result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                            return@runOnUiThread
+                        }
+                        if (inspectionInterrupted(requestEpoch, result, unlock) {
                                 activity.rustAdmission.isCurrent(refreshedTicket) && refreshedStorageTicket != null &&
                                     AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket) }) return@runOnUiThread
                         if (refreshed.state != VaultInventoryState.LOCKED ||

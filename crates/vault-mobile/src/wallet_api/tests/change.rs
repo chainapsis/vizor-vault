@@ -183,7 +183,7 @@ fn wait_for_cancel_records(expected: usize) -> Vec<(Vec<u8>, bool)> {
         if records.len() >= expected || std::time::Instant::now() >= deadline {
             return records;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -527,7 +527,7 @@ fn assert_old_pin_fails_new_pin_succeeds(root: &[u8], old_pin: &[u8], new_pin: &
 #[test]
 fn pin_change_confirm_back_typo_and_second_change_in_one_process() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let first = begin_change_at(NOW);
     probe_old_pin_to_new_prompt(first, &root, OLD_PIN, NOW);
     // Confirm Back keeps the grant and original deadline, returning to Set.
@@ -653,7 +653,7 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
     let _global = crate::global_c_abi_test_guard();
     // Waiting at the initial Current prompt before any submission has no window.
     {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let ticket = begin_change_at(NOW);
         let idle = vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 120_000, FRONT, 0);
         assert_eq!(idle.status, VaultNativeStatus::Ok);
@@ -681,7 +681,7 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
         "ack-old",
     ];
     for phase in phases {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let submitted_at = NOW + 5_000;
         let deadline = submitted_at + 120_000;
         let before_records = cancel_records().len();
@@ -919,7 +919,7 @@ fn change_biometrics_are_bound_to_old_state_and_retirement_continues() {
     let _global = crate::global_c_abi_test_guard();
     // A cancelled old-state bootstrap ends the change without touching the old PIN.
     {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let ticket = begin_change_at(NOW);
         probe_old_pin_to_policy(ticket, &root, OLD_PIN, NOW);
         complete_policy(
@@ -947,7 +947,7 @@ fn change_biometrics_are_bound_to_old_state_and_retirement_continues() {
     }
     // Confirmed invalidation retires the factor and continues the old-state change.
     {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let ticket = begin_change_at(NOW);
         probe_old_pin_to_policy(ticket, &root, OLD_PIN, NOW);
         complete_policy(
@@ -1002,7 +1002,7 @@ fn change_biometrics_are_bound_to_old_state_and_retirement_continues() {
 #[test]
 fn lock_and_cancel_after_old_proof_clear_continuation_and_leave_old_pin() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let before = cancel_records().len();
     let ticket = begin_change_at(NOW);
     probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
@@ -1064,7 +1064,7 @@ fn change_commit_without_settlement_byte_never_reports_changed() {
         crate::wallet_api::steps::STEP_OK,
         crate::wallet_api::steps::STEP_STORAGE,
     ] {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let ticket = begin_change_at(NOW);
         probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
         submit_new_pin_to_step(ticket, &root, NEW_PIN, None, NOW + 1);
@@ -1089,7 +1089,7 @@ fn change_commit_without_settlement_byte_never_reports_changed() {
 #[test]
 fn change_settlement_byte_wins_over_lost_commit_reply() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
     submit_new_pin_to_step(ticket, &root, NEW_PIN, None, NOW + 1);
@@ -1117,7 +1117,7 @@ fn change_settlement_byte_wins_over_lost_commit_reply() {
 #[test]
 fn change_lock_then_second_change_uses_only_the_old_pin() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let before = cancel_records().len();
     let first = begin_change_at(NOW);
     probe_old_pin_to_new_prompt(first, &root, OLD_PIN, NOW);
@@ -1140,7 +1140,7 @@ fn change_lock_then_second_change_uses_only_the_old_pin() {
 #[test]
 fn change_cancel_during_held_commit_keeps_durable_change_and_reports_completed_changed() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
     submit_new_pin_to_step(ticket, &root, NEW_PIN, None, NOW + 1);
@@ -1166,7 +1166,7 @@ fn change_cancel_during_held_commit_keeps_durable_change_and_reports_completed_c
 #[test]
 fn change_cancel_during_held_old_proof_commit_releases_continuation_and_keeps_old_pin() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     probe_old_pin_to_policy(ticket, &root, OLD_PIN, NOW);
     complete_policy(
@@ -1200,7 +1200,7 @@ fn change_cancel_during_held_old_proof_commit_releases_continuation_and_keeps_ol
 #[test]
 fn change_late_ack_after_cancel_releases_continuation_and_reports_cancelled() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     probe_old_pin_to_policy(ticket, &root, OLD_PIN, NOW);
     complete_policy(
@@ -1237,7 +1237,7 @@ fn change_late_ack_after_cancel_releases_continuation_and_reports_cancelled() {
 #[test]
 fn change_ended_ticket_during_prompt_and_commit_step_releases_continuation_and_token() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     // End the ticket while the new-prompt continuation is live.
     {
         let ticket = begin_change_at(NOW);
@@ -1278,7 +1278,7 @@ fn change_ended_ticket_during_prompt_and_commit_step_releases_continuation_and_t
 #[test]
 fn change_results_carry_revision_and_stale_revision_work_changes_nothing() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     let before = snap(ticket);
     let presented = ack(ticket, NOW);

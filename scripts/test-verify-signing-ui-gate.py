@@ -43,7 +43,7 @@ class SigningUiGateTest(unittest.TestCase):
                     "skipped": 0, "notRun": 0, "expectedFailures": 0,
                 },
             },
-            "completion": {"observed": True, "label": self.invocation["completion"],
+            "completion": {"preseededWallet": False, "observed": True, "label": self.invocation["completion"],
                            "evidenceSha256": "6" * 64, "installedArtifactsSha256": "8" * 64,
                            "nativeFinalHome": {
                                "source": "NativeBridge.signingRounds.hasOwner",
@@ -111,7 +111,7 @@ class SigningUiGateTest(unittest.TestCase):
             ids = {item["id"] for item in self.cases[f"{platform}-voting-completion"]["invocations"]}
             self.assertEqual(ids, {"voting-single", "voting-multi"})
 
-    def test_android_apk_pull_reports_only_exit_and_safe_context_without_retry(self):
+    def test_android_apk_hash_reports_only_exit_and_safe_context_without_retry(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         target = ["adb", "-s", "private-serial"]
         remote = "/data/app/private-install/base.apk"
@@ -132,19 +132,20 @@ class SigningUiGateTest(unittest.TestCase):
                 with self.assertRaises(android["AdapterError"]) as failure:
                     android["installed_apk"](target, package, Path("private-output.apk"), "0" * 64)
                 self.assertEqual(str(failure.exception),
-                                 f"failed to capture installed artifact for {package} "
-                                 f"(adb pull exit 17, {reason})")
+                                 f"failed to hash installed artifact for {package} "
+                                 f"(adb sha256sum exit 17, {reason})")
                 self.assertEqual(run.call_count, 2)
-                self.assertEqual(run.call_args.args[0], target + ["pull", remote, "private-output.apk"])
+                self.assertEqual(run.call_args.args[0], target + ["shell", "sha256sum", remote])
 
-    def test_android_successful_apk_pull_still_requires_selected_digest(self):
+    def test_android_successful_apk_hash_still_requires_selected_digest(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         with tempfile.TemporaryDirectory() as temporary, mock.patch("subprocess.run") as run:
             dest = Path(temporary) / "installed.apk"
             dest.write_bytes(b"synthetic")
+            hashed = hashlib.sha256(dest.read_bytes()).hexdigest().encode()
             run.side_effect = [
                 argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk", stderr=""),
-                argparse.Namespace(returncode=0, stdout="", stderr=""),
+                argparse.Namespace(returncode=0, stdout=hashed + b"  /data/app/sample/base.apk\n", stderr=b""),
             ] * 2
             capture = android["installed_apk"]
             expected = hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -214,6 +215,7 @@ class SigningUiGateTest(unittest.TestCase):
                 globals_ = android["install_build"].__globals__
                 with mock.patch.dict(globals_, {
                     "verify_apk_package": lambda *_: None,
+                    "matches_installation": lambda *_: False,
                     "digest": lambda path: "a" * 64 if str(path) == "/app.apk" else "b" * 64,
                     "installed_apk": lambda target, package, destination, sha: {
                         "package": package, "sha256": sha},
@@ -332,6 +334,8 @@ class SigningUiGateTest(unittest.TestCase):
                 "find_android_tools": lambda: (Path("/adb"), Path("/aapt")),
                 "validate_owned_emulator": lambda *_: (["adb"], {"serial": "emulator-5584"}),
                 "wait_for_package_manager": wait,
+                "load_prebuilt": lambda *_: ({}, None, None),
+                "install_build": lambda *_: ({}, {}),
                 "CAPTURE_PREFLIGHT": {"preflight": preflight},
             }):
                 with self.assertRaises(PreflightReached):
@@ -554,8 +558,7 @@ class SigningUiGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             self.exercise_preflight(Path(temporary), events)
             preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
-        builds = [("build", name) for name in ("android", "ios-batch-completion",
-                  "ios-ordinary-completion", "ios-pq16-completion", "ios-voting-completion", "RunnerTests")]
+        builds = [("build", name) for name in ("android", "ios", "RunnerTests")]
         self.assertEqual(events, builds + [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
         self.assertEqual({target for record in preflight["builds"].values() for target in record["targets"]},
                          {":app:assembleE2e", ":app:assembleE2eAndroidTest", "RunnerTests", "RunnerAppUITests"})
@@ -566,7 +569,7 @@ class SigningUiGateTest(unittest.TestCase):
                 events = []
                 with self.assertRaisesRegex(GateError, "required build failed for RunnerTests"):
                     self.exercise_preflight(Path(temporary), events, **options)
-                self.assertEqual(len(events), 6)
+                self.assertEqual(len(events), 3)
                 self.assertEqual(events[-1], ("build", "RunnerTests"))
                 self.assertTrue(all(phase == "build" for phase, _ in events))
                 preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
@@ -594,8 +597,9 @@ class SigningUiGateTest(unittest.TestCase):
             pass
 
         def preflight(*args, **kwargs):
-            self.assertEqual(kwargs["app"], Path("/built/Runner.app"))
-            device.update(fixtureInstalled=True, appearance="light", keyboardChecked=True)
+            self.assertIsNone(kwargs["app"])
+            self.assertTrue(kwargs["skip_app_container"])
+            device.update(fixtureInstalled=False, appearance="light", keyboardChecked=True)
             events.append("preflight")
 
         def reset(*args):
@@ -670,7 +674,7 @@ class SigningUiGateTest(unittest.TestCase):
 
         authorization = {"rootRecordReadDelta": 2, "selectedPasscodePromptDelta": 1,
                          "syntheticOsAuthenticationPromptDelta": 0}
-        signing = {"profile": profile, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
+        signing = {"profile": profile, "preseededWallet": True, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
                    "finishCalls": 2, "finalHome": self.result["completion"]["nativeFinalHome"],
                    "pairingSha256": "a" * 64,
                    "selectedAuthorizations": [authorization, authorization], "unifiedHandoffs": records[:2]}
@@ -690,7 +694,7 @@ class SigningUiGateTest(unittest.TestCase):
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
         validate = ios["validate_app_evidence"]
         signing = {
-            "profile": "ordinary", "scanCount": 1, "reviewCalls": 1,
+            "profile": "ordinary", "preseededWallet": False, "scanCount": 1, "reviewCalls": 1,
             "approveCalls": 1, "finishCalls": 1, "pairingSha256": "a" * 64,
             "finalHome": copy.deepcopy(self.result["completion"]["nativeFinalHome"]),
             "selectedAuthorizations": [{
@@ -753,6 +757,16 @@ class SigningUiGateTest(unittest.TestCase):
         ):
             with self.subTest(mutated=mutated), self.assertRaises(android["AdapterError"]):
                 validate(mutated, "ordinary")
+
+    def test_ordinary_requires_cold_restore_and_only_selected_profiles_can_seed(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        for invocation in ("ordinary", "independent", "pq16", "voting-single", "voting-multi"):
+            argv = android["instrumentation_command"](["adb"], invocation)
+            self.assertEqual("preseededWallet" in argv, invocation != "ordinary")
+        result = copy.deepcopy(self.result)
+        result["completion"]["preseededWallet"] = True
+        with self.assertRaises(GateError):
+            GATE["validate_result"](result, self.case, self.invocation, self.identity)
 
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)

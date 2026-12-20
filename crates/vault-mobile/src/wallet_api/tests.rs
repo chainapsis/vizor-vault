@@ -212,14 +212,18 @@ fn clock() -> [u8; 24] {
     b
 }
 fn material() -> Zeroizing<[u8; 80]> {
-    let mut words = [0; 24];
-    words[23] = 102;
-    vault_store::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
-        .unwrap()
-        .complete_restore()
-        .unwrap()
-        .protected_payload()
-        .unwrap()
+    // Only the published entropy-zero vector, never a caller's material.
+    static PUBLIC: std::sync::OnceLock<[u8; 80]> = std::sync::OnceLock::new();
+    Zeroizing::new(*PUBLIC.get_or_init(|| {
+        let mut words = [0; 24];
+        words[23] = 102;
+        *vault_store::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    }))
 }
 fn presentation_name_avatar(bytes: &[u8]) -> (String, u8) {
     assert_eq!(bytes.len(), 149);
@@ -422,12 +426,63 @@ fn open_quantum_safe_wallet() -> (Vec<u8>, Reply) {
     open_account_wallet(NetworkId::Testnet)
 }
 
+// Reuse only a sealed synthetic document. Never share an active session or
+// a reservation. round(1) installs both files and performs a real unlock.
+struct SeededWalletFixture {
+    root: Zeroizing<Vec<u8>>,
+    doc: Vec<u8>,
+    counter: Vec<u8>,
+}
+
+fn install_seeded_single_wallet() -> (Vec<u8>, Reply) {
+    static TEMPLATE: std::sync::OnceLock<SeededWalletFixture> = std::sync::OnceLock::new();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let fixture = TEMPLATE.get_or_init(|| {
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        SeededWalletFixture {
+            root,
+            doc: current.doc,
+            counter: current.counter,
+        }
+    });
+    crate::storage::with_wallet(|files| {
+        files.reset_test_files();
+        Ok(())
+    })
+    .unwrap();
+    let (current, done) = round(
+        &fixture.root,
+        &fixture.doc,
+        &fixture.counter,
+        b"012345",
+        &[],
+        1,
+        &[],
+    );
+    assert_eq!(done.code, OK);
+    (fixture.root.to_vec(), current)
+}
+
 fn open_account_wallet(network: NetworkId) -> (Vec<u8>, Reply) {
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra.to_vec();
     let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
     let (current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
     assert_eq!(done.code, OK);
+    bind_fixture_network(root, current, network)
+}
+
+fn open_seeded_wallet(network: NetworkId) -> (Vec<u8>, Reply) {
+    let (root, current) = install_seeded_single_wallet();
+    bind_fixture_network(root, current, network)
+}
+
+fn bind_fixture_network(root: Vec<u8>, current: Reply, network: NetworkId) -> (Vec<u8>, Reply) {
     // Native code binds the custody generation it opened, as the viewing fixture does.
     // SAFETY: The fixed fixture generation remains readable for this call.
     assert_eq!(

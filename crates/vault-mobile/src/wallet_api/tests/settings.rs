@@ -3,7 +3,7 @@ use crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
 use crate::viewing_api::lifecycle::{LIFECYCLE_LOCK_NOW, LIFECYCLE_WAKE};
 use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
 use crate::wallet_api::biometric_settings::*;
-use crate::wallet_api::tests::{call, open_account_wallet};
+use crate::wallet_api::tests::{call, open_seeded_wallet};
 use vault_protocol::NetworkId;
 
 const NOW: u64 = 1_000_000;
@@ -221,7 +221,7 @@ struct NativeHarness {
 
 impl NativeHarness {
     fn new(record: Option<(bool, u32)>) -> Self {
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         Self {
             root,
@@ -1310,7 +1310,7 @@ fn ending_ticket_never_waits_for_wallet_gate() {
         || snapshot(ticket).flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING != 0)
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert_eq!(
@@ -1921,7 +1921,7 @@ fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
             while snapshot(ticket).outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
                 && std::time::Instant::now() < deadline
             {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
         let terminal = snapshot(ticket);
@@ -2367,7 +2367,7 @@ fn ending_ticket_uses_command10_result_for_settings_commit_handle() {
             || crate::wallet_api::steps::cancel_records_for_test().is_empty())
             && std::time::Instant::now() < deadline
         {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let ended = snapshot(ticket);
         assert_eq!(ended.action, 0);
@@ -2687,7 +2687,7 @@ fn settings_starts_a_second_flow_after_cancel_expiry_and_ended_ticket() {
                 while crate::wallet_api::gate_entry_present_for_test()
                     && std::time::Instant::now() < deadline
                 {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
                 let ended = snapshot(first);
                 assert_eq!(ended.action, 0);

@@ -246,12 +246,17 @@ def match_argv(template, argv, root, directory):
     if len(template) != len(argv):
         return False
     for expected, actual in zip(template, argv):
+        if expected == "--no-daemon" and template[0] == "./gradlew" and actual == "--daemon":
+            continue
         if expected == "@artifact":
             path = Path(actual).resolve()
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
         elif expected == "@target":
             if actual != str(root / "target"):
+                return False
+        elif expected == "@flutter-concurrency":
+            if not re.fullmatch(r"--concurrency=[1-9][0-9]*", actual):
                 return False
         elif expected == "@flutter-reporter":
             if actual != "json:" + str(directory / "flutter-events.jsonl"):

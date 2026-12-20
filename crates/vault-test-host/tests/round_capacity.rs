@@ -40,13 +40,19 @@ const MOBILE_FRAGMENT_BYTES: usize = 300;
 const WIDE_FRAGMENT_BYTES: usize = 600;
 
 fn account_on(network: NetworkId) -> SigningAccountContext {
-    let mut words = [0; 24];
-    words[23] = 102;
-    let material = VaultDraft::restore_for_network(&words, network)
-        .unwrap()
-        .complete_restore()
-        .unwrap();
-    SigningAccountContext::from_account_export(&material.account_export().unwrap()).unwrap()
+    static ACCOUNTS: [std::sync::OnceLock<SigningAccountContext>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    ACCOUNTS[network as usize - 1]
+        .get_or_init(|| {
+            let mut words = [0; 24];
+            words[23] = 102;
+            let material = VaultDraft::restore_for_network(&words, network)
+                .unwrap()
+                .complete_restore()
+                .unwrap();
+            SigningAccountContext::from_account_export(&material.account_export().unwrap()).unwrap()
+        })
+        .clone()
 }
 
 fn account() -> SigningAccountContext {
@@ -55,7 +61,14 @@ fn account() -> SigningAccountContext {
 
 /// A payment of `recipients` recipients and four change outputs from
 /// `notes` notes of one pool.
-fn split_payment(orchard: bool, notes: usize, recipients: usize) -> BuiltPayment {
+fn split_payment(orchard: bool, notes: usize, recipients: usize) -> std::sync::Arc<BuiltPayment> {
+    type Shapes = std::collections::HashMap<(bool, usize, usize), std::sync::Arc<BuiltPayment>>;
+    static PAYMENTS: std::sync::LazyLock<std::sync::Mutex<Shapes>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = (orchard, notes, recipients);
+    if let Some(payment) = PAYMENTS.lock().unwrap().get(&key) {
+        return payment.clone();
+    }
     let shape = Payment {
         orchard_notes: if orchard { notes } else { 0 },
         ironwood_notes: if orchard { 0 } else { notes },
@@ -64,12 +77,18 @@ fn split_payment(orchard: bool, notes: usize, recipients: usize) -> BuiltPayment
         ..Payment::default()
     }
     .funded();
-    build_payment(
+    let built = build_payment(
         NETWORK,
         synthetic_nu7_target_height(NETWORK).unwrap(),
         shape,
     )
-    .unwrap()
+    .unwrap();
+    PAYMENTS
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_insert_with(|| std::sync::Arc::new(built))
+        .clone()
 }
 
 fn request(account: &SigningAccountContext, pczt: Vec<u8>) -> Result<SigningRoundRequest, Error> {
@@ -107,7 +126,7 @@ fn measure(
     orchard: bool,
     notes: usize,
     recipients: usize,
-) -> (BuiltPayment, SigningRoundRequest) {
+) -> (std::sync::Arc<BuiltPayment>, SigningRoundRequest) {
     let built = split_payment(orchard, notes, recipients);
     let request = request(account, built.signer_pczt.clone()).unwrap();
     let envelope = request.encode_sensitive().unwrap().len();
@@ -175,6 +194,11 @@ fn the_largest_one_note_transaction_fits_every_per_transaction_limit() {
         assert!(built.signer_pczt.len() <= vault_protocol::MAX_PCZT_BYTES);
         assert!(frames(&request, MOBILE_FRAGMENT_BYTES).is_some());
     }
+}
+
+#[test]
+fn multi_note_payments_fit_the_review_limits() {
+    let account = account();
     for notes in [16, 50] {
         measure(&account, false, notes, 50);
     }
@@ -783,7 +807,16 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
 /// check agrees, and the compact view bound holds its PCZT.
 #[test]
 fn every_member_kind_meets_its_producer_shape_and_view_bound() {
-    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+    check_members(NetworkId::Testnet);
+}
+
+#[test]
+fn mainnet_member_kinds_meet_their_producer_shape_and_view_bound() {
+    check_members(NetworkId::Mainnet);
+}
+
+fn check_members(network: NetworkId) {
+    {
         let account = account_on(network);
         let members = ordinary_members(network, false)
             .into_iter()
@@ -846,7 +879,7 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
         }
     }
     // Text and binary memos, and a change output without a user address.
-    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+    {
         let fixture = build_multiple_recipient_vault_fixture_for_seed_and_network(
             &SYNTHETIC_SENDER_SEED,
             4,
@@ -901,7 +934,7 @@ fn a_producer_sees_the_same_limits_vault_enforces() {
             if recipients == 50 {
                 assert!(bound * 10 <= built.signer_pczt.len() * 11, "{bound}");
             }
-            assert!(request(&account, built.signer_pczt).is_ok());
+            assert!(request(&account, built.signer_pczt.clone()).is_ok());
         }
     }
     let refused = |pczt: Vec<u8>, shape: SpendShape, cause| {
@@ -917,12 +950,16 @@ fn a_producer_sees_the_same_limits_vault_enforces() {
     // One Ironwood action over the per-pool limit.
     let over_pool = split_payment(false, 1, largest + 1);
     let shape = producer_shape(&over_pool, 1);
-    refused(over_pool.signer_pczt, shape, SpendError::ResourceActions);
+    refused(
+        over_pool.signer_pczt.clone(),
+        shape,
+        SpendError::ResourceActions,
+    );
     // Orchard funding: the largest Ironwood payment is two review items over.
     let over_items = split_payment(true, 1, largest);
     let shape = producer_shape(&over_items, 1);
     refused(
-        over_items.signer_pczt,
+        over_items.signer_pczt.clone(),
         shape,
         SpendError::ResourceReviewItems,
     );

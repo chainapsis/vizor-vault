@@ -352,6 +352,9 @@ internal class NativeCredentialOperation(
     private var workerBusy = false
     private var terminalScheduled = false
     private var terminalDelivered = false
+    private var unlockSucceeded = false
+    internal val awaitingUnlockInspection: Boolean
+        get() = unlockSucceeded && hasPrivateWork && !retiring && !cleanupFailed
     private var deferredTerminal: CredentialOperationStep? = null
     private var retryTimer: AutoCloseable? = null
     private var retryWaitMs = 0L
@@ -1014,6 +1017,8 @@ internal class NativeCredentialOperation(
         runCatching { biometricPrompt?.close() }
         biometricPrompt = null
         try {
+            unlockSucceeded = active.kind == CredentialKind.UNLOCK &&
+                active.purpose == CredentialPurpose.UNLOCK && credentialCompleted(outcome)
             active.onTerminal(outcome, grant)
         } catch (_: Exception) {
             releaseUndeliveredGrant(grant)

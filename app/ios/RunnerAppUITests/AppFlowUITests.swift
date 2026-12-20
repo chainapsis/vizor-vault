@@ -356,6 +356,10 @@ final class AppFlowUITests: XCTestCase {
     return nil
   }
 
+  private var preseededSigningWallet: Bool {
+    ProcessInfo.processInfo.environment["VAULT_SIGNING_UI_PRESEEDED"] == "1"
+  }
+
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundPq16Done") { return "pq16" }
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
@@ -902,6 +906,10 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testSharedSpendV2SigningFlow") ||
         name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--vault-ordinary-viewing-e2e"]
+    }
+    if preseededSigningWallet {
+      precondition(["two-round", "pq16", "voting-single", "voting-multi"].contains(signingRoundProfile ?? ""))
+      app.launchArguments.append("--vault-signing-round-preseeded")
     }
     if let signingRoundProfile {
       app.launchArguments += ["--vault-signing-round-e2e", signingRoundProfile]
@@ -1992,6 +2000,12 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: Bool = false) {
+    if preseededSigningWallet {
+      precondition(!useSystemKeyboardKeys)
+      unlockPublicFixtureWithPIN("123456")
+      waitForLockedHome()
+      return
+    }
     // Restore through the current welcome action. The 23-abandon + art public
     // vector is shared by the signing-round corpus and Android isolated lane.
     restoreFixture(useSystemKeyboardKeys: useSystemKeyboardKeys)

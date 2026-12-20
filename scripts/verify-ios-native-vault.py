@@ -383,6 +383,7 @@ def parse_arguments(arguments=None):
     parser.add_argument("--expect-no-recovery-design-attachments", action="store_true",
                         help="require zero attachments from the mandatory recovery design test")
     parser.add_argument("xcresult", type=Path)
+    parser.add_argument("second_xcresult", nargs="?", type=Path)
     return parser.parse_args(arguments)
 
 
@@ -415,7 +416,7 @@ def verify_no_recovery_design_attachments(bundle: Path) -> int:
         return 0
 
 
-def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
+def verify_skip_policy(summary: dict, bundle: Path, cases=None) -> list[str]:
     """Admit exactly the capture-only and fresh-process device skips, never another."""
     skipped = summary["skippedTests"]
     assert type(skipped) is int and skipped >= 0, "invalid skipped-test count"
@@ -424,6 +425,8 @@ def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
     assert skipped <= len(ALLOWED_SKIPS), "only the two intentional skips are allowed"
     allowed: list[str] = []
     for test_id, reason in ALLOWED_SKIPS:
+        if cases is not None and test_id not in cases:
+            continue
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test_id, "--compact",
@@ -457,7 +460,7 @@ def source_identity():
             "dirty": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)}
 
 
-def verify_test_inventory(summary, tree):
+def inventory_cases(summary, tree):
     cases = {}
     def visit(value):
         if isinstance(value, list):
@@ -477,6 +480,12 @@ def verify_test_inventory(summary, tree):
     assert type(summary["passedTests"]) is int and summary["passedTests"] == len(passed)
     assert type(summary["skippedTests"]) is int and summary["skippedTests"] == len(skipped)
     assert skipped <= {test_id for test_id, _ in ALLOWED_SKIPS}
+    return cases
+
+
+def verify_test_inventory(summary, tree):
+    cases = inventory_cases(summary, tree)
+    passed = [name for name, status in cases.items() if status == "Passed"]
     for test in REQUIRED_TESTS:
         assert cases.get(test) == "Passed", "missing or unpassed required native test: " + test
     counts = {}
@@ -497,20 +506,37 @@ def main():
         report.unlink(missing_ok=True)
     before = source_identity()
     assert not before["dirty"], "native gate requires a clean exact source"
-    bundle = args.xcresult.resolve(strict=True)
-    summary = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle),
-    ], text=True))
-    assert summary["result"] == "Passed" and summary["failedTests"] == 0, summary["result"]
-    assert summary["expectedFailures"] == 0
-    allowed_capture_skips = verify_skip_policy(summary, bundle)
-    devices = summary["devicesAndConfigurations"]
-    assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    tree = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle), "--compact",
-    ], text=True))
-    counts = verify_test_inventory(summary, tree)
+    bundles = [args.xcresult.resolve(strict=True)]
+    if getattr(args, "second_xcresult", None):
+        bundles.append(args.second_xcresult.resolve(strict=True))
+    owners = {}
+    trees = []
+    devices = []
+    allowed_capture_skips = []
+    summary = {"passedTests": 0, "skippedTests": 0}
+    for bundle in bundles:
+        def results(kind):
+            return json.loads(subprocess.check_output([
+                "xcrun", "xcresulttool", "get", "test-results", kind, "--path", str(bundle),
+                *(["--compact"] if kind == "tests" else []),
+            ], text=True))
+        shard = results("summary")
+        assert shard["result"] == "Passed" and shard["failedTests"] == 0, shard["result"]
+        assert shard["expectedFailures"] == 0
+        configurations = shard["devicesAndConfigurations"]
+        assert configurations and all(item["device"]["platform"] == "iOS Simulator" for item in configurations)
+        devices.extend(configurations)
+        tree = results("tests")
+        cases = inventory_cases(shard, tree)
+        assert cases and owners.keys().isdisjoint(cases), "empty or overlapping native shard"
+        owners.update(dict.fromkeys(cases, bundle))
+        allowed_capture_skips.extend(verify_skip_policy(shard, bundle, cases))
+        trees.append(tree)
+        for key in summary:
+            summary[key] += shard[key]
+    counts = verify_test_inventory(summary, trees)
     for test in REQUIRED_TESTS:
+        bundle = owners[test]
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
@@ -518,13 +544,13 @@ def main():
         assert details["testIdentifier"] == test and details["testResult"] == "Passed"
         assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
     recovery_design_attachment_count = (
-        verify_no_recovery_design_attachments(bundle)
+        verify_no_recovery_design_attachments(owners[CAPTURE_ONLY_TEST])
         if args.expect_no_recovery_design_attachments else None
     )
     assert source_identity() == before, "source changed during native verification"
     common = {
         "schema": "vault.ios-native-round-verification.v1",
-        "result": "passed", "source": before, "xcresult": str(bundle), "network": args.network,
+        "result": "passed", "source": before, "xcresult": str(bundles[0]), "xcresults": list(map(str, bundles)), "network": args.network,
         "passed_tests": summary["passedTests"], "suite_pass_counts": counts,
         "allowed_capture_only_skips": allowed_capture_skips,
         "recovery_design_attachment_count": recovery_design_attachment_count,

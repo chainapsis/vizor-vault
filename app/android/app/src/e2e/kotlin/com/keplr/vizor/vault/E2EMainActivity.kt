@@ -717,6 +717,43 @@ class E2EMainActivity : MainActivity() {
         })
     }
 
+    private fun installPublicSigningWallet(profile: String) {
+        check(profile in setOf("independent", "pq16", "voting-single", "voting-multi"))
+        check(packageName == "com.keplr.vizor.vault.e2e" && !actualSystemStoreMode)
+        val directory = testRoot.resolve("multi-wallet")
+        Files.createDirectories(directory)
+        check(Files.newDirectoryStream(directory).use { !it.iterator().hasNext() })
+        val hashes = assets.open("preseeded-wallet/manifest.json").bufferedReader().use {
+            org.json.JSONObject(it.readText())
+        }
+        fun read(name: String, size: Int): ByteArray {
+            val bytes = assets.open("preseeded-wallet/$name").use { it.readBytes() }
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            check(bytes.size == size && digest.joinToString("") { "%02x".format(it) } == hashes.getString(name))
+            return bytes
+        }
+        fun write(name: String, bytes: ByteArray) {
+            val path = directory.resolve(name)
+            Files.write(path, bytes, java.nio.file.StandardOpenOption.CREATE_NEW)
+            android.system.Os.chmod(path.toString(), 384)
+        }
+        val wrapping = AndroidVaultProfile.STRONGBOX
+        val key = testKeys.generate(wrapping)
+        check(WalletRootKeyAdmission.accepts(wrapping, key.observation))
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key.key)
+        cipher.updateAAD(WalletRootEnvelope.aad(wrapping))
+        val root = read("root64.bin", 64)
+        try {
+            WalletRootEnvelope(wrapping, cipher.iv, cipher.doFinal(root)).use { write("root.bin", it.encode()) }
+        } finally {
+            root.fill(0)
+        }
+        write("attempts.bin", read("attempts.bin", 128))
+        write("wallets.bin", read("wallets.bin", 1652))
+        syncVaultDirectory(directory)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         privacyTransitionDriver = PrivacyTransitionDriver { event, owner, facts, tuple ->
             val result = RustPrivacyTransitionDriver.call(event, owner, facts, tuple)
@@ -737,6 +774,10 @@ class E2EMainActivity : MainActivity() {
         intakeBudgetInput
         signingFaultScenario
         if (creationMode) creationModeLaunches.incrementAndGet()
+        intent.getStringExtra("vaultPreseededSigningProfile")?.let {
+            check(savedInstanceState == null)
+            installPublicSigningWallet(it)
+        }
         super.onCreate(savedInstanceState)
     }
 
