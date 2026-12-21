@@ -1,7 +1,7 @@
 //! Payment UI facts computed only from the verified members and their edges.
 use super::*;
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Action {
     Send,
@@ -13,7 +13,7 @@ pub(super) enum Action {
 }
 
 /// A member spends its immediate inputs. The round excludes verified transfers.
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CoinFunding {
     QuantumSafe,
@@ -31,7 +31,7 @@ pub(super) fn member_coin_funding(review: &SpendReview) -> Option<CoinFunding> {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CoinWarning {
     Payment,
@@ -46,7 +46,7 @@ pub(super) enum CoinWarning {
     Move,
 }
 
-#[derive(Serialize, PartialEq, Eq)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub(super) struct Presentation {
     pub(super) action: Action,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -395,10 +395,11 @@ pub(super) fn presentation(
         Action::Send if members.len() > 1 && moves_between_pools => {
             CoinWarning::BatchPaymentCrossPool
         }
-        Action::Send if members.len() > 1 => CoinWarning::BatchPayment,
-        // A single coin-funded member is version 7, which pays at most one
-        // external recipient: shielded or public, never both.
-        Action::Send if shielded_recipient && public_output => {
+        Action::Send if members.len() > 1 || (shielded_recipient && public_recipients > 0) => {
+            CoinWarning::BatchPayment
+        }
+        // Only an owned transparent output counts as a public return.
+        Action::Send if shielded_recipient && public_recipients == 0 && public_output => {
             CoinWarning::ShieldedRecipientPublicReturn
         }
         Action::Send if shielded_recipient => CoinWarning::ShieldedRecipient,
@@ -424,4 +425,166 @@ pub(super) fn presentation(
         unlisted_change_zat: unlisted_round_change(members, edges)?,
         vault_funds_zat,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vault_core::spend::{
+        QuantumSafeInput, ReceiverKind, ResourceUsage, SpendMemoKind, SpendOutput, SpendScope,
+    };
+    use vault_core::ReviewNetwork;
+
+    fn quantum_safe_review(outputs: Vec<SpendOutput>) -> SpendReview {
+        SpendReview {
+            schema_version: 1,
+            request_id: [0x11; 32],
+            request_digest: [0x22; 32],
+            network: ReviewNetwork::Testnet,
+            account_commitment: [0x33; 32],
+            transaction_version: 7,
+            consensus_branch_id: 0,
+            expiry_height: 0,
+            scope: SpendScope::Single,
+            effect_hash: [0x44; 32],
+            shielded_sighash: [0x55; 32],
+            inputs: vec![],
+            transparent_inputs: vec![],
+            quantum_safe_inputs: vec![QuantumSafeInput {
+                receiver_kind: ReceiverKind::QuantumSafe,
+                action_index: 0,
+                prevout_txid: [0x66; 32],
+                prevout_index: 0,
+                value_zat: 1_500_000,
+                commitment: [0x77; 32],
+                key_index: 0,
+                digest: [0x88; 32],
+            }],
+            outputs,
+            opaque_zero_outputs: vec![],
+            pool_balances: vec![],
+            fee_zat: 50_000,
+            conventional_fee_zat: 50_000,
+            fee_overpay_zat: 0,
+            change_index_unusual: false,
+            external_payment_zat: 0,
+            external_debit_zat: 0,
+            required_signatures: vec![],
+            action_counts: vec![],
+            resource_usage: ResourceUsage {
+                signer_pczt_bytes: 1,
+                total_actions: 1,
+                required_signatures: 1,
+                review_cbor_bytes: 1,
+            },
+        }
+    }
+
+    fn output(
+        pool: ReviewPool,
+        action_index: u32,
+        role: OutputRole,
+        address_kind: AddressKind,
+        receiver_kind: ReceiverKind,
+        amount_zat: u64,
+    ) -> SpendOutput {
+        SpendOutput {
+            pool,
+            action_index,
+            role,
+            address_kind,
+            receiver_kind,
+            address: String::from("test-address"),
+            receiver: vec![0xaa],
+            amount_zat,
+            memo: None,
+            memo_kind: SpendMemoKind::None,
+        }
+    }
+
+    #[test]
+    fn single_quantum_safe_mixed_pool_external_recipients_use_batch_payment_warning() {
+        let review = quantum_safe_review(vec![
+            output(
+                ReviewPool::Ironwood,
+                0,
+                OutputRole::ExternalPayment,
+                AddressKind::Unified,
+                ReceiverKind::Orchard,
+                400_000,
+            ),
+            output(
+                ReviewPool::Transparent,
+                0,
+                OutputRole::ExternalPayment,
+                AddressKind::Transparent,
+                ReceiverKind::Transparent,
+                300_000,
+            ),
+            output(
+                ReviewPool::Transparent,
+                1,
+                OutputRole::OwnedInternal,
+                AddressKind::QuantumSafe,
+                ReceiverKind::QuantumSafe,
+                750_000,
+            ),
+        ]);
+        let members = [RoundMemberEnvelope {
+            ordinal: 0,
+            change_index_unusual: false,
+            coin_funding: member_coin_funding(&review),
+            amounts: member_amounts(&review).unwrap(),
+            review: RoundMemberJson::new(&review, [0x99; 32]),
+        }];
+
+        let shown = presentation(&members, &[], &[]).unwrap();
+        assert_eq!(shown.action, Action::Send);
+        assert_eq!(shown.coin_funding, Some(CoinFunding::QuantumSafe));
+        assert_eq!(shown.coin_warning, Some(CoinWarning::BatchPayment));
+        assert_eq!(shown.recipient_count, 2);
+        assert_eq!(shown.public_recipient_count, Some(1));
+        assert_eq!(shown.headline_zat, 700_000);
+    }
+
+    #[test]
+    fn single_quantum_safe_shielded_recipient_with_owned_public_return_keeps_public_return_warning()
+    {
+        let review = quantum_safe_review(vec![
+            output(
+                ReviewPool::Ironwood,
+                0,
+                OutputRole::ExternalPayment,
+                AddressKind::Unified,
+                ReceiverKind::Orchard,
+                400_000,
+            ),
+            output(
+                ReviewPool::Transparent,
+                0,
+                OutputRole::OwnedInternal,
+                AddressKind::QuantumSafe,
+                ReceiverKind::QuantumSafe,
+                1_050_000,
+            ),
+        ]);
+        let members = [RoundMemberEnvelope {
+            ordinal: 0,
+            change_index_unusual: false,
+            coin_funding: member_coin_funding(&review),
+            amounts: member_amounts(&review).unwrap(),
+            review: RoundMemberJson::new(&review, [0x99; 32]),
+        }];
+
+        let shown = presentation(&members, &[], &[]).unwrap();
+        assert_eq!(shown.action, Action::Send);
+        assert_eq!(shown.coin_funding, Some(CoinFunding::QuantumSafe));
+        assert_eq!(
+            shown.coin_warning,
+            Some(CoinWarning::ShieldedRecipientPublicReturn)
+        );
+        assert_eq!(shown.recipient_count, 1);
+        assert_eq!(shown.public_recipient_count, None);
+        assert_eq!(shown.headline_zat, 400_000);
+    }
 }

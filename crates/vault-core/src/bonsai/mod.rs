@@ -80,8 +80,6 @@ pub enum PqError {
     Unsupported,
     #[error("a request must spend one to sixteen post-quantum coins or only ordinary coins")]
     InputCount,
-    #[error("this payment supports only one external recipient")]
-    MultipleExternalRecipients,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,
 
@@ -304,28 +302,6 @@ enum Signing {
     MoveIn(Vec<move_in::Input>),
 }
 
-/// Count outputs, even when two pay the same address. Own-key claims
-/// count as leaving but signing must prove them before any signature.
-fn require_single_external(outputs: &[CoinOutput]) -> Result<(), PqError> {
-    if outputs
-        .iter()
-        .filter(|output| {
-            !output.claimed_own_key
-                && matches!(
-                    output.kind,
-                    PqOutputKind::Transparent
-                        | PqOutputKind::PqTransparent
-                        | PqOutputKind::ShieldedPayment
-                )
-        })
-        .count()
-        > 1
-    {
-        return Err(PqError::MultipleExternalRecipients);
-    }
-    Ok(())
-}
-
 /// One kind of spend, checked except for its fee.
 struct Spent {
     input_value: u64,
@@ -425,10 +401,6 @@ fn checked_coins(
     if let Some(notes) = ironwood {
         outputs.extend(shielding::check(account, pczt, notes)?);
     }
-    // Quantum-Safe funds pay one other wallet, whatever its pool: public
-    // recipients and an external Ironwood payment count together.
-    require_single_external(&outputs)?;
-
     // Covers the Ironwood bundle too, except what the wallet adds after signing.
     let messages = signing_messages(pczt)?;
     if messages.len() != claims.len() {
