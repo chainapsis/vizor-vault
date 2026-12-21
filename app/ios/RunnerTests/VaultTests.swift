@@ -7616,7 +7616,11 @@ final class VaultTests: XCTestCase {
     try exerciseSetupCreate(resumeDisplays: true)
   }
 
-  private func exerciseSetupCreate(resumeDisplays: Bool) throws {
+  func testSetupExhaustedQuizShowsWordsAgainAndRestartsAtFirstWord() throws {
+    try exerciseSetupCreate(resumeDisplays: false, exhaustQuiz: true)
+  }
+
+  private func exerciseSetupCreate(resumeDisplays: Bool, exhaustQuiz: Bool = false) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -7782,6 +7786,46 @@ final class VaultTests: XCTestCase {
       var next = quizFields
       next["revision"] = fresh["revision"]
       frame = try display("wordDisplay.setup.advance", next)
+    }
+    if exhaustQuiz {
+      for remaining in [2, 1, 0] {
+        guard let first = words.first, let options = frame["choices"] as? [String],
+              let wrong = options.firstIndex(where: { $0 != first }) else {
+          XCTFail("Missing alternative choice"); return
+        }
+        let fields = owner.merging(["revision": try XCTUnwrap(frame["revision"]), "round": 1]) { _, n in n }
+        let answer = try display("quizDisplay.setup.choose", fields.merging(["slot": wrong + 1]) { _, n in n })
+        XCTAssertEqual(answer["feedback"] as? String, "wrong")
+        XCTAssertEqual(answer["triesLeft"] as? Int, remaining)
+        frame = try display("wordDisplay.setup.advance", fields)
+      }
+      XCTAssertEqual(frame["phase"] as? String, "backupExhausted")
+      XCTAssertEqual(frame["cleanup"] as? String, "settled")
+      let again = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow", owner.merging([
+        "revision": try XCTUnwrap(frame["revision"]), "action": "showWordsAgain",
+      ]) { _, n in n }) as? [String: Any])
+      XCTAssertEqual(again["phase"] as? String, "wordsReady")
+      wordFields["revision"] = try XCTUnwrap(again["revision"])
+      wordCleanup = nil
+      onMain {
+        messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) {
+          wordCleanup = $0 as? [String: Any]
+        }
+      }
+      let reread = try display("wordDisplay.setup.consume", wordFields)
+      XCTAssertTrue(reread["words"] as? [String] == words)
+      let advanced = try display("wordDisplay.setup.advance", wordFields)
+      XCTAssertEqual(advanced["cleanup"] as? String, "settled")
+      XCTAssertEqual(wordCleanup?["cleanup"] as? String, "settled")
+      let restarted = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
+        wordFields.merging(["action": "beginQuiz"]) { _, n in n }) as? [String: Any])
+      XCTAssertEqual(restarted["phase"] as? String, "quizReady")
+      XCTAssertEqual(restarted["round"] as? Int, 1)
+      XCTAssertEqual(restarted["triesLeft"] as? Int, 3)
+      let fields = owner.merging(["revision": try XCTUnwrap(restarted["revision"]), "round": 1]) { _, n in n }
+      frame = try display("wordDisplay.setup.advance", fields)
+      XCTAssertEqual(frame["status"] as? String, "choices")
+      XCTAssertEqual(frame["triesLeft"] as? Int, 3)
     }
     for index in 0..<24 {
       guard words.indices.contains(index), let options = frame["choices"] as? [String],

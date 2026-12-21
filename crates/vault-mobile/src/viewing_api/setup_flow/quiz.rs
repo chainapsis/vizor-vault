@@ -71,6 +71,13 @@ pub(super) fn reveal_words(
     }
 }
 
+// Delivery and release receipts belong to a single display pass.
+fn clear_display_revisions(flow: &mut SetupFlow) {
+    flow.delivered_words_revision = None;
+    flow.delivered_quiz_revision = None;
+    flow.released_words_revision = None;
+}
+
 pub(super) fn show_words_again(
     owner: &mut ViewingOwner,
     ticket: u64,
@@ -98,6 +105,7 @@ pub(super) fn show_words_again(
     }
     let opened = {
         let flow = owner.flows.setup.flow.as_mut().expect("flow exists");
+        clear_display_revisions(flow);
         flow.revision = flow.revision.saturating_add(1).max(1);
         flow.unacked = true;
         flow.quiz_protected = true;
@@ -213,7 +221,10 @@ pub(super) fn begin_quiz(
         return result_for(flow, VAULT_SETUP_OUTCOME_INVALID_REQUEST, now_ms);
     }
     match crate::vault_api::setup_draft_quiz_begin() {
-        Ok(issue) => apply_quiz_issue(owner, ticket, issue, now_ms),
+        Ok(issue) => {
+            clear_display_revisions(owner.flows.setup.flow.as_mut().expect("flow exists"));
+            apply_quiz_issue(owner, ticket, issue, now_ms)
+        }
         Err(_) => {
             let flow = owner.flows.setup.flow.as_mut().expect("flow exists");
             fail(
@@ -425,9 +436,7 @@ pub(super) fn resume_display(
             let opened = {
                 let flow = owner.flows.setup.flow.as_mut().expect("flow exists");
                 flow.phase = Phase::WordsReady;
-                flow.delivered_words_revision = None;
-                flow.delivered_quiz_revision = None;
-                flow.released_words_revision = None;
+                clear_display_revisions(flow);
                 flow.pending_work = VAULT_SETUP_WORK_DRAFT_WORDS;
                 flow.action = VAULT_SETUP_ACTION_WORK;
                 flow.work_issued = None;
