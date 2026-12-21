@@ -359,131 +359,142 @@ pub unsafe extern "C" fn vault_extra_word_prepare(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
-    guarded(now_ms, || {
-        if ticket == 0
-            || payload.is_null()
-            || len != PAYLOAD_BYTES
-            || crate::round_api::validate_now_ms(now_ms).is_err()
-        {
-            return invalid_result();
-        }
-        let mut immediate = None;
-        let mut context_bytes = Zeroizing::new([0u8; HANDLE_BYTES]);
-        {
-            let Ok(mut owner) = healthy_lock() else {
-                return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-            };
-            let live = owner.lifecycle.private_work.live(ticket);
-            let Some(flow) = owner
-                .flows
-                .extra_word
-                .flow
-                .as_mut()
-                .filter(|flow| flow.ticket == ticket)
-            else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
-            };
-            flow.now_ms = now_ms;
-            if flow.phase != Phase::Preparing
-                || flow.revision != revision
-                || flow.action != VAULT_EXTRA_WORD_ACTION_PREPARE
-            {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
-            }
-            if flow.retired {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
-            }
-            if !live || flow.cancel_reason.is_some() {
-                if flow.cancel_reason.is_none() {
-                    flow.enter_cancelling(CancelReason::Lock, now_ms);
-                }
-                immediate = Some(result_for(
-                    flow,
-                    flow.cancel_reason
-                        .map_or(VAULT_EXTRA_WORD_OUTCOME_INACTIVE, CancelReason::outcome),
-                    now_ms,
-                ));
-            } else if flow
-                .attempt_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline)
-            {
-                flow.enter_cancelling(CancelReason::Expired, now_ms);
-                immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_EXPIRED, now_ms));
-            } else if let Some(token) = flow.context_token.as_ref() {
-                context_bytes = Zeroizing::new(**token);
-            } else {
-                flow.enter_cancelling(CancelReason::Storage, now_ms);
-                immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STORAGE, now_ms));
-            }
-        }
-        if let Some(result) = immediate {
-            let reply = result.reply;
-            drain_context_step(ticket, now_ms);
-            maybe_advance_after_cleanup(ticket, now_ms);
-            return finalize_after_worker(ticket, reply, now_ms);
-        }
-        let mut handle = VaultNativeToken {
-            bytes: *context_bytes,
-        };
-        // SAFETY: `payload` is non-null and exactly `PAYLOAD_BYTES` long.
-        let status = passphrase_context::prepare_inner(&handle, unsafe {
-            std::slice::from_raw_parts(payload, len)
-        });
-        handle.zeroize();
-        let should_drain = {
-            let Ok(mut owner) = healthy_lock() else {
-                return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-            };
-            let live = owner.lifecycle.private_work.live(ticket);
-            let Some(flow) = owner
-                .flows
-                .extra_word
-                .flow
-                .as_mut()
-                .filter(|flow| flow.ticket == ticket)
-            else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
-            };
-            flow.now_ms = now_ms;
-            if flow.phase != Phase::Preparing || flow.revision != revision {
-                return result_for(flow, flow.current_reply(), now_ms);
-            }
-            if flow.retired && flow.phase != Phase::Cancelling {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
-            }
-            if !live || flow.cancel_reason.is_some() {
-                if flow.cancel_reason.is_none() {
-                    flow.enter_cancelling(CancelReason::Lock, now_ms);
-                }
-                true
-            } else if flow
-                .attempt_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline)
-            {
-                flow.enter_cancelling(CancelReason::Expired, now_ms);
-                true
-            } else if status == VaultNativeStatus::Ok {
-                flow.phase = Phase::Committing;
-                flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
-                flow.bump();
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
-            } else {
-                let reason = match status {
-                    VaultNativeStatus::Unavailable | VaultNativeStatus::ViewingUnavailable => {
-                        CancelReason::Unavailable
-                    }
-                    _ => CancelReason::Storage,
-                };
-                flow.enter_cancelling(reason, now_ms);
-                true
-            }
-        };
-        if should_drain {
-            drain_context_step(ticket, now_ms);
-            maybe_advance_after_cleanup(ticket, now_ms);
-        }
-        finalize_after_worker(ticket, 0, now_ms)
+    // SAFETY: caller lends the payload for the duration of this call.
+    guarded(now_ms, || unsafe {
+        prepare_inner(ticket, revision, payload, len, now_ms)
     })
+}
+
+unsafe fn prepare_inner(
+    ticket: u64,
+    revision: u32,
+    payload: *const u8,
+    len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    if ticket == 0
+        || payload.is_null()
+        || len != PAYLOAD_BYTES
+        || crate::round_api::validate_now_ms(now_ms).is_err()
+    {
+        return invalid_result();
+    }
+    let mut immediate = None;
+    let mut context_bytes = Zeroizing::new([0u8; HANDLE_BYTES]);
+    {
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+        };
+        let live = owner.lifecycle.private_work.live(ticket);
+        let Some(flow) = owner
+            .flows
+            .extra_word
+            .flow
+            .as_mut()
+            .filter(|flow| flow.ticket == ticket)
+        else {
+            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+        };
+        flow.now_ms = now_ms;
+        if flow.phase != Phase::Preparing
+            || flow.revision != revision
+            || flow.action != VAULT_EXTRA_WORD_ACTION_PREPARE
+        {
+            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+        }
+        if flow.retired {
+            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
+        }
+        if !live || flow.cancel_reason.is_some() {
+            if flow.cancel_reason.is_none() {
+                flow.enter_cancelling(CancelReason::Lock, now_ms);
+            }
+            immediate = Some(result_for(
+                flow,
+                flow.cancel_reason
+                    .map_or(VAULT_EXTRA_WORD_OUTCOME_INACTIVE, CancelReason::outcome),
+                now_ms,
+            ));
+        } else if flow
+            .attempt_deadline_ms
+            .is_some_and(|deadline| now_ms >= deadline)
+        {
+            flow.enter_cancelling(CancelReason::Expired, now_ms);
+            immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_EXPIRED, now_ms));
+        } else if let Some(token) = flow.context_token.as_ref() {
+            context_bytes = Zeroizing::new(**token);
+        } else {
+            flow.enter_cancelling(CancelReason::Storage, now_ms);
+            immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STORAGE, now_ms));
+        }
+    }
+    if let Some(result) = immediate {
+        let reply = result.reply;
+        drain_context_step(ticket, now_ms);
+        maybe_advance_after_cleanup(ticket, now_ms);
+        return finalize_after_worker(ticket, reply, now_ms);
+    }
+    let mut handle = VaultNativeToken {
+        bytes: *context_bytes,
+    };
+    // SAFETY: `payload` is non-null and exactly `PAYLOAD_BYTES` long.
+    let status = passphrase_context::prepare_inner(&handle, unsafe {
+        std::slice::from_raw_parts(payload, len)
+    });
+    handle.zeroize();
+    let should_drain = {
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+        };
+        let live = owner.lifecycle.private_work.live(ticket);
+        let Some(flow) = owner
+            .flows
+            .extra_word
+            .flow
+            .as_mut()
+            .filter(|flow| flow.ticket == ticket)
+        else {
+            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+        };
+        flow.now_ms = now_ms;
+        if flow.phase != Phase::Preparing || flow.revision != revision {
+            return result_for(flow, flow.current_reply(), now_ms);
+        }
+        if flow.retired && flow.phase != Phase::Cancelling {
+            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
+        }
+        if !live || flow.cancel_reason.is_some() {
+            if flow.cancel_reason.is_none() {
+                flow.enter_cancelling(CancelReason::Lock, now_ms);
+            }
+            true
+        } else if flow
+            .attempt_deadline_ms
+            .is_some_and(|deadline| now_ms >= deadline)
+        {
+            flow.enter_cancelling(CancelReason::Expired, now_ms);
+            true
+        } else if status == VaultNativeStatus::Ok {
+            flow.phase = Phase::Committing;
+            flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+            flow.bump();
+            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+        } else {
+            let reason = match status {
+                VaultNativeStatus::Unavailable | VaultNativeStatus::ViewingUnavailable => {
+                    CancelReason::Unavailable
+                }
+                _ => CancelReason::Storage,
+            };
+            flow.enter_cancelling(reason, now_ms);
+            true
+        }
+    };
+    if should_drain {
+        drain_context_step(ticket, now_ms);
+        maybe_advance_after_cleanup(ticket, now_ms);
+    }
+    finalize_after_worker(ticket, 0, now_ms)
 }
 
 /// Publishes the staged hidden viewing identity after native closed its
@@ -668,48 +679,49 @@ pub extern "C" fn vault_extra_word_fail(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
-    guarded(now_ms, || {
-        let reason = match outcome {
-            VAULT_EXTRA_WORD_OUTCOME_CANCELLED => CancelReason::AuthCancelled,
-            VAULT_EXTRA_WORD_OUTCOME_DENIED => CancelReason::Denied,
-            VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE => CancelReason::Unavailable,
-            VAULT_EXTRA_WORD_OUTCOME_STORAGE => CancelReason::Storage,
-            _ => return invalid_result(),
+    guarded(now_ms, || fail_inner(ticket, revision, outcome, now_ms))
+}
+
+fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLifecycleResult {
+    let reason = match outcome {
+        VAULT_EXTRA_WORD_OUTCOME_CANCELLED => CancelReason::AuthCancelled,
+        VAULT_EXTRA_WORD_OUTCOME_DENIED => CancelReason::Denied,
+        VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE => CancelReason::Unavailable,
+        VAULT_EXTRA_WORD_OUTCOME_STORAGE => CancelReason::Storage,
+        _ => return invalid_result(),
+    };
+    if ticket == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
+        return invalid_result();
+    }
+    let drain = {
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
-        if ticket == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
-            return invalid_result();
-        }
-        let drain = {
-            let Ok(mut owner) = healthy_lock() else {
-                return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-            };
-            let Some(flow) = owner
-                .flows
-                .extra_word
-                .flow
-                .as_mut()
-                .filter(|flow| flow.ticket == ticket)
-            else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
-            };
-            flow.now_ms = now_ms;
-            if flow.phase.terminal() {
-                return result_for(flow, flow.outcome, now_ms);
-            }
-            if flow.revision != revision
-                || !matches!(flow.phase, Phase::Preparing | Phase::Committing)
-            {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
-            }
-            flow.enter_cancelling(reason, now_ms);
-            true
+        let Some(flow) = owner
+            .flows
+            .extra_word
+            .flow
+            .as_mut()
+            .filter(|flow| flow.ticket == ticket)
+        else {
+            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
         };
-        if drain {
-            drain_context_step(ticket, now_ms);
-            maybe_advance_after_cleanup(ticket, now_ms);
+        flow.now_ms = now_ms;
+        if flow.phase.terminal() {
+            return result_for(flow, flow.outcome, now_ms);
         }
-        finalize_after_worker(ticket, 0, now_ms)
-    })
+        if flow.revision != revision || !matches!(flow.phase, Phase::Preparing | Phase::Committing)
+        {
+            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+        }
+        flow.enter_cancelling(reason, now_ms);
+        true
+    };
+    if drain {
+        drain_context_step(ticket, now_ms);
+        maybe_advance_after_cleanup(ticket, now_ms);
+    }
+    finalize_after_worker(ticket, 0, now_ms)
 }
 
 /// User cancel. Wipes capability and drains any pending open by wake.
@@ -1060,45 +1072,39 @@ pub unsafe extern "C" fn vault_extra_word_prepare_from_root(
     len: usize,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    if ticket == 0
-        || root.is_null()
-        || len != 64
-        || crate::round_api::validate_now_ms(now_ms).is_err()
-    {
-        return invalid_result();
-    }
-    let snapshot = vault_extra_word_snapshot(ticket);
-    if snapshot.ticket != ticket
-        || snapshot.revision != revision
-        || snapshot.action != VAULT_EXTRA_WORD_ACTION_PREPARE
-    {
-        return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
-    }
-    // SAFETY: caller lends the checked 64-byte root until this function returns.
-    let root = unsafe { std::slice::from_raw_parts(root, len) };
-    match catch_unwind(AssertUnwindSafe(|| {
-        selected_payload_for_native(ticket, root)
-    })) {
-        Ok(Ok(payload)) => {
-            // SAFETY: the zeroizing owner lives through prepare, which rechecks
-            // the exact live revision before it consumes the borrowed record.
-            unsafe {
-                vault_extra_word_prepare(ticket, revision, payload.as_ptr(), payload.len(), now_ms)
+    let _network_entry = crate::network_api::entry();
+    guarded(now_ms, || {
+        if ticket == 0
+            || root.is_null()
+            || len != 64
+            || crate::round_api::validate_now_ms(now_ms).is_err()
+        {
+            return invalid_result();
+        }
+        let snapshot = vault_extra_word_snapshot(ticket);
+        if snapshot.ticket != ticket
+            || snapshot.revision != revision
+            || snapshot.action != VAULT_EXTRA_WORD_ACTION_PREPARE
+        {
+            return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
+        }
+        // SAFETY: caller lends the checked 64-byte root until this function returns.
+        let root = unsafe { std::slice::from_raw_parts(root, len) };
+        match selected_payload_for_native(ticket, root) {
+            // SAFETY: the zeroizing payload owner lives through the synchronous call.
+            Ok(payload) => unsafe {
+                prepare_inner(ticket, revision, payload.as_ptr(), payload.len(), now_ms)
+            },
+            Err(status) => {
+                let outcome = match status {
+                    VaultNativeStatus::InvalidHandle | VaultNativeStatus::ViewingStale => {
+                        VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+                    }
+                    VaultNativeStatus::Pending => VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE,
+                    _ => VAULT_EXTRA_WORD_OUTCOME_STORAGE,
+                };
+                fail_inner(ticket, revision, outcome, now_ms)
             }
         }
-        Ok(Err(status)) => {
-            let outcome = match status {
-                VaultNativeStatus::InvalidHandle | VaultNativeStatus::ViewingStale => {
-                    VAULT_EXTRA_WORD_OUTCOME_CANCELLED
-                }
-                VaultNativeStatus::Pending => VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE,
-                _ => VAULT_EXTRA_WORD_OUTCOME_STORAGE,
-            };
-            vault_extra_word_fail(ticket, revision, outcome, now_ms)
-        }
-        Err(_) => {
-            erase_after_panic();
-            VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
-        }
-    }
+    })
 }

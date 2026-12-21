@@ -31,6 +31,7 @@ final class IOSRustSettingsRelay {
     let storageOwner: IOSVaultStorageGate.Owner?
     let storageUse: IOSVaultStorageGate.Use?
     let completion: (Result<Void, IOSVaultFailure>) -> Void
+    var observeTerminal: (([String: Any]) -> Void)?
     var pendingReply: Reply?
     var revocationWaiters: [Reply] = []
     var revocationNotified = false
@@ -185,6 +186,7 @@ final class IOSRustSettingsRelay {
     target: UInt32,
     session: Data,
     facts: UInt32,
+    observe: (() -> ([String: Any]) -> Void)? = nil,
     reply: @escaping Reply,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
@@ -241,6 +243,7 @@ final class IOSRustSettingsRelay {
     active = ActiveFlow(id: id, ticket: ticket, operation: operation, work: work,
                         storageOwner: owner, storageUse: use,
                         completion: completion, pendingReply: reply)
+    active?.observeTerminal = observe?()
     applyResultOnMain(result)
   }
 
@@ -251,7 +254,15 @@ final class IOSRustSettingsRelay {
     reply: @escaping Reply
   ) {
     precondition(Thread.isMainThread)
-    let id = packet.string(fields["operation"], maximum: 64) ?? String(repeating: "0", count: 64)
+    let operation = packet.string(fields["operation"], maximum: 64)
+    let id = operation ?? String(repeating: "0", count: 64)
+    let keys: Set<String> = method == "revoke" ? ["version", "operation"] :
+      ["version", "operation", "token", "method", "primary", "confirmation"]
+    guard operation != nil, IOSCredentialOperationOwner.validID(id),
+          case .integer(1)? = fields["version"], method == "revoke" || method == "verify",
+          Set(fields.keys) == keys else {
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
+    }
     if method == "revoke" {
       if let terminal = terminals.first(where: { $0.0 == id })?.1 { reply(terminal); return }
       guard let flow = active, flow.id == id else {
@@ -268,9 +279,7 @@ final class IOSRustSettingsRelay {
     guard flow.pendingReply == nil else {
       reply(IOSCredentialOperationOwner.failure(id, "busy")); return
     }
-    guard method == "verify",
-          Set(fields.keys) == ["version", "operation", "token", "method", "primary", "confirmation"],
-          case .null? = fields["confirmation"],
+    guard case .null? = fields["confirmation"],
           let methodName = packet.string(fields["method"], maximum: 8),
           methodName == "pin" || methodName == "password" else {
       reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
@@ -604,6 +613,7 @@ final class IOSRustSettingsRelay {
       flow.revocationNotified = true
       effects.sendRevoked(flow.id, outcome == VAULT_SETTINGS_OUTCOME_EXPIRED ? "expired" : "user")
     }
+    flow.observeTerminal?(terminal)
     reply?(terminal)
     waiters.forEach { $0(terminal) }
     flow.completion(result)

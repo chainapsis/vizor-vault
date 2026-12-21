@@ -23,6 +23,12 @@ class AppPrivacyScope extends InheritedWidget {
 
 /// A single matching opaque app frame can acknowledge OS privacy protection.
 class AppPrivacyHost extends StatefulWidget {
+  static bool effectiveCover({
+    required bool nativeCovered,
+    required bool failure,
+    required bool preparingExplicitLock,
+  }) => nativeCovered || failure || preparingExplicitLock;
+
   const AppPrivacyHost({
     super.key,
     required this.privacy,
@@ -96,8 +102,11 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
       final tuple = privacy.current;
       final failure =
           widget.lockFailure || widget.retrying || widget.retryFailed;
-      final covered =
-          privacy.covered || failure || widget.preparingExplicitLock;
+      final covered = AppPrivacyHost.effectiveCover(
+        nativeCovered: privacy.covered,
+        failure: failure,
+        preparingExplicitLock: widget.preparingExplicitLock,
+      );
       final active =
           WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;

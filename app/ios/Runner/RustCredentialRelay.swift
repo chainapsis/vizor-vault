@@ -62,6 +62,7 @@ final class IOSRustCredentialRelay {
     let storageOwner: IOSVaultStorageGate.Owner?
     let storageUse: IOSVaultStorageGate.Use?
     let parentCompletion: ((Result<Data, IOSVaultFailure>) -> Void)?
+    var observeTerminal: (([String: Any]) -> Void)?
     var pendingReply: Reply?
     var revocationWaiters: [Reply] = []
     var revocationNotified = false
@@ -532,10 +533,11 @@ final class IOSRustCredentialRelay {
   }
 
   func beginPasscodeChange(id: String, requestId: String, method: IOSWalletCredentialMethod,
-                           facts: UInt32, reply: @escaping Reply) {
+                           facts: UInt32, observe: (() -> ([String: Any]) -> Void)? = nil,
+                           reply: @escaping Reply) {
     let rustMethod = method == .password ? VAULT_CREDENTIAL_METHOD_PASSWORD : VAULT_CREDENTIAL_METHOD_PIN
     begin(id: id, kind: VAULT_CREDENTIAL_KIND_CHANGE, purpose: VAULT_CREDENTIAL_PURPOSE_CURRENT,
-          method: rustMethod, requestId: requestId, facts: facts, reply: reply)
+          method: rustMethod, requestId: requestId, facts: facts, observe: observe, reply: reply)
   }
 
   func cancelPasscodeChange(requestId: String, reply: @escaping Reply) {
@@ -585,6 +587,7 @@ final class IOSRustCredentialRelay {
                      verificationOnly: Bool = false, ownsStorage: Bool = true,
                      facts: UInt32, existingWork: IOSPrivateWorkRegistration? = nil,
                      parentCompletion: ((Result<Data, IOSVaultFailure>) -> Void)? = nil,
+                     observe: (() -> ([String: Any]) -> Void)? = nil,
                      reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     func failStart(_ code: String, _ outcome: UInt32 = VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE) {
@@ -700,6 +703,7 @@ final class IOSRustCredentialRelay {
       storageOwner: storageOwner, storageUse: storageUse,
       parentCompletion: parentCompletion, pendingReply: reply
     )
+    active?.observeTerminal = observe?()
     applyResultOnMain(result)
   }
 
@@ -1429,6 +1433,7 @@ final class IOSRustCredentialRelay {
         ? "expired" : Self.revocationReason(wasCancelled)
       effects.sendRevoked(flow.id, reason)
     }
+    flow.observeTerminal?(terminal)
     reply?(terminal)
     waiters.forEach { $0(terminal) }
     onSettlement()

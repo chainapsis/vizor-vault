@@ -425,6 +425,7 @@ impl SetupFlow {
     }
 
     pub(super) fn capture_terminal_secrets(&mut self, outcome: u32, previous_action: u32) {
+        self.save_claim = None;
         self.terminal_plan.clear();
         self.terminal_grant = None;
         self.terminal_staged = None;
@@ -571,6 +572,7 @@ impl SetupFlow {
     }
 
     pub(super) fn settle(&mut self, phase: Phase, outcome: u32, refusal: u32, action: u32) {
+        self.save_claim = None;
         let was_terminal = self.phase.terminal();
         let previous_action = self.action;
         self.phase = phase;
@@ -617,6 +619,7 @@ impl SetupFlow {
     }
 
     pub(super) fn complete_saved(&mut self) {
+        self.save_claim = None;
         if let Some(save) = self.save.as_mut() {
             save.committed = true;
             save.clear_secrets();

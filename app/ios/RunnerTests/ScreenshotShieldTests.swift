@@ -233,6 +233,20 @@ final class ScreenshotShieldTests: XCTestCase {
     XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: false), .ignore)
   }
 
+  func testUnsafeCaptureCoversIdleWindowWithoutPrivatePresentation() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: IOSVaultCoordinator(admission: admission), admission: admission, testPresentationSafe: { false })
+    XCTAssertFalse(bridge.hasPrivatePresentation)
+    let scene = SceneDelegate()
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    scene.window = window
+    scene.testNativeBridge = bridge
+    scene.reconcileCapture(safe: false)
+    XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    XCTAssertTrue(bridge.requiresPrivacyCover)
+  }
+
   func testSceneInformsWithConfirmedShieldAndIgnoresWithoutOne() {
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(admission: admission), admission: admission)

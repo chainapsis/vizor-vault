@@ -11,6 +11,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class SetupCompletionReceiptTest {
+    @Test fun failedEffectsCannotPublishSavedOrCancelledReceipts() {
+        val saved = NativeSetupSnapshot(1, SetupPhase.COMPLETED, 0, 3, SetupOutcome.COMPLETED,
+            SetupMode.CREATE, 1, 0, 0, 0, SetupCause.NONE, 1, 0, SetupFlag.RETIRED, 2, 0)
+        assertTrue(setupRetirementConfirmed(LifecycleResult(), saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult.lost, saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult(reply = SetupOutcome.INVALID_REQUEST), saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult(), 0, 1))
+        for ((outcome, code) in listOf(
+            SetupOutcome.CANCELLED to "vault_storage",
+            SetupOutcome.SCREEN_CAPTURE to "vault_screen_capture_active",
+            SetupOutcome.SCREENSHOT_EXPOSURE to "vault_recovery_screenshot_exposure",
+        )) {
+            val failed = failedSetupReceipt(id, 7L, saved, saved.copy(outcome = outcome))
+            assertEquals("failed", failed["phase"])
+            assertEquals(code, failed["code"])
+            assertFalse(failed.containsKey("cleanup"))
+        }
+        val exposed = failedSetupReceipt(id, 7L, saved, saved.copy(quizEnd = SetupCause.EXPOSURE))
+        assertEquals("exposure", exposed["quizEnd"])
+        assertEquals("uncertain", exposed["cleanup"])
+        assertEquals("vault_recovery_screenshot_exposure", exposed["code"])
+    }
+
     private val id = "ab".repeat(32)
     private class Reply : MethodChannel.Result {
         var value: Any? = null

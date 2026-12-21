@@ -40,6 +40,21 @@ class ChannelContracts(unittest.TestCase):
     def test_dart_method_rename(self):
         self.mutated(0, "native_client.dart", "'probeCapabilities'", "'probeOther'")
 
+    def test_incidental_labels_are_not_dispatch(self):
+        self.mutated(2, "NativeBridge+Purpose.swift", 'case "probeCapabilities":',
+                     'case "other":\n      switch unrelated {\n      case "probeCapabilities": break\n      }')
+        self.mutated(1, "VaultObservationChannel.kt", '"probeCapabilities" ->',
+                     '"other" -> when (unrelated) {\n "probeCapabilities" -> Unit\n }')
+
+    def test_forwarders_and_indirect_calls_cannot_hide_extra_invocations(self):
+        for owner in ("auto_lock_client.dart", "experimental_setting_client.dart"):
+            for argument in ("other", "method"):
+                with self.subTest(owner=owner, argument=argument):
+                    files = [group.copy() for group in self.sources]
+                    files[0][owner] += f"\nchannel.invokeMethod({argument});"
+                    with self.assertRaisesRegex(ValueError, "Unclassified channel invocation"):
+                        contract["check"](*files)
+
     def test_handler_rename_with_unrelated_literal_left(self):
         self.mutated(2, "NativeBridge+Purpose.swift", 'case "probeCapabilities":',
                      'case "other":\n      let unused = "probeCapabilities"')

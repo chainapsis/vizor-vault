@@ -86,9 +86,18 @@ class SceneDelegate: FlutterSceneDelegate {
     #endif
     installCaptureObserver()
     nativeBridge.didBecomeActive()
-    if captureObserver?.isSafe != true, nativeBridge.hasPrivatePresentation {
+    reconcileCapture(safe: captureObserver?.isSafe == true)
+  }
+
+  func reconcileCapture(safe: Bool) {
+    guard safe else {
+      nativeBridge.wordDisplayWillCover(reason: "capture")
+      installPrivacyCover()
       nativeBridge.captureProtectionChanged()
+      nativeBridge.wordDisplayDidCover()
+      return
     }
+    nativeBridge.resumeCredentialVisualProtectionIfSafe()
     removePrivacyCoverIfSafe()
   }
 
@@ -102,15 +111,7 @@ class SceneDelegate: FlutterSceneDelegate {
       nativeBridge.screenshotShieldConfirmed = { [weak self] in self?.screenshotShieldConfirmed == true }
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
-        if !observer.isSafe, self.nativeBridge.hasPrivatePresentation {
-          self.nativeBridge.wordDisplayWillCover(reason: "capture")
-          self.installPrivacyCover()
-          self.nativeBridge.captureProtectionChanged()
-          self.nativeBridge.wordDisplayDidCover()
-        } else if observer.isSafe {
-          self.nativeBridge.resumeCredentialVisualProtectionIfSafe()
-        }
-        self.removePrivacyCoverIfSafe()
+        self.reconcileCapture(safe: observer.isSafe)
       }
       window.addSubview(observer)
       observer.attach()

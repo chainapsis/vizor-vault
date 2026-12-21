@@ -709,7 +709,7 @@ def collect_step(directory, check_id, specification, receipt):
         return {"outcomes": [{"id": label, "status": "PASSED", "cause": ""} for label in labels],
                 "complete": complete, "gaps": [] if complete else ["missing_duplicate_or_unknown_labels"]}
     if kind in ("unittest", "unittest-methods"):
-        totals = re.findall(r"Ran (\d+) tests? in ", raw)
+        totals = re.findall(r"^Ran (\d+) tests? in ", raw, re.MULTILINE)
         complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
         outcomes = []
         for name, container, result in re.findall(r"^(test\w+) \(([^)]+)\) \.\.\. (ok|FAIL|ERROR|skipped[^\n]*)$", raw, re.MULTILINE):
@@ -718,6 +718,16 @@ def collect_step(directory, check_id, specification, receipt):
                              "status": "PASSED" if result == "ok" else "SKIPPED" if result.startswith("skipped") else "FAILED",
                              "cause": raw.partition("======================================================================")[2] if result in ("FAIL", "ERROR") else ""})
         gaps = [] if complete else ["missing_unittest_summary"]
+        summary_only = not outcomes
+        if kind == "unittest":
+            success = re.search(r"^OK(?: \(skipped=(\d+)\))?\s*\Z", raw, re.MULTILINE)
+            if len(totals) != 1 or not success:
+                gaps.append("ambiguous_or_failed_unittest_summary")
+            elif int(success[1] or 0) >= int(totals[0]):
+                gaps.append("no_executed_unittest")
+            elif summary_only:
+                # Dot-mode reports one suite outcome, never individual method coverage.
+                outcomes.append({"id": "unittest/summary", "status": "PASSED", "cause": ""})
         if kind == "unittest-methods":
             # A suite summary alone cannot establish which methods actually ran.
             if len(totals) != 1 or len(outcomes) != int(totals[0]):
@@ -731,7 +741,7 @@ def collect_step(directory, check_id, specification, receipt):
                     gaps.append("unverified_method:" + anchor)
         return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps,
                 "testCount": int(totals[-1]) if totals else 0,
-                "evidenceLevel": "per_method" if outcomes else "unfiltered_unittest_summary"}
+                "evidenceLevel": "unfiltered_unittest_summary" if summary_only else "per_method"}
     raise ValueError("unknown artifact format: " + kind)
 
 
@@ -928,7 +938,7 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None, 
             inventories[check_id] = result
             expected[coverage_id] = {"required": specification.get("required", True)}
             rows = result["outcomes"]
-            coverage = check_coverage(rows, []) if specification.get("format") != "unittest" else {"status": "PASSED"}
+            coverage = check_coverage(rows, [])
             if not result["complete"]:
                 coverage = {"status": "NOT_RUN", "reason": "incomplete_evidence", "gaps": result["gaps"]}
             elif any(row["status"] == "FAILED" for row in rows):

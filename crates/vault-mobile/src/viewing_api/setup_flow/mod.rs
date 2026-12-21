@@ -414,6 +414,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn save_claim_is_erased_at_every_terminal_boundary() {
+        for path in 0..4 {
+            let mut flow =
+                SetupFlow::new(9, VAULT_SETUP_MODE_CREATE, 100, 1, EntryKind::EmptyStore);
+            flow.save_claim = Some((VAULT_SETUP_WORK_SAVE_STAGE, Zeroizing::new(vec![7; 64])));
+            match path {
+                0 => flow.settle(
+                    Phase::Failed,
+                    VAULT_SETUP_OUTCOME_STORAGE,
+                    VAULT_SETUP_REFUSAL_STORAGE,
+                    VAULT_SETUP_ACTION_RETIRE,
+                ),
+                1 => flow.capture_terminal_secrets(VAULT_SETUP_OUTCOME_CANCELLED, 0),
+                2 => flow.complete_saved(),
+                _ => {
+                    drop(transitions::take_abandoned_tokens(&mut flow));
+                }
+            }
+            assert!(flow.save_claim.is_none());
+        }
+    }
+
+    #[test]
     fn continuation_mask_tracks_release_suspend_and_retirement() {
         let mut flow = SetupFlow::new(9, VAULT_SETUP_MODE_CREATE, 100, 1, EntryKind::EmptyStore);
         let initial = flow.snapshot(false);

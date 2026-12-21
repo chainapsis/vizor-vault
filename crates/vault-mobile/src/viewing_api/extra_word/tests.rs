@@ -84,6 +84,27 @@ fn effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
 }
 
 #[test]
+fn root_prepare_stale_reply_preserves_pending_lifecycle_wake() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    let submitted = submit(ticket, &token, b"first", b"first", 1_001);
+    assert!(submitted.wake_ms > 1);
+    let root = [0u8; 64];
+    let _nested = crate::network_api::entry();
+    // SAFETY: root remains readable and the stale revision cannot consume it.
+    let result =
+        unsafe { vault_extra_word_prepare_from_root(ticket, 0, root.as_ptr(), root.len(), 1_002) };
+    assert_eq!(result.reply, VAULT_EXTRA_WORD_OUTCOME_STALE);
+    assert_eq!(result.wake_ms, submitted.wake_ms - 1);
+    drop(_nested);
+    vault_extra_word_cancel(ticket, 1_003);
+    effects_done(ticket, 0, 1_004);
+    finish_clean(ticket);
+}
+
+#[test]
 fn ready_lifecycle_and_direct_close_wakes_survive_owner_merges() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);

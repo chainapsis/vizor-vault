@@ -799,6 +799,25 @@ final class SecurityLogTests: XCTestCase {
         return securityLifecycle(flags: event == VAULT_SECURITY_EVENT_END ? VAULT_SECURITY_FLAG_LOG_FLUSH : 0)
       }, signal: { _, _, _, _ in securityLifecycle() })
     var originals: [Any?] = []
+    for (method, source, status) in [
+      ("launchVaultPasscodeChange", VAULT_SECURITY_SOURCE_PASSCODE_CHANGED, "changed"),
+      ("configureVaultBiometrics", VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, "configured"),
+      ("configureVaultSigningSettings", VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, "configured"),
+    ] {
+      let finish = observer.credentialCompletion(FlutterMethodCall(methodName: method, arguments: nil))
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN])
+      XCTAssertEqual(calls.first?.2, UInt64(source))
+      let value = IOSCredentialOperationOwner.donePayload("fixture", outcome: "completed", selectionSession: nil,
+        value: ["status": status], retired: false)
+      finish(value); finish(value)
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END])
+      calls.removeAll()
+      observer.credentialCompletion(FlutterMethodCall(methodName: method, arguments: nil))(
+        IOSCredentialOperationOwner.failure("fixture", "cleanupUncertain"))
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+      calls.removeAll()
+    }
+    ticket = 0
     let result = observer.wrap(FlutterMethodCall(methodName: "finishSharedSpend", arguments: nil)) {
       originals.append($0)
     }

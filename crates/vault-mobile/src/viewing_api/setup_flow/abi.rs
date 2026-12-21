@@ -394,9 +394,11 @@ pub unsafe extern "C" fn vault_setup_save(
     match catch_unwind(AssertUnwindSafe(|| {
         test_panic_point();
         let Ok(root) = copy_bounded(root, root_len, 64) else {
+            discard_save_claim(ticket, revision, work);
             return VaultMobileBuffer::empty();
         };
         let Ok(os) = copy_bounded(os, os_len, 24) else {
+            discard_save_claim(ticket, revision, work);
             return VaultMobileBuffer::empty();
         };
         let Some(mut reply) = execute_save(ticket, revision, work, &root, &os) else {
@@ -406,6 +408,7 @@ pub unsafe extern "C" fn vault_setup_save(
     })) {
         Ok(buffer) => buffer,
         Err(_) => {
+            discard_save_claim(ticket, revision, work);
             panic_lock();
             VaultMobileBuffer::empty()
         }

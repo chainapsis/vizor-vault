@@ -38,6 +38,27 @@ internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val fla
     }
 }
 
+/** An Activity can remain resumed behind the notification shade. */
+internal class WindowActivity {
+    private var resumed = false
+    var focused = false
+        private set
+    private var active = false
+    fun resume(activate: () -> Unit) {
+        resumed = true
+        if (focused && !active) { active = true; activate() }
+    }
+    fun pause(deactivate: () -> Unit) {
+        resumed = false
+        if (active) { active = false; deactivate() }
+    }
+    fun focus(value: Boolean, activate: () -> Unit, deactivate: () -> Unit) {
+        focused = value
+        if (value && resumed) resume(activate)
+        if (!value && active) { active = false; deactivate() }
+    }
+}
+
 /**
  * Reports lifecycle, Lock and hidden close to their one Rust owner and runs
  * what it returns: effects from the lowest bit up, one timer, one worker step.
@@ -64,10 +85,11 @@ internal class AndroidLifecycleDriver(
         { PermissionSnapshot.decode(NativeBridge.permissionSnapshot(it)) }
 
     fun attach(host: Host) { hosts.add(host) }
-    fun start(host: Host) {
+    fun start(host: Host, activate: Boolean = true) {
         // The last started host is the one a user sees and the one facts describe.
         if (hosts.remove(host)) hosts.add(host)
-        started.add(host); active()
+        started.add(host)
+        if (activate) active()
     }
     fun active() = admitted(send(LifecycleEvent.ACTIVE))
     /** Only the paused screen and a replaced one are addressed alone. */

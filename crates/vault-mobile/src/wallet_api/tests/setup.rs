@@ -6710,6 +6710,42 @@ fn addition_decision_retries_busy_renew_with_shared_backoff_instead_of_locking()
 }
 
 #[test]
+fn malformed_save_input_spends_the_matching_claim() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    start_save(ticket, NOW, false);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    let claim = android_work(ticket);
+    assert_eq!(claim.work, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(claim.bytes.len, 0);
+    let oversize = [0u8; 65];
+    {
+        // SAFETY: the oversize slice is live and the OS input is empty.
+        let refused = unsafe {
+            crate::vault_setup_save(
+                ticket,
+                claim.revision,
+                claim.work,
+                oversize.as_ptr(),
+                oversize.len(),
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert!(refused.data.is_null());
+        assert_eq!(refused.len, 0);
+    }
+    assert!(execute_save(ticket, claim.revision, claim.work, &[0; 64], b"2026-01").is_none());
+}
+
+#[test]
 fn android_save_claim_hides_grants_and_rejects_stale_or_duplicate_execution() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

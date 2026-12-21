@@ -103,12 +103,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         SetupPhase.CANCELLED -> "cancelled"
         SetupPhase.CANCELLED_AFTER_BACKUP_EXHAUSTION -> "cancelledAfterBackupExhaustion"
         SetupPhase.FAILED -> "failed" else -> "failed" }
-    private fun quizEndWire(cause: Int): String? = when (cause) { SetupCause.CANCELLED -> "cancelled"
-        SetupCause.INTERRUPTED -> "interrupted"
-        SetupCause.UNAVAILABLE -> "unavailable"
-        SetupCause.EXPIRED -> "expired"
-        SetupCause.CAPTURE -> "capture"
-        SetupCause.EXPOSURE -> "exposure" else -> null }
     private fun terminalCode(snap: NativeSetupSnapshot): String = when (snap.outcome) { SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> "vault_storage"
         SetupOutcome.EXPIRED -> "vault_expired"
         SetupOutcome.INACTIVE -> if (snap.quizEnd == SetupCause.INTERRUPTED) "vault_recovery_interrupted" else "vault_inactive"
@@ -135,8 +129,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             "vault_screen_capture_active" -> VaultFailureCode.SCREEN_CAPTURE_ACTIVE
             "vault_recovery_screenshot_exposure" -> VaultFailureCode.RECOVERY_SCREENSHOT_EXPOSURE else -> VaultFailureCode.STORAGE
         })) }
-    fun snapshot(): Map<String, Any> { return publicMap(refresh()) }
-    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = buildMap { val phase = phaseWire(snap.publicPhase)
+    fun snapshot(): Map<String, Any> = terminalMap ?: publicMap(refresh())
+    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = terminalMap ?: buildMap { val phase = phaseWire(snap.publicPhase)
         put("version", 1); put("id", id); put("generation", generation); put("revision", snap.publicRevision.toLong())
         put("phase", phase)
         when (phase) { "lockChoice" -> { put("method", if (snap.method == SetupMethod.PASSWORD) "password" else "pin")
@@ -475,7 +469,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 runCatching { host.setupLifecycleEvent(LifecycleEvent.SETUP_FLOW_END, ticket, facts) }
             }
             runCatching { apply(backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())) }
-            host.finishScope(scope, false) { finalizeRetire() }
+            host.finishScope(scope, false) { finalizeRetire(false, snap) }
         })
     }
     private fun eraseCause(snap: NativeSetupSnapshot): Int { if (snap.quizEnd in 1..6) return snap.quizEnd
@@ -506,8 +500,11 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val done = relay.acknowledge(snap.revision) {
             backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())
         } ?: return
-        val cleanupClean = verified && done.status == VaultStatusCode.OK && !host.custodyFault
-        host.finishScope(scope, cleanupClean) { finalizeRetire() } }
+        val receipt = refresh()
+        val cleanupClean = verified && !host.custodyFault && isTerminalPhase(receipt.phase) &&
+            setupRetirementConfirmed(done, receipt.flags, receipt.cleanup)
+        if (!cleanupClean) host.custodyMarkFault()
+        host.finishScope(scope, cleanupClean) { finalizeRetire(cleanupClean, snap) } }
     private fun prepareNativeRetire(): Boolean { var clean = wipeWordBuffer()
         if (!displayTerminalDelivered()) { deliverDisplayTerminal(WordDisplayEnd.CANCELLED, uncertain = false) }
         displayRequest = null; displayAwaitRequest = null; pendingConsume = null; pendingAdvance = null
@@ -515,12 +512,14 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         biometricEnrollment = null; biometricBound = false
         saveStore = null
         return clean }
-    private fun finalizeRetire() { if (retired) return
+    private fun finalizeRetire(clean: Boolean, prior: NativeSetupSnapshot) { if (retired) return
         retired = true; retireInFlight = false
         val snap = refresh()
         snapshot = snap
         observeSnapshot()
-        val map = publicMap(snap).also { terminalMap = it; terminalPublished = true }
+        val map = if (clean && !host.custodyFault) publicMap(snap) else failedSetupReceipt(id, generation, snap, prior)
+        terminalMap = map
+        terminalPublished = true
         val admission = credentialAdmission
         credentialAdmission = null; credentialChild = null
         admission?.success(map)
@@ -749,4 +748,40 @@ internal fun settleSetupErase(
     } catch (_: Exception) { false }
     if (!accepted) fault()
     return accepted
+}
+
+internal fun setupRetirementConfirmed(done: LifecycleResult, flags: Int, cleanup: Int): Boolean =
+    done.status == VaultStatusCode.OK && flags and SetupFlag.RETIRED != 0 && cleanup == 1 &&
+        done.reply !in setOf(SetupOutcome.INVALID_REQUEST, SetupOutcome.ABSENT, SetupOutcome.STALE,
+            SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN)
+
+private fun quizEndWire(cause: Int): String? = when (cause) { SetupCause.CANCELLED -> "cancelled"
+    SetupCause.INTERRUPTED -> "interrupted"
+    SetupCause.UNAVAILABLE -> "unavailable"
+    SetupCause.EXPIRED -> "expired"
+    SetupCause.CAPTURE -> "capture"
+    SetupCause.EXPOSURE -> "exposure" else -> null }
+
+// Fail only the outgoing receipt. Rust owns the snapshot and its revision.
+internal fun failedSetupReceipt(
+    id: String, generation: Long, current: NativeSetupSnapshot, prior: NativeSetupSnapshot,
+): Map<String, Any> = buildMap {
+    put("version", 1)
+    put("id", id)
+    put("generation", generation)
+    put("revision", current.publicRevision.toLong())
+    put("phase", "failed")
+    val cause = current.quizEnd.takeUnless { it == SetupCause.NONE } ?: prior.quizEnd
+    quizEndWire(cause)?.let {
+        put("quizEnd", it)
+        put("cleanup", "uncertain")
+    }
+    val outcomes = listOf(current.outcome, prior.outcome)
+    put("code", when {
+        cause == SetupCause.EXPOSURE -> "vault_recovery_screenshot_exposure"
+        cause == SetupCause.CAPTURE -> "vault_screen_capture_active"
+        SetupOutcome.SCREENSHOT_EXPOSURE in outcomes -> "vault_recovery_screenshot_exposure"
+        SetupOutcome.SCREEN_CAPTURE in outcomes -> "vault_screen_capture_active"
+        else -> "vault_storage"
+    })
 }

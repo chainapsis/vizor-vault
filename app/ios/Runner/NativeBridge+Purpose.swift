@@ -102,7 +102,7 @@ extension NativeBridge {
     guard !routing.rustCredentialRelay.isBusy,
           !routing.rustSettingsRelay.isBusy else {
       if method == "finishSharedSpend", let parentID {
-        result(Self.sharedSpendError(id: parentID, failure: .busy))
+        observeContext(result)(Self.sharedSpendError(id: parentID, failure: .busy))
       } else { result(Self.flutterError(code: "vault_busy", message: "Credential work is already active.")) }
       return
     }
@@ -124,7 +124,8 @@ extension NativeBridge {
       }
       let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
       routing.rustCredentialRelay.beginPasscodeChange(
-        id: operation, requestId: id, method: credMethod, facts: facts, reply: observeContext(result))
+        id: operation, requestId: id, method: credMethod, facts: facts,
+        observe: { self.routing.securityLogObserver.credentialCompletion(call) }, reply: observeContext(result))
       return
     }
     if method == "configureVaultBiometrics" || method == "configureVaultSigningSettings" {
@@ -157,7 +158,8 @@ extension NativeBridge {
       let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
       routing.rustSettingsRelay.begin(
         id: operation, operation: settingsOp, target: target,
-        session: sessionData, facts: facts, reply: observeContext(result)
+        session: sessionData, facts: facts,
+        observe: { self.routing.securityLogObserver.credentialCompletion(call) }, reply: observeContext(result)
       ) { [weak self] _ in
         guard let self else { return }
         if self.requiresPrivacyCover {
@@ -612,11 +614,7 @@ extension NativeBridge {
       }
       result(networkStateResponse())
     case "networkSwitch":
-      guard let args = call.arguments as? [String: Any], args.count == 3,
-            args["version"] as? Int == 2, let value = args["target"] as? UInt32,
-            let expectedSession = (args["session"] as? String)
-              .flatMap(IOSWalletSelectionSession.init(wire:)),
-            let target = IOSVaultNetwork(rawValue: value), target != .selected else {
+      guard let (target, expectedSession) = IOSPresentationRequest.networkSwitch(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid network selection.")); return
       }
       guard !refuses(VAULT_ADMIT_START, result, "Finish the current step before switching networks.") else { return }

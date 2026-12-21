@@ -273,6 +273,52 @@ void main() {
       ),
     );
   });
+  for (final failed in [false, true]) {
+    testWidgets(
+      'lock cover drops screenshot notice and consumes back (failed=$failed)',
+      (tester) async {
+        final controller = _controller(ProductNative());
+        addTearDown(controller.dispose);
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        );
+        final screenshots = StreamController<void>.broadcast(sync: true);
+        addTearDown(screenshots.close);
+        await tester.pumpWidget(
+          VaultApp(
+            credentialClient: appCredentialClient(),
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
+            controller: controller,
+            vaultService: vault,
+            screenshotBlockedEvents: screenshots.stream,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        if (failed) {
+          vault.sessions.locking(failed: true);
+          expect(app.privacyLockFailure, isTrue);
+        } else {
+          unawaited(app.lockWallet());
+          expect(app.preparingExplicitLock, isTrue);
+        }
+        screenshots.add(null);
+        expect(await tester.binding.handlePopRoute(), isTrue);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const ValueKey('screenshot-blocked-sheet'),
+            skipOffstage: false,
+          ),
+          findsNothing,
+        );
+      },
+    );
+  }
   for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
     testWidgets('screenshot shield notice keeps setup ${viewport.name}', (
       tester,

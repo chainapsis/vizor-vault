@@ -3,6 +3,7 @@
 
 Use explicit failures throughout. A bare assert would disappear under Python -O.
 """
+from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -55,7 +56,7 @@ INDIRECT = {
     "vault_client.dart": "vaultInspect configureVaultBiometrics configureVaultSigningSettings",
     "recovery_client.dart": "continueSetupFlow",
 }
-INVOKE = re.compile(r"\.invoke(?:Map|List)?Method(?:<[^()]*>)?\(\s*([^,\n)]*)")
+INVOKE = re.compile(r"\.invoke(?:Map|List)?Method(?:<[^()]*>)?\(\s*((?:[^,\n()]|\([^(),\n]*\))*)")
 LITERAL = re.compile(r"""['"](\w+)['"]""")
 
 
@@ -69,16 +70,41 @@ def sources(folder, suffix):
     return files
 
 
+# Dynamic invocations are reviewed by expression and multiplicity. Being a
+# forwarding file does not authorize another dynamic endpoint.
+DYNAMIC = {
+    "haptics.dart": ["pattern"],
+    "presentation_preferences_client.dart": ["method", "method"],
+    "experimental_setting_client.dart": ["method"],
+    "app_appearance_client.dart": ["method"],
+    "auto_lock_client.dart": ["method"],
+    "password_keyboard_preference.dart": ["value == null ? 'passwordKeyboardRead' : 'passwordKeyboardWrite'"],
+    "pin_shuffle_controller.dart": ["method ?? (value == null ? 'pinShuffleRead' : 'pinShuffleWrite')"],
+    "home_presentation_client.dart": ["method"],
+    "signing_round_client.dart": ["method"],
+    "recovery_client.dart": ["command"],
+    "unified_scan_client.dart": ["method"],
+    "retirement_client.dart": ["method"],
+    "vault_client.dart": ["method", "method"],
+    "passphrase_client.dart": ["method"],
+    "account_avatar_client.dart": ["method"],
+    "address_check_client.dart": ["method"],
+}
+
+
 def methods(dart):
     routes = {}
     for name, text in dart.items():
         names = set()
+        dynamic = []
         for argument in INVOKE.findall(text):
             literal = LITERAL.fullmatch(argument.strip())
             if literal:
                 names.add(literal[1])
-            elif name not in FORWARDERS and name not in INDIRECT:
-                raise ValueError(f"Unclassified channel invocation in {name}")
+            else:
+                dynamic.append(argument.strip())
+        if Counter(dynamic) != Counter(DYNAMIC.get(name, [])):
+            raise ValueError(f"Unclassified channel invocation in {name}")
         for wrapper in FORWARDERS.get(name, "").split():
             calls = re.findall(r"\b" + wrapper + r"""\s*\(\s*['"](\w+)['"]""", text)
             if not calls:
@@ -93,24 +119,67 @@ def methods(dart):
     return routes
 
 
-def handlers(text):
-    # Kotlin when labels, Swift case labels, and explicit method guards.
-    labels = re.findall(r'(?m)^\s*(?:case\s+)?("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*(?:->|:)', text)
-    names = set(re.findall(r'\bmethod\s*[!=]=\s*"(\w+)"', text))
-    for label in labels:
-        names.update(LITERAL.findall(label))
-    for group in re.findall(r'\bcase\s+(\.\w+(?:\s*,\s*\.\w+)*)\s*:', text):
-        names.update(re.findall(r'\.(\w+)', group))
-    for group in re.findall(r'\bmethod\s+!?in\s+setOf\(([^)]*)\)', text):
+# Only adapters dispatching the native channel may supply route evidence.
+# Observers, validation tables and test fixtures can repeat the same names.
+NATIVE = {
+    "Android": """
+        MainActivity.kt AndroidScanSession.kt AndroidSetupSession.kt AndroidWalletActions.kt
+        AutoLock.kt ConnectionSettings.kt VaultObservationChannel.kt WalletPresentationChannel.kt
+        WalletSettingsChannel.kt AndroidWalletSecurityLogObserver.kt
+    """.split(),
+    "iOS": """
+        NativeBridge+Purpose.swift NativeBridge+Setup.swift NativeBridge+ScanSession.swift
+        SettingsGuidance.swift WalletPresentationChannel.swift WalletSettingsChannel.swift IOSWalletSecurityLogObserver.swift
+    """.split(),
+}
+
+
+def dispatch_bodies(text, owner):
+    # Keep only direct branches, excluding nested switches and callbacks.
+    selector = r"switch\s+call\.method|when\s*\(\s*call\.method\s*\)"
+    if owner == "WalletPresentationChannel.swift":
+        selector = r"switch\s+self"
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    for start in re.finditer(r"\b(?:" + selector + r")\s*\{", text):
+        depth = 1
+        cursor = start.end()
+        body = []
+        for token in tokens.finditer(text, cursor):
+            if token[0] == "{":
+                if depth == 1:
+                    body.append(text[cursor:token.start()])
+                depth += 1
+            elif token[0] == "}":
+                depth -= 1
+                if depth == 0:
+                    body.append(text[cursor:token.start()])
+                    yield "\n".join(body)
+                    break
+                if depth == 1:
+                    cursor = token.end()
+        else:
+            raise ValueError(f"Unclosed channel dispatcher in {owner}")
+
+
+def handlers(text, owner):
+    names = set(re.findall(r'\bcall\.method\s*[!=]=\s*"(\w+)"', text))
+    for group in re.findall(r'\bcall\.method\s+!?in\s+setOf\(([^)]*)\)', text):
         names.update(LITERAL.findall(group))
-    for key, value in re.findall(r'const val (\w+) = "(\w+)"', text):
-        if re.search(r'\b' + key + r'\s*->', text):
-            names.add(value)
+    for body in dispatch_bodies(text, owner):
+        pattern = r'(?m)^\s*("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*->' if owner.endswith(".kt") else (
+            r'(?m)^\s*case\s+("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*:'
+        )
+        for label in re.findall(pattern, body):
+            names.update(LITERAL.findall(label))
+        if owner == "WalletPresentationChannel.swift":
+            for group in re.findall(r'\bcase\s+(\.\w+(?:\s*,\s*\.\w+)*)\s*:', body):
+                names.update(re.findall(r'\.(\w+)', group))
+        for key, value in re.findall(r'const val (\w+) = "(\w+)"', text):
+            if re.search(r'\b' + key + r'\s*->', body):
+                names.add(value)
     return names
 
 
-# Route small channels to their own handlers. The native channel delegates to
-# feature-specific files, so inspect the remaining native adapters together.
 SPECIAL = {
     "camera": ("camera_permission_client.dart", "AndroidCameraSession.kt", "QRCameraRegistration.swift"),
     "qr-camera": ("qr_camera.dart", "QrCameraView.kt", "QRCameraView.swift"),
@@ -165,11 +234,10 @@ def check(dart, kotlin, swift):
     for index, (files, excluded, platform) in enumerate(
         ((kotlin, IOS_ONLY, "Android"), (swift, ANDROID_ONLY, "iOS")), start=1
     ):
-        special_files = {owners[index] for owners in SPECIAL.values()}
-        native = "\n".join(text for name, text in files.items() if name not in special_files)
-        supported = {"native": handlers(native)}
+        supported = {"native": set().union(*(handlers(files[name], name) for name in NATIVE[platform]))}
         for channel, owners in SPECIAL.items():
-            supported[channel] = handlers(files[owners[index]])
+            name = owners[index]
+            supported[channel] = handlers(files[name], name)
         for method, owner in sorted(routes.items()):
             channel = next((key for key, group in SPECIAL.items() if owner in group[0].split()), "native")
             if method not in excluded and method not in supported[channel]:

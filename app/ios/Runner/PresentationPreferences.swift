@@ -589,6 +589,16 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
 }
 
 enum IOSPresentationRequest {
+  static func networkSwitch(_ value: Any?) -> (IOSVaultNetwork, IOSWalletSelectionSession)? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "target", "session"],
+          isVersionTwo(source["version"]), let number = source["target"] as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
+          let raw = UInt32(exactly: number.int64Value), let target = IOSVaultNetwork(rawValue: raw),
+          target != .selected, let wire = source["session"] as? String,
+          let session = IOSWalletSelectionSession(wire: wire) else { return nil }
+    return (target, session)
+  }
+
   static func lockWallet(_ value: Any?) -> Bool? {
     if read(value) { return false }
     guard var source = value as? [String: Any], Set(source.keys) == ["version", "publicFramePainted"],
