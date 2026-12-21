@@ -742,6 +742,12 @@ fn settle_ended_cancel_result(
 }
 
 impl BiometricSettings {
+    pub(crate) fn biometric_prompt_pending(&self) -> bool {
+        self.flow.as_ref().is_some_and(|flow| {
+            matches!(flow.phase, Phase::BiometricPrompt | Phase::BiometricCheck)
+        })
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(SettingsFlow::active)
     }

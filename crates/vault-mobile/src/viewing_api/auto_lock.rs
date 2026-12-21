@@ -47,6 +47,9 @@ pub(super) struct AutoLockDecision {
 #[derive(Default)]
 pub(super) struct AutoLock {
     presence: Presence,
+    // Independent of the persisted base-wallet setting. Preserve the first
+    // focus loss across duplicate callbacks and escalation to background.
+    hidden_deadline: Option<u64>,
     /// Auto-lock asked for a Lock and has admitted nothing since.
     requested: bool,
     /// Stored delay; zero until policy storage reads a valid record or fails
@@ -63,6 +66,23 @@ impl AutoLock {
         };
     }
 
+    pub(super) fn observe_hidden(
+        &mut self,
+        event: AutoLockEvent,
+        now_ms: u64,
+        hidden: bool,
+        prompt: bool,
+    ) {
+        if !hidden {
+            self.hidden_deadline = None;
+        } else if !self.requested
+            && (event == AutoLockEvent::Background || (event == AutoLockEvent::Inactive && !prompt))
+        {
+            self.hidden_deadline
+                .get_or_insert(now_ms.saturating_add(15_000));
+        }
+    }
+
     /// `lock_pending` is the session fence before this event.
     pub(super) fn apply(
         &mut self,
@@ -75,6 +95,7 @@ impl AutoLock {
         let lock = match event {
             AutoLockEvent::Active => {
                 let lock = !device_safe || self.expired(now_ms);
+                self.hidden_deadline = None;
                 // A completed drain may reactivate registration only for a safe return.
                 self.presence = if device_safe {
                     Presence::Foreground
@@ -89,12 +110,12 @@ impl AutoLock {
                 if self.presence == Presence::Foreground {
                     self.presence = Presence::Inactive;
                 }
-                !device_safe
+                !device_safe || self.expired(now_ms)
             }
             AutoLockEvent::Background => {
                 if self.is_background() {
                     // Duplicate callbacks share the first captured epoch.
-                    false
+                    !device_safe || self.expired(now_ms)
                 } else if self.requested {
                     // Nothing was admitted after the requested Lock, so this
                     // background has no session to keep through a grace period.
@@ -103,10 +124,11 @@ impl AutoLock {
                     false
                 } else {
                     entered = true;
-                    let deadline_ms = self
-                        .delay_seconds
-                        .checked_mul(1_000)
-                        .and_then(|delay| now_ms.checked_add(delay));
+                    let deadline_ms = self.hidden_deadline.or_else(|| {
+                        self.delay_seconds
+                            .checked_mul(1_000)
+                            .and_then(|delay| now_ms.checked_add(delay))
+                    });
                     self.presence = Presence::Background { deadline_ms };
                     deadline_ms.is_none() || !device_safe || self.expired(now_ms)
                 }
@@ -170,7 +192,8 @@ impl AutoLock {
     fn deadline(&self) -> Option<u64> {
         match self.presence {
             Presence::Background { deadline_ms } => deadline_ms,
-            Presence::Foreground | Presence::Inactive => None,
+            Presence::Inactive => self.hidden_deadline,
+            Presence::Foreground => None,
         }
     }
 
@@ -180,6 +203,7 @@ impl AutoLock {
     }
 
     fn consume_deadline(&mut self) {
+        self.hidden_deadline = None;
         if self.is_background() {
             self.presence = Presence::Background { deadline_ms: None };
         }

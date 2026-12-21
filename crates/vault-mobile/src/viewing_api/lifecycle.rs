@@ -493,9 +493,10 @@ fn lifecycle_event(
         LIFECYCLE_BACKGROUND => {
             let event = AutoLockEvent::Background;
             let mut result = report(owner, event, now_ms, facts, 0);
-            // A Lock retires the extra-word vault itself. Grace does not keep it.
+            // Only an established hidden account can outlive this leave event.
             if result.effects & (LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_PUBLISH)
                 == LIFECYCLE_EFFECT_STOP
+                && owner.selection.active_hidden.is_none()
                 && session::request_close_locked(owner, now_ms).is_ok()
             {
                 hold(owner, now_ms, facts, &mut result);
@@ -600,7 +601,9 @@ fn report(
     if decision.admitted {
         flags |= LIFECYCLE_FLAG_ADMITTED;
     }
-    let mut waits = decision.request || decision.entered;
+    let mut waits = decision.request
+        || decision.entered
+        || owner.lifecycle.auto_lock.grace_ms(now_ms).is_some();
     match event {
         AutoLockEvent::Active if device_safe => {
             control.foreground_returned();
@@ -816,6 +819,15 @@ fn decide(
     device_safe: bool,
 ) -> AutoLockDecision {
     let lock_pending = owner.lifecycle.session_control.lock_pending();
+    let prompt = owner.scans.camera_permission.pending()
+        || owner.flows.operation.biometric_prompt_pending()
+        || owner.settings.biometric_settings.biometric_prompt_pending();
+    owner.lifecycle.auto_lock.observe_hidden(
+        event,
+        now_ms,
+        owner.selection.active_hidden.is_some(),
+        prompt,
+    );
     let decision = owner
         .lifecycle
         .auto_lock

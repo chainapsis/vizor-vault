@@ -335,3 +335,19 @@ fn background_never_admits_and_starts_no_grace_after_a_requested_lock() {
         assert_eq!(returned.admitted, !pending);
     }
 }
+
+#[test]
+fn internal_prompt_does_not_arm_hidden_grace_but_background_does() {
+    let mut machine = AutoLock::default();
+    machine.observe_hidden(AutoLockEvent::Inactive, 0, true, true);
+    machine.apply(AutoLockEvent::Inactive, 0, true, false);
+    assert_eq!(machine.grace_ms(0), None);
+    machine.observe_hidden(AutoLockEvent::Background, 40_000, true, true);
+    machine.apply(AutoLockEvent::Background, 40_000, true, false);
+    assert_eq!(machine.grace_ms(40_000), Some(15_000));
+    assert!(
+        machine
+            .apply(AutoLockEvent::Active, 55_000, true, false)
+            .lock
+    );
+}
