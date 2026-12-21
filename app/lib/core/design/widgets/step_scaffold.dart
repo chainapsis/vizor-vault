@@ -137,7 +137,11 @@ class StepScaffold extends StatelessWidget {
 
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
-      navigationTitle == null && progress == null && hero == null && body == null && title != null;
+      navigationTitle == null &&
+      progress == null &&
+      hero == null &&
+      body == null &&
+      title != null;
 
   @override
   Widget build(BuildContext context) {

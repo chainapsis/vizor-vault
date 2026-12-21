@@ -64,7 +64,11 @@ void main() {
     app.acknowledgeAccount(true);
   }
 
-  for (final code in ['vault_unavailable', 'vault_context_changed', 'vault_screen_capture_active']) {
+  for (final code in [
+    'vault_unavailable',
+    'vault_context_changed',
+    'vault_screen_capture_active',
+  ]) {
     test('transient account refusal stays retryable: $code', () async {
       account.onReveal = () => Future.error(NativeFailure(code));
       await open();

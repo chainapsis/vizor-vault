@@ -105,7 +105,8 @@ class MemoryVaultService implements VaultClient {
     try {
       await onLock?.call();
     } catch (error) {
-      if (publishLockFailure && (error is! NativeFailure || error.code != 'vault_busy')) {
+      if (publishLockFailure &&
+          (error is! NativeFailure || error.code != 'vault_busy')) {
         sessions.locking(failed: true);
       }
       rethrow;

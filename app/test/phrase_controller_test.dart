@@ -58,7 +58,10 @@ void main() {
   for (final (code, message) in [
     ('vault_unavailable', AppMessage.phraseIncompleteActive),
     ('vault_context_changed', AppMessage.phraseIncompleteActive),
-    ('vault_biometric_policy_changed_face_id', AppMessage.biometricPolicyChangedFaceId),
+    (
+      'vault_biometric_policy_changed_face_id',
+      AppMessage.biometricPolicyChangedFaceId,
+    ),
   ]) {
     test('phrase refusal preserves guidance: $code', () async {
       await open();

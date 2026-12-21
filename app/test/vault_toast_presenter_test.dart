@@ -279,10 +279,7 @@ void main() {
     for (var attempt = 1; attempt <= 2; attempt++) {
       await rig.app.configureVaultBiometrics();
       await _paint(tester);
-      expect(
-        rig.app.walletSecurityMessage,
-        AppMessage.securityChangeExpired,
-      );
+      expect(rig.app.walletSecurityMessage, AppMessage.securityChangeExpired);
       expect(
         find.text(AppCopy.message(AppMessage.securityChangeExpired)),
         findsOneWidget,
