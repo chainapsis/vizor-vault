@@ -206,10 +206,20 @@ extension NativeBridge {
     }
     guard flowContext.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == ObjectIdentifier(engine as AnyObject),
           !parent.isTerminal, parent.snapshot["phase"] as? String == "restoreInput",
-          parent.revision == revision else { failure(.cancelled); return }
+          parent.revision == revision else {
+      if storageGate.hasCleanupFault { parent.interrupt(.storage); failure(.storage) }
+      else { failure(.cancelled) }
+      return
+    }
     if method == "recoveryInput.cancel" {
-      vault.lifecycleDriver.apply(vault_setup_action(parent.ticket, VAULT_SETUP_COMMAND_INPUT_CANCEL,
-        UInt32(revision), 0, IOSMonotonicClock.milliseconds(), cameraAdmissionFacts()))
+      let cancelled = vault_setup_action(parent.ticket, VAULT_SETUP_COMMAND_INPUT_CANCEL,
+        UInt32(revision), 0, IOSMonotonicClock.milliseconds(), cameraAdmissionFacts())
+      vault.lifecycleDriver.apply(cancelled)
+      if cancelled.status != 0 || cancelled.reply == VAULT_SETUP_OUTCOME_STORAGE ||
+          cancelled.reply == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN {
+        storageGate.block(); parent.interrupt(.storage); failure(.storage); return
+      }
+      guard cancelled.reply == VAULT_SETUP_OUTCOME_CLOSED else { reply(response("absent")); return }
       reply(response("closed"))
       return
     }
@@ -219,7 +229,11 @@ extension NativeBridge {
     if method == "recoveryInput.begin" {
       let token = IOSWalletBytes(count: 32)
       defer { token.erase() }
-      guard vault_setup_token(parent.ticket, token.pointer) == 0 else { failure(.unavailable); return }
+      let status = vault_setup_token(parent.ticket, token.pointer)
+      if status == UInt32(VAULT_STATUS_INTERNAL) {
+        storageGate.block(); parent.interrupt(.storage); failure(.storage); return
+      }
+      guard status == 0 else { failure(.unavailable); return }
       reply(response("input", ["token": FlutterStandardTypedData(bytes: token.transportCopy())]))
     } else {
       let outcome: Result<Bool, IOSVaultFailure>? = packet.withInput(fields["token"]) { token in
@@ -235,7 +249,9 @@ extension NativeBridge {
       guard let outcome else { failure(.storage); return }
       switch outcome {
       case .success(let ok): reply(response(ok ? "accepted" : "invalidWords"))
-      case .failure(let err): failure(err)
+      case .failure(let err):
+        if err == .storage { storageGate.block(); parent.interrupt(.storage) }
+        failure(err)
       }
     }
   }
@@ -767,8 +783,10 @@ extension NativeBridge {
         flow.drain()
       } else {
         let s = vault_setup_snapshot(flowContext.activeSetupTicket)
-        if s.ticket == flowContext.activeSetupTicket && s.retry_delay_ms == 0 && s.action != 0 {
-          vault.lifecycleDriver.apply(vault_setup_ack(s.ticket, s.revision))
+        guard s.ticket == flowContext.activeSetupTicket else { storageGate.block(); return }
+        if s.retry_delay_ms == 0 && s.action != 0 {
+          RustOwnerRelay(.setup).apply(vault_setup_ack(s.ticket, s.revision),
+            block: storageGate.block) { vault.lifecycleDriver.apply($0) }
         }
       }
     }
@@ -777,19 +795,37 @@ extension NativeBridge {
         owner.drain()
       } else {
         let e = vault_extra_word_snapshot(flowContext.activeExtraWordTicket)
-        if e.ticket == flowContext.activeExtraWordTicket && e.retry_delay_ms == 0 && e.action != 0 {
-          vault.lifecycleDriver.apply(vault_extra_word_ack(e.ticket, e.revision, IOSMonotonicClock.milliseconds()))
+        guard e.ticket == flowContext.activeExtraWordTicket else { storageGate.block(); return }
+        if e.retry_delay_ms == 0 && e.action != 0 {
+          RustOwnerRelay(.extraWord).apply(vault_extra_word_ack(e.ticket, e.revision, IOSMonotonicClock.milliseconds()),
+            block: storageGate.block) { vault.lifecycleDriver.apply($0) }
         }
       }
     }
     if owner == VAULT_DIRTY_ADDITION { drainAdditionSnapshot() }
   }
 
+  @discardableResult
+  private func applyAddition(_ result: VaultLifecycleResult) -> Bool {
+    RustOwnerRelay(.addition).apply(result, block: storageGate.block) { vault.lifecycleDriver.apply($0) }
+  }
+
+  private func failAddition() {
+    storageGate.block()
+    flowContext.activeAdditionTicket = 0
+    let reply = flowContext.additionReply
+    flowContext.additionReply = nil
+    flowContext.additionUse?.close(); flowContext.additionUse = nil
+    flowContext.additionRoot?.close(); flowContext.additionRoot = nil
+    deliverAdditionOutcome(VAULT_ADDITION_OUTCOME_STORAGE, to: reply)
+  }
+
   private func drainAdditionSnapshot() {
     let ticket = flowContext.activeAdditionTicket
     guard ticket != 0, !flowContext.additionWorking else { return }
     let snap = vault_addition_snapshot(ticket)
-    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    guard snap.ticket == ticket else { failAddition(); return }
+    guard snap.retry_delay_ms == 0 else { return }
     switch snap.action {
     case VAULT_ADDITION_ACTION_CHECK_CAPACITY, VAULT_ADDITION_ACTION_TRANSFER, VAULT_ADDITION_ACTION_LOCK:
       let isTransfer = snap.action == VAULT_ADDITION_ACTION_TRANSFER
@@ -802,7 +838,14 @@ extension NativeBridge {
         if isTransfer { self.testBeforeWalletAdditionTransfer?() }
         #endif
         let res = vault_addition_step(ticket, snap.revision, IOSMonotonicClock.milliseconds())
-        DispatchQueue.main.async { self.flowContext.additionWorking = false; self.vault.lifecycleDriver.apply(res); self.drainAdditionSnapshot() }
+        DispatchQueue.main.async {
+          let ok = self.applyAddition(res)
+          self.flowContext.additionWorking = false
+          guard self.flowContext.activeAdditionTicket == ticket else { return }
+          if !ok && vault_addition_snapshot(ticket).action != VAULT_ADDITION_ACTION_RETIRE {
+            self.failAddition()
+          } else { self.drainAdditionSnapshot() }
+        }
       }
     case VAULT_ADDITION_ACTION_RETIRE:
       let outcome = snap.outcome, uncertain = outcome == VAULT_ADDITION_OUTCOME_STORAGE || outcome == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
@@ -811,10 +854,10 @@ extension NativeBridge {
       let root = flowContext.additionRoot; flowContext.additionRoot = nil
       if uncertain { root?.block() }
       let now = IOSMonotonicClock.milliseconds()
-      vault.lifecycleDriver.apply(vault_addition_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
-      vault.lifecycleDriver.apply(vault_addition_ack(ticket, snap.revision, now))
+      let cleaned = applyAddition(vault_addition_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
+      let acknowledged = applyAddition(vault_addition_ack(ticket, snap.revision, now))
       use?.close(); root?.close()
-      deliverAdditionOutcome(outcome, to: reply)
+      deliverAdditionOutcome(cleaned && acknowledged && !storageGate.hasCleanupFault ? outcome : VAULT_ADDITION_OUTCOME_STORAGE, to: reply)
     default: break
     }
   }

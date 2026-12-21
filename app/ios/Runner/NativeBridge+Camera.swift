@@ -37,6 +37,11 @@ extension NativeBridge {
         self.cameraApplyResult(VaultLifecycleResult(
           status: frame.status, effects: frame.effects, dirty_owners: frame.dirty_owners, reply: frame.reply,
           flags: frame.flags, ticket: frame.ticket, wake_ms: frame.wake_ms))
+        guard frame.status == 0 else {
+          self.finishScanFrame(cameraId: cameraId, claim: claim, delivered: false)
+          completion(IOSQrCameraResponse.error("camera_native"), 0)
+          return
+        }
         switch frame.outcome {
         case VAULT_CAMERA_FRAME_IGNORED, VAULT_CAMERA_FRAME_DUPLICATE, VAULT_CAMERA_FRAME_BUSY:
           completion(Data(), claim)
@@ -84,9 +89,10 @@ extension NativeBridge {
   /// Acknowledges an exact nonzero S8d delivery claim once after emission.
   func finishScanFrame(cameraId: UInt64, claim: UInt64, delivered: Bool) {
     guard claim != 0 else { return }
-    _ = vault_camera_frame_delivered(
+    let status = vault_camera_frame_delivered(
       cameraId, claim,
       delivered ? VAULT_CAMERA_FRAME_DELIVERY_DELIVERED : VAULT_CAMERA_FRAME_DELIVERY_FAILED)
+    if status != 0 { storageGate.block() }
   }
 
   /// Physical storage root paired with a camera scan handle.

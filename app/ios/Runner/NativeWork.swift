@@ -28,8 +28,12 @@ final class IOSCameraPermissionBridge {
     guard let result = sendEvent(VAULT_LIFECYCLE_PERMISSION_REQUEST, UInt64(osStatus)) else {
       finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE); return
     }
-    if result.reply != 0 { finish(code: result.reply) }
-    else if result.status != 0 { finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE) }
+    if result.status != 0 { finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE) }
+    else if result.reply != 0 { finish(code: result.reply) }
+  }
+
+  private func sendPermission(_ event: UInt32, _ ticket: UInt64) {
+    if sendEvent(event, ticket)?.status != 0 { finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE) }
   }
 
   func effect() {
@@ -42,18 +46,18 @@ final class IOSCameraPermissionBridge {
       if let prompt {
         prompt { [weak self] granted in
           let deliver: () -> Void = {
-            _ = self?.sendEvent(granted ? VAULT_LIFECYCLE_PERMISSION_GRANTED
+            self?.sendPermission(granted ? VAULT_LIFECYCLE_PERMISSION_GRANTED
                                         : VAULT_LIFECYCLE_PERMISSION_DENIED, ticket)
           }
           if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
         }
-      } else { _ = sendEvent(VAULT_LIFECYCLE_PERMISSION_FAILED, ticket) }
+      } else { sendPermission(VAULT_LIFECYCLE_PERMISSION_FAILED, ticket) }
     case VAULT_PERMISSION_PHASE_COMPLETE, VAULT_PERMISSION_PHASE_REVOKED:
       if snapshot.outcome != 0 { finish(code: snapshot.outcome) }
     default: break
     }
     let ack = snapshot.ticket | (UInt64(1) << 63) | (UInt64(snapshot.phase & 0x7) << 60)
-    _ = sendEvent(VAULT_LIFECYCLE_EFFECTS_DONE, ack)
+    sendPermission(VAULT_LIFECYCLE_EFFECTS_DONE, ack)
   }
 
   private func finish(code: UInt32) {

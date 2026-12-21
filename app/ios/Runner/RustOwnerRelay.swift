@@ -2,6 +2,10 @@ import Foundation
 
 extension VaultLifecycleResult {
   // A nonzero transport status carries lifecycle replies, not owner outcomes.
+  func isInvalidRequest(_ invalid: UInt32) -> Bool {
+    status == UInt32(VAULT_STATUS_INVALID_INPUT) && reply == invalid
+  }
+
   func ownerReply(storage: UInt32) -> UInt32 { status == 0 ? reply : storage }
 }
 
@@ -40,6 +44,8 @@ final class RustOwnerRelay {
     static let credential = Self(storage: VAULT_CREDENTIAL_OUTCOME_STORAGE, uncertain: VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN)
     static let settings = Self(storage: VAULT_SETTINGS_OUTCOME_STORAGE, uncertain: VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN)
     static let presentation = Self(storage: VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, uncertain: VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN)
+    static let addition = Self(storage: VAULT_ADDITION_OUTCOME_STORAGE, uncertain: VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN)
+    static let extraWord = Self(storage: VAULT_EXTRA_WORD_OUTCOME_STORAGE, uncertain: VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN)
     static let setup = Self(storage: VAULT_SETUP_OUTCOME_STORAGE, uncertain: VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN)
     static let protected = Self(storage: VAULT_PROTECTED_OUTCOME_STORAGE, uncertain: VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN)
   }

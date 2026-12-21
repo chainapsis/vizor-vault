@@ -156,7 +156,7 @@ final class IOSExtraWordInputOwner {
                                       c.baseAddress, c.count, now, facts)
       }
     }
-    lifecycle.apply(res)
+    applyChecked(res)
     drain()
   }
 
@@ -171,22 +171,36 @@ final class IOSExtraWordInputOwner {
     precondition(Thread.isMainThread)
     if retired { reply(["version": 1, "id": id, "status": "absent"]); return }
     cancelReplies.append(reply)
-    lifecycle.apply(vault_extra_word_cancel(ticket, IOSMonotonicClock.milliseconds()))
+    applyChecked(vault_extra_word_cancel(ticket, IOSMonotonicClock.milliseconds()))
     drain()
   }
 
   func closeContext(_ reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     closeReply = reply
-    lifecycle.apply(vault_extra_word_close(ticket, IOSMonotonicClock.milliseconds()))
+    applyChecked(vault_extra_word_close(ticket, IOSMonotonicClock.milliseconds()))
     drain()
+  }
+
+  private func failBridge() {
+    guard !retired else { return }
+    storageOwner.block()
+    let replies = [beginReply, submitReply, awaitReply, closeReply].compactMap { $0 } + cancelReplies
+    beginReply = nil; submitReply = nil; awaitReply = nil; closeReply = nil; cancelReplies.removeAll()
+    finishLocal(.failure(.storage))
+    replies.forEach { $0(Self.failure(id, .storage)) }
+  }
+
+  private func applyChecked(_ result: VaultLifecycleResult) {
+    RustOwnerRelay(.extraWord).apply(result, block: failBridge) { lifecycle.apply($0) }
   }
 
   func drain() {
     precondition(Thread.isMainThread)
     guard !retired, !working else { return }
     let snap = vault_extra_word_snapshot(ticket)
-    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    guard snap.ticket == ticket else { failBridge(); return }
+    guard snap.retry_delay_ms == 0 else { return }
     let now = IOSMonotonicClock.milliseconds()
     switch snap.action {
     case VAULT_EXTRA_WORD_ACTION_INPUT:
@@ -194,8 +208,8 @@ final class IOSExtraWordInputOwner {
       let bytes = IOSWalletBytes(count: 32)
       defer { bytes.erase() }
       let status = vault_extra_word_token(ticket, bytes.pointer)
-      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
-      guard status == 0 else { return }
+      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
+      guard status == 0 else { failBridge(); return }
       let cb = beginReply ?? submitReply
       beginReply = nil; submitReply = nil
       cb?(["version": 1, "id": id, "status": "input",
@@ -222,13 +236,13 @@ final class IOSExtraWordInputOwner {
         DispatchQueue.main.async {
           self.working = false
           switch outcome {
-          case .success(let res): self.lifecycle.apply(res)
+          case .success(let res): self.applyChecked(res)
           case .failure(let error):
             let f = (error as? IOSVaultFailure) ?? .storage
             let code: UInt32 = f == .cancelled ? VAULT_EXTRA_WORD_OUTCOME_CANCELLED
               : f == .denied ? VAULT_EXTRA_WORD_OUTCOME_DENIED
               : f == .unavailable ? VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE : VAULT_EXTRA_WORD_OUTCOME_STORAGE
-            self.lifecycle.apply(vault_extra_word_fail(self.ticket, revision, code, IOSMonotonicClock.milliseconds()))
+            self.applyChecked(vault_extra_word_fail(self.ticket, revision, code, IOSMonotonicClock.milliseconds()))
           }
           self.drain()
         }
@@ -240,16 +254,16 @@ final class IOSExtraWordInputOwner {
         let res = vault_extra_word_commit(self.ticket, revision, IOSMonotonicClock.milliseconds())
         DispatchQueue.main.async {
           self.working = false
-          self.lifecycle.apply(res)
+          self.applyChecked(res)
           self.drain()
         }
       }
     case VAULT_EXTRA_WORD_ACTION_CANCEL:
-      lifecycle.apply(vault_extra_word_effects_done(ticket, snap.revision, 0, now))
-      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      applyChecked(vault_extra_word_effects_done(ticket, snap.revision, 0, now))
+      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
       drain()
     case VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT:
-      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
       if snap.close_ticket != 0, let cb = closeReply {
         closeReply = nil
         var closeRes = VaultLifecycleResult()
@@ -264,10 +278,10 @@ final class IOSExtraWordInputOwner {
         }
       }
     case VAULT_EXTRA_WORD_ACTION_RETIRE:
-      let uncertain = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
+      let uncertain = RustOwnerRelay.Outcomes.extraWord.failed(snap.outcome)
       if uncertain { storageOwner.block() }
-      lifecycle.apply(vault_extra_word_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
-      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      applyChecked(vault_extra_word_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
+      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
       let result: Result<Void, IOSVaultFailure> = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED ? .success(())
         : .failure(Self.outcomeFailure(snap.outcome))
       let opened = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED

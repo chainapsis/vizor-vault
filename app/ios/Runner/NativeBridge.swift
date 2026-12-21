@@ -232,7 +232,12 @@ final class NativeBridge {
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
   private(set) lazy var cameraPermission = IOSCameraPermissionBridge(
-    sendEvent: { [weak self] event, arg in self?.lifecycle.send(event, arg) })
+    sendEvent: { [weak self] event, arg in
+      guard let self else { return nil }
+      let result = self.lifecycle.send(event, arg)
+      self.checkCameraStatus(result.status)
+      return result
+    })
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
@@ -1375,10 +1380,17 @@ extension NativeBridge: IOSWalletSecurityLogHost {
 
 extension NativeBridge {
   func cameraSendEvent(_ event: UInt32, camera: UInt64, facts: UInt32? = nil) -> VaultLifecycleResult {
-    lifecycle.send(event, camera, facts: facts)
+    let result = lifecycle.send(event, camera, facts: facts)
+    checkCameraStatus(result.status)
+    return result
+  }
+
+  func checkCameraStatus(_ status: UInt32) {
+    if status == UInt32(VAULT_STATUS_INTERNAL) { storageGate.block() }
   }
 
   func cameraApplyResult(_ result: VaultLifecycleResult) {
+    checkCameraStatus(result.status)
     lifecycle.apply(result)
   }
 

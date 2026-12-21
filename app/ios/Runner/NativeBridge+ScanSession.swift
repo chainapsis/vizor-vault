@@ -557,6 +557,23 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
       }
     case "cancelSigningScan":
+      if let id = IOSSigningRoundRequest.id(call.arguments) {
+        // A failed start may own native work without a published handle.
+        signingRounds.terminate(id: id) { completion in
+          switch completion {
+          case .success(let value):
+            self.completeUnifiedSelectedCleanup(.request, id: id) { closed in
+              guard closed, !self.storageGate.hasCleanupFault else {
+                result(Self.sharedSpendError(id: id, failure: .storage)); return
+              }
+              result(["version": 1, "id": id, "retained": false,
+                      "status": value["status"] as? String == "absent" ? "absent" : "revoked"])
+            }
+          case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
+          }
+        }
+        return
+      }
       guard let request = IOSSigningRoundRequest.cancelScan(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
       }

@@ -269,7 +269,7 @@ extension NativeBridge {
   }
 
   @discardableResult func didBecomeActive() -> Bool {
-    bindPrivacyWindow(self.session.call)
+    let protectedOnBind = bindPrivacyWindow(self.session.call)
     lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
     session.securityLogObserver.flushPending()
@@ -278,11 +278,11 @@ extension NativeBridge {
     session.rustSettingsRelay.resume()
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
-    resumeCustodyIfReady(self.session.call)
+    resumeCustodyIfReady(self.session.call, protectedOnBind: protectedOnBind)
     return !session.multiWalletForegroundResumePending
   }
 
-  func resumeCustodyIfReady(_: SessionCall) {
+  func resumeCustodyIfReady(_: SessionCall, protectedOnBind: Bool = false) {
     precondition(Thread.isMainThread)
     // Foreground can precede protected-data readiness or the Rust Lock drain.
     // Retain this foreground's wake-up until both are ready. Inactivity clears
@@ -291,13 +291,13 @@ extension NativeBridge {
           !session.sessionLockPending, session.protectedDataAvailable,
           lifecycleGate.ticketIfActive() != nil else { return }
     session.multiWalletForegroundResumePending = false
-    resumeCustodyAfterBackgroundLock()
+    resumeCustodyAfterBackgroundLock(protectedOnBind: protectedOnBind)
   }
 
-  private func resumeCustodyAfterBackgroundLock() {
+  private func resumeCustodyAfterBackgroundLock(protectedOnBind: Bool) {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
-    session.privacyCover.require(republish: true)
+    if !protectedOnBind { session.privacyCover.require(republish: true) }
     resolveAccountActivation()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
@@ -411,11 +411,12 @@ extension NativeBridge {
     return !scene.screen.isCaptured
   }
 
-  func bindPrivacyWindow(_: SessionCall) {
+  @discardableResult func bindPrivacyWindow(_: SessionCall) -> Bool {
     let next = session.recoveryPresentationSource()?.viewIfLoaded?.window
-    guard session.privacyWindow !== next else { return }
+    guard session.privacyWindow !== next else { return false }
     session.lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     session.privacyWindow = next
     session.privacyCover.require(republish: true)
+    return true
   }
 }

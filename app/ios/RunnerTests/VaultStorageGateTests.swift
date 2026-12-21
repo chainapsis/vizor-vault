@@ -3,6 +3,66 @@ import XCTest
 @testable import Runner
 
 final class VaultStorageGateTests: XCTestCase {
+  func testOnlyConfirmationCanRewindAnIdleChangePrompt() {
+    let back = IOSRustCredentialRelay.canChangeBack
+    XCTAssertTrue(back(VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_CONFIRM, false))
+    XCTAssertFalse(back(VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_CONFIRM, true))
+    XCTAssertFalse(back(VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_SET, false))
+    XCTAssertFalse(back(VAULT_CREDENTIAL_KIND_SETUP, VAULT_CREDENTIAL_PURPOSE_CONFIRM, false))
+  }
+
+  func testBothOwnersHoldBiometricAndTextPromptsUntilSafe() {
+    for safe in [false, true] {
+      for action in [VAULT_CREDENTIAL_ACTION_PROMPT, VAULT_CREDENTIAL_ACTION_BIOMETRIC] {
+        XCTAssertEqual(IOSRustCredentialRelay.mustDefer(action, safe: { safe }), !safe)
+      }
+      for action in [VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT] {
+        XCTAssertEqual(IOSRustSettingsRelay.mustDefer(action, safe: { safe }), !safe)
+      }
+    }
+    XCTAssertFalse(IOSRustSettingsRelay.mustDefer(0, safe: { false }))
+    XCTAssertFalse(IOSRustCredentialRelay.mustDefer(0, safe: { false }))
+  }
+
+  func testOnlyExactInvalidInputPairIsARequestRefusal() {
+    for invalid in [VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST] {
+      var res = VaultLifecycleResult()
+      res.status = UInt32(VAULT_STATUS_INVALID_INPUT)
+      res.reply = invalid
+      XCTAssertTrue(res.isInvalidRequest(invalid))
+      res.status = UInt32(VAULT_STATUS_INTERNAL)
+      XCTAssertFalse(res.isInvalidRequest(invalid))
+      res.reply = 3
+      XCTAssertFalse(res.isInvalidRequest(invalid))
+    }
+  }
+
+  func testRecoveryFamiliesLatchBeforeApplyingFailedActionsAndAcks() {
+    for family in [RustOwnerRelay.Outcomes.setup, .addition, .extraWord] {
+      for reply in [UInt32(3), family.storage, family.uncertain] {
+        let gate = IOSVaultStorageGate()
+        var res = VaultLifecycleResult()
+        res.status = reply == 3 ? UInt32(VAULT_STATUS_INTERNAL) : 0
+        res.reply = reply
+        XCTAssertFalse(RustOwnerRelay(family).apply(res, block: gate.block) { _ in
+          XCTAssertTrue(gate.hasCleanupFault)
+        })
+      }
+    }
+  }
+
+  @MainActor func testCameraPermissionRejectsErrorTransportEvenWithReply() {
+    let permission = IOSCameraPermissionBridge { _, _ in
+      var res = VaultLifecycleResult()
+      res.status = UInt32(VAULT_STATUS_INTERNAL)
+      res.reply = 3
+      return res
+    }
+    var code: UInt32?
+    permission.request(osStatus: 0, prompt: { _ in XCTFail() }, reply: { code = $0 })
+    XCTAssertEqual(code, VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE)
+  }
+
   func testFailedBeginIgnoresReplyThreeAcrossOwnerFamilies() {
     var result = VaultLifecycleResult()
     result.reply = 3

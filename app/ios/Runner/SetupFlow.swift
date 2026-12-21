@@ -141,7 +141,14 @@ final class IOSSetupFlowOwner {
   var isSettled: Bool { settledLocal && !waitingForAddition }
   private var beginRefused = false
   private var quizWakeOwner: String { "setupQuiz:\(id):\(generation)" }
-  private var rawSnapshot: VaultSetupSnapshot { vault_setup_snapshot(ticket) }
+  private var rawSnapshot: VaultSetupSnapshot {
+    let value = vault_setup_snapshot(ticket)
+    if admitted && !settledLocal && !effectsReported && value.ticket != ticket && !cleanupFault {
+      markFault()
+    }
+    return value
+  }
+  private var admitted = false
   var revision: Int64 { Int64(rawSnapshot.public_revision) }
   var displaySuspended: Bool { (rawSnapshot.flags & VAULT_SETUP_FLAG_SUSPENDED) != 0 }
   var quizScopeActive: Bool {
@@ -196,6 +203,7 @@ final class IOSSetupFlowOwner {
     let m = mode == .create ? VAULT_SETUP_MODE_CREATE : VAULT_SETUP_MODE_RESTORE
     let res = vault_setup_begin(ticket, m, IOSMonotonicClock.milliseconds(), facts)
     if res.status != 0 || res.reply != 0 { beginRefused = true }
+    admitted = !beginRefused
     relay.apply(res, block: markFault) { lifecycle?.apply($0) }
     return res
   }
@@ -212,7 +220,14 @@ final class IOSSetupFlowOwner {
 
   private func drainSnapshot(_ workHandler: ((VaultSetupWork) -> Void)?) {
     let snap = rawSnapshot
-    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    guard snap.ticket == ticket else {
+      guard !settledLocal, !beginRefused else { return }
+      markFault()
+      closePresentation()
+      finishIfReady()
+      return
+    }
+    guard snap.retry_delay_ms == 0 else { return }
     if waitingForAddition {
       waitingForAddition = false
       guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }

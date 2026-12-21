@@ -10,6 +10,14 @@ final class IOSRustCredentialRelay {
   typealias Reply = (Any?) -> Void
   typealias Schedule = RustOwnerRelay.Schedule
 
+  static func mustDefer(_ action: UInt32, safe: () -> Bool) -> Bool {
+    (action == VAULT_CREDENTIAL_ACTION_PROMPT || action == VAULT_CREDENTIAL_ACTION_BIOMETRIC) && !safe()
+  }
+
+  static func canChangeBack(kind: UInt32, purpose: UInt32, pending: Bool) -> Bool {
+    kind == VAULT_CREDENTIAL_KIND_CHANGE && purpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM && !pending
+  }
+
   struct Effects {
     let readRoot: (@escaping (UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Void
     var prepareSetupStore: () throws -> Void = {}
@@ -655,10 +663,11 @@ final class IOSRustCredentialRelay {
       return callWithIntent(nil, 0)
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
-      let confirmed = result.status == 0 && !relay.outcomes.failed(result.reply)
+      let invalid = result.isInvalidRequest(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST)
+      let confirmed = invalid || (result.status == 0 && !relay.outcomes.failed(result.reply))
       if !confirmed { storageGate.block() }
       if ownsWork { work.end(confirmed: confirmed) }
-      let outcome = result.ownerReply(storage: relay.outcomes.storage)
+      let outcome = invalid ? result.reply : result.ownerReply(storage: relay.outcomes.storage)
       failStart(confirmed ? Self.outcomeWireCode(outcome) : "cleanupUncertain", outcome); return
     }
     let storageOwner: IOSVaultStorageGate.Owner?
@@ -795,6 +804,18 @@ final class IOSRustCredentialRelay {
     }
     guard let flow = active, flow.id == id, !flow.settling, cancelReason(for: flow.ticket) == nil else {
       reply(IOSCredentialOperationOwner.failure(id, "staleOperation")); return
+    }
+    if method == "changeBack" {
+      guard Set(fields.keys) == ["version", "operation"], Self.canChangeBack(
+              kind: flow.kind, purpose: flow.lastPromptPurpose, pending: flow.pendingReply != nil),
+            effects.safe() else {
+        reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
+      }
+      setPendingPIN(nil)
+      setCandidatePIN(nil)
+      flow.pendingReply = reply
+      applyResultOnMain(vault_credential_prompt_done(flow.ticket, VAULT_CREDENTIAL_PROMPT_DONE_BACK, nowMs()))
+      return
     }
     let isSetup = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
     let isChange = flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
@@ -975,7 +996,7 @@ final class IOSRustCredentialRelay {
         finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
       },
       ready: { flow, snap in
-        if snap.action == VAULT_CREDENTIAL_ACTION_PROMPT && !effects.safe() {
+        if Self.mustDefer(snap.action, safe: effects.safe) {
           flow.deferredPromptRevision = snap.revision
           return false
         }
@@ -1099,6 +1120,11 @@ final class IOSRustCredentialRelay {
         }
       }
     case VAULT_CREDENTIAL_ACTION_BIOMETRIC:
+      guard effects.safe() else {
+        flow.dispatchedRevision = 0
+        flow.deferredPromptRevision = revision
+        return
+      }
       // Run LAContext off rustQueue so cancel and Lock DRAIN are never blocked.
       guard let identity = flow.probeIdentity else {
         worker.async { [weak self] in

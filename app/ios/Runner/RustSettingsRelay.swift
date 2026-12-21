@@ -8,6 +8,10 @@ final class IOSRustSettingsRelay {
   typealias Reply = (Any?) -> Void
   typealias Schedule = RustOwnerRelay.Schedule
 
+  static func mustDefer(_ action: UInt32, safe: () -> Bool) -> Bool {
+    (action == VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT || action == VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT) && !safe()
+  }
+
   struct Effects {
     let readPolicy: (IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32)
     let writePolicy: (IOSWalletCredentialIdentity, UInt32, @escaping () -> Bool) throws -> Void
@@ -230,8 +234,9 @@ final class IOSRustSettingsRelay {
       }
     }
     guard result.status == 0, result.reply == VAULT_SETTINGS_OUTCOME_NONE else {
-      let confirmed = result.status == 0 && !relay.outcomes.failed(result.reply)
-      let outcome = result.ownerReply(storage: relay.outcomes.storage)
+      let invalid = result.isInvalidRequest(VAULT_SETTINGS_OUTCOME_INVALID_REQUEST)
+      let confirmed = invalid || (result.status == 0 && !relay.outcomes.failed(result.reply))
+      let outcome = invalid ? result.reply : result.ownerReply(storage: relay.outcomes.storage)
       if !confirmed { use.block() }
       use.close(); owner.close()
       work.end(confirmed: confirmed)
@@ -352,7 +357,7 @@ final class IOSRustSettingsRelay {
         finalizeOnMain(flow, outcome: snap.outcome, revision: snap.revision)
       },
       ready: { flow, snap in
-        if snap.action == VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT && !effects.safe() {
+        if Self.mustDefer(snap.action, safe: effects.safe) {
           flow.deferredPromptRevision = snap.revision
           return false
         }
@@ -422,6 +427,11 @@ final class IOSRustSettingsRelay {
         }
       }
     case VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT:
+      guard effects.safe() else {
+        flow.dispatchedRevision = 0
+        flow.deferredPromptRevision = revision
+        return
+      }
       guard let identity = flow.boundIdentity else {
         worker.async { [weak self] in
           guard let self else { return }
