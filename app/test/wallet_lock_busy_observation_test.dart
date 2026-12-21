@@ -80,29 +80,31 @@ void main() {
       },
     );
 
-    test(
-      '$platform native completion may precede the busy command reply',
-      () async {
-        final rig = RetirementRig();
-        addTearDown(rig.dispose);
-        await rig.app.refreshInventory();
-        final selected = rig.app.inventory!;
-        final entries = rig.vault.authenticatedInspections;
-        rig.vault.lockClaimAccepted = false;
-        rig.vault.onLock = () async {
-          rig.walletSelections.locking();
-          rig.walletSelections.locked();
-          throw const NativeFailure('vault_busy');
-        };
-        rig.vault.onEntry = () async => VaultEntryOpened(selected);
-        await rig.app.lockWallet();
-        expect(rig.app.stage, AppStage.shell);
-        expect(rig.app.recoveryMessage, isNull);
-        expect(rig.vault.authenticatedInspections, entries + 1);
-        expect(rig.vault.walletLocks, 1);
-      },
-    );
-
+    for (final code in ['vault_busy', 'vault_inactive', 'vault_expired']) {
+      test(
+        '$platform native completion may precede the $code command reply',
+        () async {
+          final rig = RetirementRig();
+          addTearDown(rig.dispose);
+          await rig.app.refreshInventory();
+          final selected = rig.app.inventory!;
+          final entries = rig.vault.authenticatedInspections;
+          rig.vault.publishLockFailure = false;
+          rig.vault.lockClaimAccepted = false;
+          rig.vault.onLock = () async {
+            rig.walletSelections.locking();
+            rig.walletSelections.locked();
+            throw NativeFailure(code);
+          };
+          rig.vault.onEntry = () async => VaultEntryOpened(selected);
+          await rig.app.lockWallet();
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.recoveryMessage, isNull);
+          expect(rig.vault.authenticatedInspections, entries + 1);
+          expect(rig.vault.walletLocks, 1);
+        },
+      );
+    }
     test(
       '$platform a real native fault settles busy waiting and stays latched',
       () async {

@@ -193,9 +193,9 @@ final class _WalletContextChange {
       }
       passphraseMessage = switch (failure.code) {
         'vault_cancelled' || 'vault_denied' =>
-          failure.diagnostic == null ? null : AppMessage.walletChangeFailed,
+          failure.diagnostic == null ? null : AppMessage.walletChangeBusy,
         'vault_expired' => AppMessage.passphraseExpired,
-        'vault_busy' => AppMessage.walletChangeBusy,
+        'vault_inactive' || 'vault_busy' => AppMessage.walletChangeBusy,
         'passphrase_not_supported' ||
         'vault_unavailable' => AppMessage.passphraseUnavailable,
         _ => AppMessage.walletChangeFailed,

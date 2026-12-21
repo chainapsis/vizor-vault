@@ -102,7 +102,7 @@ void main() {
         await (close
             ? app.closePassphraseWallet()
             : app.openPassphraseWallet());
-        expect(app.passphraseMessage, AppMessage.walletChangeFailed);
+        expect(app.passphraseMessage, AppMessage.walletChangeBusy);
       },
     );
   }

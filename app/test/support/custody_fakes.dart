@@ -96,6 +96,7 @@ class MemoryVaultService implements VaultClient {
   }
 
   int walletLocks = 0;
+  bool publishLockFailure = true;
   bool lockClaimAccepted = true;
   @override
   Future<void> lockWallet({bool publicFramePainted = false}) async {
@@ -104,7 +105,7 @@ class MemoryVaultService implements VaultClient {
     try {
       await onLock?.call();
     } catch (error) {
-      if (error is! NativeFailure || error.code != 'vault_busy') {
+      if (publishLockFailure && (error is! NativeFailure || error.code != 'vault_busy')) {
         sessions.locking(failed: true);
       }
       rethrow;

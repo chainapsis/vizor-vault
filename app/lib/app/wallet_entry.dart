@@ -264,8 +264,12 @@ final class _WalletEntry {
         final completedNativeLock =
             _app._session?.selection == SessionSelection.locked &&
             _app._sessionRevision > sessionBeforeLock;
-        if (failure.code != 'vault_busy' ||
-            (!_app._selectionDraining && !completedNativeLock)) {
+        final info = NativeFailureInfo(failure);
+        if (!info.terminal ||
+            info.scope != NativeFaultScope.operation ||
+            (!completedNativeLock &&
+                !(info.kind == NativeFailureKind.busy &&
+                    _app._selectionDraining))) {
           rethrow;
         }
         await _app._settledSession();

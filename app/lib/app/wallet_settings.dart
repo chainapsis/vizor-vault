@@ -167,6 +167,15 @@ final class _WalletSettings {
     _app._dispatch(AppEvent.storageFault, from: route);
   }
 
+  AppMessage _refusal(NativeFailure failure, AppMessage fallback) =>
+      switch (failure.code) {
+        'vault_expired' => AppMessage.securityChangeExpired,
+        'vault_screen_capture_active' => AppMessage.securityChangeCapture,
+        'vault_screenshot_taken' => AppMessage.securityChangeScreenshot,
+        'vault_invalid_input' => AppMessage.securityChangeInvalid,
+        _ => fallback,
+      };
+
   Future<VaultSigningSettings?> configureSigning(
     VaultSigningPolicy policy, {
     Future<void>? resultPresentation,
@@ -203,7 +212,10 @@ final class _WalletSettings {
         }
       } else if (ownsCurrent()) {
         if (!info.cancelled) {
-          message = AppMessage.vaultBiometricsChangeFailed;
+          message = _refusal(
+            failure,
+            AppMessage.vaultSigningPolicyChangeFailed,
+          );
           rethrow;
         }
         reload = true;
@@ -280,9 +292,12 @@ final class _WalletSettings {
           _recordStorageFault(failure, route);
         }
       } else if (isCurrent() && !info.cancelled) {
-        message = biometrics
-            ? biometricChangeFailedAppMessage(biometricName)
-            : AppMessage.vaultCredentialChangeFailed;
+        message = _refusal(
+          failure,
+          biometrics
+              ? biometricChangeFailedAppMessage(biometricName)
+              : AppMessage.vaultCredentialChangeFailed,
+        );
       }
     } finally {
       _app._settleOperation(lease, outcome);

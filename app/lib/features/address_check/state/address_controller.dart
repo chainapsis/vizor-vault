@@ -385,6 +385,11 @@ class AddressController extends ChangeNotifier {
   }
 
   ControllerMessage _failureMessage(Object failure) => switch (failure) {
+    NativeFailure(code: 'vault_camera_permission' || 'camera_permission') =>
+      const ControllerMessage(ControllerMessageCode.cameraPermissionRequired),
+    NativeFailure(code: 'vault_busy' || 'busy') => const ControllerMessage(
+      ControllerMessageCode.scannerResourceBusy,
+    ),
     NativeFailure(code: 'vault_expired' || 'expired') => expiredMessage,
     NativeFailure(code: 'vault_cancelled' || 'cancelled') =>
       const ControllerMessage(ControllerMessageCode.addressCheckClosed),

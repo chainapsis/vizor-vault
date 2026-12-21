@@ -22,6 +22,24 @@ import 'support/account_display_native_fake.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
+  testWidgets('entry timeout only asks for another unlock', (tester) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    rig.vault.onEntry = () async => throw const NativeFailure('vault_expired');
+    await rig.app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock timed out'), findsOneWidget);
+    expect(find.textContaining('PIN or password again'), findsOneWidget);
+    expect(find.text('Storage could not be checked'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+  });
+
   testWidgets(
     'cancelled numeric entry never resurrects the old OS unlock screen',
     (tester) async {

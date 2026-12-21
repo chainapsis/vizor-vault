@@ -278,9 +278,12 @@ final class _AccountReveal {
                 'vault_denied' || 'vault_cancelled' =>
                   failure.diagnostic == null
                       ? null
-                      : AppMessage.accountRevealStorage,
+                      : AppMessage.accountRevealActive,
                 'vault_storage' => AppMessage.custodyCleanupUncertain,
-                _ => AppMessage.accountRevealStorage,
+                _ =>
+                  failure is CustodyFault
+                      ? AppMessage.accountRevealStorage
+                      : AppMessage.accountRevealActive,
               };
       } else if (failure is CustodyFault) {
         await _app._latePrivateFault(read, failure, phrase: false);

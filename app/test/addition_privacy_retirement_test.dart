@@ -101,7 +101,7 @@ void main() {
               if (outcome == 'failure') {
                 expect(
                   rig.app.recoveryMessage,
-                  AppMessage.custodyCleanupUncertain,
+                  AppMessage.walletChangeBusy,
                 );
               }
             }

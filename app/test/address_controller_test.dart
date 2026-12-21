@@ -6,6 +6,7 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/address_check/state/address_controller.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/native/private_operation.dart';
 
 import 'support/address_fakes.dart';
@@ -539,6 +540,21 @@ void main() {
     expect(service.cancellations, [id]);
     expect(service.acknowledgements, [id]);
   });
+  for (final (code, expected) in [
+    ('camera_permission', ControllerMessageCode.cameraPermissionRequired),
+    ('vault_busy', ControllerMessageCode.scannerResourceBusy),
+  ]) {
+    test('verification explains $code', () async {
+      service.onVerify = (_, _) => Future.error(NativeFailure(code));
+      await controller.start();
+      accept();
+      await settle();
+      await settle();
+      expect(controller.message?.code, expected);
+      expect(controller.hasOwner, isFalse);
+    });
+  }
+
   test('native protected-work expiry rejects verification without publishing a result', () async {
     service.onVerify = (_, _) =>
         Future.error(const NativeFailure('vault_expired'));

@@ -58,6 +58,9 @@ final class NativeFailureInfo {
     'vault_unavailable' => NativeFailureKind.unavailable,
     'vault_context_changed' ||
     'context_changed' => NativeFailureKind.unavailable,
+    'vault_screen_capture_active' ||
+    'vault_screenshot_taken' ||
+    'vault_invalid_input' ||
     'invalid_argument' ||
     'vault_native' ||
     'vault_already_exists' ||
@@ -89,6 +92,9 @@ final class NativeFailureInfo {
       operation == NativeOperation.inventory,
     NativeFailureKind.refused
         when !const {
+          'vault_screen_capture_active',
+          'vault_screenshot_taken',
+          'vault_invalid_input',
           'invalid_argument',
           'vault_native',
         }.contains(failure.code) =>

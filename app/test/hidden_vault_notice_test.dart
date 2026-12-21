@@ -237,9 +237,9 @@ void main() {
     rig.passphrase.onLaunch = () =>
         Future.error(NativeFailure('vault_cancelled', diagnostic: diagnostic));
     await tapHiddenVault(tester);
-    expect(rig.app.passphraseMessage, AppMessage.walletChangeFailed);
+    expect(rig.app.passphraseMessage, AppMessage.walletChangeBusy);
     expect(rig.app.hasPassphraseWallet, isFalse);
-    await expectVisibleNotice(tester, AppMessage.walletChangeFailed);
+    await expectVisibleNotice(tester, AppMessage.walletChangeBusy);
     expect(find.text('Opening cancelled.'), findsNothing);
   });
 
