@@ -37,7 +37,7 @@ export interface BuiltWasmRequest {
 }
 
 interface RawBuiltJson {
-  requestCborHex: string;
+  requestProtobufHex: string;
   roundDigestHex: string;
   pcztHex: string;
   recipientAddress: string;
@@ -131,7 +131,7 @@ export function buildLiveOrchardRequest(params: {
     params.wrongNetwork
   );
   const parsed = JSON.parse(rawJson) as RawBuiltJson;
-  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestCborHex));
+  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestProtobufHex));
   return {
     request,
     recipientAddress: parsed.recipientAddress,
@@ -154,7 +154,7 @@ export function buildLiveQuantumRequest(params: {
   const amountZat = zecStringToZatoshis(params.amountZec);
   const rawJson = build_quantum_request_json(rawProtobuf, amountZat, params.memo.trim());
   const parsed = JSON.parse(rawJson) as RawBuiltJson;
-  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestCborHex));
+  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestProtobufHex));
   return {
     request,
     recipientAddress: parsed.recipientAddress,

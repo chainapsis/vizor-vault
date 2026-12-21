@@ -166,7 +166,7 @@ fn synthetic_funding_note(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuiltRequestOutput {
-    pub request_cbor_hex: String,
+    pub request_protobuf_hex: String,
     pub round_digest_hex: String,
     pub pczt_hex: String,
     pub recipient_address: String,
@@ -374,12 +374,12 @@ pub fn build_orchard_request(
         vec![SigningRoundRequestChild::new(0, signing_req)],
     )
     .map_err(|e| format!("SigningRoundRequest: {e:?}"))?;
-    let request_cbor = round_req
+    let request_protobuf = round_req
         .encode()
         .map_err(|e| format!("encode SigningRoundRequest: {e:?}"))?;
 
     Ok(BuiltRequestOutput {
-        request_cbor_hex: hex::encode(&request_cbor),
+        request_protobuf_hex: hex::encode(&request_protobuf),
         round_digest_hex: hex::encode(round_req.round_digest().as_bytes()),
         pczt_hex: hex::encode(&pczt_bytes),
         recipient_address: recipient_ua,
@@ -555,12 +555,12 @@ pub fn build_quantum_request(
         vec![SigningRoundRequestChild::new(0, signing_req)],
     )
     .map_err(|e| format!("SigningRoundRequest: {e:?}"))?;
-    let request_cbor = round_req
+    let request_protobuf = round_req
         .encode()
         .map_err(|e| format!("encode SigningRoundRequest: {e:?}"))?;
 
     Ok(BuiltRequestOutput {
-        request_cbor_hex: hex::encode(&request_cbor),
+        request_protobuf_hex: hex::encode(&request_protobuf),
         round_digest_hex: hex::encode(round_req.round_digest().as_bytes()),
         pczt_hex: hex::encode(&pczt_bytes),
         recipient_address: format!("pq:{}", hex::encode(&recipient_commitment[..12])),
@@ -608,15 +608,15 @@ fn fail_verify(
 /// Cryptographically verifies a signed `vv-round-response` against the exact `vv-round-request`.
 /// Fails closed on any binding mismatch, tampered RedPallas signature, or tampered Bonsai signature.
 pub fn verify_round_response(
-    request_cbor: &[u8],
-    response_cbor: &[u8],
+    request_protobuf: &[u8],
+    response_protobuf: &[u8],
     expected_pq_pubkey: Option<&[u8; PQ_PUBLIC_KEY_BYTES]>,
 ) -> Result<CryptoVerifyOutput, String> {
-    let req = SigningRoundRequest::decode(request_cbor)
-        .map_err(|e| format!("Invalid vv-round-request CBOR: {e:?}"))?;
-    let resp = SigningRoundResponse::decode_for_pending(response_cbor, false)
-        .or_else(|_| SigningRoundResponse::decode_for_pending(response_cbor, true))
-        .map_err(|e| format!("Invalid vv-round-response CBOR: {e:?}"))?;
+    let req = SigningRoundRequest::decode(request_protobuf)
+        .map_err(|e| format!("Invalid vv-round-request Protobuf: {e:?}"))?;
+    let resp = SigningRoundResponse::decode_for_pending(response_protobuf, false)
+        .or_else(|_| SigningRoundResponse::decode_for_pending(response_protobuf, true))
+        .map_err(|e| format!("Invalid vv-round-response Protobuf: {e:?}"))?;
 
     let mut sig_hasher = Sha256::new();
     let mut total_sigs = 0usize;
@@ -939,8 +939,8 @@ pub fn build_quantum_request_json(
 
 #[wasm_bindgen]
 pub fn verify_round_response_json(
-    request_cbor: &[u8],
-    response_cbor: &[u8],
+    request_protobuf: &[u8],
+    response_protobuf: &[u8],
     expected_pq_pubkey_hex: &str,
 ) -> Result<String, JsValue> {
     let pq_pk = if expected_pq_pubkey_hex.trim().is_empty() {
@@ -953,7 +953,7 @@ pub fn verify_round_response_json(
             .map_err(|_| JsValue::from_str("pq pubkey must be 40 bytes"))?;
         Some(fixed)
     };
-    let out = verify_round_response(request_cbor, response_cbor, pq_pk.as_ref())
+    let out = verify_round_response(request_protobuf, response_protobuf, pq_pk.as_ref())
         .map_err(|e| JsValue::from_str(&e))?;
     serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
 }
@@ -1020,7 +1020,7 @@ mod tests {
 
                 let wrong = build_orchard_request(&input, 25_000_000, "demo", true).unwrap();
                 let wrong =
-                    SigningRoundRequest::decode(&hex::decode(wrong.request_cbor_hex).unwrap())
+                    SigningRoundRequest::decode(&hex::decode(wrong.request_protobuf_hex).unwrap())
                         .unwrap();
                 assert!(matches!(
                     prepare_request(context, policy(&wrong), wrong, limits()),
@@ -1035,7 +1035,7 @@ mod tests {
                     assert!(build_quantum_request(&input, 25_000_000, "").is_err());
                 }
                 for built in requests {
-                    let bytes = hex::decode(built.request_cbor_hex).unwrap();
+                    let bytes = hex::decode(built.request_protobuf_hex).unwrap();
                     let request = SigningRoundRequest::decode(&bytes).unwrap();
                     let policy = policy(&request);
                     assert_eq!(
@@ -1119,7 +1119,7 @@ mod tests {
 
         let built = build_orchard_request(&acct_cbor, 250_000, "Live arbitrary UFVK test", false)
             .expect("build_orchard_request");
-        let req_cbor = hex::decode(&built.request_cbor_hex).unwrap();
+        let req_cbor = hex::decode(&built.request_protobuf_hex).unwrap();
         let pczt_bytes = hex::decode(&built.pczt_hex).unwrap();
         let round_req = SigningRoundRequest::decode(&req_cbor).unwrap();
 
@@ -1207,7 +1207,7 @@ mod tests {
 
         let built = build_quantum_request(&acct_cbor, 500_000, "Quantum Bonsai test")
             .expect("build_quantum_request");
-        let req_cbor = hex::decode(&built.request_cbor_hex).unwrap();
+        let req_cbor = hex::decode(&built.request_protobuf_hex).unwrap();
         let pczt_bytes = hex::decode(&built.pczt_hex).unwrap();
         let round_req = SigningRoundRequest::decode(&req_cbor).unwrap();
 
@@ -1516,7 +1516,7 @@ mod tests {
             } else {
                 build_orchard_request(&account_pb, 25_000_000, "Vizor Vault demo", false).unwrap()
             };
-            let req_pb = hex::decode(&built.request_cbor_hex).unwrap();
+            let req_pb = hex::decode(&built.request_protobuf_hex).unwrap();
             let request = SigningRoundRequest::decode(&req_pb).unwrap();
             let branch = vault_core::SupportedConsensusBranch::from_pczt(
                 request.children()[0].request().pczt(),

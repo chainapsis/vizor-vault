@@ -7,7 +7,7 @@ export function build_quantum_request_json(account_bytes: Uint8Array | number[],
 
 export function derive_unified_address_from_account(input: Uint8Array | number[]): string;
 
-export function verify_round_response_json(request_cbor: Uint8Array | number[], response_cbor: Uint8Array | number[], expected_pq_pubkey_hex: string): string;
+export function verify_round_response_json(request_protobuf: Uint8Array | number[], response_protobuf: Uint8Array | number[], expected_pq_pubkey_hex: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 

@@ -102,20 +102,20 @@ export function derive_unified_address_from_account(input) {
 }
 
 /**
- * @param {Uint8Array | number[]} request_cbor
- * @param {Uint8Array | number[]} response_cbor
+ * @param {Uint8Array | number[]} request_protobuf
+ * @param {Uint8Array | number[]} response_protobuf
  * @param {string} expected_pq_pubkey_hex
  * @returns {string}
  */
-export function verify_round_response_json(request_cbor, response_cbor, expected_pq_pubkey_hex) {
+export function verify_round_response_json(request_protobuf, response_protobuf, expected_pq_pubkey_hex) {
     let deferred5_0;
     let deferred5_1;
     try {
         let ptr0, len0, ptr1, len1, ptr2, len2;
         try {
-            ptr0 = passArray8ToWasm0(request_cbor, wasm.__wbindgen_malloc);
+            ptr0 = passArray8ToWasm0(request_protobuf, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
-            ptr1 = passArray8ToWasm0(response_cbor, wasm.__wbindgen_malloc);
+            ptr1 = passArray8ToWasm0(response_protobuf, wasm.__wbindgen_malloc);
             len1 = WASM_VECTOR_LEN;
             ptr2 = passStringToWasm0(expected_pq_pubkey_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len2 = WASM_VECTOR_LEN;

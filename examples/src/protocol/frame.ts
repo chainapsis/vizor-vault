@@ -13,7 +13,9 @@ export enum MessageKind {
 }
 
 export const MAX_FRAGMENT_DATA_BYTES = 1536;
-export const MAX_FRAGMENT_COUNT = 256;
+export const MAX_COARSE_FRAGMENT_COUNT = 128;
+export const MAX_SOURCE_PARTS = 256;
+export const MAX_FRAGMENT_COUNT = MAX_SOURCE_PARTS;
 export const RESPONSE_FRAGMENT_BYTES = 882;
 const MAX_ACCOUNT_BODY_BYTES = 2048;
 const MAX_ENVELOPE_BYTES = 131_072;
@@ -91,15 +93,16 @@ export class QrFrameEncoder {
       }
     } else if (kind === MessageKind.RoundResponse && piece === RESPONSE_FRAGMENT_BYTES) {
       count = Math.ceil(len / piece);
-      if (count <= MAX_FRAGMENT_COUNT / 2) {
+      if (count <= MAX_COARSE_FRAGMENT_COUNT / 2) {
         packing = 2;
       }
     } else if (kind === MessageKind.RoundRequest && count > 1 && count <= 128 && piece >= 128) {
       packing = 2;
     }
 
+    const maxShards = kind === MessageKind.Account ? MAX_COARSE_FRAGMENT_COUNT : MAX_SOURCE_PARTS;
     const k = count * packing;
-    if (k === 0 || k > MAX_FRAGMENT_COUNT || k > Math.ceil(len / 2)) {
+    if (k === 0 || k > maxShards || k > Math.ceil(len / 2)) {
       throw new Error(`Invalid shard count: ${k}`);
     }
 
@@ -251,7 +254,8 @@ function parseFrame(raw: Uint8Array): {
   ) {
     throw new Error(`Claimed message length out of bounds: ${len}`);
   }
-  if (k === 0 || k > MAX_FRAGMENT_COUNT || k > Math.ceil(len / 2)) {
+  const maxShards = kind === MessageKind.Account ? MAX_COARSE_FRAGMENT_COUNT : MAX_SOURCE_PARTS;
+  if (k === 0 || k > maxShards || k > Math.ceil(len / 2)) {
     throw new Error(`Invalid source shard count: ${k}`);
   }
 
