@@ -40,7 +40,7 @@ final class _WalletNotices {
     );
     if (recoveryPending &&
         const {
-          AppMessage.accountQrPresentationFailed,
+          AppMessage.accountDisplayFailed,
           AppMessage.remainingRequestsCancelled,
           AppMessage.phraseScreenshotExposure,
         }.contains(recoveryMessage)) {
@@ -85,7 +85,7 @@ final class _WalletNotices {
   bool get recoveryMessageDismissible =>
       recoveryMessage == AppMessage.setupCompleted ||
       recoveryMessage == AppMessage.appSettingsUnavailable ||
-      recoveryMessage == AppMessage.accountQrPresentationFailed ||
+      recoveryMessage == AppMessage.accountDisplayFailed ||
       recoveryMessage == AppMessage.remainingRequestsCancelled ||
       recoveryMessage == AppMessage.phraseScreenshotExposure;
 }

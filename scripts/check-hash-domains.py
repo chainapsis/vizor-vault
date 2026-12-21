@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Reject retired Vault domains and repeated current domain definitions."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 from pathlib import Path
 import re
 import subprocess

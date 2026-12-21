@@ -138,7 +138,7 @@ internal class CanonicalPairedSigningContract private constructor(
                 require(match.groupValues[2].toIntOrNull() == frames.size) {
                     "invalid_ur_frame_count"
                 }
-                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
+                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
             }
             require(frames.toSet().size == frames.size) { "duplicate_ur_frame" }
             return frames.toList()
@@ -512,7 +512,7 @@ internal class CanonicalPairedSigningContract private constructor(
                                    retainedOwnerPhase: String, retainedResponsePresent: Boolean) {
         val index = checkNotNull(linkedPhaseIndex)
         val phase = checkNotNull(linkedOpen)
-        require(!linkedPhasePublished && retainedOwnerPhase == "IDLE" && retainedResponsePresent &&
+        require(!linkedPhasePublished && retainedOwnerPhase == "RESPONSE" && retainedResponsePresent &&
             shaPattern.matches(responseSha256) && request.runId == linkedRunId && request.roundIndex == 0 &&
             request.ownerRequestId == phase.getString("ownerRequestId") &&
             request.requestSha256 == phase.getString("requestSha256") &&

@@ -45,7 +45,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
 VALID_STATUSES = {"PASSED", "FAILED", "NOT_RUN"}
-RUN_ENVIRONMENT = ("VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE",
+RUN_ENVIRONMENT = ("PYTHONOPTIMIZE", "VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE",
                    "VAULT_REQUIRED_CHECK_WALLET_EVIDENCE")
 WALLET_PEER_PIN = "scripts/vault-e2e/vault-peer.pin"
 WALLET_SDK_PROVENANCE = "rust/vendor/vault/PROVENANCE.json"
@@ -201,6 +201,13 @@ def validate_registry(registry):
             raise ValueError("missing check argv: " + row["id"])
         if any(not isinstance(arg, str) or not arg for arg in row["argv"]):
             raise ValueError("invalid argv: " + row["id"])
+        if row.get("format") == "unittest-methods":
+            anchors = row.get("anchorSuffixes")
+            if not isinstance(anchors, list) or not anchors or "-v" not in row["argv"]:
+                raise ValueError("method evidence requires verbose output and anchors: " + row["id"])
+            if (any(not isinstance(name, str) or not re.fullmatch(r"\w+/test\w+", name) for name in anchors)
+                    or len(set(anchors)) != len(anchors)):
+                raise ValueError("invalid method anchors: " + row["id"])
         if not set(row.get("prerequisites", [])).issubset(seen):
             raise ValueError("unknown or later prerequisite: " + row["id"])
         if not set(row.get("contracts", [])).issubset(registry["contracts"]):
@@ -246,12 +253,20 @@ def match_argv(template, argv, root, directory):
     if len(template) != len(argv):
         return False
     for expected, actual in zip(template, argv):
+        if expected == "--no-daemon" and template[0] == "./gradlew" and actual == "--daemon":
+            continue
         if expected == "@artifact":
             path = Path(actual).resolve()
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
+        elif expected == "@derived-data":
+            if actual != (os.environ.get("VAULT_IOS_DERIVED_DATA") or str(root / "artifacts/DerivedData-ios")):
+                return False
         elif expected == "@target":
-            if actual != str(root / "target"):
+            if actual != (os.environ.get("CARGO_TARGET_DIR") or str(root / "target")):
+                return False
+        elif expected == "@flutter-concurrency":
+            if not re.fullmatch(r"--concurrency=[1-9][0-9]*", actual):
                 return False
         elif expected == "@flutter-reporter":
             if actual != "json:" + str(directory / "flutter-events.jsonl"):
@@ -469,7 +484,46 @@ def parse_junit(paths, variant):
     return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
 
 
+def parse_mobile_nextest(raw):
+    """Keep libtest identities so historical evidence remains comparable."""
+    outcomes, gaps, seen = [], [], set()
+    start = summary = None
+    for line in raw.splitlines():
+        line = line.strip()
+        header = re.fullmatch(r"Starting (\d+) tests? across (\d+) binar(?:y|ies)(?: \((\d+) tests? skipped\))?", line)
+        if header:
+            if start is not None:
+                gaps.append("duplicate_start")
+            start = tuple(int(n or 0) for n in header.groups())
+        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) vault-mobile(?:::(\w+))? (\S+)", line)
+        if result:
+            if not start or summary:
+                gaps.append("outcome_outside_run")
+            state, target, name = result.groups()
+            binary = "Running tests/" + target + ".rs" if target else "Running unittests src/lib.rs"
+            identity = binary + "::" + name
+            if identity in seen:
+                gaps.append("duplicate:" + identity)
+            seen.add(identity)
+            outcomes.append({"id": identity, "status": {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}[state],
+                             "cause": raw if state == "FAIL" else ""})
+        end = re.fullmatch(r"Summary \[[^]]*\] (\d+) tests? run: (\d+) passed(?: \(\d+ slow\))?(?:, (\d+) failed)?, (\d+) skipped", line)
+        if end:
+            if summary is not None:
+                gaps.append("duplicate_summary")
+            summary = tuple(int(n or 0) for n in end.groups())
+    counts = Counter(row["status"] for row in outcomes)
+    ran = counts["PASSED"] + counts["FAILED"]
+    if not ran or not start or start[0] != ran or start[2] != counts["SKIPPED"]:
+        gaps.append("nextest_count_mismatch")
+    if summary != (ran, counts["PASSED"], counts["FAILED"], counts["SKIPPED"]):
+        gaps.append("nextest_summary_mismatch")
+    return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
 def parse_rust(raw):
+    if "Nextest run ID " in raw:
+        return parse_mobile_nextest(raw)
     outcomes, gaps = [], []
     binary, pending, summaries = "unknown", [], 0
     opened, declared = False, None
@@ -505,7 +559,7 @@ def parse_rust(raw):
                 gaps.append("outcome_without_binary:" + binary)
             name, result = match.groups()
             if binary.startswith("Doc-tests "):
-                if not re.fullmatch(r".+\.rs(?: - .+)? \(line [1-9]\d*\)(?: - (?:compile(?: fail)?|should panic))?", name):
+                if not re.fullmatch(r".+\.rs(?: -(?: .+)?)? \(line [1-9]\d*\)(?: - (?:compile(?: fail)?|should panic))?", name):
                     gaps.append("invalid_doctest_identity:" + name)
                 if name in doc_ids:
                     gaps.append("duplicate_doctest_identity:" + name)
@@ -648,14 +702,20 @@ def collect_step(directory, check_id, specification, receipt):
             raise ValueError("missing xcresult inventory")
         return parse_xcresult(*(json.loads((directory / name).read_text()) for name in names))
     if kind == "rust":
-        return parse_rust(raw)
+        parsed = parse_rust(raw)
+        if check_id == "host.doc-vault-mobile" and not any(
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_mobile::")
+                and "src/lib.rs" in row["id"] for row in parsed["outcomes"]):
+            parsed["complete"] = False
+            parsed["gaps"].append("missing_mobile_doc_example")
+        return parsed
     if kind == "labels":
         labels = re.findall(r"^ok: (.+)$", raw, re.MULTILINE)
         complete = sorted(labels) == sorted(specification["expectedLabels"])
         return {"outcomes": [{"id": label, "status": "PASSED", "cause": ""} for label in labels],
                 "complete": complete, "gaps": [] if complete else ["missing_duplicate_or_unknown_labels"]}
-    if kind == "unittest":
-        totals = re.findall(r"Ran (\d+) tests? in ", raw)
+    if kind in ("unittest", "unittest-methods"):
+        totals = re.findall(r"^Ran (\d+) tests? in ", raw, re.MULTILINE)
         complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
         outcomes = []
         for name, container, result in re.findall(r"^(test\w+) \(([^)]+)\) \.\.\. (ok|FAIL|ERROR|skipped[^\n]*)$", raw, re.MULTILINE):
@@ -663,9 +723,31 @@ def collect_step(directory, check_id, specification, receipt):
             outcomes.append({"id": container + "/" + name,
                              "status": "PASSED" if result == "ok" else "SKIPPED" if result.startswith("skipped") else "FAILED",
                              "cause": raw.partition("======================================================================")[2] if result in ("FAIL", "ERROR") else ""})
-        return {"outcomes": outcomes, "complete": complete, "gaps": [] if complete else ["missing_unittest_summary"],
+        gaps = [] if complete else ["missing_unittest_summary"]
+        summary_only = not outcomes
+        if kind == "unittest":
+            success = re.search(r"^OK(?: \(skipped=(\d+)\))?\s*\Z", raw, re.MULTILINE)
+            if len(totals) != 1 or not success:
+                gaps.append("ambiguous_or_failed_unittest_summary")
+            elif int(success[1] or 0) >= int(totals[0]):
+                gaps.append("no_executed_unittest")
+            elif summary_only:
+                # Dot-mode reports one suite outcome, never individual method coverage.
+                outcomes.append({"id": "unittest/summary", "status": "PASSED", "cause": ""})
+        if kind == "unittest-methods":
+            # A suite summary alone cannot establish which methods actually ran.
+            if len(totals) != 1 or len(outcomes) != int(totals[0]):
+                gaps.append("unittest_count_mismatch")
+            if len({row["id"] for row in outcomes}) != len(outcomes):
+                gaps.append("duplicate_unittest_method")
+            if not re.search(r"^OK(?: \(skipped=\d+\))?\s*\Z", raw, re.MULTILINE):
+                gaps.append("missing_unittest_success")
+            for anchor in specification["anchorSuffixes"]:
+                if check_coverage(outcomes, [anchor])["status"] != "PASSED":
+                    gaps.append("unverified_method:" + anchor)
+        return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps,
                 "testCount": int(totals[-1]) if totals else 0,
-                "evidenceLevel": "per_method" if outcomes else "unfiltered_unittest_summary"}
+                "evidenceLevel": "unfiltered_unittest_summary" if summary_only else "per_method"}
     raise ValueError("unknown artifact format: " + kind)
 
 
@@ -862,7 +944,7 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None, 
             inventories[check_id] = result
             expected[coverage_id] = {"required": specification.get("required", True)}
             rows = result["outcomes"]
-            coverage = check_coverage(rows, []) if specification.get("format") != "unittest" else {"status": "PASSED"}
+            coverage = check_coverage(rows, [])
             if not result["complete"]:
                 coverage = {"status": "NOT_RUN", "reason": "incomplete_evidence", "gaps": result["gaps"]}
             elif any(row["status"] == "FAILED" for row in rows):

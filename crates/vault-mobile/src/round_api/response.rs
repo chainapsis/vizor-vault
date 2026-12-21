@@ -1,12 +1,19 @@
 use super::*;
 
-pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
+/// The first display also settles the approval window: signing that ended after
+/// it, with the phone asleep meanwhile, shows nothing.
+pub fn redisplay(
+    handle: &RoundResponseHandle,
+    now_ms: u64,
+) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim) = {
+    let (response, claim, first_display_deadline) = {
         let mut viewing = viewing_api::healthy_lock()?;
+        viewing.scans.round.clock.observe(now_ms);
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -42,15 +49,19 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        if value.generation != viewing.generation
+        if value.generation != viewing.selection.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        let first_display_deadline = value.undisplayed;
+        if let Some(deadline) = first_display_deadline {
+            viewing.scans.round.clock.check(deadline)?;
+        }
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim)
+        (response, claim, first_display_deadline)
     };
     let worker = RedisplayWorker::new(response, claim);
     let mut bytes = Zeroizing::new(Vec::new());
@@ -63,6 +74,7 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
     {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -73,28 +85,34 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         if !accepted.is_current(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let session = OWNER
+        let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        let SessionState::Round(round) = &session.state else {
+        let SessionState::Round(round) = &mut session.state else {
             return Err(VaultNativeStatus::ViewingStale);
         };
-        let responded = match round.as_ref() {
+        let responded = match round.as_mut() {
             RoundSession::Responded(responded) => responded,
-            RoundSession::Staging(staging) => &staging.predecessor,
+            RoundSession::Staging(staging) => &mut staging.predecessor,
             _ => return Err(VaultNativeStatus::ViewingStale),
         };
         if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let current = &responded.value;
+        let current = &mut responded.value;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        // A lifecycle clock update or a concurrent first display may have
+        // occurred while copying metadata. This worker still owes its deadline.
+        if let Some(deadline) = first_display_deadline {
+            viewing.scans.round.clock.check(deadline)?;
+        }
+        current.undisplayed = None;
     };
     let claim = worker.into_claim();
     Ok(RoundResponseSnapshot {
@@ -113,6 +131,7 @@ pub fn response_frame(
     let (response, claim, frame_count) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -148,10 +167,13 @@ pub fn response_frame(
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        if value.generation != viewing.generation
+        if value.generation != viewing.selection.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
         {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        if value.undisplayed.is_some() {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let (_, frame_count, _) =
@@ -186,6 +208,7 @@ pub fn response_frame(
     {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -233,9 +256,10 @@ pub fn mark_delivery_lost(
 ) -> Result<RoundDeliveryState, VaultNativeStatus> {
     let (retirement, pending) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        let generation = viewing.generation;
-        let worker_pending = viewing.round.worker_count() != 0;
+        let generation = viewing.selection.generation;
+        let worker_pending = viewing.scans.round.worker_count() != 0;
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -278,11 +302,12 @@ pub fn mark_delivery_lost(
         if !accepted.is_current(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if viewing.round.worker_faulted() {
+        if viewing.scans.round.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
         if worker_pending {
             viewing
+                .scans
                 .round
                 .accepted
                 .as_mut()
@@ -290,9 +315,10 @@ pub fn mark_delivery_lost(
                 .delivery = RoundDeliveryState::DeliveryLost;
             (None, true)
         } else {
-            RoundRetirement::preflight(&viewing.round)?;
+            RoundRetirement::preflight(&viewing.scans.round)?;
             let retired_session = std::mem::replace(&mut session.state, SessionState::Idle);
             let accepted = viewing
+                .scans
                 .round
                 .accepted
                 .as_mut()
@@ -301,7 +327,7 @@ pub fn mark_delivery_lost(
             let retired_identity = accepted.selected_identity.take();
             (
                 Some(RoundRetirement::new_preflighted(
-                    &mut viewing.round,
+                    &mut viewing.scans.round,
                     Some(retired_session),
                     None,
                     retired_identity,
@@ -352,7 +378,7 @@ pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativ
                 },
                 _ => unreachable!(),
             };
-            let workers_pending = viewing.round.worker_count() != 0;
+            let workers_pending = viewing.scans.round.worker_count() != 0;
             Some((
                 begin_stage_rollback_locked(&mut viewing, &mut session, scan)?,
                 workers_pending,
@@ -418,6 +444,7 @@ pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativ
         let live_token = match &session.state {
             SessionState::Round(round) => Some(round.request_retire()),
             SessionState::Idle => viewing
+                .scans
                 .round
                 .closing
                 .as_ref()
@@ -427,7 +454,7 @@ pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativ
         if live_token != Some(&token.0) {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        let retirement = match viewing.round.closing.as_ref() {
+        let retirement = match viewing.scans.round.closing.as_ref() {
             Some(closing)
                 if closing.request_retire == token.0
                     && closing.intent == ClosingIntent::RequestLoss =>
@@ -440,7 +467,7 @@ pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativ
             Some(_) => return Err(VaultNativeStatus::InvalidHandle),
             None => retire_for_request_loss(&mut viewing, &mut session)?,
         };
-        RoundRetirementTransaction::exact(&viewing.round, retirement)?
+        RoundRetirementTransaction::exact(&viewing.scans.round, retirement)?
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_DROP_PAUSE);
@@ -462,13 +489,14 @@ pub fn terminal_cancel(token: &RoundTerminalCancelToken) -> Result<(), VaultNati
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        let already_closing = if let Some(closing) = viewing.round.closing.as_ref() {
+        let already_closing = if let Some(closing) = viewing.scans.round.closing.as_ref() {
             if closing.terminal_cancel != token.0 {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
             true
         } else {
             let live_token = viewing
+                .scans
                 .round
                 .accepted
                 .as_ref()
@@ -489,40 +517,44 @@ pub fn terminal_cancel(token: &RoundTerminalCancelToken) -> Result<(), VaultNati
         };
         if already_closing {
             let marker = viewing
+                .scans
                 .round
                 .closing
                 .as_ref()
                 .ok_or(VaultNativeStatus::Internal)?;
-            if let Some(accepted) = viewing.round.accepted.as_ref()
+            if let Some(accepted) = viewing.scans.round.accepted.as_ref()
                 && (accepted.terminal_cancel != token.0 || marker.generation != accepted.generation)
             {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
-            if viewing.round.worker_faulted() {
+            if viewing.scans.round.worker_faulted() {
                 return Err(VaultNativeStatus::Internal);
             }
-            if marker.intent == ClosingIntent::RequestLoss && viewing.round.accepted.is_some() {
-                RoundRetirement::preflight(&viewing.round)?;
+            if marker.intent == ClosingIntent::RequestLoss && viewing.scans.round.accepted.is_some()
+            {
+                RoundRetirement::preflight(&viewing.scans.round)?;
                 let accepted = viewing
+                    .scans
                     .round
                     .accepted
                     .take()
                     .ok_or(VaultNativeStatus::Internal)?;
                 retirement = Some(RoundRetirement::new_preflighted(
-                    &mut viewing.round,
+                    &mut viewing.scans.round,
                     None,
                     Some(accepted),
                     None,
                 ));
             }
             viewing
+                .scans
                 .round
                 .closing
                 .as_mut()
                 .expect("validated closing marker")
                 .intent = ClosingIntent::Terminal;
         }
-        RoundRetirementTransaction::exact(&viewing.round, retirement)?
+        RoundRetirementTransaction::exact(&viewing.scans.round, retirement)?
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_DROP_PAUSE);

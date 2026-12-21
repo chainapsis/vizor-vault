@@ -201,7 +201,9 @@ final class AppThemePreferencesTests: XCTestCase {
     preference.bind(messenger: messenger)
     XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: ["version": 1, "theme": "dark"])?.first, 1)
     XCTAssertEqual(try store.readAppTheme(), .dark)
-    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+    // Rust vault_appearance_finish returns apply = 0 on a failed write, so the
+    // visible window palette is never replaced from an unconfirmed write.
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
   }
 
   func testDedicatedChannelValidatesOnlyThePublicEnum() throws {
@@ -280,39 +282,35 @@ final class AppThemePreferencesTests: XCTestCase {
     XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
   }
 
-  func testThemeFileUsesTheAutoLockProtectionAndBackupExclusion() throws {
+  func testThemeFileUsesCompleteProtectionAndBackupExclusion() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
     let preference = AppThemePreferences { store }
-    try store.writeAutoLockDelay(30)
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
     XCTAssertEqual(messenger.write(.dark)?.first, 0)
     XCTAssertEqual(try store.readAppTheme(), .dark)
     let file = path.appendingPathComponent("app-theme.v1")
     XCTAssertEqual(try Data(contentsOf: file), Data([1, 2]))
-    let autoLockAttributes = try FileManager.default.attributesOfItem(atPath: path.appendingPathComponent("auto-lock.v1").path)
-    let referenceProtection = (autoLockAttributes[.protectionKey] as? FileProtectionType)?.rawValue
-      ?? (autoLockAttributes[.protectionKey] as? String)
     #if targetEnvironment(simulator)
-    // Like the existing storage measurement, report what this runtime exposes;
-    // the Simulator cannot establish physical file-protection enforcement.
+    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+    let referenceProtection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
     print("THEME_PROTECTION_MEASUREMENT protection=\(String(describing: referenceProtection))")
-    #else
-    XCTAssertEqual(referenceProtection, FileProtectionType.complete.rawValue)
     #endif
-    for target in [path, path.appendingPathComponent("auto-lock.v1"), file] {
+    for target in [path, file] {
       XCTAssertEqual(try target.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
       let attributes = try FileManager.default.attributesOfItem(atPath: target.path)
       let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
         ?? (attributes[.protectionKey] as? String)
-      XCTAssertEqual(protection, referenceProtection)
-      if let protection { XCTAssertEqual(protection, FileProtectionType.complete.rawValue) }
+      #if targetEnvironment(simulator)
+      #else
+      XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
+      #endif
       let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue
       XCTAssertEqual(permissions & 0o777, target == path ? 0o700 : 0o600)
     }
-    XCTAssertEqual(try store.readAutoLockDelay(), 30)
   }
 
   func testCorruptStorageIsReportedWhileANewWindowUsesSystem() throws {

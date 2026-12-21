@@ -27,7 +27,7 @@ struct IOSAppE2ERuntimeSnapshot {
 }
 #endif
 
-final class NativeBridge: IOSSelectedWalletAuthorizationHost {
+final class NativeBridge {
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
   #else
@@ -55,84 +55,126 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  static func settleWalletAttemptOwnership(
-    _ result: Result<IOSWalletAttemptResult, IOSVaultFailure>,
-    owner: IOSVaultStorageGate.Owner,
-    use: IOSVaultStorageGate.Use,
-    retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)?
-  ) -> (IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use)? {
-    if case .failure(.storage) = result { use.block() }
-    if case .success(let value) = result, retainOwnershipWhen?(value) == true {
-      return (owner, use)
-    }
-    use.close()
-    owner.close()
-    return nil
-  }
-
   let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
   private(set) lazy var lifecycleGate = IOSLifecycleGate(admission: { [weak self] in
-    self?.autoLock.admitsProtectedWork() == true
+    self?.lifecycle.admitsProtectedWork() == true
   })
   private var protectedDataObserver: NSObjectProtocol?
   private var protectedDataAvailableObserver: NSObjectProtocol?
   private var wordCoverObserver: NSObjectProtocol?
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
-  private lazy var autoLock = IOSAutoLockController(
-    protectedDataAvailable: { [weak self] in self?.protectedDataAvailable == true },
-    requestLock: { [weak self] in
-      let lock: () -> Void = { [weak self] in
-        self?.installCredentialCover(SessionCall())
-        self?.lockMultiWalletAfterBackground(SessionCall())
-      }
-      if Thread.isMainThread { lock() } else { DispatchQueue.main.async(execute: lock) }
-    })
+  private var activeSetupTicket: UInt64 = 0
+  private var activeExtraWordTicket: UInt64 = 0
+  private var activeAdditionTicket: UInt64 = 0
+  private var additionReply: FlutterResult?
+  private var additionRoot: IOSVaultStorageGate.Owner?
+  private var additionUse: IOSVaultStorageGate.Use?
+  private var additionWorking = false
+  private var lifecycle: IOSLifecycleDriver { vault.lifecycleDriver }
   private var protectedDataAvailable: Bool {
     #if DEBUG
     if let testProtectedDataAvailable { return testProtectedDataAvailable() }
     #endif
     return UIApplication.shared.isProtectedDataAvailable
   }
-  let cameraAdmissions = IOSCameraAdmissionRegistry()
-  private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
+  let cameraAdapter = IOSRustCameraAdapter()
   let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let multiWallet: IOSMultiWalletStore
-  private var biometricSettings: IOSBiometricSettingsOperation?
-  #if DEBUG
-  var testBiometricSettingsProvider: IOSBiometricSettingsProvider?
-  #endif
-  private var biometricSettingsProvider: IOSBiometricSettingsProvider {
-    #if DEBUG
-    return testBiometricSettingsProvider ?? .live
-    #else
-    return .live
-    #endif
-  }
-  private var walletAttempt: IOSWalletPINAttemptFlow?
-  private var walletAttemptKind: IOSWalletAttemptKind?
-  private var walletAttemptRequestId: String?
-  private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
-  private var walletPasscodeChangeRequestId: String?
-  private var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)?
-  private var completedPasscodeChangeParents: [(id: String, expired: Bool)] = []
   private var credentialChannel: IOSCredentialChannel?
-  private var credentialPrompt: IOSCredentialPrompt?
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
   private var credentialBackgroundEpoch: UInt64 = 0
   private var privateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
-  private lazy var credentialOperations = IOSCredentialOperationOwner(
+  private lazy var rustSettingsRelay = IOSRustSettingsRelay(
+    worker: rustQueue,
     workEffects: privateWorkEffects,
-    safe: { [weak self] in
-      guard let self else { return false }
-      return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
-    }, selectedSession: { [weak self] in try? self?.multiWallet.selectionSession().wire },
-    sendRevoked: { [weak self] operation, reason in
-      self?.credentialChannel?.invoke("operationRevoked",
-        fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
-    })
+    storageGate: storageGate,
+    effects: .init(
+      readPolicy: { [multiWallet] identity in try multiWallet.readPolicyForRust(identity) },
+      writePolicy: { identity, target, current in
+        let policy: IOSSigningAuthorizationPolicy =
+          target == VAULT_SETTINGS_POLICY_THEN_BIOMETRICS ? .credentialThenBiometrics : .credential
+        try IOSVaultBiometrics.shared.setSigningPolicy(policy, identity: identity, current: current)
+      },
+      evaluateBiometric: { identity, op, current in
+        IOSVaultBiometrics.shared.evaluateForSettings(identity, operation: op, current: current)
+      },
+      bindEnrollment: { identity, domainState in
+        try IOSVaultBiometrics.shared.storeEnrollment(identity, domainState: domainState)
+      },
+      retireEnrollment: { identity in try IOSVaultBiometrics.shared.retire(identity) },
+      readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(body) },
+      clock: { try IOSWalletNative.clock() },
+      safe: { [weak self] in
+        guard let self else { return false }
+        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+      },
+      sendRevoked: { [weak self] operation, reason in
+        self?.credentialChannel?.invoke("operationRevoked",
+          fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
+      },
+      applyResult: { [weak self] result in self?.lifecycle.apply(result) },
+      wake: { [weak self] in _ = self?.lifecycle.send(VAULT_LIFECYCLE_WAKE) },
+      onCompleted: { _ in }
+    ),
+    onSettlement: { [weak self] in self?.privacyCover.observeOperationSettlement() })
+  private lazy var rustPresentationRelay = IOSRustPresentationRelay(
+    worker: rustQueue,
+    workEffects: privateWorkEffects,
+    storageGate: storageGate,
+    effects: .init(
+      readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(body) },
+      readPresentation: { [multiWallet] in try multiWallet.selectedPresentation() },
+      clock: { try IOSWalletNative.clock() },
+      applyResult: { [weak self] result in self?.lifecycle.apply(result) },
+      wake: { [weak self] in _ = self?.lifecycle.send(VAULT_LIFECYCLE_WAKE) }
+    ))
+  private var rustProtectedRelay: IOSRustProtectedRelay { vault.protectedRelay }
+  private lazy var rustCredentialRelay = IOSRustCredentialRelay(
+    worker: rustQueue,
+    workEffects: privateWorkEffects,
+    storageGate: storageGate,
+    effects: .init(
+      readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(reportAuthDenial: true, body) },
+      prepareSetupStore: { [multiWallet] in try multiWallet.prepareEmptyStoreForRecoveryEntry() },
+      readPolicy: { [multiWallet] identity in try multiWallet.readPolicyForRust(identity) },
+      evaluateBiometric: { [multiWallet] identity, current in
+        multiWallet.evaluateBiometricForRust(identity, current: current)
+      },
+      retireBiometric: { [multiWallet] identity in try multiWallet.retireBiometricForRust(identity) },
+      ensureSecurityLog: { [multiWallet] in multiWallet.ensureSecurityLogForRust() },
+      onDeleteCompleted: { [weak self] in
+        guard let self else { return }
+        self.qrPresentation?.revokeAll()
+        self.responseDisplayId = nil
+        self.accountDisplayId = nil
+        self.accountRevealObservation = nil
+      },
+      biometryDisplayName: { IOSVaultBiometrics.displayName() },
+      lockAfterCancelledUnlock: { [multiWallet] in try multiWallet.lockUntilSettled() },
+      unlockCompletedPayload: { [weak self] in
+        guard let self else { return nil }
+        let opened = self.inspectVaultObservation()
+        guard opened.state == .locked,
+              case .ready = self.selectedWalletReadiness() else { return nil }
+        return ["version": 2, "status": "opened", "inventory": opened.wire]
+      },
+      selectedSession: { [weak self] in try? self?.multiWallet.selectionSession().wire },
+      clock: { try IOSWalletNative.clock() },
+      safe: { [weak self] in
+        guard let self else { return false }
+        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+      },
+      sendRevoked: { [weak self] operation, reason in
+        self?.credentialChannel?.invoke("operationRevoked",
+          fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
+      },
+      applyResult: { [weak self] result in self?.lifecycle.apply(result) },
+      wake: { [weak self] in _ = self?.lifecycle.send(VAULT_LIFECYCLE_WAKE) }
+    ),
+    onSettlement: { [weak self] in self?.privacyCover.observeOperationSettlement() })
   private lazy var privacyCover: IOSAppPrivacyCover = IOSAppPrivacyCover(
     safe: { [weak self] in
       guard let self, let window = self.privacyWindow else { return false }
@@ -140,7 +182,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
         self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval &&
         self.recoveryPresentationSource()?.viewIfLoaded?.window === window
-    }, facts: { [weak self] in self?.privacyNativeFacts ?? 32 },
+    }, facts: { [weak self] in self?.privacyNativeFacts ?? VAULT_PRIVACY_NATIVE_FAULT },
     install: { [weak self] in
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
@@ -161,64 +203,74 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     },
     send: { [weak self] fields in self?.credentialChannel?.invoke("privacyCover", fields: fields) { _ in } })
   #if DEBUG
-  var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
-  var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
+  var testRustCredentialRelay: IOSRustCredentialRelay { rustCredentialRelay }
+  var testRustSettingsRelay: IOSRustSettingsRelay { rustSettingsRelay }
+  var testRustPresentationRelay: IOSRustPresentationRelay { rustPresentationRelay }
+  var testAccountActivationPending: Bool { accountAuthorizationReady != nil }
+  var testRustProtectedRelay: IOSRustProtectedRelay { rustProtectedRelay }
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
-  var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }
+  var testBackgroundLockIsInFlight: Bool { lifecycle.draining || sessionLockInFlight }
   #endif
-  private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
-    host: self, store: multiWallet, worker: rustQueue)
   private let multiWalletMutationLock = NSLock()
   // Existing OS worker cancellation fence, never a Dart session revision.
   private var multiWalletMutationEpoch: UInt64 = 1
   private var sessionSnapshot = IOSSessionSnapshot()
-  // Scheduling resource only; Rust owns whether this executor is current.
-  private var sessionLockTask: UInt64?
-  // Reply fan-out for the same Rust executor, not session/admission authority.
-  private var sessionLockWaiters: [UInt64: [(VaultSessionTransitionResult) -> Void]] = [:]
-  private var sessionLockReply: (UInt64, VaultSessionTransitionResult)?
   private var sessionTransitions: IOSSessionTransitions { vault.sessionTransitions }
   private var sessionLockPending: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.lockPending != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_PENDING != 0
   }
   private var sessionLockInFlight: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.inFlight != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_IN_FLIGHT != 0
   }
   private var sessionLockFailed: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.lockFailed != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_FAILURE != 0
   }
   private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletForegroundResumePending = false
-  // One foreground request may wait behind an already running Rust executor.
-  // Consumed when a new attempt starts; expiry alone never schedules a loop.
-  private var sessionLockForegroundRetryPending = false
-  // Request policy only: Rust still owns the admission fence and exact drain.
-  private var sessionLockNeedsExplicitRetry = false
-  private func userLockRetryIsRequired() -> Bool {
-    if !sessionLockNeedsExplicitRetry { return false }
-    if !sessionLockPending { sessionLockNeedsExplicitRetry = false }
-    return sessionLockNeedsExplicitRetry
-  }
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
-  private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
-  private(set) lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
+  private(set) lazy var cameraPermission = IOSCameraPermissionBridge(
+    sendEvent: { [weak self] event, arg in
+      guard let self else { return nil }
+      let result = self.lifecycle.send(event, arg)
+      self.checkCameraStatus(result.status)
+      return result
+    })
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
   #if DEBUG
-  private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
   #endif
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseDisplayOwner?
+  // The vault owns the response buffer until discard or cancellation. Never
+  // copy it into Flutter while Face ID is still returning the scene to us.
+  private var accountAuthorizationReady: ((Bool) -> Void)?
+
+  func awaitAccountActivation(_ publish: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    guard lifecycleGate.ticketIfActive() == nil else { publish(true); return }
+    accountAuthorizationReady = publish
+    let ticket = accountStorageOwner?.privateWork?.ticket
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+      guard let self, self.accountStorageOwner?.privateWork?.ticket == ticket else { return }
+      self.resolveAccountActivation(cancel: true)
+    }
+  }
+
+  func resolveAccountActivation(cancel: Bool = false) {
+    guard let ready = accountAuthorizationReady,
+          cancel || lifecycleGate.ticketIfActive() != nil else { return }
+    accountAuthorizationReady = nil
+    ready(!cancel)
+  }
+
   private var phraseAuthorizationReady: (() -> Void)?
   private var wordDisplayBorrow: IOSWordDisplayBorrow?
   private var wordDisplayEngine: ObjectIdentifier?
   private var quizAdvancePending = false
-  private var quizCleanupResult: Bool?
-  private var quizReadCleanup: ((Bool) -> Void)?
   private var completedPhraseParents: [String] = []
   private let passphraseAdmission = IOSRecoveryAdmission()
   private var extraWordInput: IOSExtraWordInputOwner?
@@ -230,6 +282,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   struct SetupContext {
     fileprivate let owner: NativeBridge
     func lockMultiWalletForRecoveryEntry() throws { try owner.lockMultiWalletForRecoveryEntry() }
+    func admissionFacts(foreground: Bool) -> UInt32 { owner.nativeFacts(foreground: foreground) }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
     func inspectVaultInventory() -> IOSVaultInventory { owner.inspectVaultInventory() }
     func bindWalletWork(_ root: IOSVaultStorageGate.Owner) -> Bool { owner.bindWalletWork(SessionCall(), root) }
@@ -240,11 +293,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var testCapacityReached: (() throws -> Bool)? { owner.testCapacityReached }
     #endif
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
-    var walletAttempt: IOSWalletPINAttemptFlow? { owner.walletAttempt }
-    var walletPasscodeChange: IOSWalletPasscodeChangeFlow? { owner.walletPasscodeChange }
     var credentialMessenger: FlutterBinaryMessenger? { owner.credentialMessenger }
     var privateWorkEffects: IOSPrivateWorkEffects { owner.privateWorkEffects }
-    var credentialOperations: IOSCredentialOperationOwner { owner.credentialOperations }
+    var rustCredentialRelay: IOSRustCredentialRelay { owner.rustCredentialRelay }
+    var rustSettingsRelay: IOSRustSettingsRelay { owner.rustSettingsRelay }
+    var rustPresentationRelay: IOSRustPresentationRelay { owner.rustPresentationRelay }
+    var rustProtectedRelay: IOSRustProtectedRelay { owner.rustProtectedRelay }
     var privacyCover: IOSAppPrivacyCover { owner.privacyCover }
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
@@ -282,14 +336,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       get { owner.quizAdvancePending }
       nonmutating set { owner.quizAdvancePending = newValue }
     }
-    var quizCleanupResult: Bool? {
-      get { owner.quizCleanupResult }
-      nonmutating set { owner.quizCleanupResult = newValue }
-    }
-    var quizReadCleanup: ((Bool) -> Void)? {
-      get { owner.quizReadCleanup }
-      nonmutating set { owner.quizReadCleanup = newValue }
-    }
+    var activeSetupTicket: UInt64 { get { owner.activeSetupTicket } nonmutating set { owner.activeSetupTicket = newValue } }
+    var activeExtraWordTicket: UInt64 { get { owner.activeExtraWordTicket } nonmutating set { owner.activeExtraWordTicket = newValue } }
+    var activeAdditionTicket: UInt64 { get { owner.activeAdditionTicket } nonmutating set { owner.activeAdditionTicket = newValue } }
+    var additionReply: FlutterResult? { get { owner.additionReply } nonmutating set { owner.additionReply = newValue } }
+    var additionRoot: IOSVaultStorageGate.Owner? { get { owner.additionRoot } nonmutating set { owner.additionRoot = newValue } }
+    var additionUse: IOSVaultStorageGate.Use? { get { owner.additionUse } nonmutating set { owner.additionUse = newValue } }
+    var additionWorking: Bool { get { owner.additionWorking } nonmutating set { owner.additionWorking = newValue } }
   }
 
   func setupContext(_: SetupAccess) -> SetupContext { SetupContext(owner: self) }
@@ -301,52 +354,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   struct SessionContext {
     fileprivate let owner: NativeBridge
     var call: SessionCall { SessionCall() }
-    func userLockRetryIsRequired() -> Bool { owner.userLockRetryIsRequired() }
     func publishSessionState() -> Bool { owner.publishSessionState() }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
-    func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
-    func interruptNativeReset() { owner.interruptNativeReset() }
 
     var wordCoverReason: String? {
       get { owner.wordCoverReason }
       nonmutating set { owner.wordCoverReason = newValue }
     }
-    var autoLock: IOSAutoLockController { owner.autoLock }
+    var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var protectedDataAvailable: Bool { owner.protectedDataAvailable }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
-    var biometricSettings: IOSBiometricSettingsOperation? { owner.biometricSettings }
-    var walletAttempt: IOSWalletPINAttemptFlow? {
-      get { owner.walletAttempt }
-      nonmutating set { owner.walletAttempt = newValue }
-    }
-    var walletAttemptKind: IOSWalletAttemptKind? {
-      get { owner.walletAttemptKind }
-      nonmutating set { owner.walletAttemptKind = newValue }
-    }
-    var walletAttemptRequestId: String? {
-      get { owner.walletAttemptRequestId }
-      nonmutating set { owner.walletAttemptRequestId = newValue }
-    }
-    var walletPasscodeChange: IOSWalletPasscodeChangeFlow? {
-      get { owner.walletPasscodeChange }
-      nonmutating set { owner.walletPasscodeChange = newValue }
-    }
-    var walletPasscodeChangeRequestId: String? {
-      get { owner.walletPasscodeChangeRequestId }
-      nonmutating set { owner.walletPasscodeChangeRequestId = newValue }
-    }
-    var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)? {
-      get { owner.walletPasscodeChangeReply }
-      nonmutating set { owner.walletPasscodeChangeReply = newValue }
-    }
-    var completedPasscodeChangeParents: [(id: String, expired: Bool)] {
-      get { owner.completedPasscodeChangeParents }
-      nonmutating _modify { yield &owner.completedPasscodeChangeParents }
-    }
-    var credentialPrompt: IOSCredentialPrompt? {
-      get { owner.credentialPrompt }
-      nonmutating set { owner.credentialPrompt = newValue }
-    }
     var privacyWindow: UIWindow? {
       get { owner.privacyWindow }
       nonmutating set { owner.privacyWindow = newValue }
@@ -356,29 +373,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.credentialBackgroundEpoch = newValue }
     }
     var privateWorkEffects: IOSPrivateWorkEffects { owner.privateWorkEffects }
-    var credentialOperations: IOSCredentialOperationOwner { owner.credentialOperations }
+    var rustCredentialRelay: IOSRustCredentialRelay { owner.rustCredentialRelay }
+    var rustSettingsRelay: IOSRustSettingsRelay { owner.rustSettingsRelay }
+    var rustPresentationRelay: IOSRustPresentationRelay { owner.rustPresentationRelay }
+    var rustProtectedRelay: IOSRustProtectedRelay { owner.rustProtectedRelay }
     var privacyCover: IOSAppPrivacyCover { owner.privacyCover }
+    var securityLogObserver: IOSWalletSecurityLogObserver { owner.securityLogObserver }
     var multiWalletMutationLock: NSLock { owner.multiWalletMutationLock }
     var multiWalletMutationEpoch: UInt64 {
       get { owner.multiWalletMutationEpoch }
       nonmutating set { owner.multiWalletMutationEpoch = newValue }
     }
-    var sessionLockTask: UInt64? {
-      get { owner.sessionLockTask }
-      nonmutating set { owner.sessionLockTask = newValue }
-    }
-    var sessionLockWaiters: [UInt64: [(VaultSessionTransitionResult) -> Void]] {
-      get { owner.sessionLockWaiters }
-      nonmutating _modify { yield &owner.sessionLockWaiters }
-    }
-    var sessionLockReply: (UInt64, VaultSessionTransitionResult)? {
-      get { owner.sessionLockReply }
-      nonmutating set { owner.sessionLockReply = newValue }
-    }
-    var sessionTransitions: IOSSessionTransitions { owner.sessionTransitions }
     var sessionLockPending: Bool { owner.sessionLockPending }
-    var sessionLockInFlight: Bool { owner.sessionLockInFlight }
-    var sessionLockFailed: Bool { owner.sessionLockFailed }
     var backgroundRetirementTask: UIBackgroundTaskIdentifier {
       get { owner.backgroundRetirementTask }
       nonmutating set { owner.backgroundRetirementTask = newValue }
@@ -387,14 +393,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       get { owner.multiWalletForegroundResumePending }
       nonmutating set { owner.multiWalletForegroundResumePending = newValue }
     }
-    var sessionLockForegroundRetryPending: Bool {
-      get { owner.sessionLockForegroundRetryPending }
-      nonmutating set { owner.sessionLockForegroundRetryPending = newValue }
-    }
-    var sessionLockNeedsExplicitRetry: Bool {
-      get { owner.sessionLockNeedsExplicitRetry }
-      nonmutating set { owner.sessionLockNeedsExplicitRetry = newValue }
-    }
     var multiWalletCleanupFault: Bool {
       get { owner.multiWalletCleanupFault }
       nonmutating set { owner.multiWalletCleanupFault = newValue }
@@ -402,12 +400,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
-    var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
     var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
-    var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }
@@ -416,6 +412,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.accountRevealId = newValue }
     }
     var accountDisplayId: String? { owner.accountDisplayId }
+    func closeAccountDisplay(_ id: String) { owner.cancelDisplayedAccount(PurposeCall(), id: id) }
     var responseDisplayId: String? { owner.responseDisplayId }
     var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>? { owner.qrPresentation }
     var accountStorageOwner: IOSVaultStorageGate.Owner? { owner.accountStorageOwner }
@@ -431,27 +428,30 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func sessionContext(_: SessionAccess) -> SessionContext { SessionContext(owner: self) }
 
-  private var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)?
+  private var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)?
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
-  private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
-  private lazy var oneTimeAddressVerification = IOSExperimentalSettings(
-    store: presentationStore, preference: .oneTimeAddressVerification,
-    publish: { vault_one_time_address_verification_policy_set($0 ? 1 : 0) }
-  )
-
-  private func bootstrapExperimentalSettings() {
-    for setting in [oneTimeAddressVerification] where !setting.isInitialized {
-      _ = rustAdmission.withPolicyBarrier { setting.bootstrap() }
+  func policySetting(_ setting: UInt32, _ op: UInt32, _ value: UInt32, facts: UInt32,
+                     completion: @escaping (UInt32, UInt32) -> Void) {
+    rustQueue.async {
+      let answer = IOSPolicySettings.shared.call(setting, op, value, facts: facts)
+      DispatchQueue.main.async { completion(answer.0, answer.1) }
     }
   }
 
-  private func experimentalSetting(_ method: String) -> IOSExperimentalSettings? {
-    switch method {
-    case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet": return oneTimeAddressVerification
-    default: return nil
-    }
+  /// Native admission facts for the settings policy. A displayed shared
+  /// response QR is reported as OPERATION, matching Android so Rust refuses
+  /// one-time SET before publishing OFF.
+  func policyFacts() -> UInt32 {
+    nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+      | (responseDisplayId == nil ? 0 : VAULT_FACT_OPERATION)
+  }
+
+  func bootstrapExperimentalSettings() {
+    rustQueue.async { _ = IOSPolicySettings.shared.call(
+      VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_POLICY_OP_BOOTSTRAP, 0,
+      facts: 0) }
   }
 
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
@@ -459,19 +459,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private(set) lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
-  private(set) lazy var preparedRoundHandoff = makePreparedRoundHandoff()
   private(set) lazy var signingRounds = makeSigningRounds(privateWorkEffects: privateWorkEffects)
-  private var addressWork: IOSPrivateWork = IOSRustPrivateWork(kind: VAULT_WORK_ADDRESS_SCAN)
-  private(set) lazy var addressScans = makeAddressScans(addressWork: addressWork, privateWorkEffects: privateWorkEffects)
-  let scanPreviewPresentation = IOSScanPreviewPresentation()
+  private(set) lazy var addressScans = makeAddressScans(lifecycle: lifecycle, privateWorkEffects: privateWorkEffects)
 
   private(set) lazy var unifiedScans: IOSUnifiedScanCoordinator = makeUnifiedScans(
-    privateWorkEffects: privateWorkEffects, captureCleanupRegistry: captureCleanupRegistry)
+    privateWorkEffects: privateWorkEffects)
 
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool {
+    vault_activity_flags() & VAULT_SNAPSHOT_PRIVATE_PRESENTATION != 0 ||
+      nativePresentationPending || sessionNativeCleanupFault
+  }
+  private var nativePresentationPending: Bool {
+    phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
+      responseDisplayId != nil || recoveryAdmission.isBusy || vault.isBusy
+  }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
   /// Bound by the scene; owners with their own screenshot observers consult it
   /// so a confirmed shield keeps their flow.
@@ -496,12 +500,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var blocksPrivacyCoverRemoval: Bool {
     let guidance = privacyCover.isPublicGuidance
     return !protectedDataAvailable || wordDisplayCleanupFault ||
-      (!guidance && (multiWalletCleanupFault || sessionLockPending ||
-        recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
-      biometricSettings?.requiresPrivacyCover == true ||
+      (!guidance && (sessionLockPending || nonWordCoreCleanupFault)) ||
       // An admitted account display is private content, not pending cleanup.
       // hasAccountReveal retains lifecycle/capture revocation for that content.
-      scanPreviewPresentation.requiresPrivacyCover || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
+      cameraAdapter.requiresPrivacyCover || cameraAdapter.hasCleanupFault() || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
   /// Raw OS observations only. Deferred inventory is not a native decision
@@ -509,14 +511,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var privacyNativeFacts: UInt32 {
     var facts: UInt32 = 0
     if lifecycleGate.foregroundActive, protectedDataAvailable,
-       privacyWindow != nil, accountDisplayIsSafe { facts |= 4 }
-    if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= 16 }
-    if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= 32 }
+       privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
+    if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
+    if coreCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
-          !nativeOperationActive, !scanPreviewPresentation.hasWork, !signingRounds.hasOwner,
-          !addressScans.hasOwner, !unifiedScans.hasOwner, credentialOperations.operationID == nil,
-          walletPasscodeChange == nil, setupFlow?.isTerminal != false else { return facts }
+          !hasPrivatePresentation, !storageGate.removalPending else { return facts }
     let observation: IOSVaultStorageGate.Observation
     do { observation = try storageGate.acquireObservation() }
     catch IOSVaultFailure.busy { return facts }
@@ -528,10 +527,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     default: return facts | 3
     }
   }
+  private var nonWordCoreCleanupFault: Bool {
+    multiWalletCleanupFault || recoveryAdmission.hasFault ||
+      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+  }
+  private var coreCleanupFault: Bool {
+    wordDisplayCleanupFault || nonWordCoreCleanupFault || cameraAdapter.hasCleanupFault()
+  }
   private var sessionNativeCleanupFault: Bool {
-    wordDisplayCleanupFault || multiWalletCleanupFault || storageGate.hasCleanupFault ||
-      recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault ||
-      vault.hasCleanupFault || signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
+    coreCleanupFault || storageGate.hasCleanupFault ||
+      signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
       unifiedScans.hasCleanupFault
   }
 
@@ -579,9 +584,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   static let accountDisplayClosed = Notification.Name("com.keplr.vizor.vault.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
-  func admitScanApproval() { credentialOperations.didAdmitSecurityOwner() }
-  func refuseScanApproval() { credentialOperations.requireTerminalStartReply() }
+  func admitScanApproval() {
+    if rustCredentialRelay.ownsPendingParent(method: "finishSharedSpend") {
+      rustCredentialRelay.didAdmitParent()
+    }
+  }
+  func refuseScanApproval() {
+    if rustCredentialRelay.ownsPendingParent(method: "finishSharedSpend") {
+      rustCredentialRelay.requireTerminalStartReply()
+    }
+  }
   func protectScanRetirement() { privacyCover.require() }
+  func endSigningApproval(expired: Bool) {
+    if expired { rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_EXPIRED) }
+    vault.endSigningApproval(expired ? .expired : .cancelled)
+  }
 
   enum ScanEvent: String {
     case privacyRevoked, selectedScanStateChanged, unifiedScanEvent, sharedSpendEvent
@@ -601,37 +618,46 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   /// Native work that Rust's registry cannot describe on its own.
-  private var nativeOperationActive: Bool {
-    vault.isBusy || storageGate.removalPending || cameraPermission.isPending || recoveryAdmission.isBusy ||
+  private var osOperationActive: Bool {
+    storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
-  func admissionFailure(_ purpose: UInt32) -> IOSVaultFailure? {
-    let facts: [(UInt32, Bool)] = [
-      (VAULT_FACT_FOREGROUND, lifecycleGate.ticketIfActive() != nil),
-      (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
-      (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
-      (VAULT_FACT_OPERATION, nativeOperationActive),
-      (VAULT_FACT_CAMERA_OWNER, cameraAdmissions.hasOwner),
-      (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
-    ]
-    switch vault_admission(purpose, facts.reduce(0) { $1.1 ? $0 | $1.0 : $0 }) {
+  func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
+    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) | (stale ? VAULT_FACT_STALE : 0)) {
     case VAULT_ADMISSION_OK: return nil
+    case VAULT_ADMISSION_STORAGE: storageGate.block(); return .storage
     case VAULT_ADMISSION_INACTIVE: return .inactive
     case VAULT_ADMISSION_BUSY: return .busy
     default: return .storage
     }
   }
-  /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
-  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
-    guard let failure = admissionFailure(purpose) else { return false }
-    result(Self.flutterError(failure: failure, message: message))
-    return true
+  private func nativeFacts(foreground: Bool, lifecycle: Bool = false) -> UInt32 {
+    Self.facts([
+      (VAULT_FACT_FOREGROUND, foreground),
+      (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
+      (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
+      // A Rust fault must block admission without inventing an unregistered
+      // OS worker that would prevent Lock from erasing the selected wallet.
+      (VAULT_FACT_OPERATION, osOperationActive ||
+        (!lifecycle && vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0)),
+    ])
   }
-  /// Dart releases an observation or removal that never began only on busy, so inactive reads as busy.
-  static func unadmittedFailure(_ failure: IOSVaultFailure) -> IOSVaultFailure {
-    if case .storage = failure { return .storage }
-    return .busy
+  static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
+  /// What a user Lock may join. It needs the OS foreground, not an admission.
+  private var lifecycleFacts: UInt32 {
+    nativeFacts(foreground: lifecycleGate.foregroundActive, lifecycle: true) | Self.facts([
+      (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
+      (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations),
+      (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
+    ])
+  }
+  /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
+  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String, stale: Bool = false) -> Bool {
+    guard let failure = admissionFailure(purpose, stale: stale) else { return false }
+    // Rust's storage reason keeps its own message; it is never reported as a busy owner.
+    result(Self.flutterError(failure: failure, message: failure == .storage ? "Custody cleanup was not confirmed." : message))
+    return true
   }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   private var fixtureNetworkChannel: FlutterMethodChannel?
@@ -643,8 +669,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   #endif
   private var channel: FlutterMethodChannel?
-  private lazy var securityLogObserver = IOSWalletSecurityLogObserver(bridge: self)
-  private var securityLogForegroundObserver: NSObjectProtocol?
+  lazy var securityLogObserver = IOSWalletSecurityLogObserver(bridge: self)
   private lazy var connectionPath = IOSConnectionPathMonitor { [unowned self] snapshot in
     self.channel?.invokeMethod("connectionPathChanged", arguments: snapshot)
   }
@@ -664,8 +689,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       sharedPhase: nil,
       responseLeaseRetained: false,
       framesRetained: false,
-      cleanupFault: false,
-      cameraOwner: cameraAdmissions.hasOwner,
+      cleanupFault: cameraAdapter.hasCleanupFault(),
+      cameraOwner: cameraAdapter.hasCamera,
       vaultBusy: vault.isBusy,
       storageOwner: storageGate.hasForeignOwner(nil),
       storageCleanupFault: storageGate.hasCleanupFault,
@@ -686,18 +711,46 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
     multiWallet = IOSMultiWalletStore()
+    cameraAdapter.attachBridge(self)
     installAutoLockProtection()
+    multiWallet.onClearedFailures = { [weak self] in
+      DispatchQueue.main.async { self?.securityLogObserver.flushPending() }
+    }
   }
 
   deinit {
-    if let sessionLockTask { _ = sessionTransitions.call(.abandon, ticket: sessionLockTask) }
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
     if let protectedDataAvailableObserver { NotificationCenter.default.removeObserver(protectedDataAvailableObserver) }
     if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }
   }
 
   private func installAutoLockProtection() {
-    _ = autoLock; _ = lifecycleGate
+    _ = lifecycleGate
+    lifecycle.worker = rustQueue
+    lifecycle.deviceSafe = { [weak self] in self?.protectedDataAvailable == true }
+    lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
+    lifecycle.dirtyOwner = { [weak self] in self?.applyDirtyOwner($0) }
+    lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
+    IOSWalletSecurityLog.shared.scheduleFlush()
+    rustQueue.async { [weak self] in
+      let storage = IOSWalletStorage.shared.ensureInstalled()
+      let policy = IOSPolicySettings.shared.ensureInstalled()
+      let policyAnswer: (UInt32, UInt32) = policy
+        ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
+                                        facts: 0)
+        : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      if storage {
+        // Replace any unavailable inventory observed before the worker install.
+        // Before privacyAttach binds a cover context, attach performs the first
+        // observation itself; do not bind a window-less context here.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.privacyCover.nativeContext != nil else { return }
+          self.privacyCover.observeOperationSettlement()
+        }
+      }
+      if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
+    }
     wordCoverObserver = NotificationCenter.default.addObserver(
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
@@ -712,7 +765,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
       object: nil, queue: .main) { [weak self] _ in
         self?.installCredentialCover(SessionCall())
-        self?.autoLock.lockImmediately()
+        self?.lifecycle.lockImmediately()
       }
     protectedDataAvailableObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataDidBecomeAvailableNotification,
@@ -721,7 +774,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         // Foreground can arrive before protected data. Report the now-safe OS
         // fact again so Rust can reopen admission without another scene cycle.
         if self.lifecycleGate.foregroundActive {
-          self.autoLock.didBecomeActive()
+          self.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
           self.privateWorkEffects.applyRetirements()
         }
         self.resumeCustodyIfReady(SessionCall())
@@ -731,32 +784,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #if DEBUG
   func testRegisterSigningRoundHiddenResult(_ value: [String: Any]) {
     registerSigningRoundHiddenResult(value)
-  }
-
-  func testInstallWalletAttempt(
-    _ flow: IOSWalletPINAttemptFlow,
-    kind: IOSWalletAttemptKind,
-    requestId: String
-  ) {
-    precondition(Thread.isMainThread)
-    precondition(walletAttempt == nil && walletPasscodeChange == nil)
-    walletAttempt = flow
-    walletAttemptKind = kind
-    walletAttemptRequestId = requestId
-  }
-
-  func testInstallWalletPasscodeChange(
-    _ flow: IOSWalletPasscodeChangeFlow,
-    requestId: String
-  ) {
-    precondition(Thread.isMainThread)
-    precondition(walletAttempt == nil && walletPasscodeChange == nil)
-    walletPasscodeChange = flow
-    walletPasscodeChangeRequestId = requestId
-  }
-
-  func testLockMultiWalletForRecoveryEntry() throws {
-    try lockMultiWalletForRecoveryEntry()
   }
 
   func testUpdateSelectedWalletPresentation(
@@ -777,42 +804,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testRecoveryAdmissionIsBusy: Bool { recoveryAdmission.isBusy }
   var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
 
-  func testBeginRestoredMultiWalletRecovery(
-    token: @escaping () -> VaultNativeToken,
-    presentPIN: @escaping IOSMultiWalletRecoveryCommitter.PINPresenter,
-    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    precondition(testRecoveryCommitter == nil)
-    let root: IOSVaultStorageGate.Owner
-    do { root = try storageGate.reserveOwner() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return false }
-    if let failure = recoveryAdmission.reserve() {
-      root.close(); completion(.failure(failure)); return false
-    }
-    let committer = IOSMultiWalletRecoveryCommitter(
-      store: multiWallet, storageOwner: root, worker: rustQueue,
-      presentPIN: presentPIN)
-    testRecoveryCommitter = committer
-    let finish: (Result<Void, IOSVaultFailure>) -> Void = { [weak self] result in
-      guard let self else {
-        root.abandon(); completion(.failure(.storage)); return
-      }
-      self.testRecoveryCommitter = nil
-      self.recoveryAdmission.finish(result)
-      if case .failure(.storage) = result { root.block() }
-      completion(result)
-      root.close()
-    }
-    committer.beginSetup { result in
-      if case .failure = result { finish(result); return }
-      _ = committer.completeRestoredDraft(
-        token: token(), deadline: IOSMonotonicClock.now() + 30,
-        completion: finish)
-    }
-    return true
-  }
-
   var testMultiWalletBackgroundLockIsPending: Bool {
     precondition(Thread.isMainThread)
     return sessionLockPending
@@ -825,30 +816,25 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
+  var testCameraAuthorizationStatus: AVAuthorizationStatus?
+  var testRequestCameraAccess: ((@escaping (Bool) -> Void) -> Void)?
   private var testInventory: (() -> IOSVaultInventory)?
   private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
   private var testCapacityReached: (() throws -> Bool)?
   private var testSelectedWalletReady: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
-  private var testBeforeGenericDispatch: (() -> Void)?
-  private var testGenericResult: ((Data?) -> Data?)?
-  private var testGenericReset: (() -> Bool)?
-  private(set) var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
-  var testMultiWalletBackgroundLock: (() throws -> Void)?
+  var testMultiWalletBackgroundLock: (() -> Void)? {
+    get { lifecycle.testBeforeLock }
+    set { lifecycle.testBeforeLock = newValue }
+  }
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
-  var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
-  var testSessionLockDidClaim: ((UInt64) -> Void)?
-  var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
-  var testDeferSessionLockStep: ((@escaping () -> Void) -> Void)?
-  func testRequestLifecycleLock() { autoLock.lockImmediately() }
-  var testPreparedSigningRoundHandoff: IOSSigningRoundCoordinator.PreparedHandoff { preparedRoundHandoff }
+  func testRequestLifecycleLock() { lifecycle.lockImmediately() }
   func testReleaseTerminalSetupFlow() -> Bool {
     precondition(Thread.isMainThread)
     guard setupFlow?.isTerminal != false else { return false }
     setupFlow = nil
     return true
   }
-  var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
     @escaping () -> Bool,
@@ -860,21 +846,42 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   var testProtectedDataAvailable: (() -> Bool)?
   var testAllScenesBackground: (() -> Bool)?
-  var testPasscodeChangeNow: (() -> TimeInterval)?
-  var testPasscodeChangeSchedule: IOSWalletPasscodeChangeFlow.Schedule?
   var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
   var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
-  var testAutoLockStore: IOSVaultPresentationStore?
+  private func testAutoLockPolicy(_ op: UInt32, _ value: UInt32) -> (UInt32, UInt32)? {
+    let ready = DispatchSemaphore(value: 0)
+    var answer: (UInt32, UInt32)?
+    rustQueue.async {
+      if IOSPolicySettings.shared.ensureInstalled() {
+        answer = IOSPolicySettings.shared.call(
+          VAULT_POLICY_SETTING_AUTO_LOCK, op, value,
+          facts: op == VAULT_POLICY_OP_SET ? VAULT_FACT_FOREGROUND : 0)
+      }
+      ready.signal()
+    }
+    ready.wait()
+    return answer
+  }
+  func testSetAutoLockDelay(_ seconds: Int) {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_SET, UInt32(seconds)) else {
+      preconditionFailure("Test auto-lock delay must be stored")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be stored")
+  }
+  func testAutoLockDelay() -> Int {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_READ, 0) else {
+      preconditionFailure("Test auto-lock delay must be readable")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be readable")
+    return Int(answer.1)
+  }
   init(testPrivateWorkEffects: IOSPrivateWorkEffects? = nil, testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
-       testGenericReset: (() -> Bool)? = nil,
-       testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
-       testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
+       testSigningRounds: IOSSigningRoundCoordinator? = nil,
        testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
@@ -888,14 +895,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testCapacityReached = testCapacityReached
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
-    self.testBeforeGenericDispatch = testBeforeGenericDispatch
-    self.testGenericResult = testGenericResult
-    self.testGenericReset = testGenericReset
-    self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
-    if let testAddressWork { addressWork = testAddressWork }
     if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
+    cameraAdapter.attachBridge(self)
     installAutoLockProtection()
+    multiWallet.onClearedFailures = { [weak self] in
+      DispatchQueue.main.async { self?.securityLogObserver.flushPending() }
+    }
   }
   #endif
 
@@ -949,6 +955,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   var cameraAuthorizationStatus: AVAuthorizationStatus {
     #if DEBUG
+    if let testCameraAuthorizationStatus { return testCameraAuthorizationStatus }
     if let testCameraAuthorized { return testCameraAuthorized() ? .authorized : .denied }
     #endif
     return AVCaptureDevice.authorizationStatus(for: .video)
@@ -964,12 +971,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func retryPrivacyCoverIfSafe() { privacyCover.retryIfSafe() }
-
-  func selectedAuthorizationCanStart() -> Bool {
-    walletAttempt == nil && walletPasscodeChange == nil &&
-      credentialPrompt == nil && !credentialOperations.hasPrivateWork && !multiWalletCleanupFault &&
-      lifecycleGate.ticketIfActive() != nil
-  }
 
   func selectedAuthorizationMutationTicket() -> UInt64 {
     multiWalletMutationLock.lock()
@@ -987,6 +988,85 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       (try? multiWallet.selectionSession()) == selectedSession
   }
 
+  private func startRustReauthorization(
+    _ request: IOSSelectedReauthorizationRequest,
+    completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
+  ) {
+    let kind: UInt32
+    let parent: UInt64
+    switch request.purpose {
+    case .ordinarySign, .sharedSpendFinish, .signingRoundFinish:
+      kind = VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+      parent = signingRounds.operation?.storageOwner.privateWork?.ticket ?? 0
+    case .pqAccountQr:
+      kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL; parent = 0
+    case .phrase:
+      kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW; parent = 0
+    }
+    startRustSelectedCredential(
+      kind: kind, parent: parent, material: request.intent,
+      verificationOnly: false,
+      isCurrent: { true }, completion: completion)
+  }
+
+  private func startRustVerification(
+    _ request: IOSSelectedWalletVerificationRequest,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    let kind: UInt32 = request.purpose == .networkSwitch
+      ? VAULT_CREDENTIAL_KIND_NETWORK_SWITCH : VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+    startRustSelectedCredential(
+      kind: kind, parent: 0, material: request.lease,
+      verificationOnly: true,
+      isCurrent: request.isCurrent) { result in
+      switch result {
+      case .success(let value) where value.isEmpty: completion(.success(()))
+      case .success: completion(.failure(.storage))
+      case .failure(let failure): completion(.failure(failure))
+      }
+    }
+  }
+
+  private func startRustSelectedCredential(
+    kind: UInt32,
+    parent: UInt64,
+    material: Data,
+    verificationOnly: Bool,
+    isCurrent: @escaping () -> Bool,
+    completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard isCurrent() else { completion(.failure(.cancelled)); return }
+    let selectedSession: IOSWalletSelectionSession
+    let identity: IOSWalletCredentialIdentity
+    let policy: UInt32
+    do {
+      selectedSession = try multiWallet.selectionSession()
+      identity = try multiWallet.selectedCredentialIdentity()
+      let p = try multiWallet.signingPolicy(for: identity, selectedSession: selectedSession)
+      policy = p == .credentialThenBiometrics
+        ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+        : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+    } catch {
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
+    guard recoveryPresentationSource() != nil else {
+      completion(.failure(.inactive)); return
+    }
+    // Account reveal, phrase view, and network switch pass VAULT_ADMIT_START
+    // before reserving their own storage root. Do not report that own root
+    // back to Rust's decide_start as a conflicting owner.
+    let selfOwnedFacts = parent == 0 && !storageGate.removalPending
+      ? (VAULT_FACT_ROOT | VAULT_FACT_OPERATION) : 0
+    rustCredentialRelay.beginReauthorization(
+      kind: kind, parent: parent, method: identity.method,
+      intent: material, session: selectedSession.bytes,
+      expectedSigningPolicy: policy,
+      facts: nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) & ~selfOwnedFacts,
+      verificationOnly: verificationOnly,
+      completion: completion)
+  }
+
   func selectedAuthorizationPresentationSource() -> UIViewController? {
     recoveryPresentationSource()
   }
@@ -1001,13 +1081,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if let display = accountDisplayId {
       cancelDisplayedAccount(PurposeCall(), id: display)
     }
-    credentialOperations.revoke(reason: "detached")
-    retireWalletCredentialWork(SessionCall())
-    if setupFlow?.isTerminal == false { setupFlow?.interrupt(.recoveryInterrupted) }
-    wordDisplayBorrow?.end("interrupted")
+    if credentialMessenger != nil {
+      // Fence synchronous close callbacks before detaching the old engine.
+      credentialMessenger = nil
+      lifecycle.send(VAULT_LIFECYCLE_DETACHED)
+    }
     wordDisplayEngine = nil
     phraseAuthorizationReady = nil
-    phrasePresenter?.interrupt()
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
       view.endEditing(true); view.isHidden = true
@@ -1056,21 +1136,34 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             }
           }
         } else {
-          self.credentialOperations.handle(method, fields: fields, packet: packet, reply: reply)
+          if let operation = packet.string(fields["operation"], maximum: 64),
+             self.rustSettingsRelay.owns(operation: operation) {
+            self.rustSettingsRelay.handleChannel(method, fields: fields, packet: packet, reply: reply)
+          } else if let operation = packet.string(fields["operation"], maximum: 64),
+                    self.rustCredentialRelay.owns(operation: operation) {
+            self.rustCredentialRelay.handleChannel(method, fields: fields, packet: packet, reply: reply)
+          } else {
+            let id = packet.string(fields["operation"], maximum: 64) ?? String(repeating: "0", count: 64)
+            reply(method == "revoke"
+              ? IOSCredentialOperationOwner.donePayload(id, outcome: "absent", selectionSession: nil, value: nil, retired: false)
+              : IOSCredentialOperationOwner.failure(id, "staleOperation"))
+          }
         }
       }, didDetach: { [weak self] in
-        self?.extraWordInput?.close()
+        self?.extraWordInput?.cancel()
         self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
-        self?.credentialOperations.revoke(reason: "detached")
+        self?.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_DETACHED)
+        self?.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_DETACHED)
+        self?.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_DETACHED)
       })
     vault.installSelectedReauthorization { [weak self] request, completion in
       guard let self else { completion(.failure(.cancelled)); return }
-      self.selectedAuthorizationPresenter.authorize(request, completion: completion)
+      self.startRustReauthorization(request, completion: completion)
     }
     vault.installSelectedVerification { [weak self] request, completion in
       guard let self else { completion(.failure(.cancelled)); return }
-      self.selectedAuthorizationPresenter.authorizeVerification(request, completion: completion)
+      self.startRustVerification(request, completion: completion)
     }
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
@@ -1089,13 +1182,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences)
     #endif
     qrPresentation = IOSQrPresentationController(effects: effects)
-    IOSClearedFailureReports.install { [weak self] in
-      DispatchQueue.main.async { self?.securityLogObserver.flushClearedFailures() }
-    }
-    if let previous = securityLogForegroundObserver { NotificationCenter.default.removeObserver(previous) }
-    securityLogForegroundObserver = NotificationCenter.default.addObserver(
-      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.securityLogObserver.flushClearedFailures() }
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -1144,20 +1230,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     wordDisplayBorrow?.end(reason == "suspended" ? "interrupted" : reason)
   }
 
-  private func readAutoLockDelay() throws -> Int {
-    #if DEBUG
-    if let testAutoLockStore { return try testAutoLockStore.readAutoLockDelay() }
-    #endif
-    return try presentationStore.readAutoLockDelay()
-  }
-
-  private func writeAutoLockDelay(_ seconds: Int) throws {
-    #if DEBUG
-    if let testAutoLockStore { try testAutoLockStore.writeAutoLockDelay(seconds); return }
-    #endif
-    try presentationStore.writeAutoLockDelay(seconds)
-  }
-
   // Only the bridge admits channel calls. Only the routing extension can
   // obtain this live view of the bridge, including inside delayed callbacks.
   struct PurposeCall { fileprivate init() {} }
@@ -1166,33 +1238,25 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     fileprivate let owner: NativeBridge
     var sessionCall: SessionCall { SessionCall() }
     var setupCall: SetupCall { SetupCall() }
-    var autoLock: IOSAutoLockController { owner.autoLock }
+    func policySetting(_ s: UInt32, _ op: UInt32, _ v: UInt32, facts: UInt32,
+                       completion: @escaping (UInt32, UInt32) -> Void) {
+      owner.policySetting(s, op, v, facts: facts, completion: completion)
+    }
+    func policyFacts() -> UInt32 { owner.policyFacts() }
+    func admissionFacts(foreground: Bool) -> UInt32 { owner.nativeFacts(foreground: foreground) }
+    var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
-    var biometricSettings: IOSBiometricSettingsOperation? {
-      get { owner.biometricSettings }
-      nonmutating set { owner.biometricSettings = newValue }
-    }
-    var biometricSettingsProvider: IOSBiometricSettingsProvider { owner.biometricSettingsProvider }
-    var walletAttempt: IOSWalletPINAttemptFlow? { owner.walletAttempt }
-    var walletAttemptKind: IOSWalletAttemptKind? { owner.walletAttemptKind }
-    var walletAttemptRequestId: String? { owner.walletAttemptRequestId }
-    var walletPasscodeChange: IOSWalletPasscodeChangeFlow? { owner.walletPasscodeChange }
-    var walletPasscodeChangeRequestId: String? { owner.walletPasscodeChangeRequestId }
-    var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)? {
-      get { owner.walletPasscodeChangeReply }
-      nonmutating set { owner.walletPasscodeChangeReply = newValue }
-    }
-    var credentialPrompt: IOSCredentialPrompt? { owner.credentialPrompt }
     var credentialMessenger: FlutterBinaryMessenger? { owner.credentialMessenger }
     var credentialBackgroundEpoch: UInt64 { owner.credentialBackgroundEpoch }
     var privateWorkEffects: IOSPrivateWorkEffects { owner.privateWorkEffects }
-    var credentialOperations: IOSCredentialOperationOwner { owner.credentialOperations }
+    var rustCredentialRelay: IOSRustCredentialRelay { owner.rustCredentialRelay }
+    var rustSettingsRelay: IOSRustSettingsRelay { owner.rustSettingsRelay }
+    var rustPresentationRelay: IOSRustPresentationRelay { owner.rustPresentationRelay }
+    var rustProtectedRelay: IOSRustProtectedRelay { owner.rustProtectedRelay }
     var privacyCover: IOSAppPrivacyCover { owner.privacyCover }
-    var selectedAuthorizationPresenter: IOSSelectedWalletAuthorizationPresenter { owner.selectedAuthorizationPresenter }
     var multiWalletMutationLock: NSLock { owner.multiWalletMutationLock }
     var multiWalletMutationEpoch: UInt64 { owner.multiWalletMutationEpoch }
     var sessionSnapshot: IOSSessionSnapshot { owner.sessionSnapshot }
-    var nativeReset: IOSNativeResetWork { owner.nativeReset }
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
@@ -1209,7 +1273,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var completedPhraseParents: [String] { owner.completedPhraseParents }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }
@@ -1246,7 +1310,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
 
     func bootstrapExperimentalSettings() { owner.bootstrapExperimentalSettings() }
-    func experimentalSetting(_ method: String) -> IOSExperimentalSettings? { owner.experimentalSetting(method) }
     func sessionDeliveryDidFail() { owner.sessionDeliveryDidFail() }
     func contextError(_ failure: IOSSessionSnapshot.Failure, completion: Bool) -> FlutterError {
       owner.contextError(failure, completion: completion)
@@ -1254,8 +1317,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     func inspectVaultObservation() -> IOSVaultInventoryObservation { owner.inspectVaultObservation() }
     func selectedWalletReadiness() -> SelectedWalletReadiness { owner.selectedWalletReadiness() }
     func lockMultiWalletForRecoveryEntry() throws { try owner.lockMultiWalletForRecoveryEntry() }
-    func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
-    func writeAutoLockDelay(_ seconds: Int) throws { try owner.writeAutoLockDelay(seconds) }
     func avatarContext() -> IOSAvatarContext? { owner.avatarContext() }
     func updateSelectedWalletPresentation(
       name: String?, avatar: UInt8?, expectedSession: IOSWalletSelectionSession,
@@ -1264,48 +1325,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       owner.updateSelectedWalletPresentation(
         name: name, avatar: avatar, expectedSession: expectedSession, completion: completion)
     }
-    func dispatchNativeReset(_ input: Data, ticket: IOSLifecycleGate.Ticket, result: @escaping FlutterResult) {
-      owner.dispatchNativeReset(input, ticket: ticket, result: result)
-    }
   }
 
   func purposeContext(_: PurposeAccess) -> PurposeContext { PurposeContext(owner: self) }
-
-  func captureSecurityLogTicket(session expected: String? = nil) -> IOSSecurityLogTicket? {
-    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault else { return nil }
-    let context = vault.passphraseContextKind()
-    guard context != .unavailable else { return nil }
-    do {
-      let session = try multiWallet.selectionSession().wire
-      guard expected == nil || expected == session else { return nil }
-      // The extra-word vault's log lives only in Rust memory for this session.
-      if context == .passphrase {
-        return IOSSecurityLogTicket(
-          walletID: try IOSWalletSecurityLog.hiddenBinding(session: session), session: session, hidden: true)
-      }
-      let identity = try multiWallet.selectedCredentialIdentity()
-      guard try multiWallet.selectionSession().wire == session,
-            vault.passphraseContextKind() == .base, lifecycleGate.ticketIfActive() != nil else { return nil }
-      return IOSSecurityLogTicket(walletID: identity.walletID, session: session)
-    } catch { return nil }
-  }
-  func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    guard let current = captureSecurityLogTicket(session: ticket.session) else { return false }
-    return current.hidden == ticket.hidden && current.walletID == ticket.walletID
-  }
-  func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    guard lifecycleGate.ticketIfActive() != nil else { return false }
-    // Commands 30/31 check the session and the active extra-word context in Rust.
-    if ticket.hidden { return true }
-    return IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
-  }
-
-  func securityLogExperimentalSetting(_ method: String) -> Bool? {
-    guard let setting = experimentalSetting(method), setting.isInitialized else { return nil }
-    return try? setting.read().get()
-  }
-
-  func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }
 
   private func avatarContext() -> IOSAvatarContext? {
     guard admissionFailure(VAULT_ADMIT_READ) == nil, let foreground = lifecycleGate.ticketIfActive() else { return nil }
@@ -1330,119 +1352,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     completion: @escaping (Result<IOSWalletPresentation, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
-    let owner: IOSVaultStorageGate.Owner
-    let use: IOSVaultStorageGate.Use
-    do {
-      owner = try storageGate.reserveOwner()
-      do { use = try owner.acquireUse() } catch { owner.close(); throw error }
-    } catch {
-      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
-    }
-    guard bindWalletWork(SessionCall(), owner) else { use.close(); owner.close(); completion(.failure(.busy)); return }
-    multiWalletMutationLock.lock()
-    let ticket = multiWalletMutationEpoch
-    multiWalletMutationLock.unlock()
-    let workIsLive = owner.privateWork?.liveReceipt() ?? { false }
-    let current = { [weak self] in
-      guard let self, use.isCurrent, workIsLive() else { return false }
-      self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
-      return self.multiWalletMutationEpoch == ticket
-    }
-    rustQueue.async {
-      let outcome: Result<IOSWalletPresentation, IOSVaultFailure>
-      do {
-        guard current() else { throw IOSVaultFailure.cancelled }
-        let existing = try self.multiWallet.selectedPresentation()
-        guard existing.session == expectedSession else { throw IOSVaultFailure.cancelled }
-        outcome = .success(try self.multiWallet.updateSelectedPresentation(
-          name: name ?? existing.name, avatar: avatar ?? existing.avatar,
-          expectedSession: expectedSession, current: current))
-      } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
-      DispatchQueue.main.async {
-        let current = owner.privateWork?.live == true
-        if case .failure(.storage) = outcome { use.block() }
-        use.close(); owner.close()
-        if owner.privateWork?.faulted == true { completion(.failure(.storage)) }
-        else { completion(current ? outcome : .failure(.cancelled)) }
-      }
-    }
-  }
-
-  private func resetNativeCommand() -> Bool {
-    #if DEBUG
-    if let testGenericReset { return testGenericReset() }
-    #endif
-    return IOSNativeOwner.reset()
-  }
-
-  private func interruptNativeReset() {
-    guard nativeReset.hasOwner else { return }
-    let verified = rustAdmission.transition { resetNativeCommand() }
-    nativeReset.interrupt(verified: verified)
-    if !verified { recoveryAdmission.latchFault() }
-  }
-
-  private func cleanupNativeReset(_ call: IOSNativeResetWork.Call) -> Bool {
-    if let verified = call.verifiedInterruption { return verified }
-    let verified = rustAdmission.transition { resetNativeCommand() }
-    nativeReset.interrupt(verified: verified)
-    if !verified { recoveryAdmission.latchFault() }
-    return verified
-  }
-
-  private func dispatchNativeReset(_ input: Data, ticket: IOSLifecycleGate.Ticket,
-                                   result: @escaping FlutterResult) {
-    let call: IOSNativeResetWork.Call
-    do { call = try nativeReset.reserve() }
-    catch {
-      result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
-        message: "A native operation is pending.")); return
-    }
-    let admissionTicket = rustAdmission.ticket()
-    rustQueue.async {
-      #if DEBUG
-      self.testBeforeGenericDispatch?()
-      #endif
-      var response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-        guard call.use.isCurrent, self.lifecycleGate.isCurrent(ticket) else { return nil }
-        let output = input.withUnsafeBytes { bytes in
-          vault_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
-        }
-        defer { vault_mobile_free(output) }
-        guard output.len > 0, output.len <= Self.maximumPayloadBytes,
-              let pointer = output.data else { return nil }
-        return Data(bytes: pointer, count: output.len)
-      } ?? nil
-      #if DEBUG
-      if let transform = self.testGenericResult { response = transform(response) }
-      #endif
-      let delivered = response
-      DispatchQueue.main.async {
-        guard call.isCurrent, self.lifecycleGate.isCurrent(ticket),
-              self.rustAdmission.isCurrent(admissionTicket) else {
-          let verified = self.cleanupNativeReset(call)
-          self.nativeReset.finish(call, verified: verified) {
-            result(verified ? Self.inactiveFlutterError() : Self.flutterError(
-              code: "native_failure", message: "Native cleanup was not confirmed."))
-          }
-          return
-        }
-        guard let delivered,
-              let value = try? JSONSerialization.jsonObject(with: delivered) as? [String: Any],
-              Set(value.keys) == ["ok"],
-              let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(),
-              ok.boolValue else {
-          let verified = self.cleanupNativeReset(call)
-          self.nativeReset.finish(call, verified: verified) {
-            result(Self.flutterError(code: "native_failure", message: "Native output was not confirmed."))
-          }
-          return
-        }
-        self.nativeReset.finish(call, verified: true) {
-          result(FlutterStandardTypedData(bytes: delivered))
-        }
-      }
-    }
+    let facts = nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+    rustPresentationRelay.begin(name: name, avatar: avatar, session: expectedSession,
+                                facts: facts, completion: completion)
   }
 
   static func jsonData(_ object: [String: Any]) -> Data? {
@@ -1451,4 +1363,60 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 }
 
-extension NativeBridge: IOSSecurityLogHost {}
+extension NativeBridge: IOSWalletSecurityLogHost {
+  func securityLogFacts() -> UInt32 {
+    (lifecycleGate.ticketIfActive() != nil ? VAULT_FACT_FOREGROUND : 0)
+      | (vault.hasCleanupFault ? VAULT_FACT_CLEANUP_FAULT : 0)
+  }
+  func securityLogCanDeliver() -> Bool {
+    lifecycleGate.ticketIfActive() != nil && !vault.hasCleanupFault
+  }
+  func postSecurityLogDelivery(_ delivery: @escaping () -> Void) {
+    DispatchQueue.main.async(execute: delivery)
+  }
+}
+
+// MARK: - Process camera adapter lifecycle relay
+
+extension NativeBridge {
+  func cameraSendEvent(_ event: UInt32, camera: UInt64, facts: UInt32? = nil) -> VaultLifecycleResult {
+    let result = lifecycle.send(event, camera, facts: facts)
+    checkCameraStatus(result.status)
+    return result
+  }
+
+  func checkCameraStatus(_ status: UInt32, delivery: Bool = false) {
+    if status == UInt32(VAULT_STATUS_INTERNAL) || (delivery && status != 0) { storageGate.block() }
+  }
+
+  func cameraApplyResult(_ result: VaultLifecycleResult) {
+    checkCameraStatus(result.status)
+    lifecycle.apply(result)
+  }
+
+  func cameraAdmissionFacts() -> UInt32 {
+    nativeFacts(foreground: lifecycleGate.foregroundActive)
+  }
+
+  func cameraEventFacts(cleanupFault: Bool) -> UInt32 {
+    (cleanupFault ? VAULT_FACT_CLEANUP_FAULT : 0)
+      | (lifecycleGate.foregroundActive ? VAULT_FACT_FOREGROUND : 0)
+  }
+
+  var cameraForegroundActive: Bool { lifecycleGate.foregroundActive }
+
+  func cameraSelectedHandle(forOwnerTicket ticket: UInt64) -> String? {
+    unifiedScans.selectedCameraHandle(forOwnerTicket: ticket)
+  }
+
+  func closeCameraAfterTerminalFrame(ownerTicket: UInt64, completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    guard cameraAdapter.lease(ownerTicket: ownerTicket) != nil else {
+      completion(false); return
+    }
+    cameraAdapter.closeAfterTerminalFrame { ok in
+      if Thread.isMainThread { completion(ok) }
+      else { DispatchQueue.main.async { completion(ok) } }
+    }
+  }
+}

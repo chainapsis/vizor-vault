@@ -1,24 +1,10 @@
 import Foundation
 
 enum IOSQrFrameValidator {
-  static let maximumFragmentBytes = 4096
-
   static func isValidHandle(_ handle: String) -> Bool {
     handle.utf8.count == 64 && handle.utf8.allSatisfy {
       ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102)
     }
-  }
-
-  /// A UR may be drawn in uppercase, for a smaller code. It is read in lowercase.
-  static func lowercaseUr(_ text: String) -> String {
-    text.hasPrefix("UR:") ? text.lowercased() : text
-  }
-
-  static func isValidFragment(_ fragment: String) -> Bool {
-    let bytes = fragment.utf8
-    return !bytes.isEmpty
-      && bytes.count <= maximumFragmentBytes
-      && bytes.allSatisfy { $0 < 128 }
   }
 }
 
@@ -37,21 +23,11 @@ enum IOSQrCameraResponse {
   static let maximumBytes = 128 * 1024
 
   static func isAddressAccepted(_ data: Data) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"], let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == "addressAccepted", let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
+    exactStatus(data, status: "addressAccepted")
   }
 
   static func isSharedSpendAccepted(_ data: Data) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == "sharedSpendAccepted",
-          let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
+    exactStatus(data, status: "sharedSpendAccepted")
   }
 
   static func isUnifiedUnsupported(_ data: Data) -> Bool {
@@ -70,14 +46,6 @@ enum IOSQrCameraResponse {
     (try? JSONSerialization.data(withJSONObject: [
       "ok": true, "handle": handle, "status": "unifiedPaused",
     ])) ?? Data()
-  }
-
-  static func isError(_ data: Data, code: String) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "error"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue else { return false }
-    return value["error"] as? String == code
   }
 
   static func platformPublication(
@@ -127,9 +95,7 @@ enum IOSQrCameraResponse {
           let dictionary = object as? [String: Any],
           let ok = dictionary["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID()
     else { return .invalid }
-    if !ok.boolValue {
-      return .terminal
-    }
+    if !ok.boolValue { return .terminal }
     if isAddressAccepted(data) || isSharedSpendAccepted(data) || isUnifiedCandidate(data) {
       return .terminal
     }
@@ -152,18 +118,13 @@ enum IOSQrCameraResponse {
 
   static func error(_ code: String) -> Data {
     let allowed = [
-      "camera_inactive",
-      "camera_invalid_frame",
-      "camera_invalid_handle",
-      "camera_native",
-      "camera_permission",
-      "camera_resource_limit",
-      "camera_unavailable",
+      "camera_inactive", "camera_invalid_frame", "camera_invalid_handle",
+      "camera_native", "camera_permission", "camera_resource_limit",
+      "camera_timeout", "camera_unavailable",
     ]
     let error = allowed.contains(code) ? code : "camera_native"
     return (try? JSONSerialization.data(withJSONObject: [
-      "ok": false,
-      "error": error,
+      "ok": false, "error": error,
     ])) ?? Data(#"{"ok":false,"error":"camera_native"}"#.utf8)
   }
 }
@@ -174,25 +135,14 @@ final class IOSQrFrameAdmission {
   private var occupied = false
 
   func acquire() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
+    lock.lock(); defer { lock.unlock() }
     guard !closed, !occupied else { return false }
     occupied = true
     return true
   }
 
-  func release() {
-    lock.lock()
-    occupied = false
-    lock.unlock()
-  }
-
-  func close() {
-    lock.lock()
-    closed = true
-    occupied = false
-    lock.unlock()
-  }
+  func release() { lock.lock(); occupied = false; lock.unlock() }
+  func close() { lock.lock(); closed = true; occupied = false; lock.unlock() }
 }
 
 final class IOSQrCaptureLifecycle {
@@ -202,25 +152,13 @@ final class IOSQrCaptureLifecycle {
 
   @discardableResult
   func close() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
+    lock.lock(); defer { lock.unlock() }
     guard !closed else { return false }
-    closed = true
-    paused = false
+    closed = true; paused = false
     return true
   }
 
-  func isClosed() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return closed
-  }
-
-  func canTransfer(sessionRunning: Bool) -> Bool {
-    lock.lock(); defer { lock.unlock() }
-    return !closed && (paused || sessionRunning)
-  }
-
+  func isClosed() -> Bool { lock.lock(); defer { lock.unlock() }; return closed }
   func canReceive() -> Bool {
     lock.lock(); defer { lock.unlock() }
     return !closed && !paused
@@ -242,19 +180,10 @@ final class IOSQrCaptureLifecycle {
     return true
   }
 
-  func start(
-    startRunning: () -> Void,
-    isRunning: () -> Bool,
-    stopRunning: () -> Void
-  ) {
+  func start(startRunning: () -> Void, isRunning: () -> Bool, stopRunning: () -> Void) {
     guard !isClosed() else { return }
     startRunning()
-    // startRunning blocks inside AVFoundation. A close that arrives while it is
-    // in flight takes effect here, on the session queue, before this work item
-    // returns. Physical camera shutdown is asynchronous until that call returns.
-    if isClosed(), isRunning() {
-      stopRunning()
-    }
+    if isClosed(), isRunning() { stopRunning() }
   }
 }
 
@@ -276,123 +205,75 @@ enum IOSQrTerminalCameraStop {
 private final class IOSQrFrameRelease {
   private let lock = NSLock()
   private var callback: (() -> Void)?
-
-  init(_ callback: @escaping () -> Void) {
-    self.callback = callback
-  }
-
+  init(_ callback: @escaping () -> Void) { self.callback = callback }
   func run() {
-    lock.lock()
-    let callback = callback
-    self.callback = nil
-    lock.unlock()
-    callback?()
+    lock.lock(); let cb = callback; callback = nil; lock.unlock()
+    cb?()
   }
-
-  deinit {
-    run()
-  }
+  deinit { run() }
 }
 
+/// Thin coordinator over Rust's S8d `vault_camera_frame` / `vault_camera_frame_delivered`.
+/// Rust owns 4096-byte bounds, ASCII/UTF-8/UR normalization, purpose-specific
+/// non-ASCII policy, duplicate suppression, fatal classification and claims.
 final class IOSQrFrameCoordinator {
-  /// What a bounded non-ASCII frame does for the current camera purpose.
-  enum NonASCIIFrame { case fail, submit, ignore }
-  typealias Submit = (String, @escaping (Data) -> Void) -> Void
+  typealias Submit = (String, @escaping (Data, UInt64) -> Void) -> Void
+  typealias Deliver = (UInt64, Bool) -> Void
   typealias Emit = (Data, @escaping () -> Void) -> Void
   typealias Stop = () -> Void
-  typealias StopAddress = (@escaping () -> Void) -> Void
-  typealias StopSharedSpend = (@escaping () -> Void) -> Void
-  typealias StopUnified = (@escaping () -> Void) -> Void
-  typealias ResourceLimit = () -> Void
+  typealias StopAsync = (@escaping () -> Void) -> Void
 
   private let submit: Submit
+  private let deliver: Deliver
   private let emit: Emit
   private let stop: Stop
-  private let stopAddress: StopAddress
-  private let stopSharedSpend: StopSharedSpend
-  private let stopUnified: StopUnified
-  private let onResourceLimit: ResourceLimit
-  private let nonASCIIFrame: () -> NonASCIIFrame
+  private let stopAddress: StopAsync
+  private let stopSharedSpend: StopAsync
+  private let stopUnified: StopAsync
   private var active = true
   private var inFlight = false
   private var generation: UInt64 = 0
   private var currentRelease: IOSQrFrameRelease?
   private var addressStopPending = false
-  private var lastSubmittedFragment: String?
 
   init(
     submit: @escaping Submit,
+    deliver: @escaping Deliver = { _, _ in },
     emit: @escaping Emit,
-    onResourceLimit: @escaping ResourceLimit = {},
     stop: @escaping Stop,
-    stopAddress: @escaping StopAddress,
-    stopSharedSpend: @escaping StopSharedSpend = { _ in },
-    stopUnified: @escaping StopUnified = { _ in },
-    nonASCIIFrame: @escaping () -> NonASCIIFrame = { .fail }
+    stopAddress: @escaping StopAsync,
+    stopSharedSpend: @escaping StopAsync = { _ in },
+    stopUnified: @escaping StopAsync = { _ in }
   ) {
-    self.nonASCIIFrame = nonASCIIFrame
-    self.submit = submit
-    self.emit = emit
-    self.onResourceLimit = onResourceLimit
-    self.stop = stop
-    self.stopAddress = stopAddress
-    self.stopSharedSpend = stopSharedSpend
-    self.stopUnified = stopUnified
+    self.submit = submit; self.deliver = deliver; self.emit = emit
+    self.stop = stop; self.stopAddress = stopAddress
+    self.stopSharedSpend = stopSharedSpend; self.stopUnified = stopUnified
   }
 
   func receive(_ scanned: String, release: @escaping () -> Void = {}) {
-    guard active, !inFlight else {
-      release()
-      return
-    }
-    let fragment = IOSQrFrameValidator.lowercaseUr(scanned)
-    let bytes = fragment.utf8
-    // Unified scans show unsupported-QR guidance and keep scanning; address
-    // scans skip the frame. Signing scans still fail the whole capture.
-    var unifiedText = false
-    if !bytes.isEmpty, bytes.count <= IOSQrFrameValidator.maximumFragmentBytes,
-       !bytes.allSatisfy({ $0 < 128 }) {
-      switch nonASCIIFrame() {
-      case .fail: break
-      case .ignore: release(); return
-      case .submit: unifiedText = true
-      }
-    }
-    guard !bytes.isEmpty, unifiedText || bytes.allSatisfy({ $0 < 128 }) else {
-      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
-      return
-    }
-    if bytes.count > IOSQrFrameValidator.maximumFragmentBytes {
-      onResourceLimit()
-      fail("camera_resource_limit", release: IOSQrFrameRelease(release))
-      return
-    }
-    guard unifiedText || IOSQrFrameValidator.isValidFragment(fragment) else {
-      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
-      return
-    }
-    // One bounded fragment belongs to this capture only. A busy frame must not
-    // replace it, and nonconsecutive repeats still reach native flood limits.
-    guard fragment != lastSubmittedFragment else {
-      release()
-      return
-    }
-    lastSubmittedFragment = fragment
+    guard active, !inFlight else { release(); return }
     let releaseOnce = IOSQrFrameRelease(release)
     currentRelease = releaseOnce
     inFlight = true
     let ticket = generation
-    submit(fragment) { [weak self] response in
+    submit(scanned) { [weak self] response, claim in
       guard let self, self.active, self.generation == ticket else {
+        if claim != 0 { self?.deliver(claim, false) }
         releaseOnce.run()
+        return
+      }
+      if response.isEmpty {
+        // Ignored / paused / busy / duplicate decided by Rust with no emission.
+        if claim != 0 { self.deliver(claim, true) }
+        releaseOnce.run()
+        self.currentRelease = nil
+        self.inFlight = false
         return
       }
       switch IOSQrCameraResponse.classify(response) {
       case .progress:
-        // A paused frame never reached native, so the same static QR must be
-        // read again after resume.
-        if IOSQrCameraResponse.isUnifiedPaused(response) { self.lastSubmittedFragment = nil }
         self.emit(response) { [weak self] in
+          if claim != 0 { self?.deliver(claim, true) }
           releaseOnce.run()
           guard let self, self.active, self.generation == ticket else { return }
           self.currentRelease = nil
@@ -401,51 +282,37 @@ final class IOSQrFrameCoordinator {
       case .terminal:
         self.active = false
         self.inFlight = false
-        self.lastSubmittedFragment = nil
         self.generation &+= 1
-        if IOSQrCameraResponse.isAddressAccepted(response) {
+        let stopTarget: StopAsync?
+        if IOSQrCameraResponse.isAddressAccepted(response) { stopTarget = self.stopAddress }
+        else if IOSQrCameraResponse.isSharedSpendAccepted(response) { stopTarget = self.stopSharedSpend }
+        else if IOSQrCameraResponse.isUnifiedCandidate(response) { stopTarget = self.stopUnified }
+        else { stopTarget = nil }
+        if let stopTarget {
           releaseOnce.run()
           self.currentRelease = nil
           self.addressStopPending = true
           let stoppedGeneration = self.generation
-          self.stopAddress { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
+          stopTarget { [weak self] in
+            guard let self, self.addressStopPending, self.generation == stoppedGeneration else {
+              if claim != 0 { self?.deliver(claim, false) }
+              return
+            }
             self.addressStopPending = false
-            self.emit(response) {}
-          }
-          return
-        }
-        if IOSQrCameraResponse.isSharedSpendAccepted(response) {
-          releaseOnce.run()
-          self.currentRelease = nil
-          self.addressStopPending = true
-          let stoppedGeneration = self.generation
-          self.stopSharedSpend { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
-            self.addressStopPending = false
-            self.emit(response) {}
-          }
-          return
-        }
-        if IOSQrCameraResponse.isUnifiedCandidate(response) {
-          releaseOnce.run()
-          self.currentRelease = nil
-          self.addressStopPending = true
-          let stoppedGeneration = self.generation
-          self.stopUnified { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
-            self.addressStopPending = false
-            self.emit(response) {}
+            self.emit(response) {
+              if claim != 0 { self.deliver(claim, true) }
+            }
           }
           return
         }
         self.stop()
         self.emit(response) { [weak self] in
+          if claim != 0 { self?.deliver(claim, true) }
           releaseOnce.run()
           self?.currentRelease = nil
         }
       case .invalid:
-        self.fail("camera_native", release: releaseOnce)
+        self.fail("camera_native", claim: claim, release: releaseOnce)
       }
     }
   }
@@ -453,21 +320,17 @@ final class IOSQrFrameCoordinator {
   func invalidate() {
     dispatchPrecondition(condition: .onQueue(.main))
     guard active || inFlight || currentRelease != nil || addressStopPending else { return }
-    active = false
-    inFlight = false
-    lastSubmittedFragment = nil
-    generation &+= 1
-    addressStopPending = false
-    currentRelease?.run()
-    currentRelease = nil
+    active = false; inFlight = false; generation &+= 1; addressStopPending = false
+    currentRelease?.run(); currentRelease = nil
   }
 
   func resumeTransferred() -> Bool {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard !active, !inFlight, currentRelease == nil, !addressStopPending else { return false }
-    generation &+= 1
-    lastSubmittedFragment = nil
-    active = true
+    guard !addressStopPending else { return false }
+    // Ordinary foreground resume preserves the pending Flutter receipt.
+    if active { return true }
+    guard !inFlight, currentRelease == nil else { return false }
+    generation &+= 1; active = true
     return true
   }
 
@@ -476,14 +339,12 @@ final class IOSQrFrameCoordinator {
     return !active && !inFlight && currentRelease == nil && !addressStopPending
   }
 
-  private func fail(_ code: String, release releaseOnce: IOSQrFrameRelease) {
+  private func fail(_ code: String, claim: UInt64, release releaseOnce: IOSQrFrameRelease) {
     currentRelease = releaseOnce
-    active = false
-    inFlight = false
-    lastSubmittedFragment = nil
-    generation &+= 1
+    active = false; inFlight = false; generation &+= 1
     stop()
     emit(IOSQrCameraResponse.error(code)) { [weak self] in
+      if claim != 0 { self?.deliver(claim, false) }
       releaseOnce.run()
       self?.currentRelease = nil
     }

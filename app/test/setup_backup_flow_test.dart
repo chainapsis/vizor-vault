@@ -429,12 +429,29 @@ void main() {
               SetupBackupAction.save => 'saving',
               SetupBackupAction.beginQuiz => 'quizReady',
               _ => 'wordsReady',
-            }, action == SetupBackupAction.save ? 6 : 7),
+            }, 7),
             if (action == SetupBackupAction.beginQuiz) 'round': 1,
             if (action == SetupBackupAction.beginQuiz) 'triesLeft': 3,
           };
         });
         await client.continueBackup(frame, action);
+      }
+      final settled = SetupFlowSnapshot.parse(packet('completed', 7), id);
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => packet('completed', 7),
+      );
+      expect(
+        (await client.awaitTermination(settled)).phase,
+        SetupFlowPhase.completed,
+      );
+      for (final stale in [packet('completed', 6), packet('cancelled', 7)]) {
+        mockCredentialMethods(messenger, channel, (_) async => stale);
+        await expectLater(
+          client.awaitTermination(settled),
+          throwsA(isA<NativeFailure>()),
+        );
       }
       final saving = SetupFlowSnapshot.parse(packet('saving', 6), id);
       mockCredentialMethods(messenger, channel, (call) async {

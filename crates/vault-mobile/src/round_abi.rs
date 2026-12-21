@@ -21,9 +21,8 @@ mod response;
 mod review;
 
 pub use intake::{
-    vault_custody_round_scan_begin, vault_round_acknowledge_hidden, vault_round_camera_stopped,
-    vault_round_cancel_intake, vault_round_scan_frame, vault_round_scan_status,
-    vault_unified_scan_adopt_round,
+    vault_custody_round_scan_begin, vault_round_acknowledge_hidden, vault_round_cancel_intake,
+    vault_round_scan_frame, vault_round_scan_status, vault_unified_scan_adopt_round,
 };
 pub use response::{
     vault_round_mark_delivery_lost, vault_round_redisplay, vault_round_response_frame,
@@ -46,6 +45,9 @@ mod prepared_tests;
 #[cfg(any(target_os = "android", test))]
 pub(super) mod prepared_packets;
 
+#[cfg(test)]
+pub(crate) use intake::adopt_unified_round_ticket;
+
 pub(super) fn closed_round_limits() -> Result<SigningRoundLimits, VaultNativeStatus> {
     SigningRoundLimits::for_signing_request().map_err(|_| VaultNativeStatus::Internal)
 }
@@ -63,6 +65,7 @@ pub struct VaultRoundScanResult {
     pub unique_fragments: u32,
     pub expected_fragments: u32,
     pub frame_state: u32,
+    pub frame_reply: u32,
 }
 
 #[repr(C)]
@@ -166,7 +169,6 @@ impl VaultRoundCommitResult {
 pub struct VaultRoundLeaseResult {
     pub status: VaultNativeStatus,
     pub lease: VaultNativeToken,
-    pub action_remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -203,6 +205,13 @@ pub struct VaultRoundDeliveryResult {
     pub delivery_state: u32,
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_round_phase() -> u32 {
+    catch_result(round_api::flow::phase, || {
+        round_api::flow::ROUND_PHASE_CLOSING
+    })
+}
+
 fn empty_token() -> VaultNativeToken {
     VaultNativeToken::default()
 }
@@ -215,6 +224,7 @@ impl VaultRoundScanResult {
             unique_fragments: 0,
             expected_fragments: 0,
             frame_state: 0,
+            frame_reply: 0,
         }
     }
 }
@@ -229,7 +239,8 @@ impl VaultRoundScanStatusResult {
     }
 }
 impl VaultRoundHiddenResult {
-    fn error(status: VaultNativeStatus) -> Self {
+    #[cfg(test)]
+    pub(crate) fn error(status: VaultNativeStatus) -> Self {
         Self {
             status,
             hidden: empty_token(),
@@ -276,7 +287,6 @@ impl VaultRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
-            action_remaining_ms: 0,
         }
     }
 }

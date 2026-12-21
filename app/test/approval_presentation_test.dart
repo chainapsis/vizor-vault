@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 
 import 'dart:async';
@@ -17,7 +18,6 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart' show VaultSpace;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -96,7 +96,15 @@ void main() {
           expect(find.text('Storage could not be checked'), findsOneWidget);
           expect(find.text('Check again'), findsNothing);
           expect(find.text('Remove vault from this phone'), findsNothing);
-          expect(find.byType(VaultActionDock), findsNothing);
+          // The restart guidance has exactly one recovery action dock.
+          expect(find.byType(Dock), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(Dock),
+              matching: vaultControl(VaultSemanticIds.recoverySteps),
+            ),
+            findsOneWidget,
+          );
           final name =
               'storage-restart-${dense ? 'dense' : 'normal'}-${brightness.name}';
           await _capture(
@@ -111,7 +119,7 @@ void main() {
           );
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
-          expect(find.text('Code: APP-I03'), findsOneWidget);
+          expect(find.text('APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);
           await _capture(
             tester,

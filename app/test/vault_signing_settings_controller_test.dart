@@ -275,10 +275,33 @@ void main() {
       expect(rig.app.canManageWalletSecurity, isTrue);
       expect(
         rig.app.walletSecurityMessage,
-        AppMessage.vaultBiometricsChangeFailed,
+        AppMessage.vaultSigningPolicyChangeFailed,
       );
     },
   );
+
+  for (final (code, expected) in [
+    ('vault_screen_capture_active', AppMessage.securityChangeCapture),
+    ('vault_screenshot_taken', AppMessage.securityChangeScreenshot),
+    ('vault_invalid_input', AppMessage.securityChangeInvalid),
+    ('vault_expired', AppMessage.securityChangeExpired),
+  ]) {
+    test('security refusal stays local: $code', () async {
+      final rig = await opened();
+      rig.vault.onConfigureSigningSettings = (_) async =>
+          throw NativeFailure(code);
+      await expectLater(
+        rig.app.configureVaultSigningSettings(VaultSigningPolicy.credential),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(rig.app.walletSecurityMessage, expected);
+      expect(rig.app.canManageWalletSecurity, isTrue);
+      rig.vault.onConfigureBiometrics = () async => throw NativeFailure(code);
+      await rig.app.configureVaultBiometrics();
+      expect(rig.app.walletSecurityMessage, expected);
+      expect(rig.app.canManageWalletSecurity, isTrue);
+    });
+  }
 
   test('unreadable state never falls back to credential-only', () async {
     final rig = await opened();

@@ -1,4 +1,14 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
+//!
+//! A fresh process starts on Mainnet. Network and binding refusals have
+//! distinct wire codes so adapters can preserve the reason for a refusal.
+//!
+//! ```
+//! use vault_mobile::{vault_signer_network, VaultNativeStatus};
+//! assert_eq!(vault_signer_network(), 1);
+//! assert_eq!(VaultNativeStatus::NetworkMismatch as u32, 11);
+//! assert_eq!(VaultNativeStatus::BindingMismatch as u32, 3);
+//! ```
 
 #[cfg(all(
     feature = "native-test-isolation",
@@ -17,6 +27,24 @@ const _: () = assert!(
 #[cfg(test)]
 mod adapter_contracts;
 mod address_api;
+
+/// Contain panics before returning through C or JNI. Each export supplies
+/// the denial, empty owner, or fault sentinel defined by its wire contract.
+fn ffi_guard<T>(body: impl FnOnce() -> T, failure: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| failure())
+}
+
+#[test]
+fn panic_at_ffi_boundary_returns_the_selected_failure() {
+    assert_eq!(
+        ffi_guard(
+            || panic!("synthetic ABI panic"),
+            || VaultNativeStatus::Internal
+        ),
+        VaultNativeStatus::Internal
+    );
+}
+
 mod branch_admission;
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
@@ -32,25 +60,26 @@ mod native_api;
 mod one_time_policy;
 mod phrase_api;
 mod pq_transparent_api;
-#[cfg(test)]
-mod protected_action_tests;
 mod round_abi;
 pub mod round_api;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 mod spend_api;
+mod storage;
 mod unified_scan_api;
+#[cfg(any(test, target_os = "android"))]
+#[path = "vault_android/generated_packets.rs"]
+#[rustfmt::skip]
+mod generated_packets;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
-#[cfg(any(target_os = "android", all(test, unix)))]
-mod vault_files;
 mod viewing_api;
 mod wallet_api;
 pub use address_api::{
     VaultAddressClassificationResult, VaultAddressVerificationResult,
-    vault_address_classify_candidate, vault_address_scan_begin, vault_custody_verify_address,
+    vault_address_classify_candidate,
 };
 pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,
@@ -59,7 +88,6 @@ pub use native_api::{
     VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
     VaultNativeToken, vault_native_cancel_handle,
 };
-pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
@@ -71,14 +99,25 @@ pub use round_abi::{
     VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
     VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
     vault_custody_round_review, vault_custody_round_scan_begin, vault_round_abort_prepared,
-    vault_round_acknowledge_hidden, vault_round_approve, vault_round_camera_stopped,
-    vault_round_cancel_intake, vault_round_commit_prepared, vault_round_conceal_request,
-    vault_round_mark_delivery_lost, vault_round_prepare_hidden, vault_round_prepared_review,
+    vault_round_acknowledge_hidden, vault_round_approve, vault_round_cancel_intake,
+    vault_round_commit_prepared, vault_round_conceal_request, vault_round_mark_delivery_lost,
+    vault_round_phase, vault_round_prepare_hidden, vault_round_prepared_review,
     vault_round_prepared_state, vault_round_redisplay, vault_round_response_frame,
     vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
     vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
-pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
+pub use storage::{
+    VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL, VAULT_SECURITY_EVENT_END,
+    VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_FLAG_LOG_FLUSH,
+    VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, VAULT_SECURITY_SOURCE_IGNORED,
+    VAULT_SECURITY_SOURCE_NETWORK, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
+    VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED, VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
+    VAULT_SECURITY_SOURCE_SETUP_CREATED, VAULT_SECURITY_SOURCE_SETUP_RESTORED,
+    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult,
+    vault_policy_setting_logged, vault_security_event, vault_security_log_flush,
+    vault_security_log_read, vault_security_signal, vault_storage_install,
+};
+pub use unified_scan_api::vault_unified_scan_adopt_address;
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
     vault_custody_create, vault_custody_dictionary, vault_custody_network_status,
@@ -89,8 +128,10 @@ pub use vault_api::{
 pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
-    VAULT_ADMIT_START, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_FOREGROUND,
-    VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, vault_admission,
+    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE,
+    VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND, VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION,
+    VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING, VAULT_RETAIN_ROOT_LOST, vault_activity_flags,
+    vault_admission, vault_qr_display, vault_work_retained,
 };
 pub use viewing_api::private_work::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
@@ -100,20 +141,48 @@ pub use viewing_api::private_work::{
     vault_work_fault, vault_work_faults, vault_work_pending, vault_work_phase,
     vault_work_retirement,
 };
+pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultAutoLockResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionSnapshotResult,
-    VaultSessionTransitionResult, VaultViewingInstallResult, VaultWalletContextCheckResult,
-    vault_auto_lock_event, vault_custody_passphrase_context_prepare,
-    vault_custody_viewing_install_prepare, vault_passphrase_context_begin,
-    vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
-    vault_passphrase_context_close_commit, vault_passphrase_context_commit,
-    vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
-    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
+    VaultAdditionSnapshot, VaultCameraFrameResult, VaultCameraSnapshot, VaultCredentialPrompt,
+    VaultCredentialSnapshot, VaultCredentialWork, VaultExtraWordSnapshot, VaultFlowSnapshot,
+    VaultLifecycleResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPermissionSnapshot, VaultPrivacyCoverResult,
+    VaultProtectedSnapshot, VaultRevealReadResult, VaultRevealSnapshot, VaultSessionSnapshotResult,
+    VaultSessionTransitionResult, VaultSetupSnapshot, VaultSetupWork, VaultSwitchSnapshot,
+    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_addition_ack,
+    vault_addition_begin, vault_addition_cancel, vault_addition_effects_done,
+    vault_addition_snapshot, vault_addition_step, vault_address_verify, vault_camera_frame,
+    vault_camera_frame_delivered, vault_camera_reserve, vault_camera_snapshot,
+    vault_credential_ack_action, vault_credential_authorized_read, vault_credential_begin,
+    vault_credential_biometric_done, vault_credential_cancel, vault_credential_probe,
+    vault_credential_prompt, vault_credential_prompt_done, vault_credential_snapshot,
+    vault_credential_step, vault_credential_submit, vault_credential_take_grant,
+    vault_credential_token, vault_credential_work, vault_credential_work_done,
+    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
+    vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel, vault_extra_word_close,
+    vault_extra_word_commit, vault_extra_word_effects_done, vault_extra_word_fail,
+    vault_extra_word_prepare, vault_extra_word_prepare_from_root, vault_extra_word_snapshot,
+    vault_extra_word_submit, vault_extra_word_token, vault_flow_fragment, vault_flow_snapshot,
+    vault_lifecycle_event, vault_passphrase_context_begin, vault_passphrase_context_cancel,
+    vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
+    vault_passphrase_context_commit, vault_passphrase_context_status,
+    vault_passphrase_context_submit, vault_permission_snapshot, vault_privacy_transition,
+    vault_protected_ack, vault_protected_begin, vault_protected_begin_work, vault_protected_cancel,
+    vault_protected_is_slot_free, vault_protected_reveal_ack, vault_protected_reveal_begin,
+    vault_protected_reveal_cancel, vault_protected_reveal_read, vault_protected_reveal_snapshot,
+    vault_protected_reveal_step, vault_protected_reveal_store, vault_protected_snapshot,
+    vault_protected_switch_ack, vault_protected_switch_begin, vault_protected_switch_cancel,
+    vault_protected_switch_snapshot, vault_protected_switch_step, vault_protected_work_done,
+    vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_save,
+    vault_setup_snapshot, vault_setup_submit, vault_setup_token, vault_setup_work,
+    vault_setup_work_done, vault_setup_work_native, vault_viewing_install_begin,
     vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
     vault_viewing_status, vault_wallet_context_check,
 };
+pub use wallet_api::biometric_settings::*;
+pub use wallet_api::presentation::*;
 pub use wallet_api::vault_wallet_call;
 
 use std::{
@@ -130,20 +199,16 @@ use zeroize::{Zeroize, Zeroizing};
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_BYTES: usize = vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 const HANDLE_BYTES: usize = 32;
-/// The protected-action cap. The session drain budget derives from it, and
-/// protected_action_limits_match_rust generates the Kotlin and Swift values.
-const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+/// Sleep-inclusive action budgets are mirrored in the generated native limits.
+/// Never extend internal drain or cancellation retries with the user window.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
+const CLEANUP_TIMEOUT_MS: u64 = CLEANUP_TIMEOUT.as_millis() as u64;
 
 /// Each protected action owns a finite budget independently of presentation.
 fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {
-    #[cfg(test)]
-    let duration = Duration::from_millis(
-        PROTECTED_ACTION_TIMEOUT_MS.load(std::sync::atomic::Ordering::SeqCst),
-    );
-    #[cfg(not(test))]
-    let duration = SESSION_TIMEOUT;
     Instant::now()
-        .checked_add(duration)
+        .checked_add(SESSION_TIMEOUT)
         .ok_or(VaultNativeStatus::Internal)
 }
 
@@ -161,10 +226,6 @@ thread_local! {
     static RELEASE_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
-static PROTECTED_ACTION_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(120_000);
-
 use network_api::selected_network;
 pub use network_api::{
     VaultNetworkAuthorizationResult, VaultNetworkStateResult, VaultNetworkSwitchResult,
@@ -177,25 +238,36 @@ use viewing_api::network as network_api;
 /// Returns the selected protocol `NetworkId` wire value (mainnet 1, testnet 2).
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_signer_network() -> u32 {
-    let _network_entry = crate::network_api::entry();
-    selected_network() as u32
+    crate::ffi_guard(
+        || {
+            let _network_entry = crate::network_api::entry();
+            selected_network() as u32
+        },
+        || 0,
+    )
 }
 
 /// Returns public core support metadata without a custody or request owner.
 /// Free the returned UTF-8 buffer with [`vault_mobile_free`].
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
-    into_buffer(
-        vault_core::SupportedConsensusBranch::latest()
-            .display_name()
-            .as_bytes()
-            .to_vec(),
+    crate::ffi_guard(
+        || {
+            into_buffer(
+                vault_core::SupportedConsensusBranch::latest()
+                    .display_name()
+                    .as_bytes()
+                    .to_vec(),
+            )
+        },
+        || crate::into_buffer(Vec::new()),
     )
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
 /// All payments use round headers. Unknown protocol-namespace types return 8
-/// for local update guidance (UnsupportedVersion, status 23).
+/// for Vault update guidance (UnsupportedVersion, status 23). Retired signing
+/// types return 9 for Wallet update guidance (RetiredRequest, status 35).
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -217,32 +289,44 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
     .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
 }
 
+// Native message types that `UrMessageType` does not have.
+pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
+pub(crate) const UR_RETIRED_PROTOCOL: u32 = 9;
+
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
-    // Only the four flat signing headers retain their native refusal code.
-    // No body from these headers is parsed or admitted.
-    let header = &bytes[..bytes.len().min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES)];
-    for (prefix, kind) in [
-        (b"ur:vv-sign-request/".as_slice(), 2),
-        (b"ur:vv-sign-response/".as_slice(), 3),
-        (b"ur:vv-batch-request/".as_slice(), 6),
-        (b"ur:vv-batch-response/".as_slice(), 7),
-    ] {
-        if header.starts_with(prefix) {
-            return kind;
-        }
+    if is_retired_signing_header(bytes) {
+        return UR_RETIRED_PROTOCOL;
     }
-    let kind = vault_protocol::ur_message_type_bytes(bytes);
-    match kind {
-        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+    match vault_protocol::ur_message_type_bytes(bytes) {
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
+            UR_UNSUPPORTED_PROTOCOL
+        }
         kind => kind as u32,
     }
 }
 
+/// Only a Vizor Wallet older than this Vault still shows these flat types. A QR
+/// may carry its header in either ASCII case. No body is parsed or admitted.
+fn is_retired_signing_header(bytes: &[u8]) -> bool {
+    [
+        b"ur:vv-sign-request/".as_slice(),
+        b"ur:vv-sign-response/",
+        b"ur:vv-batch-request/",
+        b"ur:vv-batch-response/",
+    ]
+    .into_iter()
+    .any(|retired| {
+        bytes
+            .get(..retired.len())
+            .is_some_and(|header| header.eq_ignore_ascii_case(retired))
+    })
+}
+
 pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
-    if native_ur_message_type(fragment.as_bytes()) == 8 {
-        VaultNativeStatus::UnsupportedVersion
-    } else {
-        VaultNativeStatus::UnsupportedRequest
+    match native_ur_message_type(fragment.as_bytes()) {
+        UR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
+        UR_RETIRED_PROTOCOL => VaultNativeStatus::RetiredRequest,
+        _ => VaultNativeStatus::UnsupportedRequest,
     }
 }
 
@@ -271,8 +355,8 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
     one_time_policy::POLICY.reset_for_test();
+    storage::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
@@ -283,6 +367,7 @@ fn reset_process_owner_for_test() {
     owner.clear_poison();
     viewing_api::reset_for_test();
     vault_api::reset_poison_for_test();
+    wallet_api::reset_cleanup_test_hooks();
 }
 
 #[cfg(test)]
@@ -321,6 +406,19 @@ fn lock_process_owner_for_test() -> ProcessOwnerTestGuard {
     });
     reset_process_owner_for_test();
     ProcessOwnerTestGuard { _serial: serial }
+}
+
+#[cfg(test)]
+pub(crate) fn round_camera_stopped_test(
+    token: VaultNativeToken,
+) -> crate::round_abi::VaultRoundHiddenResult {
+    match crate::round_api::camera_stopped(&crate::round_api::RoundScanHandle::from_token(token)) {
+        Ok(value) => crate::round_abi::VaultRoundHiddenResult {
+            status: crate::VaultNativeStatus::Ok,
+            hidden: value.hidden.into_token(),
+        },
+        Err(status) => crate::round_abi::VaultRoundHiddenResult::error(status),
+    }
 }
 
 #[cfg(test)]
@@ -588,7 +686,7 @@ mod android {
         _env: JNIEnv<'local>,
         _object: JObject<'local>,
     ) -> jint {
-        vault_signer_network() as jint
+        crate::ffi_guard(|| vault_signer_network() as jint, || 0)
     }
 
     #[unsafe(no_mangle)]
@@ -598,9 +696,14 @@ mod android {
         env: JNIEnv<'local>,
         _object: JObject<'local>,
     ) -> jstring {
-        env.new_string(vault_core::SupportedConsensusBranch::latest().display_name())
-            .map(|value| value.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        crate::ffi_guard(
+            || {
+                env.new_string(vault_core::SupportedConsensusBranch::latest().display_name())
+                    .map(|value| value.into_raw())
+                    .unwrap_or(std::ptr::null_mut())
+            },
+            std::ptr::null_mut,
+        )
     }
 
     pub(super) fn fixed_bytes<const N: usize>(

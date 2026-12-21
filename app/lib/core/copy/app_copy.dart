@@ -26,9 +26,9 @@ abstract final class AppCopy {
     AppMessage.nativeCapabilityInspectionUnavailable =>
       'Native capability inspection is unavailable.',
 
-    AppMessage.accountQrExpired =>
+    AppMessage.accountDisplayExpired =>
       'Account QR expired. Tap Show account QR to show a new QR.',
-    AppMessage.accountQrChoiceExpired =>
+    AppMessage.accountDisplayChoiceExpired =>
       'Account QR expired. Choose a QR again.',
     AppMessage.setupCompleted =>
       'Vault setup completed. Keep your secret passphrase safe.',
@@ -38,7 +38,7 @@ abstract final class AppCopy {
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.passphraseExpired =>
-      'Opening expired. Enter the passphrase again to start over.',
+      'Opening timed out. Enter the extra word again to start over.',
     AppMessage.closeHiddenVaultFirst =>
       "This option can't be used in the current vault.",
     AppMessage.passphraseUnavailable =>
@@ -49,6 +49,14 @@ abstract final class AppCopy {
     AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
     AppMessage.vaultCredentialChangeFailed =>
       'Couldn’t change the vault PIN or password. Try again.',
+    AppMessage.vaultSigningPolicyChangeFailed =>
+      'Couldn’t change signing confirmation. Try again.',
+    AppMessage.securityChangeExpired => 'This change timed out. Try again.',
+    AppMessage.securityChangeCapture =>
+      'Turn off screen recording or mirroring and try again.',
+    AppMessage.securityChangeScreenshot =>
+      'A screenshot interrupted this change. Try again in private.',
+    AppMessage.securityChangeInvalid => 'Check your input and try again.',
     AppMessage.vaultBiometricsChangeFailed =>
       "Couldn't change biometrics. Try again.",
     AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",
@@ -75,7 +83,7 @@ abstract final class AppCopy {
     AppMessage.phraseUnavailable => 'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     AppMessage.phraseIncompleteActive => 'Secret passphrase viewing did not complete. Try again while this app is active.',
     AppMessage.phraseIncompleteStorage => 'Your secret passphrase could not be shown. Check this vault before continuing.',
-    AppMessage.accountQrPresentationFailed =>
+    AppMessage.accountDisplayFailed =>
       'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
     AppMessage.accountRevealActive =>

@@ -77,12 +77,12 @@ enum NativePolishCapture {
     let ready = test.expectation(description: "public native entry endpoint")
     DispatchQueue.main.asyncAfter(deadline: .now() + IOSNativeEntryAppearance.duration + 0.05) { ready.fulfill() }
     test.wait(for: [ready], timeout: 2)
-    let opaque = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    let opaque = vaultConditionMet(timeout: 2) {
       controller.view.subviews.filter { !$0.isHidden }.allSatisfy {
         $0.alpha >= 0.99 && ($0.layer.presentation()?.opacity ?? $0.layer.opacity) >= 0.99
       }
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [opaque], timeout: 2), .completed,
+    }
+    XCTAssertTrue(opaque,
       "Initial-state captures wait for the existing entry's actual opacity endpoint")
   }
   static func main<T>(_ body: () throws -> T) throws -> T {
@@ -92,13 +92,12 @@ enum NativePolishCapture {
     return try result.get()
   }
   static func keyboardVisible(_ controller: UIViewController, _ expected: Bool) -> Bool {
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    return vaultConditionMet(timeout: 4) {
       (try? main {
         controller.view.layoutIfNeeded()
         return (controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 1) == expected
       }) ?? false
-    }, object: nil)
-    return XCTWaiter.wait(for: [ready], timeout: 4) == .completed
+    }
   }
   static func keyboardCheckpoint(_ name: String, test: XCTestCase, metadata: [String: Any] = [:]) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
@@ -109,10 +108,9 @@ enum NativePolishCapture {
     var packet = metadata; packet["name"] = name; packet["run"] = run
     try JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])
       .write(to: directory.appendingPathComponent("checkpoint.json"), options: .atomic)
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 45) {
       FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + "-" + run + ".ack").path)
-    }, object: nil)
-    test.wait(for: [ready], timeout: 45)
+    }
   }
 }
 
@@ -283,6 +281,12 @@ final class RecoveryFaultNative: IOSRecoveryNative {
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
+extension IOSRecoverySession {
+  fileprivate func quizOption(_ position: Int) -> String? {
+    quizOptionIndex(position).map { dictionary[$0] }
+  }
+}
+
 final class RecoveryTests: XCTestCase {
   func testBundledFlutterYoungSerifFontKeepsItsExpectedBytes() throws {
     let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
@@ -379,7 +383,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginQuiz()
     XCTAssertNotNil(session.quizOption(0))
     XCTAssertNil(try session.wordIndex(at: 0))
-    XCTAssertThrowsError(try session.replacePrefix("abandon"))
+    XCTAssertThrowsError(try restoreWords(session))
     XCTAssertNoThrow(try session.close().get())
     XCTAssertNil(session.quizOption(0))
     XCTAssertNil(session.quizIndex)
@@ -612,10 +616,8 @@ final class RecoveryTests: XCTestCase {
   func testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .restore, now: { time })
-    for _ in 0..<23 { try enterWord(session, "abandon"); time += 10 }
-    try enterWord(session, "art")
-    XCTAssertEqual(try session.wordIndex(at: 23), 102)
-    try session.beginConfirmation()
+    time += 10_000
+    try restoreWords(session)
     XCTAssertNil(session.quizIndex)
     XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertEqual(session.phase, .readyToProtect)
@@ -627,34 +629,29 @@ final class RecoveryTests: XCTestCase {
 
   func testInvalidChecksumRetainsWordsUntilStartOver() throws {
     let session = try IOSRecoverySession(mode: .restore)
-    for _ in 0..<24 { try enterWord(session, "abandon") }
-    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertThrowsError(try submit(session, Array(repeating: "abandon", count: 24))) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
     XCTAssertTrue(session.readyForConfirmation)
     XCTAssertEqual(session.selectedCount, 24)
     XCTAssertEqual(try session.wordIndex(at: 23), 0)
     try session.restartRestore()
-    XCTAssertEqual(try session.inputPosition(), 0)
     XCTAssertEqual(session.selectedCount, 0)
-    XCTAssertEqual(session.prefixLength, 0)
     XCTAssertNil(try session.wordIndex(at: 23))
     try restoreWords(session)
-    try session.beginConfirmation()
     XCTAssertEqual(session.phase, .readyToProtect)
     XCTAssertThrowsError(try session.restartRestore())
     XCTAssertNoThrow(try session.close().get())
   }
 
-  func testInputPrefixIsBoundedAndDeletionClearsSelectedWords() throws {
-    let session = try IOSRecoverySession(mode: .restore)
-    for _ in 0..<20 { try session.type(97) }
-    XCTAssertEqual(session.prefixLength, 8)
-    XCTAssertEqual(try session.prefixText(), "aaaaaaaa")
-    for _ in 0..<8 { try session.eraseLast() }
-    XCTAssertEqual(session.prefixLength, 0)
-    try enterWord(session, "abandon")
-    try session.eraseLast()
+  func testMalformedIndexSubmissionNeverReachesNativeRestore() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    for bytes in [[], [UInt8](repeating: 0, count: 47), [UInt8](repeating: 0, count: 49)] {
+      XCTAssertThrowsError(try bytes.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+      }
+    }
+    XCTAssertNil(native.restoreInput)
     XCTAssertEqual(session.selectedCount, 0)
-    XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -662,9 +659,8 @@ final class RecoveryTests: XCTestCase {
     var time: TimeInterval = 100
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native, now: { time })
-    try restoreWords(session)
     time = 400
-    XCTAssertNoThrow(try session.beginConfirmation())
+    XCTAssertNoThrow(try restoreWords(session))
     XCTAssertEqual(native.aborts, 0)
     XCTAssertEqual(session.phase, .readyToProtect)
     var accepted = false
@@ -680,7 +676,6 @@ final class RecoveryTests: XCTestCase {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
-    try session.beginConfirmation()
     let reads = native.wordReads
     XCTAssertTrue(try session.commit(confirmed: { _, _ in
       XCTFail("Restore must not use backup answers")
@@ -736,7 +731,6 @@ final class RecoveryTests: XCTestCase {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
-    try session.beginConfirmation()
     XCTAssertFalse(try session.commit(confirmed: { _, _ in XCTFail(); return false },
                                       restored: { _ in false }))
     XCTAssertEqual(session.phase, .closed)
@@ -789,19 +783,18 @@ final class RecoveryTests: XCTestCase {
     native.resetSucceeds = false
     var faults = 0
     let session = try IOSRecoverySession(mode: .restore, native: native, cleanupFailure: { faults += 1 })
-    try restoreWords(session)
-    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertThrowsError(try restoreWords(session)) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
     XCTAssertEqual(session.phase, .closed)
     XCTAssertEqual(session.selectedCount, 0)
     XCTAssertThrowsError(try session.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
-    XCTAssertThrowsError(try session.type(97))
+    XCTAssertThrowsError(try restoreWords(session))
     XCTAssertEqual(native.resets, 1)
     XCTAssertEqual(faults, 1)
   }
 
   func testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation() throws {
     let session = try IOSRecoverySession(mode: .restore)
-    try restoreWords(session); try session.beginConfirmation()
+    try restoreWords(session)
     let committer = ManualRecoveryCommitter(); committer.accept = false
     let submission = IOSRecoverySubmission(session: session, committer: committer)
     var callbacks = 0
@@ -817,7 +810,7 @@ final class RecoveryTests: XCTestCase {
   func testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .restore, now: { time })
-    try restoreWords(session); try session.beginConfirmation()
+    try restoreWords(session)
     let committer = ManualRecoveryCommitter()
     let submission = IOSRecoverySubmission(session: session, committer: committer, now: { time })
     time = 10_000
@@ -835,61 +828,20 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.phase, .closed)
   }
 
-  func testNativeQuizKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
-    // The setup parent owns Q's wake lifetime, including W release and feedback.
-    try onMain {
-      for prior in [false, true] {
-        var disabled = prior
-        let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
-        let id = String(repeating: "e", count: 64)
-        let flow = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: id, generation: 1, mode: .create,
-          capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"),
-            availability: .noHardware), idle: idle,
-          start: { _, _, _ in }, continueBackup: { _ in }, cancel: {})
-        func request(_ revision: Int64, action: String? = nil) -> IOSSetupFlowRequest {
-          var fields: [String: Any] = ["version": 1, "id": id, "generation": 1, "revision": revision]
-          if let action { fields["action"] = action }
-          else { fields["method"] = "pin"; fields["useBiometrics"] = false }
-          return IOSSetupFlowRequest.parse("continueSetupFlow", fields)!
-        }
-        try flow.proceed(request(1)) { _ in }
-        flow.presentBackup(.backupIntroduction)
-        try flow.proceed(request(3, action: "revealWords")) { _ in }
-        let words = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
-        flow.deliveredWords(words)
-        try flow.awaitTermination(IOSSetupFlowRequest.parse("awaitSetupTermination",
-          ["version": 1, "id": id, "generation": 1])!) { _ in }
-        try flow.beginQuizScope(words)
-        XCTAssertTrue(disabled, "Hold begins before W's continued cleanup")
-        flow.continuedWords(words)
-        try flow.proceed(request(4, action: "beginQuiz")) { _ in }
-        try flow.publishQuiz(.ready(round: 1, triesLeft: 3))
-        for round in 1...24 {
-          XCTAssertTrue(disabled, "Same parent scope survives every inter-read/feedback gap")
-          let read = IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision, round: Int64(round))
-          try flow.reserveQuizAnswer(read)
-          XCTAssertTrue(disabled)
-          try flow.publishQuiz(round == 24 ? .confirmed : .ready(round: round + 1, triesLeft: 3), advancing: true)
-        }
-        XCTAssertFalse(flow.quizScopeActive)
-        XCTAssertEqual(disabled, prior, "Settled final advance restores the captured OS preference")
-      }
+  #if VAULT_NATIVE_POLISH_CAPTURE
+
+  #endif
+
+  #if VAULT_NATIVE_POLISH_CAPTURE
+
+  #endif
+
+  private func submit(_ session: IOSRecoverySession, _ words: [String]) throws {
+    let bytes = try words.flatMap { word -> [UInt8] in
+      let index = try XCTUnwrap(session.dictionary.firstIndex(of: word))
+      return [UInt8(index >> 8), UInt8(index & 255)]
     }
-  }
-
-  #if VAULT_NATIVE_POLISH_CAPTURE
-
-  #endif
-
-  #if VAULT_NATIVE_POLISH_CAPTURE
-
-  #endif
-
-  private func enterWord(_ session: IOSRecoverySession, _ word: String) throws {
-    for letter in word.utf8 { try session.type(letter) }
-    let index = try XCTUnwrap(session.dictionary.firstIndex(of: word))
-    XCTAssertTrue(try session.candidates().contains(index))
-    try session.select(index)
+    try bytes.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }
   }
   private func assertSuccess(_ result: Result<Void, IOSVaultFailure>, file: StaticString = #filePath, line: UInt = #line) {
     if case .failure(let error) = result { XCTFail("Unexpected recovery failure: \(error)", file: file, line: line) }
@@ -902,8 +854,7 @@ final class RecoveryTests: XCTestCase {
     }
   }
   private func restoreWords(_ session: IOSRecoverySession) throws {
-    for _ in 0..<23 { try enterWord(session, "abandon") }
-    try enterWord(session, "art")
+    try submit(session, Array(repeating: "abandon", count: 23) + ["art"])
   }
   private func onMain<T>(_ action: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try action() }
@@ -980,15 +931,15 @@ extension RecoveryTests {
       cleanupFailure: @escaping () -> Void = { XCTFail("Unexpected owner cleanup failure") },
       safe: @escaping () -> Bool = { true },
       transition: @escaping (IOSSetupBackupPhase) -> Void = { _ in },
-      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSRecoveryOwner {
-    let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
+      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSDraftInputFixture {
+    let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
       safe: safe, cleanupFailure: cleanupFailure, completion: completion)
     owner.configurePublicBackup(accepted: {}, transition: transition)
     try owner.start()
     return owner
   }
 
-  private func submitPublicInput(_ owner: IOSRecoveryOwner, operation: String,
+  private func submitPublicInput(_ owner: IOSDraftInputFixture, operation: String,
                                 token: IOSWalletBytes, valid: Bool = true) throws -> Bool {
     var indices = [UInt8](repeating: 0, count: 48)
     if valid { indices[47] = 102 } // Explicit public BIP39 test vector.
@@ -1098,7 +1049,7 @@ extension RecoveryTests {
         var disabled = prior
         var safe = true
         var phases: [IOSSetupBackupPhase] = []
-        let owner = IOSRecoveryOwner(
+        let owner = IOSDraftInputFixture(
           workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
           mode: .restore, native: RecoveryFaultNative(),
           committer: ManualRecoveryCommitter(), safe: { safe },
@@ -1138,7 +1089,7 @@ extension RecoveryTests {
       var disabled = false
       var shielded = true
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), screenshotShielded: { shielded }, safe: { true },
         cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
@@ -1158,7 +1109,7 @@ extension RecoveryTests {
     try onMain {
       var disabled = false
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSDraftInputFixture(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), safe: { true }, cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
       owner.configurePublicBackup(accepted: {}, transition: { _ in })

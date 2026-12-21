@@ -111,7 +111,7 @@ impl Schedule {
         })
     }
     fn response(handle: &VaultRoundResponseHandle) -> Result<Self> {
-        let shown = vault_round_redisplay(handle.clone());
+        let shown = vault_round_redisplay(handle.clone(), crate::device::now_ms());
         // SAFETY: Move the unmodified mobile allocation into its sole owner.
         let data = unsafe { Buffer::take(shown.status, shown.metadata_json) }?;
         serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)
@@ -144,6 +144,31 @@ impl Schedule {
             offset + index
         })
     }
+}
+
+// Response frames use VaultMobileBuffer with row-major MSB-first bits.
+// Account displays still borrow their ASCII module strings from JSON.
+fn unpack(size: usize, bytes: &[u8]) -> Result<Zeroizing<String>> {
+    if !(21..=MAX_SIDE).contains(&size) || size % 4 != 1 {
+        return Err(Status::Internal);
+    }
+    let bits = size * size;
+    let len = bits.div_ceil(8);
+    let padding = len * 8 - bits;
+    if bytes.len() != len || bytes[len - 1] & ((1 << padding) - 1) != 0 {
+        return Err(Status::Internal);
+    }
+    Ok(Zeroizing::new(
+        (0..bits)
+            .map(|i| {
+                if bytes[i / 8] & (0x80 >> (i % 8)) != 0 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect(),
+    ))
 }
 
 enum Source {
@@ -225,7 +250,7 @@ impl Player {
                 }
                 Matrix {
                     size: r.side as usize,
-                    modules: std::str::from_utf8(data.bytes()).map_err(|_| Status::Internal)?,
+                    modules: &unpack(r.side as usize, data.bytes())?,
                 }
                 .frame(slot, render)?
             }
@@ -239,6 +264,18 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packed_frame_checks_length_orientation_and_padding() {
+        let mut bytes = [0u8; 56];
+        bytes[0] = 0x81;
+        bytes[55] = 0x80;
+        let bits = unpack(21, &bytes).unwrap();
+        assert!(bits.starts_with("10000001") && bits.ends_with('1') && bits.len() == 441);
+        assert!(unpack(21, &bytes[..55]).is_err());
+        bytes[55] |= 1;
+        assert!(unpack(21, &bytes).is_err());
+        assert!(unpack(usize::MAX, &bytes).is_err());
+    }
     #[test]
     fn maximum_grid_round_trips_without_resampling() {
         // A standalone test pattern, never a re-encoding of a mobile frame.

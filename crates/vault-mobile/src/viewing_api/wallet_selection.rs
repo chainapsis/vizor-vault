@@ -20,8 +20,8 @@ pub(crate) use read::{read_selected_authorized, read_selected_for_protected_inte
 #[cfg(test)]
 pub(crate) use read::{read_selected_for_network, reopen_attempts_on_this_thread};
 pub(crate) use setup::{
-    begin_addition, begin_setup, claim_addition, commit_setup_switch, renew_addition_setup,
-    return_addition_setup, setup_is_current, take_addition_setup,
+    addition_attempt_is_current, begin_addition, begin_setup, claim_addition, commit_setup_switch,
+    renew_addition_setup, return_addition_setup, setup_is_current, take_addition_setup,
 };
 pub(crate) use switch::cancel_switch;
 use switch::start_switch;
@@ -81,6 +81,11 @@ pub fn lock() -> VaultNativeStatus {
     super::session::lock_once()
 }
 
+/// Empty-store setup bootstrap Lock: the caller's exact setup ticket stays live.
+pub(crate) fn lock_preserving_setup(ticket: u64) -> VaultNativeStatus {
+    super::session::lock_once_preserving_setup(ticket)
+}
+
 pub fn begin_action() -> Result<WalletAction, VaultNativeStatus> {
     begin_scoped_action(None)
 }
@@ -91,21 +96,25 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: &ReadScope) -> bool {
             !selection_transition_pending(owner) && network::permits_selected_read(owner, token)
         }
         ReadScope::Passphrase(token) => {
-            !owner.session_control.admission_blocked()
-                && !owner.wallet_transition
-                && owner.pending.is_none()
-                && owner.closing_hidden.is_none()
-                && owner.active_hidden.is_none()
+            !owner.lifecycle.session_control.admission_blocked()
+                && !owner.selection.wallet_transition
+                && owner.selection.pending.is_none()
+                && owner.selection.closing_hidden.is_none()
+                && owner.selection.active_hidden.is_none()
                 && !network::mutation_pending(owner)
-                && owner.pending_hidden.as_ref().is_some_and(|pending| {
-                    *pending.token == token.bytes
-                        && pending.authorization.is_some()
-                        && pending.opened_at.elapsed() < INSTALL_TIMEOUT
-                })
+                && owner
+                    .selection
+                    .pending_hidden
+                    .as_ref()
+                    .is_some_and(|pending| {
+                        *pending.token == token.bytes
+                            && pending.authorization.is_some()
+                            && pending.opened_at.elapsed() < crate::SESSION_TIMEOUT
+                    })
         }
         ReadScope::Ordinary => !selection_mutation_pending(owner),
         ReadScope::Reauthorization(generation) => {
-            !selection_mutation_pending(owner) && owner.generation == *generation
+            !selection_mutation_pending(owner) && owner.selection.generation == *generation
         }
     }
 }
@@ -117,11 +126,12 @@ fn begin_scoped_action(token: Option<VaultNativeToken>) -> Result<WalletAction, 
         return Err(VaultNativeStatus::Pending);
     }
     let selected = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(VaultNativeStatus::ViewingUnavailable)?;
     Ok(WalletAction {
-        epoch: owner.wallet_epoch,
+        epoch: owner.selection.wallet_epoch,
         selection: selected.selection(),
         read_scope: scope,
         network: crate::selected_network(),
@@ -135,6 +145,7 @@ pub(crate) fn document_is_current(action: &WalletAction, document: &VaultDocumen
     healthy_lock().is_ok_and(|owner| {
         matches_action(&owner, action)
             && owner
+                .selection
                 .wallet
                 .as_ref()
                 .is_some_and(|selected| selected.matches_document(document))
@@ -151,10 +162,11 @@ pub(crate) fn action_is_current_in(owner: &ViewingOwner, action: &WalletAction) 
 }
 fn matches_action(owner: &ViewingOwner, action: &WalletAction) -> bool {
     action_scope_is_current(owner, &action.read_scope)
-        && owner.wallet_epoch == action.epoch
+        && owner.selection.wallet_epoch == action.epoch
         && crate::selected_network() == action.network
         && network::activation_epoch() == action.activation
         && owner
+            .selection
             .wallet
             .as_ref()
             .is_some_and(|selected| selected.selection() == action.selection)
@@ -174,7 +186,13 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     if !permitted {
         return Err(MultiWalletError::StaleSelection);
     }
+    selected_binding(&owner)
+}
+
+/// Read under the existing viewing lock when reserving before native root acquisition.
+pub(super) fn selected_binding(owner: &ViewingOwner) -> Result<[u8; 32], MultiWalletError> {
     let selected = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?
@@ -186,16 +204,17 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
 }
 pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
+    if selection_mutation_pending(&owner) || owner.selection.active_hidden.is_some() {
         return Err(MultiWalletError::StaleSelection);
     }
     let wallet = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
     let mut bytes = Zeroizing::new([0; 149]);
     bytes[..141].copy_from_slice(wallet.presentation());
-    bytes[141..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
+    bytes[141..].copy_from_slice(&owner.selection.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
 /// Check base selection under OWNER without consulting a platform UI coordinator.
@@ -204,13 +223,14 @@ fn activity_wallet<'a>(
     expected: &[u8],
     wallet_id: &[u8],
 ) -> Result<&'a SelectedWallet, MultiWalletError> {
-    if expected != owner.wallet_epoch.to_le_bytes()
+    if expected != owner.selection.wallet_epoch.to_le_bytes()
         || selection_mutation_pending(owner)
-        || owner.active_hidden.is_some()
+        || owner.selection.active_hidden.is_some()
     {
         return Err(MultiWalletError::StaleSelection);
     }
     let wallet = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
@@ -219,45 +239,6 @@ fn activity_wallet<'a>(
     }
     Ok(wallet)
 }
-pub(crate) fn activity_is_current(
-    expected: &[u8],
-    wallet_id: &[u8],
-) -> Result<(), MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    activity_wallet(&owner, expected, wallet_id)?;
-    Ok(())
-}
-/// Keep this short bounded operation under OWNER so Lock erases its key before returning.
-/// Opens the stored log of the selected standard vault (empty for none), applies one
-/// event and returns the resealed bytes for the native file owner to replace.
-pub(crate) fn activity_append(
-    expected: &[u8],
-    wallet_id: &[u8],
-    sealed: &[u8],
-    event: ActivityEvent,
-) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let wallet = activity_wallet(&owner, expected, wallet_id)?;
-    wallet.append_activity(
-        (!sealed.is_empty()).then_some(sealed),
-        event.kind,
-        event.day,
-        event.count,
-    )
-}
-
-/// Returns the plaintext rows of the selected standard vault's log visible on `day`.
-pub(crate) fn activity_read(
-    expected: &[u8],
-    wallet_id: &[u8],
-    sealed: &[u8],
-    day: u32,
-) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let wallet = activity_wallet(&owner, expected, wallet_id)?;
-    wallet.read_activity((!sealed.is_empty()).then_some(sealed), day)
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct ActivityEvent {
     pub(crate) kind: u8,
@@ -274,34 +255,124 @@ fn hidden_activity<'a>(
     expected: &[u8],
     generation: &[u8],
 ) -> Result<&'a mut Option<Zeroizing<Vec<u8>>>, MultiWalletError> {
-    if expected != owner.wallet_epoch.to_le_bytes()
-        || generation != owner.generation.to_le_bytes()
+    if expected != owner.selection.wallet_epoch.to_le_bytes()
+        || generation != owner.selection.generation.to_le_bytes()
         || selection_mutation_pending(owner)
-        || owner.wallet.is_none()
+        || owner.selection.wallet.is_none()
     {
         return Err(MultiWalletError::StaleSelection);
     }
     owner
+        .selection
         .active_hidden
         .as_mut()
         .map(|hidden| &mut hidden.activity)
         .ok_or(MultiWalletError::StaleSelection)
 }
 
-/// The generation a native ticket for the open extra-word vault's log must carry.
-pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiWalletError> {
-    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let generation = owner.generation.to_le_bytes();
-    hidden_activity(&mut owner, expected, &generation)?;
-    Ok(generation)
+/// Snapshot of the currently open vault for Rust's security log owner.
+pub(crate) enum ActivityTarget {
+    Standard {
+        session: u64,
+        wallet_id: Zeroizing<[u8; 16]>,
+    },
+    Hidden {
+        session: u64,
+        generation: u64,
+    },
 }
 
-pub(crate) fn hidden_activity_append(
+fn foreground_activity_admitted(owner: &ViewingOwner) -> bool {
+    owner.lifecycle.auto_lock.is_foreground()
+        && owner.lifecycle.auto_lock.admitted()
+        && !owner.lifecycle.session_control.cleanup_faulted()
+}
+
+/// Captures the active base or hidden security-log target atomically under the
+/// viewing lock. Requires foreground admission, no cleanup fault, no selection
+/// mutation and an open wallet; when `expected_session` is set, the open
+/// selection epoch must match it exactly.
+pub(crate) fn current_activity_target(expected_session: Option<u64>) -> Option<ActivityTarget> {
+    let owner = healthy_lock().ok()?;
+    if !foreground_activity_admitted(&owner) || selection_mutation_pending(&owner) {
+        return None;
+    }
+    let wallet = owner.selection.wallet.as_ref()?;
+    if owner.selection.wallet_epoch == 0 {
+        return None;
+    }
+    if let Some(expected) = expected_session
+        && owner.selection.wallet_epoch != expected
+    {
+        return None;
+    }
+    if owner.selection.active_hidden.is_some() {
+        Some(ActivityTarget::Hidden {
+            session: owner.selection.wallet_epoch,
+            generation: owner.selection.generation,
+        })
+    } else {
+        Some(ActivityTarget::Standard {
+            session: owner.selection.wallet_epoch,
+            wallet_id: Zeroizing::new(wallet.selection().wallet_id()),
+        })
+    }
+}
+
+pub(crate) fn activity_is_current_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+) -> Result<(), MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    activity_wallet(&owner, expected, wallet_id)?;
+    Ok(())
+}
+
+pub(crate) fn activity_append_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+    sealed: &[u8],
+    event: ActivityEvent,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    wallet.append_activity(
+        (!sealed.is_empty()).then_some(sealed),
+        event.kind,
+        event.day,
+        event.count,
+    )
+}
+
+pub(crate) fn activity_read_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+    sealed: &[u8],
+    day: u32,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    wallet.read_activity((!sealed.is_empty()).then_some(sealed), day)
+}
+
+pub(crate) fn hidden_activity_append_foreground(
     expected: &[u8],
     generation: &[u8],
     event: ActivityEvent,
 ) -> Result<(), MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
     let log = hidden_activity(&mut owner, expected, generation)?;
     let next = vault_store::multi_wallet::activity_append(
         log.as_ref().map(|plain| plain.as_slice()),
@@ -313,12 +384,15 @@ pub(crate) fn hidden_activity_append(
     Ok(())
 }
 
-pub(crate) fn hidden_activity_read(
+pub(crate) fn hidden_activity_read_foreground(
     expected: &[u8],
     generation: &[u8],
     day: u32,
 ) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
     let log = hidden_activity(&mut owner, expected, generation)?;
     vault_store::multi_wallet::activity_visible(log.as_ref().map(|plain| plain.as_slice()), day)
 }
@@ -329,6 +403,7 @@ pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
         return Err(MultiWalletError::StaleSelection);
     }
     let wallet = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
@@ -342,17 +417,19 @@ pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
 /// share the selected slot but never permit presentation mutation.
 pub(crate) fn session() -> Result<[u8; 8], MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if selection_mutation_pending(&owner) || owner.wallet.is_none() {
+    if selection_mutation_pending(&owner) || owner.selection.wallet.is_none() {
         return Err(MultiWalletError::StaleSelection);
     }
-    Ok(owner.wallet_epoch.to_le_bytes())
+    Ok(owner.selection.wallet_epoch.to_le_bytes())
 }
 pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if expected != owner.wallet_epoch.to_le_bytes() || selection_mutation_pending(&owner) {
+    if expected != owner.selection.wallet_epoch.to_le_bytes() || selection_mutation_pending(&owner)
+    {
         return Err(MultiWalletError::StaleSelection);
     }
     let wallet = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
@@ -366,10 +443,10 @@ pub(crate) fn selected_display_identity(
     generation: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if expected != owner.wallet_epoch.to_le_bytes()
-        || generation != owner.generation.to_le_bytes()
+    if expected != owner.selection.wallet_epoch.to_le_bytes()
+        || generation != owner.selection.generation.to_le_bytes()
         || selection_mutation_pending(&owner)
-        || owner.wallet.is_none()
+        || owner.selection.wallet.is_none()
     {
         return Err(MultiWalletError::StaleSelection);
     }
@@ -386,6 +463,7 @@ pub(crate) fn selected_display_identity(
     );
     let origin = super::selected_origin(&owner).ok_or(MultiWalletError::StaleSelection)?;
     let wallet = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
@@ -434,17 +512,19 @@ pub(crate) fn begin_presentation_action(expected: &[u8]) -> Result<WalletAction,
 
 pub(crate) fn begin_read_authorization(expected: &[u8]) -> Result<WalletAction, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if selection_mutation_pending(&owner) || expected != owner.wallet_epoch.to_le_bytes() {
+    if selection_mutation_pending(&owner) || expected != owner.selection.wallet_epoch.to_le_bytes()
+    {
         return Err(MultiWalletError::StaleSelection);
     }
     let selected = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
     Ok(WalletAction {
-        epoch: owner.wallet_epoch,
+        epoch: owner.selection.wallet_epoch,
         selection: selected.selection(),
-        read_scope: ReadScope::Reauthorization(owner.generation),
+        read_scope: ReadScope::Reauthorization(owner.selection.generation),
         network: crate::selected_network(),
         activation: network::activation_epoch(),
         credential_method: selected.credential_method(),
@@ -462,18 +542,19 @@ pub(crate) fn rewrite_presentation(
     let session = {
         let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
         if !matches_action(&owner, action)
-            || owner.wallet_worker.strong_count() != 0
-            || owner.active_hidden.is_some()
+            || owner.selection.wallet_worker.strong_count() != 0
+            || owner.selection.active_hidden.is_some()
         {
             return Err(MultiWalletError::StaleSelection);
         }
         let session = Arc::clone(
             owner
+                .selection
                 .wallet
                 .as_ref()
                 .ok_or(MultiWalletError::StaleSelection)?,
         );
-        owner.wallet_worker = Arc::downgrade(&marker);
+        owner.selection.wallet_worker = Arc::downgrade(&marker);
         session
     };
     let result = document.rewrite_presentation(&session, name, avatar);
@@ -489,11 +570,11 @@ pub(crate) fn rewrite_presentation(
 #[cfg(test)]
 pub(crate) fn current_read_action_for_test() -> WalletAction {
     let owner = healthy_lock().unwrap();
-    let selected = owner.wallet.as_ref().expect("a selected wallet");
+    let selected = owner.selection.wallet.as_ref().expect("a selected wallet");
     WalletAction {
-        epoch: owner.wallet_epoch,
+        epoch: owner.selection.wallet_epoch,
         selection: selected.selection(),
-        read_scope: ReadScope::Reauthorization(owner.generation),
+        read_scope: ReadScope::Reauthorization(owner.selection.generation),
         network: crate::selected_network(),
         activation: network::activation_epoch(),
         credential_method: selected.credential_method(),
@@ -506,7 +587,7 @@ pub(crate) fn select_public_wallet_for_test() {
     use vault_store::multi_wallet::{
         AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, VaultDocument, WalletPlaintext,
     };
-    if healthy_lock().unwrap().wallet.is_some() {
+    if healthy_lock().unwrap().selection.wallet.is_some() {
         return;
     }
     let root = RootRecord::generate().unwrap();
@@ -540,13 +621,19 @@ pub(crate) fn select_public_wallet_for_test() {
         .into_parts()
         .0;
     budget.complete(attempt, now).unwrap();
-    healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+    healthy_lock().unwrap().selection.wallet = Some(Arc::new(selected));
 }
 
 #[cfg(test)]
 pub(crate) fn revoke_action_epoch_for_test() {
     let mut owner = healthy_lock().unwrap();
-    owner.wallet_epoch += 1;
+    owner.selection.wallet_epoch += 1;
+}
+
+#[cfg(test)]
+pub(crate) fn request_lock_for_test() {
+    let mut owner = healthy_lock().unwrap();
+    owner.lifecycle.session_control.request_lock();
 }
 
 #[cfg(test)]

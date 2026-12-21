@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'support/account_display_native_fake.dart';
 
 import 'package:flutter/services.dart';
@@ -13,6 +15,7 @@ import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
@@ -32,45 +35,26 @@ Map<String, Object> _frameOf() => {
 String _quantumSafe(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
 String _shielded(String seed) =>
-    '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
+    '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 104}';
 
-Map<String, Object> _quantumSafeReceipt(String seed) => {
-  'ok': true,
-  'kind': 'pqReceiveAddress',
-  'network': kSignerNetwork,
-  'address': _quantumSafe(seed),
-  'frame': _frameOf(),
-};
-
-Map<String, Object> _shieldedReceipt(String seed) => {
+Map<String, Object> _receipt({String shielded = 'q', String quantum = 'p'}) => {
   'ok': true,
   'kind': 'receiveAddress',
   'network': kSignerNetwork,
-  'address': _shielded(seed),
+  'address': _shielded(shielded),
   'frame': _frameOf(),
+  'quantumSafe': {'address': _quantumSafe(quantum), 'frame': _frameOf()},
 };
 
-class _Account extends RecordingAccountService
-    implements QuantumSafeAddressAccountClient {
-  final quantumSafeReveals = <String>[];
-  Future<AccountDisplay> Function()? onQuantumSafeReveal;
-
-  @override
-  Future<AccountDisplay> revealQuantumSafeAddress(String id) async {
-    quantumSafeReveals.add(id);
-    if (onQuantumSafeReveal == null) {
-      throw const NativeFailure('vault_cancelled');
-    }
-    return onQuantumSafeReveal!();
-  }
-}
-
 class _Presentation implements QrPresentationClient {
-  @override
-  Future<void> begin(String id, {bool boostBrightness = true}) async {}
+  final begins = <String>[], ends = <String>[];
 
   @override
-  Future<void> end(String id) async {}
+  Future<void> begin(String id, {bool boostBrightness = true}) async =>
+      begins.add(id);
+
+  @override
+  Future<void> end(String id) async => ends.add(id);
 }
 
 const _channel = MethodChannel('com.keplr.vizor.vault/native');
@@ -90,20 +74,35 @@ Future<void> _selectNetwork(int network) async {
   installDefaultAccountDisplayNativeFake();
 }
 
-typedef _Harness = ({AppController controller, _Account account});
+typedef _Harness = ({
+  AppController controller,
+  RecordingAccountService account,
+  _Presentation presentation,
+});
 
 Future<_Harness> _open(
   WidgetTester tester, {
   GlobalKey? boundary,
   Brightness brightness = Brightness.light,
+  bool reduced = false,
 }) async {
+  if (!const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
+    tester.view
+      ..physicalSize = const Size(375, 812)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final signer = VaultController(CustodyObservationNative());
-  final account = _Account();
+  final account = RecordingAccountService();
+  final presentation = _Presentation();
+  // Rust draws a new shielded address on every read. The other one repeats.
   account.onReceiveAddressReveal = () async =>
-      AccountDisplay.fromReceiveAddress(_shieldedReceipt('q'));
-  account.onQuantumSafeReveal = () async =>
-      AccountDisplay.fromQuantumSafeAddress(_quantumSafeReceipt('p'));
+      AccountDisplay.fromReceiveAddress(
+        _receipt(
+          shielded: 'qz'[(account.receiveAddressReveals.length - 1) % 2],
+        ),
+      );
   final controller = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -129,16 +128,61 @@ Future<_Harness> _open(
         theme: buildAppTheme(brightness),
         home: ListenableBuilder(
           listenable: controller,
-          builder: (_, _) => ReceiveAddressScreen(
-            controller: controller,
-            presentationService: _Presentation(),
+          builder: (context, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+            child: ReceiveAddressScreen(
+              controller: controller,
+              presentationService: presentation,
+            ),
           ),
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return (controller: controller, account: account);
+  return (controller: controller, account: account, presentation: presentation);
+}
+
+/// A page on screen, found by the address it paints.
+Finder _page(String address) => find.byWidgetPredicate(
+  (widget) => widget is AddressBlock && widget.address == address,
+);
+
+double _opacity(WidgetTester tester, String address) => tester
+    .widgetList<Opacity>(
+      find.ancestor(of: _page(address), matching: find.byType(Opacity)),
+    )
+    .fold(1, (value, widget) => value * widget.opacity);
+
+/// The page with [address] is on screen with its own QR, at least half opaque.
+void _expectFilled(WidgetTester tester, String address, String reason) {
+  expect(_page(address), findsOneWidget, reason: reason);
+  expect(_opacity(tester, address), greaterThanOrEqualTo(.5), reason: reason);
+  final layout = find.ancestor(
+    of: _page(address),
+    matching: find.byWidgetPredicate(
+      (widget) => '${widget.runtimeType}' == '_ReceiveAddressLayout',
+    ),
+  );
+  final player = tester.widget<QrFramePlayer>(
+    find.descendant(of: layout, matching: find.byType(QrFramePlayer)),
+  );
+  expect(player.preparing, isFalse, reason: reason);
+  expect(player.isClosed(), isFalse, reason: reason);
+  expect(player.frameOpacity, 1, reason: reason);
+}
+
+List<Object?> _recordHaptics(WidgetTester tester) {
+  final ticks = <Object?>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'HapticFeedback.vibrate') ticks.add(call.arguments);
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return ticks;
 }
 
 void main() {
@@ -148,212 +192,323 @@ void main() {
   setUp(() => _selectNetwork(2));
   tearDown(() => _selectNetwork(1));
 
-  test('a Quantum-Safe receipt must be a Testnet pqReceiveAddress', () {
-    final valid = AccountDisplay.fromQuantumSafeAddress(
-      _quantumSafeReceipt('p'),
-    );
-    expect(valid.quantumSafe, isTrue);
-    expect(valid.receiveAddress, _quantumSafe('p'));
+  test('one receipt carries a bounded Quantum-Safe address beside the shielded one', () {
+    final valid = AccountDisplay.fromReceiveAddress(_receipt());
+    expect(valid.receiveAddress, _shielded('q'));
+    expect(valid.quantumSafe!.address, _quantumSafe('p'));
+    expect(valid.quantumSafe!.frames, hasLength(1));
     valid.close();
+    AccountDisplay withHalf(Object? half) => AccountDisplay.fromReceiveAddress({
+      ..._receipt(),
+      'quantumSafe': ?half,
+    });
     // Rust encodes the address. Keep the presentation bounds independent of its alphabet.
     for (final address in ['b' * 8, 'b' * 128]) {
-      final display = AccountDisplay.fromQuantumSafeAddress({
-        ..._quantumSafeReceipt('p'),
-        'address': address,
-      });
-      expect(display.receiveAddress, address);
+      final display = withHalf({'address': address, 'frame': _frameOf()});
+      expect(display.quantumSafe!.address, address);
       display.close();
     }
-    for (final mutation in <Map<String, Object>>[
-      {'kind': 'receiveAddress'},
-      {'network': 'mainnet'},
-      {'address': 1},
-      {'address': 'b' * 7},
-      {'address': 'b' * 129},
-      {'height': 1},
+    for (final half in <Object>[
+      'address',
+      {'address': _quantumSafe('p')},
+      {'address': 1, 'frame': _frameOf()},
+      {'address': 'b' * 7, 'frame': _frameOf()},
+      {'address': 'b' * 129, 'frame': _frameOf()},
+      {'address': _quantumSafe('p'), 'frame': _frameOf(), 'height': 1},
+      {
+        'address': _quantumSafe('p'),
+        'frame': {'size': 21, 'modules': '1'},
+      },
     ]) {
-      expect(
-        () => AccountDisplay.fromQuantumSafeAddress({
-          ..._quantumSafeReceipt('p'),
-          ...mutation,
-        }),
-        throwsA(isA<NativeFailure>()),
-        reason: '$mutation',
-      );
+      expect(() => withHalf(half), throwsA(isA<Exception>()), reason: '$half');
     }
     expect(
-      () => AccountDisplay.fromReceiveAddress(_quantumSafeReceipt('p')),
+      () =>
+          AccountDisplay.fromReceiveAddress(_receipt()..remove('quantumSafe')),
       throwsA(isA<NativeFailure>()),
     );
   });
 
-  test('Mainnet refuses a stale Testnet address', () async {
-    final stale = _quantumSafeReceipt('p');
+  test('Mainnet refuses a stale Testnet display', () async {
+    final stale = _receipt();
     await _selectNetwork(1);
     expect(
-      () => AccountDisplay.fromQuantumSafeAddress(stale),
+      () => AccountDisplay.fromReceiveAddress(stale),
       throwsA(isA<NativeFailure>()),
     );
   });
 
-  testWidgets('Testnet offers Quantum-Safe receive without a setting', (
-    tester,
-  ) async {
-    final h = await _open(tester);
-    expect(h.controller.quantumSafeReceiveAvailable, isTrue);
-    expect(
-      vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-      findsOneWidget,
-    );
-    expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
-    expect(h.account.receiveAddressReveals, hasLength(1));
-    expect(h.account.quantumSafeReveals, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
+  for (final network in [1, 2]) {
+    testWidgets('network $network opens both addresses with one read', (
+      tester,
+    ) async {
+      await _selectNetwork(network);
+      final h = await _open(tester);
+      expect(h.account.receiveAddressReveals, hasLength(1));
+      expect(_page(_shielded('q')), findsOneWidget);
+      // Handed over with the display, but not on screen until it is chosen.
+      expect(_page(_quantumSafe('p')), findsNothing);
+      expect(h.controller.accountDisplay!.quantumSafe, isNotNull);
+      expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
-  testWidgets('Mainnet offers the prepared Quantum-Safe address', (
+  for (final reduced in [false, true]) {
+    testWidgets('a switch never shows an empty frame, reduced=$reduced', (
+      tester,
+    ) async {
+      final h = await _open(tester, reduced: reduced);
+      final display = h.controller.accountDisplay!;
+      final addresses = {false: _shielded('q'), true: _quantumSafe('p')};
+      final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
+      // Each page keeps its own plate on every return.
+      final plates = {false: tester.getRect(qr)};
+      for (final quantum in [true, false, true, false]) {
+        await tester.tap(
+          vaultControl(
+            quantum
+                ? VaultSemanticIds.receiveAddressQuantumSafe
+                : VaultSemanticIds.receiveAddressShielded,
+          ),
+        );
+        for (var frame = 0; frame < 25; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final shown = [
+            for (final address in addresses.values)
+              if (_page(address).evaluate().isNotEmpty) address,
+          ];
+          // Either page alone is opaque; two pages sharing the screen are not
+          // both faint.
+          expect(shown, isNotEmpty, reason: 'frame $frame');
+          for (final address in shown) {
+            _expectFilled(tester, address, 'frame $frame');
+          }
+          expect(
+            shown.map((address) => _opacity(tester, address)).reduce(math.max),
+            greaterThanOrEqualTo(.75),
+            reason: 'frame $frame',
+          );
+          if (reduced) expect(_page(addresses[!quantum]!), findsNothing);
+        }
+        expect(h.controller.receiveQuantumSafe, quantum);
+        expect(_opacity(tester, addresses[quantum]!), 1);
+        expect(_page(addresses[!quantum]!), findsNothing);
+        final plate = tester.getRect(qr);
+        expect(plate, plates.putIfAbsent(quantum, () => plate));
+        expect(
+          vaultControl(VaultSemanticIds.receiveAddressRotate).hitTestable(),
+          quantum ? findsNothing : findsOneWidget,
+        );
+      }
+      // One read, one lease and one shielded address for every switch.
+      expect(h.controller.accountDisplay, same(display));
+      expect(h.account.receiveAddressReveals, hasLength(1));
+      expect(h.account.cancellations, isEmpty);
+      expect(h.presentation.begins, hasLength(1));
+      expect(h.presentation.ends, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a swipe follows the finger and ticks once at the half', (
     tester,
   ) async {
-    await _selectNetwork(1);
+    final ticks = _recordHaptics(tester);
     final h = await _open(tester);
-    expect(h.controller.quantumSafeReceiveAvailable, isTrue);
+    final start = tester.getCenter(
+      vaultControl(VaultSemanticIds.receiveAddressQr),
+    );
+    final finger = await tester.startGesture(start);
+    for (var step = 0; step < 4; step++) {
+      await finger.moveBy(const Offset(-40, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    // Both pages are filled while they share the screen.
+    _expectFilled(tester, _shielded('q'), 'leaving');
+    _expectFilled(tester, _quantumSafe('p'), 'incoming');
+    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(ticks, isEmpty);
+    for (var step = 0; step < 14; step++) {
+      await finger.moveBy(const Offset(-25, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      _expectFilled(tester, _quantumSafe('p'), 'incoming $step');
+    }
+    expect(h.controller.receiveQuantumSafe, isTrue);
+    expect(ticks, ['HapticFeedbackType.mediumImpact']);
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(_opacity(tester, _quantumSafe('p')), 1);
+    expect(_page(_shielded('q')), findsNothing);
+    expect(ticks, hasLength(1));
+
+    // Past the last page there is nowhere to go.
+    await tester.fling(
+      vaultControl(VaultSemanticIds.receiveAddressQr),
+      const Offset(-250, 0),
+      1200,
+    );
+    await tester.pumpAndSettle();
+    expect(h.controller.receiveQuantumSafe, isTrue);
+    expect(ticks, hasLength(1));
+
+    // A short flick is enough to go back, and a tap ticks once too.
+    await tester.fling(
+      vaultControl(VaultSemanticIds.receiveAddressQr),
+      const Offset(80, 0),
+      1200,
+    );
+    await tester.pumpAndSettle();
+    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(_opacity(tester, _shielded('q')), 1);
+    expect(ticks, hasLength(2));
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
     await tester.pumpAndSettle();
-    expect(h.account.quantumSafeReveals, hasLength(1));
-    expect(h.controller.accountDisplay!.receiveAddress, startsWith('tu1'));
+    expect(ticks, hasLength(3));
+    expect(h.account.receiveAddressReveals, hasLength(1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a swipe let go early returns without a tick', (tester) async {
+    final ticks = _recordHaptics(tester);
+    final h = await _open(tester);
+    final finger = await tester.startGesture(
+      tester.getCenter(vaultControl(VaultSemanticIds.receiveAddressQr)),
+    );
+    for (var step = 0; step < 5; step++) {
+      await finger.moveBy(const Offset(-20, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // Hold still, so the release is not a fling.
+    await tester.pump(const Duration(milliseconds: 300));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(_opacity(tester, _shielded('q')), 1);
+    expect(_page(_quantumSafe('p')), findsNothing);
+    expect(ticks, isEmpty);
+  });
+
+  testWidgets('Reduce Motion switches a swipe without sliding', (tester) async {
+    final ticks = _recordHaptics(tester);
+    final h = await _open(tester, reduced: true);
+    final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
+    final plate = tester.getRect(qr);
+    final finger = await tester.startGesture(tester.getCenter(qr));
+    for (var step = 0; step < 12; step++) {
+      await finger.moveBy(const Offset(-25, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getRect(qr), plate, reason: 'step $step');
+      expect(_page(_quantumSafe('p')), findsNothing);
+    }
+    await finger.up();
+    await tester.pump();
+    expect(h.controller.receiveQuantumSafe, isTrue);
+    expect(_opacity(tester, _quantumSafe('p')), 1);
+    expect(_page(_shielded('q')), findsNothing);
+    expect(ticks, hasLength(1));
   });
 
   testWidgets(
-    'Quantum-Safe closes the shielded display, shows its address at once and has no rotation',
+    'only Rotate reads again, and it keeps the Quantum-Safe address',
     (tester) async {
       final h = await _open(tester);
-      expect(h.controller.quantumSafeReceiveAvailable, isTrue);
-      expect(h.controller.receiveQuantumSafe, isFalse);
-      expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
-      final shieldedId = h.account.receiveAddressReveals.single;
-      final reveal = h.account.onQuantumSafeReveal!;
-      h.account.onQuantumSafeReveal = () async {
-        // One private display: the shielded one is gone before the next read.
-        expect(h.account.cancellations, contains(shieldedId));
-        return reveal();
-      };
-
-      final semantics = tester.ensureSemantics();
-      expect(find.bySemanticsLabel(_shielded('q')), findsOneWidget);
-      await tester.tap(
-        vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-      );
-      // Mid-switch the leaving view slides away without its address.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(find.bySemanticsLabel(_shielded('q')), findsNothing);
-      await tester.pumpAndSettle();
-      expect(h.account.cancellations, contains(shieldedId));
-      expect(h.account.quantumSafeReveals, hasLength(1));
-      expect(h.controller.receiveQuantumSafe, isTrue);
-      expect(h.controller.accountDisplay?.quantumSafe, isTrue);
-      expect(vaultControl(VaultSemanticIds.receiveAddressQr), findsOneWidget);
-      expect(find.bySemanticsLabel(_quantumSafe('p')), findsOneWidget);
-      // Semantics alone would pass with the address drawn fully transparent.
-      final opacities = tester.widgetList<Opacity>(
-        find.ancestor(
-          of: find.byWidgetPredicate(
-            (widget) =>
-                widget is AddressBlock && widget.address == _quantumSafe('p'),
-          ),
-          matching: find.byType(Opacity),
-        ),
-      );
-      expect(opacities, isNotEmpty);
-      expect(opacities.map((widget) => widget.opacity), everyElement(1));
-      semantics.dispose();
-      expect(find.text(ScreenCopy.showQuantumSafeAddress), findsNothing);
-      expect(find.textContaining('· transparent'), findsOneWidget);
-      expect(find.text(ScreenCopy.rotateAddress), findsNothing);
-      await h.controller.rotateReceiveAddress();
-      expect(h.account.quantumSafeReveals, hasLength(1));
-
-      h.account.onQuantumSafeReveal = reveal;
-      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressShielded));
+      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
       await tester.pumpAndSettle();
       expect(h.account.receiveAddressReveals, hasLength(2));
-      expect(h.controller.accountDisplay?.quantumSafe, isFalse);
-      expect(find.textContaining('· transparent'), findsNothing);
-      expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
-
-      // Coming back shows it again, through a new reveal.
+      expect(_page(_shielded('z')), findsOneWidget);
       await tester.tap(
         vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
       );
       await tester.pumpAndSettle();
-      expect(h.account.quantumSafeReveals, hasLength(2));
-      expect(h.controller.accountDisplay?.quantumSafe, isTrue);
+      expect(_page(_quantumSafe('p')), findsOneWidget);
+      expect(find.textContaining('· transparent'), findsOneWidget);
+      await h.controller.rotateReceiveAddress();
+      expect(h.account.receiveAddressReveals, hasLength(2));
+      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressShielded));
+      await tester.pumpAndSettle();
+      expect(_page(_shielded('z')), findsOneWidget);
+      expect(h.account.receiveAddressReveals, hasLength(2));
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('only the chosen page is in the accessibility tree', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _open(tester);
+    expect(find.semantics.byLabel(_shielded('q')), findsOne);
+    expect(find.semantics.byLabel(_quantumSafe('p')), findsNothing);
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.semantics.byLabel(_shielded('q')), findsNothing);
+    expect(find.semantics.byLabel(_quantumSafe('p')), findsOne);
+    await tester.pumpAndSettle();
+    semantics.dispose();
+  });
+
+  testWidgets('closing erases both addresses at once', (tester) async {
+    final h = await _open(tester);
+    final display = h.controller.accountDisplay!;
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.pump(const Duration(milliseconds: 100));
+    final closing = h.controller.closeAccountReveal(returnHome: false);
+    await tester.pump();
+    expect(display.isClosed, isTrue);
+    for (final address in [_shielded('q'), _quantumSafe('p')]) {
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AddressBlock && widget.address == address,
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+    }
+    await closing;
+  });
 
   testWidgets('a cancelled reveal keeps My address open with a retry', (
     tester,
   ) async {
     final h = await _open(tester);
-    final pending = h.account.onQuantumSafeReveal;
-    h.account.onQuantumSafeReveal = null;
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    final reveal = h.account.onReceiveAddressReveal!;
+    h.account.onReceiveAddressReveal = () async =>
+        throw const NativeFailure('vault_cancelled');
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
     await tester.pumpAndSettle();
-    expect(h.account.quantumSafeReveals, hasLength(1));
     expect(h.controller.stage, AppStage.accountReveal);
     expect(h.controller.accountDisplay, isNull);
     expect(h.controller.accountMessage, isNull);
-    expect(vaultControl(VaultSemanticIds.receiveAddressQr), findsNothing);
     expect(find.text(ScreenCopy.addressCannotBeShown), findsNothing);
-    expect(find.text(ScreenCopy.showMyAddress), findsNothing);
-
-    h.account.onQuantumSafeReveal = pending;
-    await tester.tap(find.text(ScreenCopy.showQuantumSafeAddress));
+    h.account.onReceiveAddressReveal = reveal;
+    await tester.tap(find.text(ScreenCopy.showMyAddress));
     await tester.pumpAndSettle();
-    expect(h.account.quantumSafeReveals, hasLength(2));
-    expect(h.controller.accountDisplay?.quantumSafe, isTrue);
-    expect(find.text(ScreenCopy.showQuantumSafeAddress), findsNothing);
+    expect(h.account.receiveAddressReveals, hasLength(3));
+    expect(_page(_shielded('q')), findsOneWidget);
+    expect(find.text(ScreenCopy.showMyAddress), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'a refused Quantum-Safe reveal is unavailable, not a custody warning',
-    (tester) async {
-      // The setting, the read's grant or the selection refused it. Native code reports
-      // that as unavailable (iOS) or denied; neither is a sign of damaged custody.
-      for (final code in ['vault_unavailable', 'vault_denied']) {
-        final h = await _open(tester);
-        h.account.onQuantumSafeReveal = () async => throw NativeFailure(code);
-        await tester.tap(
-          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-        );
-        await tester.pumpAndSettle();
-        expect(h.account.quantumSafeReveals, hasLength(1), reason: code);
-        expect(h.controller.accountDisplay, isNull, reason: code);
-        expect(
-          h.controller.accountMessage,
-          AppMessage.accountRevealActive,
-          reason: code,
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-      }
-    },
-  );
-
-  testWidgets('a shielded receipt is refused where Quantum-Safe was asked', (
+  testWidgets('a refused reveal is unavailable, not a custody warning', (
     tester,
   ) async {
-    final h = await _open(tester);
-    h.account.onQuantumSafeReveal = () async =>
-        AccountDisplay.fromReceiveAddress(_shieldedReceipt('z'));
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
-    await tester.pumpAndSettle();
-    expect(h.account.quantumSafeReveals, hasLength(1));
-    expect(h.controller.accountDisplay, isNull);
-    expect(find.text(_shielded('z')), findsNothing);
-    expect(tester.takeException(), isNull);
+    // Native code reports a refused viewing context or selection as
+    // unavailable (iOS) or denied; neither is a sign of damaged custody.
+    for (final code in ['vault_unavailable', 'vault_denied']) {
+      final h = await _open(tester);
+      h.account.onReceiveAddressReveal = () async => throw NativeFailure(code);
+      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
+      await tester.pumpAndSettle();
+      expect(h.controller.accountDisplay, isNull, reason: code);
+      expect(
+        h.controller.accountMessage,
+        AppMessage.accountRevealActive,
+        reason: code,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
@@ -379,7 +534,7 @@ void main() {
           vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
         );
         await tester.pumpAndSettle();
-        expect(h.controller.accountDisplay?.quantumSafe, isTrue);
+        expect(h.controller.receiveQuantumSafe, isTrue);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,

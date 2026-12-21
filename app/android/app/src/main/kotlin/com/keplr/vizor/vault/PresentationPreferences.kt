@@ -1,25 +1,20 @@
 package com.keplr.vizor.vault
 
+import android.content.Context
+import android.os.Looper
 import android.view.Window
 import android.view.WindowManager
-import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
-import java.nio.file.OpenOption
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.time.Clock
 import java.time.YearMonth
+import java.util.concurrent.Executor
 
 /** Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content. */
 internal object VaultAccountName {
-    const val MAX_UTF8_BYTES = 128
+    const val MAX_UTF8_BYTES = VaultLimits.VAULT_NAME_BYTES
 
     fun withinTransportBounds(value: String): String? {
         val encoded = try {
@@ -53,7 +48,7 @@ internal object PresentationRequest {
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 2
     }
 
-    fun slotWrite(arguments: Any?): Triple<String, String, VaultAvatarId?>? {
+    fun slotWrite(arguments: Any?): Triple<String, String, Int?>? {
         val source = arguments as? Map<*, *> ?: return null
         if ((source.keys != setOf("version", "name", "session") &&
              source.keys != setOf("version", "name", "session", "avatar")) ||
@@ -101,263 +96,83 @@ internal object PresentationRequest {
     private fun isId(id: String) = id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' }
 }
 
-internal class VaultPresentationStorageException : Exception()
+/** Warm worker relay for the Rust-owned settings policy and its storage area. */
+internal object AndroidPolicySettings {
+    @Volatile private var installed = false
 
-internal enum class PresentationCommitDurability { CONFIRMED, UNCERTAIN }
+    fun directory(context: Context): ByteArray =
+        VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-policy-v1")
+            .toString().toByteArray(Charsets.UTF_8)
 
-/** On-disk identity of one experimental ON/OFF setting. Each owns its value and pending files. */
-internal enum class ExperimentalPreference(val fileName: String, magic: String, pending: String) {
-    ONE_TIME_ADDRESS_VERIFICATION("one-time-address-verification", "VZOTAV1", "VZOTAVP1");
+    @Synchronized
+    private fun ensureInstalled(path: ByteArray): Boolean {
+        if (installed) return true
+        if (NativeBridge.storageInstall(StorageArea.POLICY, path) != VaultStatusCode.OK) return false
+        installed = true
+        return true
+    }
 
-    val magic = magic.toByteArray(StandardCharsets.US_ASCII)
-    val pending = pending.toByteArray(StandardCharsets.US_ASCII)
-}
+    private data class PolicyReply(val status: Int, val value: Int, val flags: Int)
 
-internal enum class ExperimentalPreferenceFaultPoint {
-    BEFORE_PENDING_RENAME,
-    BEFORE_PENDING_DIRECTORY_SYNC,
-    BEFORE_VALUE_RENAME,
-    BEFORE_VALUE_DIRECTORY_SYNC,
-    BEFORE_PENDING_UNLINK,
-    AFTER_PENDING_UNLINK,
-    BEFORE_COMMIT_DIRECTORY_SYNC,
+    private fun decodePolicy(packet: ByteArray?): PolicyReply? {
+        val fields = PolicyResultPacket.decode(packet) ?: return null
+        return PolicyReply(fields.status, fields.value, fields.flags)
+    }
+
+    /** Runs on the existing Rust worker, never the main thread. */
+    fun callHere(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        localDay: Int = WalletSecurityLog.localEpochDayInt(),
+        onLogFlush: (() -> Unit)? = null,
+    ): Pair<Int, Int> {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
+        if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, op, value, facts, localDay))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        if (reply.status == VaultStatusCode.OK && (reply.flags and SecurityFlag.LOG_FLUSH) != 0) {
+            onLogFlush?.invoke()
+        }
+        return reply.status to reply.value
+    }
+
+    fun dispatch(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        worker: Executor,
+        main: Executor,
+        onLogFlush: (() -> Unit)? = null,
+        completion: (Int, Int) -> Unit,
+    ) {
+        val localDay = WalletSecurityLog.localEpochDayInt()
+        worker.execute {
+            val answer = runCatching { callHere(setting, op, value, facts, path, localDay, onLogFlush) }
+                .getOrDefault(VaultStatusCode.UNAVAILABLE to 0)
+            main.execute { completion(answer.first, answer.second) }
+        }
+    }
+
+    /** Memory-only cached read for a main-thread observer; no file I/O. */
+    fun readCached(setting: Int): Pair<Int, Int> {
+        if (!installed) return VaultStatusCode.UNAVAILABLE to 0
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        return reply.status to reply.value
+    }
 }
 
 internal object VaultSetupMonth {
     fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
-    fun isCanonical(value: String): Boolean =
-        value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
 
     /** Command 14 setup metadata: origin (1 created or 2 restored) + YYYY-MM. */
-    fun setupCommand(origin: Int, month: String): ByteArray {
-        if (origin !in 1..2 || !isCanonical(month)) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-        return byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
-    }
-}
-
-/** App-wide presentation and experimental policies, independent of wallet metadata. */
-internal class AndroidVaultPresentationStore(
-    private val directory: Path,
-    private val experimentalFault: (ExperimentalPreferenceFaultPoint) -> Unit = {},
-    private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
-) {
-    private val autoLockPath = directory.resolve("auto-lock.v1")
-    private fun valuePath(preference: ExperimentalPreference) = directory.resolve(preference.fileName)
-    private fun pendingPath(preference: ExperimentalPreference) =
-        directory.resolve("${preference.fileName}.pending")
-
-    @Synchronized fun readAutoLockDelay(): Int {
-        try {
-            val parent = try {
-                Files.readAttributes(directory, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            } catch (_: NoSuchFileException) { return AutoLockDelay.DEFAULT }
-            if (!parent.isDirectory || Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
-            val attributes = try {
-                Files.readAttributes(autoLockPath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            } catch (_: NoSuchFileException) { return AutoLockDelay.DEFAULT }
-            if (!attributes.isRegularFile || attributes.size() != 8L || Files.isSymbolicLink(autoLockPath)) throw VaultPresentationStorageException()
-            val bytes = Files.newByteChannel(autoLockPath, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)).use { channel ->
-                val buffer = ByteBuffer.allocate(9)
-                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
-                buffer.flip()
-                ByteArray(buffer.remaining()).also(buffer::get)
-            }
-            return try {
-                if (bytes.size != 8 || !bytes.copyOfRange(0, 7).contentEquals("VZAUTO1".toByteArray(StandardCharsets.US_ASCII))) throw VaultPresentationStorageException()
-                bytes.last().toInt().also { if (!AutoLockDelay.valid(it)) throw VaultPresentationStorageException() }
-            } finally { bytes.fill(0) }
-        } catch (failure: VaultPresentationStorageException) { throw failure }
-        catch (_: Exception) { throw VaultPresentationStorageException() }
-    }
-
-    @Synchronized fun writeAutoLockDelay(delay: Int): Int {
-        check(AutoLockDelay.valid(delay))
-        writeAtomically(autoLockPath, "VZAUTO1".toByteArray(StandardCharsets.US_ASCII) + delay.toByte())
-        return readAutoLockDelay().also { if (it != delay) throw VaultPresentationStorageException() }
-    }
-
-    @Synchronized
-    fun readExperimental(preference: ExperimentalPreference): Boolean {
-        if (hasExperimentalPending(preference)) throw VaultPresentationStorageException()
-        return readExperimentalValue(preference) ?: false
-    }
-
-    private fun readExperimentalValue(preference: ExperimentalPreference): Boolean? {
-        val bytes = readExperimentalBytes(preference) ?: return null
-        return try { ExperimentalPreferenceCodec.decode(preference.magic, bytes) }
-        finally { bytes.fill(0) }
-    }
-
-    @Synchronized
-    fun beginExperimentalMutation(preference: ExperimentalPreference) {
-        // An explicit retry may replace the same canonical pending marker.
-        hasExperimentalPending(preference)
-        writeAtomically(
-            pendingPath(preference),
-            preference.pending.copyOf(),
-            beforeRename = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_RENAME) },
-            beforeDirectorySync = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC) },
-        )
-    }
-
-    @Synchronized
-    fun writeExperimental(preference: ExperimentalPreference, enabled: Boolean): Boolean {
-        if (!hasExperimentalPending(preference)) throw VaultPresentationStorageException()
-        readExperimentalBytes(preference)?.fill(0)
-        writeAtomically(
-            valuePath(preference),
-            ExperimentalPreferenceCodec.encode(preference.magic, enabled),
-            beforeRename = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_RENAME) },
-            beforeDirectorySync = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC) },
-        )
-        val observed = readExperimentalValue(preference) ?: throw VaultPresentationStorageException()
-        if (observed != enabled) throw VaultPresentationStorageException()
-        return observed
-    }
-
-    @Synchronized
-    fun commitExperimentalMutation(preference: ExperimentalPreference): PresentationCommitDurability {
-        if (!hasExperimentalPending(preference)) throw VaultPresentationStorageException()
-        var unlinked = false
-        return try {
-            experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_UNLINK)
-            if (!deleteIfExists(pendingPath(preference))) {
-                throw VaultPresentationStorageException()
-            }
-            unlinked = true
-            experimentalFault(ExperimentalPreferenceFaultPoint.AFTER_PENDING_UNLINK)
-            experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC)
-            syncDirectory()
-            PresentationCommitDurability.CONFIRMED
-        } catch (_: Exception) {
-            if (unlinked || pendingMarkerIsAbsent(preference)) PresentationCommitDurability.UNCERTAIN
-            else throw VaultPresentationStorageException()
-        }
-    }
-
-    private fun readExperimentalBytes(preference: ExperimentalPreference): ByteArray? =
-        readExactPresentationRecord(valuePath(preference), preference.magic.size + 1)
-
-    private fun hasExperimentalPending(preference: ExperimentalPreference): Boolean {
-        val bytes = readExactPresentationRecord(pendingPath(preference), preference.pending.size) ?: return false
-        return try {
-            if (!bytes.contentEquals(preference.pending)) {
-                throw VaultPresentationStorageException()
-            }
-            true
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun pendingMarkerIsAbsent(preference: ExperimentalPreference): Boolean = try {
-        !hasExperimentalPending(preference)
-    } catch (_: VaultPresentationStorageException) {
-        false
-    }
-
-    private fun readExactPresentationRecord(path: Path, expectedBytes: Int): ByteArray? {
-        val directoryAttributes = try {
-            Files.readAttributes(
-                directory,
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                LinkOption.NOFOLLOW_LINKS,
-            )
-        } catch (_: NoSuchFileException) {
-            return null
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!directoryAttributes.isDirectory || Files.isSymbolicLink(directory)) {
-            throw VaultPresentationStorageException()
-        }
-        val attributes = try {
-            Files.readAttributes(
-                path,
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                LinkOption.NOFOLLOW_LINKS,
-            )
-        } catch (_: NoSuchFileException) {
-            return null
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!attributes.isRegularFile || attributes.size() != expectedBytes.toLong() ||
-            Files.isSymbolicLink(path)) {
-            throw VaultPresentationStorageException()
-        }
-        return try {
-            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            Files.newByteChannel(path, options).use { channel ->
-                val buffer = ByteBuffer.allocate(expectedBytes + 1)
-                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
-                buffer.flip()
-                if (buffer.remaining() != expectedBytes) {
-                    throw VaultPresentationStorageException()
-                }
-                ByteArray(buffer.remaining()).also(buffer::get)
-            }
-        } catch (failure: VaultPresentationStorageException) {
-            throw failure
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-    }
-
-    private fun writeAtomically(
-        path: Path,
-        bytes: ByteArray,
-        beforeRename: () -> Unit = {},
-        beforeDirectorySync: () -> Unit = {},
-    ) {
-        try {
-            if (Files.exists(directory) && (Files.isSymbolicLink(directory) || !Files.isDirectory(directory))) {
-                throw VaultPresentationStorageException()
-            }
-            Files.createDirectories(directory)
-            if (Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
-            val temporary = directory.resolve(".${path.fileName}.${java.util.UUID.randomUUID()}.tmp")
-            try {
-                java.nio.channels.FileChannel.open(
-                    temporary,
-                    StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE,
-                ).use { channel ->
-                    var source = ByteBuffer.wrap(bytes)
-                    while (source.hasRemaining()) channel.write(source)
-                    channel.force(true)
-                }
-                beforeRename()
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                beforeDirectorySync()
-                syncDirectory()
-            } finally { Files.deleteIfExists(temporary) }
-        } catch (failure: VaultPresentationStorageException) {
-            throw failure
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        } finally { bytes.fill(0) }
-    }
-
-    private fun syncDirectory() {
-        java.nio.channels.FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
-    }
-
-    private object ExperimentalPreferenceCodec {
-        fun encode(magic: ByteArray, enabled: Boolean): ByteArray =
-            magic + if (enabled) 1.toByte() else 0.toByte()
-
-        fun decode(magic: ByteArray, bytes: ByteArray): Boolean {
-            if (bytes.size != magic.size + 1 || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
-                throw VaultPresentationStorageException()
-            }
-            return when (bytes.last()) {
-                0.toByte() -> false
-                1.toByte() -> true
-                else -> throw VaultPresentationStorageException()
-            }
-        }
-    }
+    fun setupCommand(origin: Int, month: String): ByteArray =
+        byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
 }
 
 internal interface QrPresentationEffects {
@@ -466,17 +281,18 @@ internal class AndroidWindowQrPresentationEffects(
     }
 }
 
-internal class QrPresentationController(private val effects: QrPresentationEffects) {
+/** Holds the lease and the brightness to restore. Rust decides who may show. */
+internal class QrPresentationController(private val effects: QrPresentationEffects,
+    private val decide: (facts: Int) -> Int = { NativeBridge.qrDisplay(it) }) {
     private data class Lease(val id: String, val snapshot: QrPresentationEffects.Snapshot)
     private var lease: Lease? = null
 
     @Synchronized
-    fun begin(id: String, boostBrightness: Boolean, accountDisplayId: String? = null,
-              authorized: (String) -> Boolean): Boolean {
-        val existing = lease
-        if (existing != null) return existing.id == id && authorized(id)
-        if (!authorized(id)) return false
-        lease = Lease(id, effects.begin(id, boostBrightness && id != accountDisplayId))
+    fun begin(id: String, facts: Int): Boolean {
+        val held = lease
+        val shown = decide(if (held != null && held.id != id) facts or QrDisplay.HELD else facts)
+        if (shown and QrDisplay.SHOW == 0) return false
+        if (held == null) lease = Lease(id, effects.begin(id, shown and QrDisplay.BRIGHT != 0))
         return true
     }
 

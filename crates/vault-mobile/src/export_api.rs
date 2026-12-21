@@ -5,15 +5,13 @@ use super::*;
 use vault_store::native_vault::VaultMaterial;
 
 const EXPORT_INTENT_BYTES: usize = 32;
-const ACCOUNT_EXPORT_KIND: u32 = 1;
-const RECEIVE_ADDRESS_EXPORT_KIND: u32 = 2;
-const PQ_RECEIVE_ADDRESS_EXPORT_KIND: u32 = 3;
+pub(crate) const ACCOUNT_EXPORT_KIND: u32 = 1;
+pub(crate) const RECEIVE_ADDRESS_EXPORT_KIND: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportKind {
     Account,
     ReceiveAddress,
-    PqReceiveAddress,
 }
 
 impl TryFrom<u32> for ExportKind {
@@ -23,7 +21,6 @@ impl TryFrom<u32> for ExportKind {
         match value {
             ACCOUNT_EXPORT_KIND => Ok(Self::Account),
             RECEIVE_ADDRESS_EXPORT_KIND => Ok(Self::ReceiveAddress),
-            PQ_RECEIVE_ADDRESS_EXPORT_KIND => Ok(Self::PqReceiveAddress),
             _ => Err(VaultNativeStatus::InvalidInput),
         }
     }
@@ -60,13 +57,34 @@ pub(super) fn active_handle(state: &SessionState) -> Option<&[u8; HANDLE_BYTES]>
     }
 }
 
+/// True while the exact selected viewing identity has a verified account-reveal
+/// lease that has not expired. The reveal flow uses this as its own proof
+/// check before moving to rendering.
+pub(crate) fn account_reveal_proof_valid(owner: &viewing_api::ViewingOwner) -> bool {
+    if viewing_api::selection_mutation_pending(owner) {
+        return false;
+    }
+    let session = crate::OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let Ok(session) = session.lock() else {
+        return false;
+    };
+    let SessionState::ExportAuthorizing(value) = &session.state else {
+        return false;
+    };
+    value.kind == ExportKind::Account
+        && value
+            .verified_until
+            .is_some_and(|deadline| Instant::now() < deadline)
+        && value.viewing.is_current(owner)
+}
+
 fn begin(
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     now: Instant,
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
     viewing_api::begin_selected_disclosure(|owner, viewing| {
-        if kind == ExportKind::PqReceiveAddress
+        if kind == ExportKind::ReceiveAddress
             && viewing.identity().prepared_pq_receive_address().is_none()
         {
             return Err(VaultNativeStatus::Unavailable);
@@ -225,18 +243,11 @@ fn prepare_disclosure(
                 return Err(VaultNativeStatus::Unavailable);
             }
             let address = Zeroizing::new(account.orchard_receive_address(index));
-            display::receive_address_display(&address, account.network())
-                .map_err(|_| VaultNativeStatus::ResponseLimit)
-        }
-        ExportKind::PqReceiveAddress => {
-            let address = identity
+            let quantum_safe = identity
                 .prepared_pq_receive_address()
                 .ok_or(VaultNativeStatus::Unavailable)?;
-            display::pq_receive_address_display(
-                address,
-                identity.signing_account().account_context().network(),
-            )
-            .map_err(|_| VaultNativeStatus::ResponseLimit)
+            display::receive_address_display(&address, quantum_safe, account.network())
+                .map_err(|_| VaultNativeStatus::ResponseLimit)
         }
     }
 }

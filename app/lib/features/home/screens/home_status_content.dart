@@ -269,7 +269,7 @@ class _FlatLock extends CustomPainter {
     canvas.save();
     canvas.scale(size.width / 228, size.height / 286);
     final paint = Paint()
-      ..color = const Color(0xFF929596)
+      ..color = VaultColors.lockShackle
       ..style = PaintingStyle.stroke
       ..strokeWidth = 27;
     final shackle = Path()
@@ -280,7 +280,7 @@ class _FlatLock extends CustomPainter {
     canvas.drawPath(shackle, paint);
     paint
       ..style = PaintingStyle.fill
-      ..color = const Color(0xFF202222);
+      ..color = VaultColors.lockBody;
     final body = Path()
       ..moveTo(16, 135)
       ..lineTo(212, 135)
@@ -292,7 +292,7 @@ class _FlatLock extends CustomPainter {
       ..lineTo(0, 149)
       ..close();
     canvas.drawPath(body, paint);
-    paint.color = const Color(0xFF414444);
+    paint.color = VaultColors.lockEdge;
     canvas.drawPath(
       Path()
         ..moveTo(16, 135)

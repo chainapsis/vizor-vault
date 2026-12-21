@@ -75,7 +75,7 @@ fn replacement_lock_waits_for_detached_recovery_draft_destruction() {
         let _serial = crate::global_c_abi_test_guard();
         let draft = crate::vault_custody_create();
         assert_eq!(draft.status, VaultNativeStatus::Ok);
-        let transition = crate::viewing_api::vault_session_transition;
+        let transition = crate::viewing_api::session::test_commands::session_command;
         let original = transition(2, 0, 0);
         assert_eq!(original.status, VaultNativeStatus::Ok);
         let original_id = original.ticket;
@@ -144,7 +144,7 @@ fn expired_executor_keeps_detached_recovery_draft_in_the_successor_drain() {
     let _serial = crate::global_c_abi_test_guard();
     let draft = crate::vault_custody_create();
     assert_eq!(draft.status, VaultNativeStatus::Ok);
-    let transition = crate::viewing_api::vault_session_transition;
+    let transition = crate::viewing_api::session::test_commands::session_command;
     let original = transition(2, 0, 0);
     assert_eq!(original.status, VaultNativeStatus::Ok);
     // Retain a real production-detached draft while its executor is idle
@@ -208,7 +208,7 @@ fn replacement_lock_waits_for_detached_staged_unlock_payload() {
         ))
     ));
     assert!(!workers_pending());
-    let transition = crate::viewing_api::vault_session_transition;
+    let transition = crate::viewing_api::session::test_commands::session_command;
     let original = transition(2, 0, 0);
     assert_eq!(original.status, VaultNativeStatus::Ok);
     let (state, wake) = RETIREMENT_PAUSE.get_or_init(Default::default);
@@ -317,7 +317,7 @@ fn assert_poisoned_lock_drops_prepared_wallet(event: Option<u32>) {
         ))
     ));
     let ticket = if event == Some(3) {
-        let claim = crate::vault_session_transition(2, 0, 0);
+        let claim = crate::viewing_api::session::test_commands::session_command(2, 0, 0);
         assert_eq!(claim.status, VaultNativeStatus::Ok);
         claim.ticket
     } else {
@@ -325,7 +325,9 @@ fn assert_poisoned_lock_drops_prepared_wallet(event: Option<u32>) {
     };
     crate::vault_api::poison_with_draft_for_test();
     let status = match event {
-        Some(event) => crate::vault_session_transition(event, 1, ticket).status,
+        Some(event) => {
+            crate::viewing_api::session::test_commands::session_command(event, 1, ticket).status
+        }
         None => selection::lock(),
     };
     assert_eq!(status, VaultNativeStatus::Internal);
@@ -357,10 +359,10 @@ fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(event: Option<u32
     let draft = crate::vault_custody_create();
     assert_eq!(draft.status, VaultNativeStatus::Ok);
     // Lock now: the product path that fences before any claim.
-    let fence = crate::vault_auto_lock_event(4, 0, 1, 0, 0);
+    let fence = crate::viewing_api::lifecycle::tests::auto_lock_event(4, 0, 1, 0);
     assert_eq!(fence.lock, 1);
     let ticket = if event == Some(3) {
-        let claim = crate::vault_session_transition(2, 0, 0);
+        let claim = crate::viewing_api::session::test_commands::session_command(2, 0, 0);
         assert_eq!(claim.status, VaultNativeStatus::Ok);
         claim.ticket
     } else {
@@ -374,7 +376,9 @@ fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(event: Option<u32
         .is_err()
     );
     let status = match event {
-        Some(event) => crate::vault_session_transition(event, 1, ticket).status,
+        Some(event) => {
+            crate::viewing_api::session::test_commands::session_command(event, 1, ticket).status
+        }
         None => selection::lock(),
     };
     let viewing = crate::vault_viewing_status();
@@ -420,7 +424,7 @@ fn poisoned_lock_claim_retires_registered_setup_without_erasing_its_debt() {
         })
         .is_err()
     );
-    let status = crate::vault_session_transition(2, 0, 0).status;
+    let status = crate::viewing_api::session::test_commands::session_command(2, 0, 0).status;
     let retirement = vault_work_retirement(setup);
     let pending = vault_work_pending();
     let still_poisoned = GATE.get().unwrap().is_poisoned();
@@ -444,11 +448,16 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
     let _prepared = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
     assert!(gate().unwrap().entry.is_some());
     assert_eq!(crate::vault_custody_create().status, VaultNativeStatus::Ok);
-    let claim = crate::vault_session_transition(2, if failure == 2 { u64::MAX } else { 0 }, 0);
+    let claim = crate::viewing_api::session::test_commands::session_command(
+        2,
+        if failure == 2 { u64::MAX } else { 0 },
+        0,
+    );
     if failure == 3 {
         assert_eq!(claim.status, VaultNativeStatus::Ok);
         assert_eq!(
-            crate::vault_session_transition(3, 1, claim.ticket + 1).status,
+            crate::viewing_api::session::test_commands::session_command(3, 1, claim.ticket + 1)
+                .status,
             VaultNativeStatus::ViewingStale
         );
         assert!(
@@ -456,7 +465,7 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
             "A stale executor cannot erase the current executor's owner"
         );
         assert_eq!(
-            crate::vault_session_transition(3, 2, claim.ticket).status,
+            crate::viewing_api::session::test_commands::session_command(3, 2, claim.ticket).status,
             VaultNativeStatus::Ok
         );
         crate::vault_api::assert_draft_empty_for_test();
@@ -470,11 +479,16 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
             crate::viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .set_worker_fault_for_test(true);
         }
-        crate::vault_session_transition(3, if failure == 1 { 120_000 } else { 1 }, claim.ticket)
-            .status
+        crate::viewing_api::session::test_commands::session_command(
+            3,
+            if failure == 1 { 120_000 } else { 1 },
+            claim.ticket,
+        )
+        .status
     };
     assert_eq!(
         status,
@@ -489,7 +503,7 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
         "A failed managed Lock must erase prepared Gate authorization"
     );
     crate::vault_api::assert_draft_empty_for_test();
-    let state = crate::vault_session_transition(8, 120_001, 0);
+    let state = crate::viewing_api::session::test_commands::session_command(8, 120_001, 0);
     assert_ne!(
         state.flags & 1,
         0,
@@ -500,17 +514,20 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
             crate::viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .worker_faulted()
         );
         assert_ne!(
-            crate::vault_session_transition(12, 120_001, claim.ticket).status,
+            crate::viewing_api::session::test_commands::session_command(12, 120_001, claim.ticket)
+                .status,
             VaultNativeStatus::Ok
         );
-        let retry = crate::vault_session_transition(2, 120_002, 0);
+        let retry = crate::viewing_api::session::test_commands::session_command(2, 120_002, 0);
         assert_eq!(retry.status, VaultNativeStatus::Ok);
         assert_eq!(
-            crate::vault_session_transition(3, 120_003, retry.ticket).status,
+            crate::viewing_api::session::test_commands::session_command(3, 120_003, retry.ticket)
+                .status,
             VaultNativeStatus::Internal
         );
     }
@@ -567,17 +584,14 @@ fn draining_removal_cancel_or_wrong_command_cleans_exact_transition() {
         );
         assert_eq!(pending.code, PENDING);
         let stopped = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-        if command == 4 {
-            assert_eq!(
-                stopped.code, STORAGE,
-                "bad readback of a possible committed removal must fail closed"
-            );
-        } else {
-            assert_eq!(stopped.code, PENDING);
-        }
+        assert_eq!(
+            stopped.code, PENDING,
+            "a pending ACK keeps its receipt across polls"
+        );
         drop(read);
         let cleaned = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
         assert_eq!(cleaned.code, OK);
+        assert_eq!(cleaned.extra.as_slice(), &[COMMITTED_CHANGED]);
         assert!(
             selection::begin_setup().is_ok(),
             "discarded removal must not leave transition set"
@@ -624,7 +638,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     assert_eq!(
         call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
@@ -632,7 +646,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     drop(read);
     // The original cancel callback can be gone; ordinary admission polls its exact ticket.
@@ -668,12 +682,16 @@ fn native_lock_and_inexact_readback_never_publish_wallet_material() {
         ),
         "the ABI reached a real opened entropy owner, not a duplicate check"
     );
-    let wrong = call(
+    let wrong = raw_call(
         4,
         [&[], &prepared.doc, &[], &[], &[], &[], &prepared.token, &[]],
     );
-    assert_eq!(wrong.code, STORAGE);
+    assert_eq!(wrong.code, INVALID);
     assert!(selection::begin_action().is_err());
+    assert_eq!(
+        call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        OK
+    );
     let prepared = staged_action(&root, &added.doc, &prepared.counter, b"012345", 1, &[]);
     assert!(matches!(
         gate().unwrap().entry.as_ref(),

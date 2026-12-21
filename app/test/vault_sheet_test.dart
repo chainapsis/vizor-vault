@@ -406,7 +406,7 @@ void main() {
           final bottomGap = view.keyboard > 0
               ? view.keyboard + 16
               : platform == TargetPlatform.iOS
-              ? 16.0
+              ? 34.0
               : 34.0 + 16;
           expect(rect.bottom, view.size.height - bottomGap);
           expect(rect.top, view.top + 72);

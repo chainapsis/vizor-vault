@@ -9,7 +9,7 @@ use super::request_kind_budget_tests::{feed, target};
 use super::*;
 use vault_core::{
     SupportedConsensusBranch,
-    spend::{CompactSignerView, SpendShape},
+    spend::{CompactSignerView, SpendShape, VarintBytes},
 };
 use vault_protocol::{
     RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
@@ -106,6 +106,51 @@ fn sign_split(branch: SupportedConsensusBranch, parts: &[(Funding, usize)]) {
     let selection = install_base_selection();
     let groups = split(branch, parts);
     let request = request(selection.account_commitment, &groups).unwrap();
+    let signed = sign_reviewed(&selection, branch, request, |value| {
+        assert_eq!(value["member_count"], groups.len());
+        let mut reviewed = Vec::new();
+        outputs(value, &mut reviewed);
+        // Every recipient is reviewed as its own external payment of its own
+        // amount.
+        let recipients: usize = parts.iter().map(|(_, recipients)| recipients).sum();
+        for (_, group) in &groups {
+            for address in &group.recipient_addresses {
+                let output = reviewed
+                    .iter()
+                    .find(|output| output["address"] == address.as_str())
+                    .unwrap_or_else(|| panic!("recipient {address} is not reviewed"));
+                assert_eq!(output["role"], "external_payment");
+                assert_eq!(output["amount_zat"], PAID_ZAT);
+            }
+        }
+        let paid = reviewed
+            .iter()
+            .filter(|output| output["role"] == "external_payment")
+            .count();
+        assert_eq!(paid, recipients);
+        assert_eq!(reviewed.len(), recipients + CHANGE * groups.len());
+    });
+    let expected: Vec<_> = groups
+        .iter()
+        .map(|(funding, _)| {
+            vec![match funding {
+                Funding::Orchard => vault_protocol::PoolId::Orchard,
+                Funding::Ironwood => vault_protocol::PoolId::Ironwood,
+            }]
+        })
+        .collect();
+    assert_eq!(signed, expected);
+}
+
+/// Scans, reviews, approves and signs `request` through the product ABI, and
+/// verifies the response. Returns the pool of each member's signatures.
+fn sign_reviewed(
+    selection: &fixture_tests::InstalledSelection,
+    branch: SupportedConsensusBranch,
+    request: SigningRoundRequest,
+    check: impl FnOnce(&serde_json::Value),
+) -> Vec<Vec<vault_protocol::PoolId>> {
+    let members = request.children().len();
     let envelope = request.encode_sensitive().unwrap().len();
     let frames = [300, 600].map(|piece| {
         UrFragmentEncoder::for_signing_round_request(&request, piece)
@@ -127,35 +172,15 @@ fn sign_split(branch: SupportedConsensusBranch, parts: &[(Funding, usize)]) {
     let json = &snapshot.data.as_ref().unwrap().review_json;
     let review_json_bytes = json.len();
     let value: serde_json::Value = serde_json::from_slice(json).unwrap();
-    assert_eq!(value["member_count"], groups.len());
-    let mut reviewed = Vec::new();
-    outputs(&value, &mut reviewed);
-    // Every recipient is reviewed as its own external payment of its own
-    // amount.
-    let recipients: usize = parts.iter().map(|(_, recipients)| recipients).sum();
-    for (_, group) in &groups {
-        for address in &group.recipient_addresses {
-            let output = reviewed
-                .iter()
-                .find(|output| output["address"] == address.as_str())
-                .unwrap_or_else(|| panic!("recipient {address} is not reviewed"));
-            assert_eq!(output["role"], "external_payment");
-            assert_eq!(output["amount_zat"], PAID_ZAT);
-        }
-    }
-    let paid = reviewed
-        .iter()
-        .filter(|output| output["role"] == "external_payment")
-        .count();
-    assert_eq!(paid, recipients);
-    assert_eq!(reviewed.len(), recipients + CHANGE * groups.len());
+    check(&value);
     drop(snapshot);
 
     // One approval signs every transaction of the request.
     let started = std::time::Instant::now();
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
@@ -163,7 +188,7 @@ fn sign_split(branch: SupportedConsensusBranch, parts: &[(Funding, usize)]) {
     println!(
         "{branch:?} {} transactions: request {envelope} bytes, frames 300/600 {frames:?}, \
          intake+review {intake:?}, approve+sign {:?}, round review JSON {review_json_bytes} bytes",
-        groups.len(),
+        members,
         started.elapsed()
     );
     let response = {
@@ -193,22 +218,62 @@ fn sign_split(branch: SupportedConsensusBranch, parts: &[(Funding, usize)]) {
     .verify_response(&response)
     .unwrap();
     let children = verified.response().children();
-    assert_eq!(children.len(), groups.len());
-    for (child, (funding, _)) in children.iter().zip(&groups) {
-        let pools: Vec<_> = child
-            .signatures()
-            .iter()
-            .map(|signature| signature.pool)
-            .collect();
-        assert_eq!(
-            pools,
-            [match funding {
-                Funding::Orchard => vault_protocol::PoolId::Orchard,
-                Funding::Ironwood => vault_protocol::PoolId::Ironwood,
-            }]
-        );
-    }
+    assert_eq!(children.len(), members);
     terminal_cancel(terminal).unwrap();
+    children
+        .iter()
+        .map(|child| child.signatures().iter().map(|s| s.pool).collect())
+        .collect()
+}
+
+/// The most Orchard notes one send holds without spend key paths. The producer
+/// plans it and Vault signs every note.
+#[test]
+fn a_send_of_56_orchard_notes_plans_and_signs() {
+    const NOTES: usize = 56;
+    let _guard = crate::lock_process_owner_for_test();
+    let branch = SupportedConsensusBranch::Nu7;
+    let payment = Payment {
+        orchard_notes: NOTES,
+        recipients: 1,
+        change: 1,
+        ..Payment::default()
+    }
+    .funded();
+    let built = build_payment(crate::selected_network(), target(branch), payment).unwrap();
+    // Two padded Ironwood actions carry the payment and its change.
+    let shape = SpendShape {
+        orchard_actions: NOTES,
+        ironwood_actions: 2,
+        required_signatures: NOTES,
+        ..SpendShape::default()
+    };
+    let change = payment.input_zat * NOTES as u64 - PAID_ZAT - built.fee_zat;
+    let view = CompactSignerView {
+        actions: NOTES + 2,
+        recoverable_outputs: 2,
+        signed_spends: NOTES,
+        spend_key_paths_cleared: true,
+        user_address_bytes: built.recipient_addresses[0].len(),
+        amounts: VarintBytes::of(
+            std::iter::repeat_n(payment.input_zat, NOTES)
+                .chain([PAID_ZAT, change])
+                // Two dummy spends and an empty output beside every note.
+                .chain(std::iter::repeat_n(0, 2 + NOTES)),
+        ),
+        ..CompactSignerView::default()
+    };
+    let policy = SpendPolicy::provisional_exact(crate::selected_network(), branch);
+    assert!(CompactSignerView::fit_one_request(
+        &policy,
+        &[(shape, view)]
+    ));
+    assert!(built.signer_pczt.len() <= view.upper_bound_bytes().unwrap());
+    let selection = install_base_selection();
+    let groups = [(Funding::Orchard, built)];
+    let request = request(selection.account_commitment, &groups).unwrap();
+    let signed = sign_reviewed(&selection, branch, request, |_| ());
+    assert_eq!(signed, [vec![vault_protocol::PoolId::Orchard; NOTES]]);
 }
 
 /// 100 recipients, the size of a large Gift Card group.
@@ -270,9 +335,9 @@ fn a_transaction_over_the_per_pool_action_limit_is_refused_before_review() {
 fn planned(recipients: usize, address_bytes: usize) -> CompactSignerView {
     CompactSignerView {
         actions: recipients + CHANGE,
-        paying_outputs: recipients + CHANGE,
+        recoverable_outputs: recipients + CHANGE,
+        signed_spends: 1,
         user_address_bytes: recipients * address_bytes,
-        memos: 0,
         ..CompactSignerView::default()
     }
 }

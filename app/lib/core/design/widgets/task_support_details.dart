@@ -26,18 +26,11 @@ Future<T?> showVaultDetailsSheet<T>(
   ),
 );
 
-/// One support entry: inline in a sheet, a details sheet from a page.
+/// Keep the diagnostic in its owning page or sheet.
 class VaultSupportDetails extends StatefulWidget {
-  const VaultSupportDetails({
-    super.key,
-    required this.details,
-    this.onRouteChanged,
-  });
+  const VaultSupportDetails({super.key, required this.details});
 
   final Widget details;
-
-  /// The observer used by the screen owner to retire this exact sheet route.
-  final ValueChanged<ModalRoute<void>?>? onRouteChanged;
 
   @override
   State<VaultSupportDetails> createState() => _VaultSupportDetailsState();
@@ -46,78 +39,18 @@ class VaultSupportDetails extends StatefulWidget {
 class _VaultSupportDetailsState extends State<VaultSupportDetails> {
   bool _expanded = false;
 
-  Future<void> _open(BuildContext context) async {
-    try {
-      await showVaultDetailsSheet<void>(
-        context,
-        title: ScreenCopy.detailsForSupport,
-        child: Builder(
-          builder: (sheetContext) {
-            widget.onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
-            return widget.details;
-          },
-        ),
-      );
-    } finally {
-      widget.onRouteChanged?.call(null);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final inline = VaultSheetScope.contains(context);
-    final link = VaultIdentifiedSemantics(
-      identifier: VaultSemanticIds.reviewSupportDetails,
-      child: MergeSemantics(
-        child: Semantics(
-          expanded: inline ? _expanded : null,
-          child: VaultTextLink(
-            onPressed: inline
-                ? () => setState(() => _expanded = !_expanded)
-                : () => _open(context),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              foregroundColor: context.colors.ink,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    ScreenCopy.detailsForSupport,
-                    textAlign: TextAlign.center,
-                    style: context.type.textLink,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                // In a sheet the details open in place: down when closed,
-                // up when open. From a page it opens another sheet: right.
-                // Optical alignment: the centered glyph sits on the cap
-                // middle; move it down to the lowercase middle of the label.
-                Transform.translate(
-                  offset: const Offset(0, 1.5),
-                  child: AnimatedRotation(
-                    turns: !inline ? 0 : (_expanded ? 0.75 : 0.25),
-                    duration: VaultMotion.reduced(context)
-                        ? Duration.zero
-                        : VaultMotion.base,
-                    curve: VaultMotion.easeOut,
-                    child: const Icon(VaultIcons.chevronRight, size: 18),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!inline) return link;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        link,
+        DetailsLink(
+          label: ScreenCopy.detailsForSupport,
+          identifier: VaultSemanticIds.reviewSupportDetails,
+          onPressed: () => setState(() => _expanded = !_expanded),
+          expanded: _expanded,
+        ),
         TweenAnimationBuilder<double>(
           tween: Tween(end: _expanded ? 1 : 0),
           duration: VaultMotion.reduced(context)
@@ -176,10 +109,10 @@ class VaultSupportActions extends StatelessWidget {
     children: [
       if (details case final details?) ...[
         VaultSupportDetails(details: details),
-        if (actions.isNotEmpty) const SizedBox(height: VaultSpacing.md),
+        if (actions.isNotEmpty) const SizedBox(height: VaultSpace.md),
       ],
       for (var i = 0; i < actions.length; i++) ...[
-        if (i > 0) const SizedBox(height: VaultSpacing.sm),
+        if (i > 0) const SizedBox(height: VaultSpace.sm),
         actions[i],
       ],
     ],

@@ -17,13 +17,10 @@ import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultChunkedValue;
-import 'package:vizor_vault/features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/receive_address_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -35,6 +32,7 @@ String _publicAddress(String seed) =>
 Map<String, Object> _receipt(String seed) => {
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': _publicAddress(seed),
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},
@@ -289,11 +287,7 @@ void main() {
           await tester.pumpAndSettle();
           expectAddressLayout(
             tester,
-            find.descendant(
-              of: revealed,
-              matching: find.byType(VaultChunkedValue),
-            ),
-            groups: reviewAddressGroups(oldDisplay.receiveAddress!),
+            find.descendant(of: revealed, matching: find.byType(AddressBlock)),
           );
         } finally {
           semantics.dispose();
@@ -427,27 +421,16 @@ void main() {
           await tester.pump();
         }
         expect(revealed, findsOneWidget);
-        final qrFade = find
-            .ancestor(
-              of: qr,
-              matching: find.byType(TweenAnimationBuilder<double>),
-            )
-            .first;
-        final addressFade = find
-            .ancestor(
-              of: revealed,
-              matching: find.byType(TweenAnimationBuilder<double>),
-            )
-            .first;
-        expect(tester.element(qrFade), same(tester.element(addressFade)));
-        double addressOpacity() => tester
-            .widget<Opacity>(
-              find.descendant(of: revealed, matching: find.byType(Opacity)),
-            )
-            .opacity;
+        final qrPlayer = tester.widget<QrFramePlayer>(qr);
+        final addressFade = tester.widget<FadeTransition>(
+          find.descendant(of: revealed, matching: find.byType(FadeTransition)),
+        );
+        expect(qrPlayer.frameFade, same(addressFade.opacity));
+        double addressOpacity() => addressFade.opacity.value;
         expect(tester.widget<QrFramePlayer>(qr).frameOpacity, 0);
         expect(addressOpacity(), 0);
         await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.widget<QrFramePlayer>(qr), same(qrPlayer));
         final opacity = tester.widget<QrFramePlayer>(qr).frameOpacity;
         expect(opacity, inExclusiveRange(0, 1));
         expect(addressOpacity(), opacity);

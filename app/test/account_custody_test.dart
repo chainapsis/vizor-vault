@@ -1,3 +1,4 @@
+import 'support/receive_address_fixture.dart';
 import 'support/wallet_display_lookup_fake.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
@@ -63,6 +64,20 @@ void main() {
     app.acknowledgeAccount(true);
   }
 
+  for (final code in [
+    'vault_unavailable',
+    'vault_context_changed',
+    'vault_screen_capture_active',
+  ]) {
+    test('transient account refusal stays retryable: $code', () async {
+      account.onReveal = () => Future.error(NativeFailure(code));
+      await open();
+      await app.revealAccount();
+      expect(app.accountMessage, AppMessage.accountRevealActive);
+      expect(app.accountDisplay, isNull);
+    });
+  }
+
   for (final code in ['vault_cancelled', 'vault_denied']) {
     for (final diagnosed in [false, true]) {
       test(
@@ -85,7 +100,7 @@ void main() {
           expect(app.accountBusy, isFalse);
           expect(
             app.accountMessage,
-            diagnosed ? AppMessage.accountRevealStorage : null,
+            diagnosed ? AppMessage.accountRevealActive : null,
           );
           expect(app.hasViewingContext, isTrue);
         },
@@ -256,6 +271,7 @@ void main() {
       final address = AccountDisplay.fromReceiveAddress({
         'ok': true,
         'kind': 'receiveAddress',
+        'quantumSafe': quantumSafeHalfFixture(),
         'network': kSignerNetwork,
         'address':
             '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',

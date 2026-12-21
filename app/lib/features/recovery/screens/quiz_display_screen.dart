@@ -59,7 +59,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
         widget.controller.frame.triesLeft!;
     _wordsEntrance = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: VaultMotion.quizEntry,
       value: _visibleChoices == null ? 0 : 1,
     );
     _wordsOpacity = _wordsEntrance.drive(
@@ -150,9 +150,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
         ],
       ],
     );
-    if (!VaultMotion.reduced(context)) {
-      options = Shaker(trigger: _shake, child: options);
-    }
+    options = Shaker(trigger: _shake, child: options);
     final page = Semantics(
       identifier: controller.canChoose
           ? 'vault.quizDisplay.ready'
@@ -187,7 +185,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       minimum: VaultTaskMinimum.withContent(
         context,
         58,
-        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpacing.md,
+        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpace.md,
       ),
       child: page,
     );
@@ -262,7 +260,7 @@ class _QuizTries extends StatelessWidget {
             ? Duration.zero
             : alert
             ? VaultMotion.press
-            : const Duration(milliseconds: 420),
+            : VaultMotion.entrance,
         curve: VaultMotion.easeOut,
         style: context.type.headline.copyWith(
           color: alert ? context.colors.danger : context.colors.inkSecondary,
@@ -323,11 +321,7 @@ class _QuizOptionState extends State<_QuizOption> {
         : correct
         ? colors.ok
         : colors.ink;
-    final label = words == null
-        ? null
-        : Theme.of(context).platform == TargetPlatform.iOS
-        ? words.word(position)
-        : 'Option ${position + 1}';
+    final label = words == null ? null : 'Option ${position + 1}';
     return Semantics(
       identifier: words == null
           ? null

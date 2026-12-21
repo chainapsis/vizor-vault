@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -621,14 +622,14 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('loads only the current frame and advances after each success', (
+  testWidgets('prefetches one frame without publishing it before the dwell', (
     tester,
   ) async {
     final source = _FakeSource(3);
     await _showFirst(tester, source);
     final first = _paintedFrame(tester);
 
-    await tester.pump(const Duration(milliseconds: 499));
+    await tester.pump(const Duration(milliseconds: 249));
     expect(source.calls.length, 1);
     await tester.pump(const Duration(milliseconds: 1));
     expect(source.calls.map((call) => call.position), [0, 1]);
@@ -637,10 +638,14 @@ void main() {
     source.calls[1].completer.complete(second);
     await tester.pump();
     await tester.pump();
+    expect(_paintedFrame(tester), same(first));
+    await tester.pump(const Duration(milliseconds: 249));
+    expect(_paintedFrame(tester), same(first));
+    await tester.pump(const Duration(milliseconds: 1));
     expect(_paintedFrame(tester), same(second));
     expect(first.isDark(0, 0), isFalse);
 
-    await tester.pump(const Duration(milliseconds: 499));
+    await tester.pump(const Duration(milliseconds: 249));
     expect(source.calls.length, 2);
     await tester.pump(const Duration(milliseconds: 1));
     expect(source.calls.map((call) => call.position), [0, 1, 2]);
@@ -802,7 +807,7 @@ void main() {
     source.calls.single.completer.complete(first);
     await tester.pump();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 249));
+    await tester.pump(const Duration(milliseconds: 124));
     expect(source.calls, hasLength(1));
     await tester.pump(const Duration(milliseconds: 1));
     expect(source.calls, hasLength(2));
@@ -814,7 +819,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(first.isDark(0, 0), isFalse);
-    await tester.pump(const Duration(milliseconds: 249));
+    await tester.pump(const Duration(milliseconds: 124));
     expect(source.calls, hasLength(2));
     await tester.pump(const Duration(milliseconds: 1));
     expect(source.calls, hasLength(3));
@@ -848,7 +853,7 @@ void main() {
       source.calls.last.completer.complete(current);
       await tester.pump();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 499));
+      await tester.pump(const Duration(milliseconds: 249));
       expect(source.calls, hasLength(2));
       await tester.pump(const Duration(milliseconds: 1));
       expect(source.calls, hasLength(3));
@@ -932,6 +937,34 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'pause and background erase a prefetched matrix before its dwell',
+    (tester) async {
+      final source = _FakeSource(3);
+      await _showFirst(tester, source);
+      final first = _paintedFrame(tester);
+      await tester.pump(const Duration(milliseconds: 250));
+      final next = _frame(1);
+      source.calls.last.completer.complete(next);
+      await tester.pump();
+      expect(next.isClosed, isFalse);
+      await tester.tap(_playPause);
+      await tester.pump();
+      expect(next.isClosed, isTrue);
+      expect(_paintedFrame(tester), same(first));
+      await tester.tap(_playPause);
+      await tester.pump(const Duration(milliseconds: 250));
+      final resumed = _frame(1);
+      source.calls.last.completer.complete(resumed);
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(resumed.isClosed, isTrue);
+      expect(first.isClosed, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('pause cancels a pending automatic frame and closes it late', (
     tester,
   ) async {
@@ -980,7 +1013,7 @@ void main() {
           'index': index,
           'count': 3,
           'size': size,
-          'modules': Uint8List.fromList(modules.join().codeUnits),
+          'modules': packedQr(modules.join()),
         };
       }
 
@@ -1296,7 +1329,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(_plate, findsOneWidget);
-        await tester.pump(const Duration(milliseconds: 499));
+        await tester.pump(const Duration(milliseconds: 249));
         expect(source.calls, hasLength(1));
         await tester.pump(const Duration(milliseconds: 1));
         expect(source.calls, hasLength(2));

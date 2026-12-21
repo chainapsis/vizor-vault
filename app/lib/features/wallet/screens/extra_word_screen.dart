@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/retired_secret_field.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
@@ -200,16 +201,19 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       widget.controller,
       [
         if (editing)
-          VaultSecretTextField(
-            key: ValueKey((inputs.revision, 'primary')),
-            label: 'Extra word',
-            identifier: 'vault.extraWord.primary',
-            showPasswordSuggestions: false,
-            controller: inputs.first,
-            enabled: true,
-            focusNode: inputs.firstFocus,
-            textInputAction: TextInputAction.next,
-            onSubmitted: inputs.confirmationFocus.requestFocus,
+          StepFieldReveal(
+            focus: inputs.firstFocus,
+            child: VaultSecretTextField(
+              key: ValueKey((inputs.revision, 'primary')),
+              label: 'Extra word',
+              identifier: 'vault.extraWord.primary',
+              showPasswordSuggestions: false,
+              controller: inputs.first,
+              enabled: true,
+              focusNode: inputs.firstFocus,
+              textInputAction: TextInputAction.next,
+              onSubmitted: inputs.confirmationFocus.requestFocus,
+            ),
           )
         else
           VaultRetiredSecretField(
@@ -218,15 +222,18 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           ),
         const SizedBox(height: 10),
         if (editing)
-          VaultSecretTextField(
-            key: ValueKey((inputs.revision, 'confirmation')),
-            label: 'Confirm extra word',
-            identifier: 'vault.extraWord.confirmation',
-            showPasswordSuggestions: false,
-            controller: inputs.confirmation,
-            enabled: true,
-            focusNode: inputs.confirmationFocus,
-            onSubmitted: _submit,
+          StepFieldReveal(
+            focus: inputs.confirmationFocus,
+            child: VaultSecretTextField(
+              key: ValueKey((inputs.revision, 'confirmation')),
+              label: 'Confirm extra word',
+              identifier: 'vault.extraWord.confirmation',
+              showPasswordSuggestions: false,
+              controller: inputs.confirmation,
+              enabled: true,
+              focusNode: inputs.confirmationFocus,
+              onSubmitted: _submit,
+            ),
           )
         else
           VaultRetiredSecretField(
@@ -295,18 +302,25 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
               style: context.type.callout,
             ),
           ],
-          if (message != null) ...[
-            const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                message,
-                style: context.type.callout.copyWith(
-                  color: context.colors.danger,
-                ),
-              ),
-            ),
-          ],
+          VaultBodyReveal(
+            identity: message ?? false,
+            child: message == null
+                ? const SizedBox.shrink()
+                : Column(
+                    children: [
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          message,
+                          style: context.type.callout.copyWith(
+                            color: context.colors.danger,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
         ],
         actions: [
           VaultButton(

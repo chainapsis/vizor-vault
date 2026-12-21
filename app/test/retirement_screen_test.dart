@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/metal_knob.dart';
 import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
 
@@ -90,9 +91,7 @@ void main() {
       ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([geist.load(), icons.load()]);
+    await geist.load();
   });
   for (final retry in [true, false]) {
     testWidgets(
@@ -151,7 +150,7 @@ void main() {
         await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsOneWidget);
-        await tester.binding.handlePopRoute();
+        await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsNothing);
         expect(title, findsOneWidget);

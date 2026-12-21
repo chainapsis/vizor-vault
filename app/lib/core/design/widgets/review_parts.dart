@@ -5,18 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../copy/screen_copy.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
-import 'vault_components.dart' show VaultChunkedValue;
 import '../theme/theme.dart';
 import '../theme/typography.dart' as typography;
-import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'grouped.dart';
 import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
 import 'vault_icon.dart';
-import '../../../features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
 
 enum ChipTone { neutral, warn }
 
@@ -303,8 +299,8 @@ class PayeeCard extends StatelessWidget {
   );
 }
 
-/// A whole address, in groups of four in a fixed-width face, alternating
-/// shade, so it can be checked group by group against Vizor's screen.
+/// A whole address as one wrapping string in a fixed-width face. It is never
+/// grouped, shaded or shortened. No selection or clipboard.
 class AddressBlock extends StatelessWidget {
   const AddressBlock(this.address, {super.key, this.semanticsLabel});
 
@@ -312,25 +308,17 @@ class AddressBlock extends StatelessWidget {
   final String? semanticsLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return VaultChunkedValue(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Text(
       address,
-      groupBuilder: reviewAddressGroups,
+      textAlign: TextAlign.start,
+      softWrap: true,
+      overflow: TextOverflow.visible,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
-      color: c.ink,
-      alternateColor: c.inkSecondary,
-      alignedColumns: true,
-      style: const TextStyle(
-        fontFamily: 'Menlo',
-        fontFamilyFallback: ['Courier', 'monospace'],
-        fontSize: 17,
-        height: 24 / 17,
-        fontWeight: FontWeight.w700,
-        letterSpacing: .2,
-      ),
-    );
-  }
+      style: VaultType.reviewCode.copyWith(color: context.colors.ink),
+    ),
+  );
 }
 
 /// A row that opens a detail screen.
@@ -445,11 +433,13 @@ class DetailsLink extends StatelessWidget {
     required this.onPressed,
     this.subtitle,
     this.identifier,
+    this.expanded,
   });
 
   final String label;
   final String? subtitle;
   final String? identifier;
+  final bool? expanded;
   final VoidCallback onPressed;
 
   @override
@@ -459,9 +449,10 @@ class DetailsLink extends StatelessWidget {
       child: Pressable(
         identifier: identifier,
         semanticLabel: label,
+        expanded: expanded,
         onPressed: onPressed,
         builder: (context, pressed) => ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
@@ -480,10 +471,17 @@ class DetailsLink extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(
-                      VaultIcons.chevronRight,
-                      size: 22,
-                      color: pressed ? c.inkSecondary : c.inkTertiary,
+                    RotatedBox(
+                      quarterTurns: expanded == null
+                          ? 0
+                          : expanded!
+                          ? 3
+                          : 1,
+                      child: Icon(
+                        VaultIcons.chevronRight,
+                        size: 22,
+                        color: pressed ? c.inkSecondary : c.inkTertiary,
+                      ),
                     ),
                   ],
                 ),

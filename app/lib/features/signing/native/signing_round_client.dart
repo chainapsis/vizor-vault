@@ -562,7 +562,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
             size > ResponseLimits.maximumSide ||
             size % 4 != 1 ||
             modules is! Uint8List ||
-            modules.length != size * size) {
+            modules.length != (size * size + 7) >> 3) {
           throw const NativeFailure('invalid_shared_spend_frame');
         }
         // The codec view is unowned. Only this bounded copy becomes the
@@ -936,6 +936,7 @@ String _hex64(Object? value) {
 String? _platformErrorCode(String value) {
   if (value == 'unsupported_request' ||
       value == 'unsupported_version' ||
+      value == 'retired_request' ||
       value == 'one_time_address_verification_disabled') {
     return value;
   }

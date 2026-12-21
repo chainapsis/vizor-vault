@@ -1,5 +1,12 @@
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use vault_mobile::*;
 use vault_protocol::NetworkId;
+
+const VAULT_STORAGE_AREA_VAULT: u32 = 1;
 
 pub type Result<T> = std::result::Result<T, VaultNativeStatus>;
 pub fn check(status: VaultNativeStatus) -> Result<()> {
@@ -18,6 +25,9 @@ impl Work {
             return Err(VaultNativeStatus::Unavailable);
         }
         Ok(Self(id))
+    }
+    pub fn ticket(&self) -> u64 {
+        self.0
     }
     pub fn phase(&self, phase: u32) -> Result<()> {
         check(vault_work_phase(self.0, phase))
@@ -70,6 +80,38 @@ impl Drop for Buffer {
     }
 }
 
+/// One private host directory for this process's synthetic vault files.
+struct TempStorage {
+    path: PathBuf,
+}
+impl TempStorage {
+    fn install() -> Result<Self> {
+        let mut nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |value| value.as_nanos());
+        nonce ^= u128::from(std::process::id()) << 64;
+        let path =
+            std::env::temp_dir().join(format!("vault-simulator-{}-{nonce}", std::process::id()));
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // SAFETY: The absolute path is live for this call and the host passes no
+        // platform protection callback.
+        check(unsafe {
+            vault_storage_install(
+                VAULT_STORAGE_AREA_VAULT,
+                bytes.as_ptr(),
+                bytes.len(),
+                std::ptr::null(),
+            )
+        })?;
+        Ok(Self { path })
+    }
+}
+impl Drop for TempStorage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
 const INVALID: VaultNativeStatus = VaultNativeStatus::InvalidInput;
 struct Reply {
     data: Buffer,
@@ -79,29 +121,15 @@ impl Reply {
     fn token(&self) -> &[u8] {
         &self.data.bytes()[12..44]
     }
-    fn counter(&self) -> &[u8] {
-        &self.data.bytes()[self.fields[0].clone()]
-    }
-    fn document(&self) -> &[u8] {
-        &self.data.bytes()[self.fields[1].clone()]
-    }
     fn extra(&self) -> &[u8] {
         &self.data.bytes()[self.fields[2].clone()]
     }
     fn acknowledge(&self) -> Result<Self> {
-        call(
-            4,
-            [
-                &[],
-                self.document(),
-                self.counter(),
-                &[],
-                &[],
-                &[],
-                self.token(),
-                &[],
-            ],
-        )
+        let committed = call(33, [&[], &[], &[], &[], &[], &[], self.token(), &[]])?;
+        if committed.extra().len() != 1 || !matches!(committed.extra()[0], 0 | 1) {
+            return Err(INVALID);
+        }
+        call(4, [&[], &[], &[], &[], &[], &[], self.token(), &[]])
     }
 }
 
@@ -149,10 +177,10 @@ fn call(command: u32, fields: [&[u8]; 8]) -> Result<Reply> {
     Ok(Reply { data, fields })
 }
 
-// One in-memory installation. Only a compiled public BIP39 test vector is accepted.
+// One synthetic installation. Only a compiled public BIP39 test vector is accepted.
 pub struct Wallet {
     root: Reply,
-    current: Reply,
+    _storage: TempStorage,
 }
 impl Wallet {
     pub fn hidden(&self, extra: &'static str) -> Result<()> {
@@ -185,7 +213,7 @@ impl Wallet {
             5,
             [
                 self.root.extra(),
-                self.current.document(),
+                &[],
                 &[],
                 &[],
                 &[],
@@ -208,7 +236,7 @@ impl Wallet {
             5,
             [
                 self.root.extra(),
-                self.current.document(),
+                &[],
                 &[],
                 &[],
                 &intent[..],
@@ -221,8 +249,14 @@ impl Wallet {
     pub fn finish(&mut self, lease: VaultNativeToken) -> Result<VaultRoundResponseHandle> {
         let read = self.protected_read(3, &lease.bytes)?;
         // SAFETY: The lease's fresh protected record stays readable for this call only.
-        let signed =
-            unsafe { vault_custody_round_finish(lease, read.extra().as_ptr(), read.extra().len()) };
+        let signed = unsafe {
+            vault_custody_round_finish(
+                lease,
+                read.extra().as_ptr(),
+                read.extra().len(),
+                crate::device::now_ms(),
+            )
+        };
         check(signed.status)?;
         Ok(signed.response)
     }
@@ -255,23 +289,27 @@ impl Wallet {
         unsafe { Buffer::take(shown.status, shown.display) }
     }
 
-    pub fn open() -> Result<Self> {
+    pub fn open(network: NetworkId) -> Result<Self> {
+        let storage = TempStorage::install()?;
         let setup = Work::start(VAULT_WORK_SETUP)?;
         let mut words = [0u8; 48];
         words[47] = 102;
         // SAFETY: 24 big-endian dictionary indices remain immutable for restore.
         let draft = unsafe { vault_custody_restore(words.as_ptr(), words.len()) };
         check(draft.status)?;
-        let root = call(0, [&[]; 8])?;
-        let current = call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
-        let mut wallet = Self { root, current };
+        let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])?;
+        call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
+        let mut wallet = Self {
+            root,
+            _storage: storage,
+        };
         let addition = wallet.credential(6, &[], &[])?;
         let staged = call(
             14,
             [
                 wallet.root.extra(),
-                wallet.current.document(),
-                wallet.current.counter(),
+                &[],
+                &[],
                 &[],
                 &draft.lease.bytes,
                 &[],
@@ -280,13 +318,14 @@ impl Wallet {
             ],
         )?;
         staged.acknowledge()?;
-        wallet.current = staged;
 
         // Committing the selected document already installs viewing. As in
         // install_viewing_for_test, do not install again when it is ready.
         check(vault_viewing_status())?;
         setup.end()?;
-        wallet.testnet()?;
+        if vault_signer_network() != network as u32 {
+            wallet.switch_network(network)?;
+        }
         Ok(wallet)
     }
     fn credential(&mut self, kind: u8, intent: &[u8], session: &[u8]) -> Result<Reply> {
@@ -295,26 +334,13 @@ impl Wallet {
         let mut clock = [0; 24];
         clock[..16].fill(1);
         let root = self.root.extra();
-        let doc = self.current.document();
-        let reserved = call(
-            2,
-            [
-                root,
-                doc,
-                self.current.counter(),
-                &[],
-                intent,
-                &clock,
-                session,
-                &[kind],
-            ],
-        )?;
+        let reserved = call(2, [root, &[], &[], &[], intent, &clock, session, &[kind]])?;
         let prepared = call(
             3,
             [
                 root,
-                doc,
-                reserved.counter(),
+                &[],
+                &[],
                 b"012345",
                 &[],
                 &clock,
@@ -323,54 +349,67 @@ impl Wallet {
             ],
         )?;
         let ack = prepared.acknowledge()?;
-        self.current = prepared;
         work.end()?;
         Ok(ack)
     }
-    fn testnet(&mut self) -> Result<()> {
+    pub fn switch_network(&mut self, target: NetworkId) -> Result<()> {
         let binding = call(13, [&[]; 8])?;
         let generation = binding.extra();
         if generation.len() != 32 {
             return Err(INVALID);
         }
-        // SAFETY: The exact 32-byte generation lives across both calls and switch begin.
-        let challenge = unsafe {
-            check(vault_network_bind_current(
-                generation.as_ptr(),
-                generation.len(),
-            ))?;
-            vault_network_authorization_begin(generation.as_ptr(), generation.len())
+        // SAFETY: The exact generation is held by binding across all ABI calls.
+        check(unsafe { vault_network_bind_current(generation.as_ptr(), generation.len()) })?;
+        let authorization = if target == NetworkId::Testnet {
+            // SAFETY: Same bound generation, still held by binding.
+            let challenge =
+                unsafe { vault_network_authorization_begin(generation.as_ptr(), generation.len()) };
+            check(challenge.status)?;
+            self.authorize(9, &challenge.token.bytes)?;
+            Some(challenge.token)
+        } else {
+            None
         };
-        check(challenge.status)?;
-        self.authorize(9, &challenge.token.bytes)?;
-        let testnet = NetworkId::Testnet as u32;
-        // SAFETY: Both immutable 32-byte values remain owned through this call.
+        let (auth, len) = authorization
+            .as_ref()
+            .map_or((std::ptr::null(), 0), |token| {
+                (token.bytes.as_ptr(), token.bytes.len())
+            });
+        // SAFETY: The ABI requires null/zero for Mainnet and a live proof for Testnet.
         let pending = unsafe {
             vault_network_switch_begin(
-                testnet,
+                target as u32,
                 generation.as_ptr(),
                 generation.len(),
-                challenge.token.bytes.as_ptr(),
-                32,
+                auth,
+                len,
             )
         };
         check(pending.status)?;
-        if pending.requires_read != 1 {
-            return Err(INVALID);
+        let commit = || {
+            match pending.requires_read {
+                0 => {} // Rust retained the identity for this custody generation.
+                1 => {
+                    let read = self.read_selected(&pending.token)?;
+                    // SAFETY: The protected record remains live until prepare returns.
+                    check(unsafe {
+                        vault_network_switch_prepare(
+                            pending.token.clone(),
+                            read.extra().as_ptr(),
+                            read.extra().len(),
+                        )
+                    })?;
+                }
+                _ => return Err(INVALID),
+            }
+            check(vault_network_switch_commit(pending.token.clone()))
+        };
+        if let Err(status) = commit() {
+            vault_network_switch_cancel(pending.token);
+            return Err(status);
         }
-        let read = self.read_selected(&pending.token)?;
-        // SAFETY: The protected read result is borrowed unchanged until prepare returns.
-        check(unsafe {
-            vault_network_switch_prepare(
-                pending.token.clone(),
-                read.extra().as_ptr(),
-                read.extra().len(),
-            )
-        })?;
-        drop(read);
-        check(vault_network_switch_commit(pending.token))?;
         check(vault_viewing_status())?;
-        if vault_signer_network() != testnet {
+        if vault_signer_network() != target as u32 {
             return Err(VaultNativeStatus::NetworkMismatch);
         }
         Ok(())

@@ -13,6 +13,7 @@ use vault_protocol::{
 
 mod abi;
 mod fixtures;
+mod flow_tests;
 
 pub(crate) use abi::{
     abi_arm_prepare_pause, abi_arm_receive_pause, abi_arm_redisplay_pause, abi_begin_and_fragments,
@@ -62,9 +63,9 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round.worker_count(), 0);
-        assert!(viewing.round.closing.is_none());
-        assert!(viewing.round.accepted.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
     }
     let fresh = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
@@ -106,14 +107,14 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
         scan_frame(&staged.scan, frames.last().unwrap()).err(),
         Some(VaultNativeStatus::NetworkMismatch)
     );
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round.worker_count(), 0);
-        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
     }
     terminal_cancel(terminal).unwrap();
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
 }
 
 #[test]
@@ -478,7 +479,7 @@ fn nfkd_replacement_keeps_exact_predecessor_until_commit() {
     let first_response = sign_response(&first, &selection);
     let (prior, origin, generation) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             accepted.origin,
@@ -495,7 +496,7 @@ fn nfkd_replacement_keeps_exact_predecessor_until_commit() {
     .unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert_eq!(accepted.origin, origin);
         assert_eq!(accepted.generation, generation);
@@ -503,9 +504,9 @@ fn nfkd_replacement_keeps_exact_predecessor_until_commit() {
     let second = complete_intake(second_scan.scan, &second_request);
     assert_ne!(second.terminal_cancel(), first_terminal);
     assert!(terminal_cancel(first_terminal).is_err());
-    assert!(redisplay(&first_response).is_err());
+    assert!(redisplay(&first_response, NOW_MS).is_err());
     let second_response = sign_response(&second, &selection);
-    assert!(redisplay(&second_response).is_ok());
+    assert!(redisplay(&second_response, NOW_MS).is_ok());
     terminal_cancel(second.terminal_cancel()).unwrap();
 }
 
@@ -524,7 +525,7 @@ fn independent_replacement_rotates_to_fresh_terminal_authority() {
     let first_response = sign_response(&first, &selection);
     let prior = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let prior = viewing.round.accepted.as_ref().unwrap();
+        let prior = viewing.scans.round.accepted.as_ref().unwrap();
         Arc::clone(&prior.accepted)
     };
     let second_request = later_request(&rounds);
@@ -536,21 +537,22 @@ fn independent_replacement_rotates_to_fresh_terminal_authority() {
     {
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(Arc::ptr_eq(
-            &viewing.round.accepted.as_ref().unwrap().accepted,
+            &viewing.scans.round.accepted.as_ref().unwrap().accepted,
             &prior
         ));
     }
     let second = complete_intake(second_scan.scan, &second_request);
     assert_ne!(second.terminal_cancel(), first_terminal);
     assert!(terminal_cancel(first_terminal).is_err());
-    assert!(redisplay(&first_response).is_err());
+    assert!(redisplay(&first_response, NOW_MS).is_err());
     let second_response = sign_response(&second, &selection);
-    assert!(redisplay(&second_response).is_ok());
+    assert!(redisplay(&second_response, NOW_MS).is_ok());
     terminal_cancel(second.terminal_cancel()).unwrap();
     assert!(
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -578,7 +580,15 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
         cancel_intake(&begun.scan),
         Err(VaultNativeStatus::InvalidHandle)
     );
-    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .closing
+            .is_none()
+    );
 }
 
 #[test]
@@ -778,7 +788,15 @@ fn full_invalidation_terminally_retires_a_collecting_intake() {
         scan_status(&begun.scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .closing
+            .is_none()
+    );
 }
 
 #[test]
@@ -815,7 +833,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     let first_response = sign_response(&first, &selection);
     let (prior, terminal) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             accepted.terminal_cancel.clone(),
@@ -835,15 +853,15 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     assert_eq!(cancel_intake(&next.scan), Ok(()));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert_eq!(
             accepted.delivery,
             RoundDeliveryState::AwaitingExplicitAcknowledgement
         );
-        assert!(viewing.round.closing.is_none());
+        assert!(viewing.scans.round.closing.is_none());
     }
-    assert!(redisplay(&first_response).is_ok());
+    assert!(redisplay(&first_response, NOW_MS).is_ok());
     assert_eq!(
         terminal_cancel(&RoundTerminalCancelToken(terminal.clone())),
         Ok(())
@@ -957,7 +975,7 @@ fn next_request_rotates_authority_only_after_hidden_ack() {
     let old_response = sign_response(&first, &selection);
     let (prior, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
@@ -971,9 +989,9 @@ fn next_request_rotates_authority_only_after_hidden_ack() {
         limits(),
     )
     .unwrap();
-    assert!(redisplay(&old_response).is_ok());
+    assert!(redisplay(&old_response, NOW_MS).is_ok());
     feed(&staged.scan, &next);
-    assert!(redisplay(&old_response).is_ok());
+    assert!(redisplay(&old_response, NOW_MS).is_ok());
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     assert!(
         review(&RoundReviewHandle(VaultNativeToken {
@@ -983,7 +1001,7 @@ fn next_request_rotates_authority_only_after_hidden_ack() {
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert!(Arc::ptr_eq(
             accepted.selected_identity.as_ref().unwrap(),
@@ -1007,17 +1025,17 @@ fn next_request_rotates_authority_only_after_hidden_ack() {
         Err(VaultNativeStatus::InvalidHandle)
     );
     assert_eq!(
-        redisplay(&old_response).err(),
+        redisplay(&old_response, NOW_MS).err(),
         Some(VaultNativeStatus::ViewingStale)
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
         assert!(Arc::ptr_eq(
             &viewing_api::selected_identity(&viewing).unwrap(),
             &selected_identity
         ));
-        assert_eq!(viewing.generation, generation);
+        assert_eq!(viewing.selection.generation, generation);
         assert_eq!(viewing_api::selected_origin(&viewing), Some(origin));
     }
     let wrong = RoundResponseHandle {
@@ -1060,7 +1078,7 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     };
     assert_eq!(replay.response, response);
 
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1094,7 +1112,7 @@ fn next_request_replay_cancellation_retires_the_composite_before_detach() {
         worker.join().unwrap(),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert_eq!(
         terminal_cancel(terminal),
         Err(VaultNativeStatus::InvalidHandle)
@@ -1103,6 +1121,7 @@ fn next_request_replay_cancellation_retires_the_composite_before_detach() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -1125,7 +1144,7 @@ fn next_request_cancel_restores_exact_predecessor() {
     let response = sign_response(&first, &selection);
     let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
@@ -1160,7 +1179,7 @@ fn next_request_cancel_restores_exact_predecessor() {
     assert_eq!(cancel_intake(&staged.scan), Ok(()));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
@@ -1178,7 +1197,7 @@ fn next_request_cancel_restores_exact_predecessor() {
         assert_eq!(responded.value.request_retire, request_retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
     }
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1220,7 +1239,15 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
         };
         assert_eq!(Arc::strong_count(&staging.predecessor.value.response), 1);
         drop(owner);
-        assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
+        assert_eq!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .scans
+                .round
+                .worker_count(),
+            1
+        );
     }
     assert!(matches!(
         scan_begin(
@@ -1234,7 +1261,7 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
         worker.join().unwrap(),
         Err(VaultNativeStatus::ViewingStale)
     ));
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1261,7 +1288,15 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     let scan = staged.scan;
     let cancel = std::thread::spawn(move || cancel_intake(&scan));
     wait_for_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        1
+    );
     assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_begin(
@@ -1274,7 +1309,15 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     arm_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
     assert_eq!(terminal_cancel(terminal), Ok(()));
     let fresh = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -1288,7 +1331,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
         RoundScanPhase::Collecting
     );
     cancel_intake(&fresh.scan).unwrap();
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
 }
 
 #[test]
@@ -1328,7 +1371,15 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     arm_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     let conceal = std::thread::spawn(move || conceal_request(&retire));
     wait_for_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        1
+    );
     assert_eq!(
         crate::vault_viewing_invalidate(),
         VaultNativeStatus::Pending
@@ -1344,7 +1395,15 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     arm_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert_eq!(conceal.join().unwrap(), Err(VaultNativeStatus::Pending));
@@ -1355,7 +1414,7 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
         ),
         Err(VaultNativeStatus::ViewingUnavailable)
     ));
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
 }
 
 #[test]
@@ -1410,7 +1469,7 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
         worker.join().unwrap(),
         Err(VaultNativeStatus::ViewingStale)
     ));
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1455,7 +1514,7 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
         RoundScanPhase::Collecting
     );
     cancel_intake(&fresh.scan).unwrap();
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1489,7 +1548,7 @@ fn next_request_frame_reply_fence_rejects_terminal_retirement() {
         worker.join().unwrap(),
         Err(VaultNativeStatus::ViewingStale)
     ));
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     terminal_cancel(terminal).unwrap();
     let fresh = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -1539,7 +1598,7 @@ fn next_request_frame_reply_stage_cancel_restores_the_exact_predecessor() {
         panic!()
     };
     drop(owner);
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1587,7 +1646,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
         RoundScanPhase::Collecting
     );
     cancel_intake(&later.scan).unwrap();
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1629,8 +1688,16 @@ fn next_request_terminal_cancellation_escalates_a_live_closing_composite() {
     ));
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     assert_eq!(cancel.join().unwrap(), Err(VaultNativeStatus::Pending));
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
-    assert!(redisplay(&response).is_err());
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert_eq!(
         terminal_cancel(terminal),
         Err(VaultNativeStatus::InvalidHandle)
@@ -1676,7 +1743,7 @@ fn next_request_stage_cancel_restores_the_exact_predecessor() {
         panic!()
     };
     drop(owner);
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1695,7 +1762,7 @@ fn next_request_preparing_cancel_restores_only_the_exact_predecessor() {
     let response = sign_response(&first, &selection);
     let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -1727,7 +1794,7 @@ fn next_request_preparing_cancel_restores_only_the_exact_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -1741,7 +1808,7 @@ fn next_request_preparing_cancel_restores_only_the_exact_predecessor() {
             &identity
         ));
     }
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -1769,7 +1836,7 @@ fn next_request_terminal_cancellation_drains_stage_and_response_once() {
         scan_status(&staged.scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert_eq!(
         terminal_cancel(terminal),
         Err(VaultNativeStatus::InvalidHandle)
@@ -1807,7 +1874,7 @@ fn next_request_precommit_fences_reject_terminal_retirement() {
             _ => unreachable!(),
         };
         assert_eq!(result, Err(VaultNativeStatus::InvalidHandle));
-        assert!(redisplay(&response).is_err());
+        assert!(redisplay(&response, NOW_MS).is_err());
         assert_eq!(
             terminal_cancel(terminal),
             Err(VaultNativeStatus::InvalidHandle)
@@ -1839,7 +1906,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     assert!(staged.replacement_candidate);
 
     feed(&staged.scan, &replacement);
-    assert!(redisplay(&old_response).is_ok());
+    assert!(redisplay(&old_response, NOW_MS).is_ok());
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     let RoundHiddenOutcome::ReviewedReplacement(promoted) = acknowledge_hidden(&hidden).unwrap()
     else {
@@ -1850,7 +1917,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
         conceal_request(old_retire),
         Err(VaultNativeStatus::InvalidHandle)
     );
-    assert!(redisplay(&old_response).is_err());
+    assert!(redisplay(&old_response, NOW_MS).is_err());
     assert_eq!(
         terminal_cancel(old_terminal),
         Err(VaultNativeStatus::InvalidHandle)
@@ -1913,7 +1980,7 @@ fn independent_promotion_counts_predecessor_until_off_lock_drop() {
         terminal_cancel(terminal),
         Err(VaultNativeStatus::InvalidHandle)
     );
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     terminal_cancel(promoted.terminal_cancel()).unwrap();
 }
 
@@ -1932,7 +1999,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     let old_response = sign_response(&first, &selection);
     let (response_payload, old_prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -1971,7 +2038,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     assert!(old_prefix.upgrade().is_none());
     assert_ne!(old_terminal, replacement.terminal_cancel());
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    assert!(redisplay(&old_response).is_err());
+    assert!(redisplay(&old_response, NOW_MS).is_err());
 }
 
 #[test]
@@ -2064,7 +2131,7 @@ fn cancelled_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
         camera_stopped(&staged.scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -2098,7 +2165,7 @@ fn final_replacement_handoff_retires_the_predecessor_after_preparation() {
         panic!("replacement must publish after preparation")
     };
 
-    assert!(redisplay(&old_response).is_err());
+    assert!(redisplay(&old_response, NOW_MS).is_err());
     assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
@@ -2145,7 +2212,7 @@ fn final_replacement_scan_survives_elapsed_presentation_time() {
         panic!("elapsed presentation time must not close a viable replacement scan")
     };
 
-    assert!(redisplay(&old_response).is_err());
+    assert!(redisplay(&old_response, NOW_MS).is_err());
     assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
@@ -2186,7 +2253,7 @@ fn next_request_terminal_cancellation_at_promotion_fence_publishes_nothing() {
         }))
         .is_err()
     );
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -2300,7 +2367,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
         scan_frame(&rejected.scan, rejected_fragments.last().unwrap()),
         Err(VaultNativeStatus::BindingMismatch)
     ));
-    assert!(redisplay(&old_response).is_ok());
+    assert!(redisplay(&old_response, NOW_MS).is_ok());
     let request = SigningRoundRequest::new(
         LogicalOperationId::new([0xee; 32]),
         crate::selected_network(),
@@ -2319,7 +2386,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     else {
         panic!("effect-equivalent replacement must be classified as replacement")
     };
-    assert!(redisplay(&old_response).is_err());
+    assert!(redisplay(&old_response, NOW_MS).is_err());
     assert_ne!(reviewed.terminal_cancel(), terminal);
     conceal_request(reviewed.request_retire()).unwrap();
 }
@@ -2359,7 +2426,7 @@ fn next_request_delivery_loss_is_pending_while_staged_and_exact_after_rollback()
         mark_delivery_lost(&response),
         Ok(RoundDeliveryState::DeliveryLost)
     );
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
@@ -2412,7 +2479,7 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
             Err(VaultNativeStatus::InvalidHandle)
         );
     }
-    assert!(redisplay(&current).is_ok());
+    assert!(redisplay(&current, NOW_MS).is_ok());
     terminal_cancel(reviewed.terminal_cancel()).unwrap();
 }
 
@@ -2430,7 +2497,7 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
     let response = sign_response(&first, &selection);
     let (response_payload, prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -2464,7 +2531,7 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
     assert!(response_payload.upgrade().is_none());
     assert!(prefix.upgrade().is_none());
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
 }
 
 #[test]
@@ -2483,7 +2550,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     let response = sign_response(&first, &selection);
     let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -2514,7 +2581,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -2531,10 +2598,10 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
         assert_eq!(accepted.origin, origin);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
-        assert!(viewing.round.closing.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     terminal_cancel(terminal).unwrap();
 }
 
@@ -2548,10 +2615,11 @@ fn assert_decode_boundary_retains_predecessor(
 ) {
     let _guard = crate::lock_process_owner_for_test();
     let (staged, fragments, response, _) = fixture();
-    let original_metadata = Zeroizing::new(redisplay(&response).unwrap().metadata().to_vec());
+    let original_metadata =
+        Zeroizing::new(redisplay(&response, NOW_MS).unwrap().metadata().to_vec());
     let (payload, published, retire, terminal, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!("live round")
@@ -2581,7 +2649,7 @@ fn assert_decode_boundary_retains_predecessor(
     let exact_predecessor = {
         let viewing = viewing_api::owner().lock().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
-        match (&viewing.round.accepted, &owner.state) {
+        match (&viewing.scans.round.accepted, &owner.state) {
             (Some(accepted), SessionState::Round(round)) => match round.as_ref() {
                 RoundSession::Staging(staging) => {
                     published.ptr_eq(&Arc::downgrade(&accepted.accepted))
@@ -2600,14 +2668,14 @@ fn assert_decode_boundary_retains_predecessor(
     if !exact_predecessor {
         violations.push("exact predecessor owner or delivery state rotated before commit");
     }
-    match redisplay(&response) {
+    match redisplay(&response, NOW_MS) {
         Ok(snapshot) if snapshot.metadata() == original_metadata.as_slice() => {}
         _ => violations.push("exact original response cannot redisplay before commit"),
     }
     let snapshot = prepared_review(&candidate.candidate).unwrap();
     let binding = snapshot.review_binding();
     drop(snapshot);
-    if review(&review_handle).is_ok() || approve(&review_handle, binding).is_ok() {
+    if review(&review_handle).is_ok() || approve(&review_handle, binding, NOW_MS).is_ok() {
         violations.push("approval lease issued before native decode commit");
     }
     assert!(
@@ -2638,7 +2706,7 @@ fn prepared_initial_review_cannot_approve_before_decode_commit() {
     let binding = snapshot.review_binding();
     drop(snapshot);
     assert!(
-        review(&review_handle).is_err() && approve(&review_handle, binding).is_err(),
+        review(&review_handle).is_err() && approve(&review_handle, binding, NOW_MS).is_err(),
         "approval lease issued before native decode commit"
     );
 }
@@ -2765,9 +2833,9 @@ fn independent_stream_refuses_foreign_network_and_account() {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
-        assert!(viewing.round.closing.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.accepted.is_none());
+        assert!(viewing.scans.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
 }
 
@@ -2802,6 +2870,16 @@ fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
             "vv-pq-response",
             "not-a-body",
             VaultNativeStatus::UnsupportedVersion,
+        ),
+        (
+            "vv-sign-request",
+            "not-a-body",
+            VaultNativeStatus::RetiredRequest,
+        ),
+        (
+            "vv-batch-request",
+            "not-a-body",
+            VaultNativeStatus::RetiredRequest,
         ),
     ] {
         let begun = scan_begin(
@@ -3009,12 +3087,13 @@ fn projection_schema1_owned_transparent_member_contains_all_validated_fields() {
     let binding = snapshot.review_binding();
     drop(snapshot);
     let response = finish(
-        approve(round.review(), binding).unwrap().lease,
+        approve(round.review(), binding, NOW_MS).unwrap().lease,
         selection.payload.as_slice(),
+        NOW_MS,
     )
     .unwrap()
     .response;
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(terminal_cancel(round.terminal_cancel()), Ok(()));
 }
 
@@ -3088,7 +3167,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let response = sign_response(&first, &selection);
     let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3121,7 +3200,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3138,10 +3217,10 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
         assert_eq!(accepted.origin, origin);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
-        assert!(viewing.round.closing.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     terminal_cancel(terminal).unwrap();
 }
 
@@ -3232,6 +3311,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
         (
             Arc::clone(&responded.value.response),
             viewing
+                .scans
                 .round
                 .accepted
                 .as_ref()
@@ -3242,7 +3322,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
                 .request_digest,
         )
     };
-    let original = redisplay(&response).unwrap().metadata().to_vec();
+    let original = redisplay(&response, NOW_MS).unwrap().metadata().to_vec();
     let namespace = [1; 32];
     let staged = crate::network_api::begin_with_verified_fixture(2, &namespace);
     assert_eq!(staged.status, VaultNativeStatus::Ok);
@@ -3264,7 +3344,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
         VaultNativeStatus::Ok
     );
     assert_eq!(crate::vault_network_state().network, 1);
-    assert_eq!(redisplay(&response).unwrap().metadata(), original);
+    assert_eq!(redisplay(&response, NOW_MS).unwrap().metadata(), original);
     let viewing = viewing_api::owner().lock().unwrap();
     let session = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &session.state else {
@@ -3276,6 +3356,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     assert!(Arc::ptr_eq(&responded.value.response, &response_owner));
     assert_eq!(
         viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -3306,7 +3387,7 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
         },
         VaultNativeStatus::Ok
     );
-    let borrowed = redisplay(&response).unwrap();
+    let borrowed = redisplay(&response, NOW_MS).unwrap();
     assert_eq!(
         crate::vault_network_switch_commit(staged.token.clone()),
         VaultNativeStatus::Pending
@@ -3318,13 +3399,122 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
         VaultNativeStatus::Ok
     );
     assert_eq!(crate::vault_network_state().network, 2);
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert!(
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
     );
+}
+
+#[test]
+fn paused_camera_refuses_round_frames_without_consuming() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
+    let frames = fragments(&request);
+    let begun = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = scan_frame(&begun.scan, &frames[0]).unwrap();
+    assert_eq!(
+        first.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    let active = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        10,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+    let paused = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_INACTIVE,
+        11,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    let before = scan_status(&begun.scan).unwrap();
+    let refused = scan_frame(&begun.scan, &frames[1]).unwrap();
+    assert_eq!(
+        refused.status,
+        RoundScanFrameStatus::Refused {
+            reply: crate::viewing_api::camera::VAULT_CAMERA_FRAME_PAUSED
+        }
+    );
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PAUSED
+    );
+    let after = scan_status(&begun.scan).unwrap();
+    assert_eq!(
+        (after.unique_fragments, after.expected_fragments),
+        (before.unique_fragments, before.expected_fragments)
+    );
+    let resumed = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        12,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let accepted = scan_frame(&begun.scan, &frames[1]).unwrap();
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    assert_eq!(
+        crate::vault_round_cancel_intake(begun.scan.into_token()),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn event_64_moves_round_to_camera_stopped_and_is_awaiting_hidden() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
+    let frames = fragments(&request);
+    let begun = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    for frame in &frames {
+        scan_frame(&begun.scan, frame).unwrap();
+    }
+    assert_eq!(
+        round_api::flow::phase(),
+        round_api::flow::ROUND_PHASE_STOPPING
+    );
+    let camera = crate::vault_camera_snapshot(0).ticket;
+    assert_ne!(camera, 0);
+    let closed = crate::vault_lifecycle_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED,
+        20,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        camera,
+    );
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        round_api::flow::phase(),
+        round_api::flow::ROUND_PHASE_STOPPED
+    );
+    assert_eq!(
+        scan_status(&begun.scan).unwrap().phase,
+        RoundScanPhase::AwaitingHiddenAcknowledgement
+    );
+    // The deferred retirement, if any was returned, was dropped after the lock.
+    assert!(viewing_api::owner().lock().is_ok());
 }

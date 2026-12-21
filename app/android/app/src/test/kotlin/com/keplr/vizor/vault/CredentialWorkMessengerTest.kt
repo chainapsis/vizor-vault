@@ -75,7 +75,7 @@ class CredentialWorkMessengerTest {
         assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("vaultInspect",
             mapOf("version" to 2, "operation" to "1".repeat(64)))))))
         assertEquals(1, failures)
-        val ordinary = codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("nativeCall", ByteArray(5000))))) as ByteArray
+        val ordinary = codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("probeCapabilities", ByteArray(5000))))) as ByteArray
         assertArrayEquals(response, ordinary)
         assertEquals(1, failures)
         assertTrue(response.all { it == 7.toByte() })
@@ -85,17 +85,17 @@ class CredentialWorkMessengerTest {
         assertEquals(1, failures)
     }
 
-    @Test fun quantumSafeAddressIsABoundedCredentialStartWhoseDisplayIsReadSeparately() {
-        assertTrue("revealQuantumSafeAddress" in CredentialWorkMessenger.starts)
+    @Test fun receiveAddressIsABoundedCredentialStartWhoseDisplayIsReadSeparately() {
+        assertTrue("revealReceiveAddress" in CredentialWorkMessenger.starts)
         val messenger = Messenger()
         var failures = 0
         val wrapped = CredentialWorkMessenger(messenger) { failures++ }
         wrapped.setMessageHandler("native") { _, reply -> reply.reply(codec.encodeSuccessEnvelope(ByteArray(5000) { 7 })) }
-        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAddress",
+        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealReceiveAddress",
             mapOf("version" to 1, "id" to "a".repeat(64), "operation" to "1".repeat(64)))))))
         assertEquals(1, failures)
         val extra = assertThrows(FlutterException::class.java) {
-            codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAddress",
+            codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealReceiveAddress",
                 (1..8).associate { "k$it" to it }))))
         }
         assertEquals("invalid_argument", extra.code)

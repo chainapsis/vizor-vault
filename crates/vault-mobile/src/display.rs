@@ -111,36 +111,47 @@ pub(crate) struct SigningRoundQrFrame {
     pub(crate) modules: Zeroizing<Vec<u8>>,
 }
 
+/// My address: one disclosure with both receive addresses of the selected vault.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ReceiveAddressDisplay<'a> {
     ok: bool,
     kind: &'static str,
     network: &'static str,
     address: &'a str,
     frame: QrFrame,
+    /// Kept apart so that it is never shown as the Orchard address.
+    quantum_safe: QuantumSafeAddressDisplay<'a>,
+}
+
+#[derive(Serialize)]
+struct QuantumSafeAddressDisplay<'a> {
+    address: &'a str,
+    frame: QrFrame,
 }
 
 pub(super) fn receive_address_display(
     address: &str,
+    quantum_safe: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
-    address_display("receiveAddress", address, network)
+    serialize_json(&ReceiveAddressDisplay {
+        ok: true,
+        kind: "receiveAddress",
+        network: match network {
+            NetworkId::Mainnet => "mainnet",
+            NetworkId::Testnet => "testnet",
+        },
+        address,
+        frame: address_frame(address)?,
+        quantum_safe: QuantumSafeAddressDisplay {
+            address: quantum_safe,
+            frame: address_frame(quantum_safe)?,
+        },
+    })
 }
 
-/// The same presentation for the post-quantum receive address, which has its own
-/// kind so that it is never shown as the Orchard one.
-pub(super) fn pq_receive_address_display(
-    address: &str,
-    network: NetworkId,
-) -> Result<Vec<u8>, StableError> {
-    address_display("pqReceiveAddress", address, network)
-}
-
-fn address_display(
-    kind: &'static str,
-    address: &str,
-    network: NetworkId,
-) -> Result<Vec<u8>, StableError> {
+fn address_frame(address: &str) -> Result<QrFrame, StableError> {
     let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
         .map_err(|_| StableError::TransportLimit)?;
     let size = qr.width();
@@ -148,22 +159,13 @@ fn address_display(
     if size > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    serialize_json(&ReceiveAddressDisplay {
-        ok: true,
-        kind,
-        network: match network {
-            NetworkId::Mainnet => "mainnet",
-            NetworkId::Testnet => "testnet",
-        },
-        address,
-        frame: QrFrame {
-            size,
-            modules: colors
-                .0
-                .iter()
-                .map(|color| if *color == Color::Dark { '1' } else { '0' })
-                .collect(),
-        },
+    Ok(QrFrame {
+        size,
+        modules: colors
+            .0
+            .iter()
+            .map(|color| if *color == Color::Dark { '1' } else { '0' })
+            .collect(),
     })
 }
 
@@ -282,6 +284,21 @@ fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
         .map_err(|_| StableError::TransportLimit)
 }
 
+// Use exactly the version selection used by QrCode::with_error_correction_level.
+// This accounts for mixed numeric/alphanumeric segments without constructing
+// error correction blocks, masking candidates or any module matrix.
+fn response_side(fragment: &str) -> Result<usize, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    let bits = qrcode::bits::encode_auto(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)?;
+    let width = bits.version().width();
+    drop(Zeroizing::new(bits.into_bytes()));
+    usize::try_from(width)
+        .ok()
+        .filter(|side| (21..=MAX_SIDE).contains(side))
+        .ok_or(StableError::TransportLimit)
+}
+
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
     let qr = ur_qr_code(fragment)?;
     let side = qr.width();
@@ -289,89 +306,110 @@ fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableE
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    let modules = colors
-        .0
-        .iter()
-        .map(|color| if *color == Color::Dark { b'1' } else { b'0' })
-        .collect();
-    Ok(SigningRoundQrFrame {
-        side,
-        modules: Zeroizing::new(modules),
-    })
+    let mut modules = Zeroizing::new(vec![0; (side * side).div_ceil(8)]);
+    for (index, color) in colors.0.iter().enumerate() {
+        if *color == Color::Dark {
+            modules[index / 8] |= 0x80 >> (index % 8);
+        }
+    }
+    Ok(SigningRoundQrFrame { side, modules })
 }
 
-/// One response's fragments of at most the given size.
-type ResponseEncoder<'a> = &'a dyn Fn(usize) -> Result<UrFragmentEncoder, vault_protocol::Error>;
+/// Scoped to one immutable response. The encoder owns a zeroizing CBOR
+/// payload. Replacing the density drops it, and no matrix is retained.
+pub(crate) struct ResponseEncoder {
+    piece_size: usize,
+    encoder: UrFragmentEncoder,
+    repair: Zeroizing<Vec<u32>>,
+}
 
-pub(crate) fn signing_round_response_geometry(
+impl ResponseEncoder {
+    pub(crate) fn new(
+        response: &SigningRoundResponse,
+        canonical_bytes: usize,
+        piece_size: usize,
+    ) -> Result<Self, StableError> {
+        let encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
+            .map_err(|_| StableError::TransportLimit)?;
+        let repair = if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES {
+            encoder
+                .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
+                .map_err(|_| StableError::TransportLimit)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            piece_size,
+            encoder,
+            repair: Zeroizing::new(repair),
+        })
+    }
+
+    pub(crate) fn geometry(
+        &self,
+        canonical_bytes: usize,
+        limit: ResponseLimit,
+    ) -> Result<SigningRoundResponseGeometry, StableError> {
+        if canonical_bytes > limit.bytes || self.piece_size != SPEND_RESPONSE_FRAGMENT_BYTES {
+            return Err(StableError::TransportLimit);
+        }
+        let encoder = &self.encoder;
+        let fragment_count = encoder.fragment_count();
+        if fragment_count > limit.frames {
+            return Err(StableError::TransportLimit);
+        }
+        let mut max_side = 0usize;
+        let mut qr_payload_bytes = 0usize;
+        for sequence in 1..=fragment_count {
+            let fragment = Zeroizing::new(
+                encoder
+                    .fragment_with_sequence(sequence as u32)
+                    .map_err(|_| StableError::TransportLimit)?,
+            );
+            let side = response_side(&fragment)?;
+            max_side = max_side.max(side);
+            qr_payload_bytes = qr_payload_bytes
+                .checked_add((side * side).div_ceil(8))
+                .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
+                .ok_or(StableError::TransportLimit)?;
+        }
+        // A repair frame's text grows only with its sequence number, so the one with the largest
+        // is the widest that playback shows.
+        let widest = self
+            .repair
+            .iter()
+            .copied()
+            .max()
+            .filter(|sequence| *sequence as usize > fragment_count);
+        if let Some(sequence) = widest {
+            let fragment = Zeroizing::new(
+                encoder
+                    .fragment_with_sequence(sequence)
+                    .map_err(|_| StableError::TransportLimit)?,
+            );
+            max_side = max_side.max(response_side(&fragment)?);
+        }
+        // Diagnostic sum only. Round presentation retains one derived frame at a
+        // time, unlike eager response families.
+        Ok(SigningRoundResponseGeometry {
+            canonical_bytes,
+            fragment_count,
+            max_side,
+            qr_payload_bytes,
+        })
+    }
+}
+
+#[cfg(test)]
+fn signing_round_response_geometry(
     response: &SigningRoundResponse,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical = response
+    let size = response
         .encode_sensitive()
-        .map_err(|_| StableError::TransportLimit)?;
-    let canonical_bytes = canonical.len();
-    drop(canonical);
-    response_geometry(canonical_bytes, response.limit(), &|size| {
-        UrFragmentEncoder::for_signing_round_response(response, size)
-    })
-}
-
-fn response_geometry(
-    canonical_bytes: usize,
-    limit: ResponseLimit,
-    encoder: ResponseEncoder<'_>,
-) -> Result<SigningRoundResponseGeometry, StableError> {
-    if canonical_bytes > limit.bytes {
-        return Err(StableError::TransportLimit);
-    }
-    let mut encoder =
-        encoder(SPEND_RESPONSE_FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
-    let fragment_count = encoder.fragment_count();
-    if fragment_count > limit.frames {
-        return Err(StableError::TransportLimit);
-    }
-    let mut max_side = 0usize;
-    let mut qr_payload_bytes = 0usize;
-    for _ in 0..fragment_count {
-        let fragment = Zeroizing::new(
-            encoder
-                .next_fragment()
-                .map_err(|_| StableError::TransportLimit)?,
-        );
-        let frame = signing_round_qr_frame(&fragment)?;
-        max_side = max_side.max(frame.side);
-        qr_payload_bytes = qr_payload_bytes
-            .checked_add(frame.modules.len())
-            .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
-            .ok_or(StableError::TransportLimit)?;
-        drop(frame);
-        drop(fragment);
-    }
-    // A repair frame's text grows only with its sequence number, so the one with the largest
-    // is the widest that playback shows.
-    let widest = encoder
-        .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
         .map_err(|_| StableError::TransportLimit)?
-        .into_iter()
-        .max()
-        .filter(|sequence| *sequence as usize > fragment_count);
-    if let Some(sequence) = widest {
-        let fragment = Zeroizing::new(
-            encoder
-                .fragment_with_sequence(sequence)
-                .map_err(|_| StableError::TransportLimit)?,
-        );
-        max_side = max_side.max(signing_round_qr_frame(&fragment)?.side);
-    }
-    drop(encoder);
-    // Diagnostic sum only. Round presentation retains one derived frame at a
-    // time, unlike eager response families.
-    Ok(SigningRoundResponseGeometry {
-        canonical_bytes,
-        fragment_count,
-        max_side,
-        qr_payload_bytes,
-    })
+        .len();
+    ResponseEncoder::new(response, size, SPEND_RESPONSE_FRAGMENT_BYTES)?
+        .geometry(size, response.limit())
 }
 
 pub(crate) fn signing_round_response_display(
@@ -400,7 +438,7 @@ pub(crate) fn signing_round_response_display(
 /// Which frame each display slot of a response shows: the primary cycle, the coarser
 /// cycles, then the primary playback's repair tail. It follows from the canonical size
 /// alone. Rust derives it here once; the metadata carries the coarser cycle lengths and the
-/// tail length, so native code and Dart only look slots up.
+/// tail length, so Dart only looks slots up and native code passes them on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ResponseSchedule {
     primary: usize,
@@ -485,45 +523,57 @@ pub(crate) fn signing_round_response_slot(
     ResponseSchedule::new(canonical_bytes).ok()?.slot(index)
 }
 
-pub(crate) fn signing_round_response_frame(
+#[cfg(test)]
+fn signing_round_response_frame(
     response: &SigningRoundResponse,
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
-        UrFragmentEncoder::for_signing_round_response(response, size)
-    })
+    ResponseEncoder::frame(&std::sync::Mutex::new(None), response, expected, index)
 }
 
-fn response_frame(
-    expected: SigningRoundResponseGeometry,
-    index: usize,
-    encoder: ResponseEncoder<'_>,
-) -> Result<SigningRoundQrFrame, StableError> {
-    let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
-    let (piece_size, count, position) = schedule.slot(index).ok_or(StableError::InvalidInput)?;
-    let encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() != count {
-        return Err(StableError::TransportLimit);
+impl ResponseEncoder {
+    pub(crate) fn frame(
+        cache: &std::sync::Mutex<Option<Self>>,
+        response: &SigningRoundResponse,
+        expected: SigningRoundResponseGeometry,
+        index: usize,
+    ) -> Result<SigningRoundQrFrame, StableError> {
+        let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
+        let (piece_size, count, position) =
+            schedule.slot(index).ok_or(StableError::InvalidInput)?;
+        let mut cached = cache.lock().map_err(|_| StableError::TransportLimit)?;
+        if cached
+            .as_ref()
+            .is_none_or(|entry| entry.piece_size != piece_size)
+        {
+            *cached = None;
+            *cached = Some(Self::new(response, expected.canonical_bytes, piece_size)?);
+        }
+        let entry = cached.as_ref().ok_or(StableError::TransportLimit)?;
+        let encoder = &entry.encoder;
+        if encoder.fragment_count() != count {
+            return Err(StableError::TransportLimit);
+        }
+        let sequence = match position.checked_sub(count) {
+            None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
+            Some(repair) => *entry
+                .repair
+                .get(repair)
+                .ok_or(StableError::TransportLimit)?,
+        };
+        let fragment = Zeroizing::new(
+            encoder
+                .fragment_with_sequence(sequence)
+                .map_err(|_| StableError::TransportLimit)?,
+        );
+        drop(cached);
+        let frame = signing_round_qr_frame(&fragment)?;
+        if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
+            return Err(StableError::TransportLimit);
+        }
+        Ok(frame)
     }
-    let sequence = match position.checked_sub(count) {
-        None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
-        Some(repair) => *encoder
-            .repair_tail(schedule.repair_budget())
-            .map_err(|_| StableError::TransportLimit)?
-            .get(repair)
-            .ok_or(StableError::TransportLimit)?,
-    };
-    let fragment = Zeroizing::new(
-        encoder
-            .fragment_with_sequence(sequence)
-            .map_err(|_| StableError::TransportLimit)?,
-    );
-    let frame = signing_round_qr_frame(&fragment)?;
-    if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
-        return Err(StableError::TransportLimit);
-    }
-    Ok(frame)
 }
 
 fn qr_frames_from_encoder(

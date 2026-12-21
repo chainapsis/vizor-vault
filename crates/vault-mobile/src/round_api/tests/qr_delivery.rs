@@ -98,8 +98,9 @@ fn setup(case: PublicCase) -> Setup {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(zero.review(), binding).unwrap().lease,
+                approve(zero.review(), binding, NOW_MS).unwrap().lease,
                 selection.payload.as_slice(),
+                NOW_MS,
             )
             .unwrap()
             .response;
@@ -189,7 +190,7 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
         fragments.iter().collect()
     };
     for (index, fragment) in order.iter().enumerate() {
-        let pending = crate::vault_round_camera_stopped(scan.clone());
+        let pending = crate::round_camera_stopped_test(scan.clone());
         assert_eq!(pending.status, VaultNativeStatus::Pending);
         assert_eq!(pending.hidden.bytes, [0; 32]);
         assert_no_hidden_payload(
@@ -223,7 +224,7 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
             );
         }
     }
-    let hidden = crate::vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
     assert_eq!(reviewed.status, VaultNativeStatus::Ok);
@@ -292,6 +293,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     reviewed.review.clone(),
                     review.review_binding.as_ptr(),
                     review.review_binding.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(approved.status, VaultNativeStatus::Ok);
@@ -301,6 +303,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     approved.lease.clone(),
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(finished.status, VaultNativeStatus::Ok);
@@ -310,12 +313,13 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     approved.lease,
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(duplicate.status, VaultNativeStatus::InvalidLease);
             assert_eq!(duplicate.response.display.bytes, [0; 32]);
             assert_eq!(duplicate.response.acknowledgement.bytes, [0; 32]);
-            let metadata = crate::vault_round_redisplay(finished.response.clone());
+            let metadata = crate::vault_round_redisplay(finished.response.clone(), NOW_MS);
             let json = Buffer(metadata.metadata_json);
             assert_eq!(metadata.status, VaultNativeStatus::Ok);
             let value: Value = serde_json::from_slice(json.bytes()).unwrap();
@@ -370,9 +374,9 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                 }
                 assert_eq!(
                     modules.bytes().len(),
-                    result.side as usize * result.side as usize
+                    (result.side as usize * result.side as usize).div_ceil(8)
                 );
-                assert!(modules.bytes().iter().all(|v| matches!(*v, b'0' | b'1')));
+                assert_eq!(modules.bytes().last().unwrap() & 0x7f, 0);
                 if index == 0 {
                     if let Some(first) = first.as_ref() {
                         assert_eq!(modules.bytes(), first);
@@ -451,7 +455,7 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
                 VaultNativeStatus::InvalidHandle,
             );
             if let Some((response, terminal)) = setup.predecessor {
-                assert!(redisplay(&response).is_ok());
+                assert!(redisplay(&response, NOW_MS).is_ok());
                 terminal_cancel(&terminal).unwrap();
             }
             assert_fresh_neutral_admission();

@@ -9,10 +9,8 @@ import 'support/setup_test_steps.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel;
-
-import 'support/vault_icon_finders.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultStatusBlock;
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -235,8 +233,7 @@ void main() {
           findsNothing,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
-        expect(find.byType(VaultStatusPanel), findsNothing);
+        expect(find.byType(VaultStatusBlock), findsNothing);
         expect(find.byType(VaultButton), findsNothing);
         expect(vault.authenticatedInspections, 0);
         expect(tester.takeException(), isNull);
@@ -276,6 +273,52 @@ void main() {
       ),
     );
   });
+  for (final failed in [false, true]) {
+    testWidgets(
+      'lock cover drops screenshot notice and consumes back (failed=$failed)',
+      (tester) async {
+        final controller = _controller(ProductNative());
+        addTearDown(controller.dispose);
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        );
+        final screenshots = StreamController<void>.broadcast(sync: true);
+        addTearDown(screenshots.close);
+        await tester.pumpWidget(
+          VaultApp(
+            credentialClient: appCredentialClient(),
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
+            controller: controller,
+            vaultService: vault,
+            screenshotBlockedEvents: screenshots.stream,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        if (failed) {
+          vault.sessions.locking(failed: true);
+          expect(app.privacyLockFailure, isTrue);
+        } else {
+          unawaited(app.lockWallet());
+          expect(app.preparingExplicitLock, isTrue);
+        }
+        screenshots.add(null);
+        expect(await tester.binding.handlePopRoute(), isTrue);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const ValueKey('screenshot-blocked-sheet'),
+            skipOffstage: false,
+          ),
+          findsNothing,
+        );
+      },
+    );
+  }
   for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
     testWidgets('screenshot shield notice keeps setup ${viewport.name}', (
       tester,
@@ -1146,11 +1189,11 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Code: IOS-A04'), findsOneWidget);
+    expect(find.text('IOS-A04'), findsOneWidget);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
@@ -1339,8 +1382,8 @@ void main() {
         );
         await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await tester.pumpAndSettle();
-        expect(find.text('Code: APP-I03'), findsOneWidget);
-        await tester.ensureVisible(find.text('Code: APP-I03'));
+        expect(find.text('APP-I03'), findsOneWidget);
+        await tester.ensureVisible(find.text('APP-I03'));
         await tester.pumpAndSettle();
         await captureDesignSurface(
           tester,
@@ -2870,28 +2913,28 @@ void _homeEntryRouteTests() {
           final page = tester.getRect(find.byType(UnifiedScanScreen));
           final frame = find.byKey(const ValueKey('scan-modal-card'));
           final initial = tester.getTopLeft(frame);
-          await tester.pump(const Duration(milliseconds: 225));
+          await tester.pump(const Duration(milliseconds: 110));
           expect(tester.getTopLeft(frame), initial);
           expect(tester.getRect(find.byType(UnifiedScanScreen)), page);
           expect(fixture.mounts, isEmpty);
           fixture.app.notifyListeners();
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 225));
+          await tester.pump(const Duration(milliseconds: 110));
           expect(tester.getTopLeft(frame), initial);
           expect(fixture.mounts, hasLength(1));
           expect(
             find.byKey(const ValueKey('mounted-test-camera')),
             findsOneWidget,
           );
-          final opacity = tester.widget<Opacity>(
+          final opacity = tester.widget<FadeTransition>(
             find
                 .ancestor(
                   of: find.byKey(const ValueKey('mounted-test-camera')),
-                  matching: find.byType(Opacity),
+                  matching: find.byKey(const ValueKey("scan-card-opacity")),
                 )
                 .first,
           );
-          expect(opacity.opacity, 1);
+          expect(opacity.opacity.value, 1);
           final closing = fixture.app.closeUnifiedScan();
           await tester.pump();
           await tester.pump();
@@ -2982,7 +3025,7 @@ void _homeEntryRouteTests() {
     });
 
     testWidgets(
-      'quick X before450ms closes the admitted owner without mounting a camera',
+      'quick X before 220 ms closes the admitted owner without mounting a camera',
       (tester) async {
         final fixture = await mount(tester);
         await fixture.app.openUnifiedScan();
@@ -3030,7 +3073,7 @@ void _homeEntryRouteTests() {
     );
 
     testWidgets(
-      'reduced motion fades the card without travel before mounting',
+      'reduced motion mounts once on an immediately opaque stationary card',
       (tester) async {
         final fixture = await mount(tester, reduced: true);
         await fixture.app.openUnifiedScan();
@@ -3038,15 +3081,24 @@ void _homeEntryRouteTests() {
         await tester.pump();
         final card = find.byKey(const ValueKey('scan-modal-card'));
         final rectangle = tester.getRect(card);
-        expect(fixture.mounts, isEmpty);
+        expect(fixture.mounts, hasLength(1));
         expect(
           find.byKey(const ValueKey('scan-entry-camera-placeholder')),
-          findsOneWidget,
+          findsNothing,
         );
-        await tester.pump(const Duration(milliseconds: 225));
+        expect(
+          tester
+              .widget<FadeTransition>(
+                find.byKey(const ValueKey('scan-card-opacity')),
+              )
+              .opacity
+              .value,
+          1,
+        );
+        await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getRect(card), rectangle);
-        expect(fixture.mounts, isEmpty);
-        await tester.pump(const Duration(milliseconds: 225));
+        expect(fixture.mounts, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getRect(card), rectangle);
         expect(fixture.mounts, hasLength(1));
         expect(

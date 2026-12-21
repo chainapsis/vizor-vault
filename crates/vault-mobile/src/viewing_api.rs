@@ -8,19 +8,72 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+pub(super) mod addition_flow;
+pub(super) mod address_flow;
 pub(super) mod admission;
-mod auto_lock;
+pub(crate) mod auto_lock;
+pub(super) mod camera;
+pub(super) mod camera_permission;
+mod cleanup_deadline;
+pub(super) mod extra_word;
 mod installation;
 mod invalidation;
+pub(super) mod lifecycle;
 pub(super) mod network;
+pub(super) mod operation;
 mod passphrase_context;
-mod presentation;
-mod privacy;
+pub(super) mod presentation;
+pub(super) mod privacy;
 pub(super) mod private_work;
-mod session;
+pub(super) mod protected;
+pub(crate) mod reveal_flow;
+pub(super) mod session;
+pub(super) mod setup_flow;
+pub mod unified_flow;
+pub(super) mod word_borrow;
+pub use addition_flow::{
+    VaultAdditionSnapshot, vault_addition_ack, vault_addition_begin, vault_addition_cancel,
+    vault_addition_effects_done, vault_addition_snapshot, vault_addition_step,
+};
+pub use address_flow::{
+    VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
+};
+pub use camera::{
+    VaultCameraFrameResult, VaultCameraSnapshot, vault_camera_frame, vault_camera_frame_delivered,
+    vault_camera_reserve, vault_camera_snapshot,
+};
+pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+#[cfg(target_os = "android")]
+pub(crate) use extra_word::selected_payload_for_native as extra_word_selected_payload;
+pub use extra_word::{
+    VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
+    vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,
+    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_prepare_from_root,
+    vault_extra_word_snapshot, vault_extra_word_submit, vault_extra_word_token,
+};
+pub use network::{
+    VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
+    vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
+};
+pub use operation::*;
+pub use protected::{
+    VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
+    vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
+    vault_protected_work_done,
+};
+pub use reveal_flow::{
+    VaultRevealReadResult, VaultRevealSnapshot, vault_protected_reveal_ack,
+    vault_protected_reveal_begin, vault_protected_reveal_cancel, vault_protected_reveal_read,
+    vault_protected_reveal_snapshot, vault_protected_reveal_step, vault_protected_reveal_store,
+};
 pub(crate) use session::pay_retirement_owed;
+pub use setup_flow::{
+    VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
+    vault_setup_effects_done, vault_setup_erased, vault_setup_save, vault_setup_snapshot,
+    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
+    vault_setup_work_native,
+};
 
-pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
 use installation::stage_base_identity;
 pub use installation::{
@@ -31,6 +84,9 @@ pub use invalidation::vault_viewing_invalidate;
 use invalidation::{
     begin_invalidation, finish_invalidation, finish_invalidation_inner, invalidate_viewing,
 };
+#[cfg(target_os = "android")]
+pub(crate) use lifecycle::lifecycle_delivery_failed;
+pub use lifecycle::{VaultLifecycleResult, vault_lifecycle_event};
 pub use passphrase_context::{
     vault_custody_passphrase_context_prepare, vault_passphrase_context_begin,
     vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
@@ -178,6 +234,15 @@ enum ClosingKind {
 
 #[derive(Default)]
 pub(super) struct ViewingOwner {
+    pub(super) selection: CustodySelection,
+    lifecycle: SessionLifecycle,
+    pub(super) flows: FlowOwners,
+    pub(super) settings: WalletSettingsOwners,
+    pub(super) scans: ScanOwners,
+}
+
+#[derive(Default)]
+pub(super) struct CustodySelection {
     wallet: Option<Arc<vault_store::multi_wallet::SelectedWallet>>,
     /// The full identity published with `wallet`; unlike `base_ready`, legacy
     /// install calls cannot replace this selected-wallet binding.
@@ -186,7 +251,6 @@ pub(super) struct ViewingOwner {
     wallet_transition: bool,
     wallet_addition: Option<wallet_selection::AdditionSetup>,
     wallet_worker: std::sync::Weak<()>,
-    network: network::ViewingNetworkState,
     pub(super) generation: u64,
     pending: Option<PendingInstall>,
     base_ready: Option<Arc<VaultProcessViewingIdentity>>,
@@ -195,12 +259,143 @@ pub(super) struct ViewingOwner {
     closing_hidden: Option<ClosingHiddenContext>,
     locked_hidden_close: Option<(u64, Zeroizing<[u8; HANDLE_BYTES]>)>,
     export_worker_claims: usize,
-    pub(super) round: round_api::RoundRuntime,
+}
+
+#[derive(Default)]
+struct SessionLifecycle {
     auto_lock: auto_lock::AutoLock,
     private_work: private_work::Registry,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     presentation: presentation::Presentation,
+}
+
+#[derive(Default)]
+pub(super) struct FlowOwners {
+    pub(super) operation: operation::CredentialOperations,
+    pub(super) protected: protected::ProtectedSlot,
+    pub(super) reveal: reveal_flow::RevealFlowState,
+    network: network::ViewingNetworkState,
+    words: word_borrow::WordBorrows,
+    pub(super) setup: setup_flow::SetupFlows,
+    pub(super) extra_word: extra_word::ExtraWordFlows,
+    pub(super) addition: addition_flow::AdditionFlows,
+}
+
+#[derive(Default)]
+pub(super) struct WalletSettingsOwners {
+    pub(crate) biometric_settings: crate::wallet_api::biometric_settings::BiometricSettings,
+    pub(crate) presentation_write: crate::wallet_api::presentation::PresentationWrite,
+    pub(crate) appearance_tickets: crate::wallet_api::presentation::AppearanceTickets,
+}
+
+#[derive(Default)]
+pub(super) struct ScanOwners {
+    pub(super) round: round_api::RoundRuntime,
+    camera: camera::CameraOwner,
+    camera_permission: camera_permission::CameraPermission,
+    address_flows: address_flow::AddressFlows,
+    pub(super) unified_flows: unified_flow::UnifiedFlows,
+}
+
+impl ViewingOwner {
+    fn blocks_extra_word(&self) -> bool {
+        self.flows.extra_word.active()
+            || self.flows.addition.active()
+            || self.flows.operation.active()
+            || self.settings.biometric_settings.active()
+            || self.settings.presentation_write.active()
+            || self.flows.protected.slot_busy()
+            || self.selection.pending_hidden.is_some()
+            || self.selection.active_hidden.is_some()
+            || self.selection.closing_hidden.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WalletSettingsBinding {
+    pub(crate) identity: [u8; 17],
+    pub(crate) epoch: u64,
+}
+
+fn wallet_identity(selected: &vault_store::multi_wallet::SelectedWallet) -> [u8; 17] {
+    let mut identity = [0u8; 17];
+    identity[0] = selected.credential_method() as u8;
+    identity[1..].copy_from_slice(&selected.selection().wallet_id());
+    identity
+}
+
+pub(crate) fn wallet_settings_binding(
+    owner: &ViewingOwner,
+    session: &[u8],
+) -> Option<WalletSettingsBinding> {
+    if selection_mutation_pending(owner) || owner.selection.active_hidden.is_some() {
+        return None;
+    }
+    if session != owner.selection.wallet_epoch.to_le_bytes() {
+        return None;
+    }
+    let selected = owner.selection.wallet.as_ref()?;
+    Some(WalletSettingsBinding {
+        identity: wallet_identity(selected),
+        epoch: owner.selection.wallet_epoch,
+    })
+}
+
+pub(crate) fn wallet_settings_binding_current(
+    owner: &ViewingOwner,
+    identity: &[u8; 17],
+    epoch: u64,
+) -> bool {
+    if selection_mutation_pending(owner) || owner.selection.active_hidden.is_some() {
+        return false;
+    }
+    owner.selection.wallet_epoch == epoch
+        && owner
+            .selection
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_identity_current(owner: &ViewingOwner, identity: &[u8; 17]) -> bool {
+    if selection_mutation_pending(owner) || owner.selection.active_hidden.is_some() {
+        return false;
+    }
+    !owner.lifecycle.session_control.lock_pending()
+        && owner
+            .selection
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_current_session(owner: &ViewingOwner) -> Option<[u8; 8]> {
+    if selection_mutation_pending(owner)
+        || owner.selection.active_hidden.is_some()
+        || owner.selection.wallet.is_none()
+    {
+        return None;
+    }
+    Some(owner.selection.wallet_epoch.to_le_bytes())
+}
+
+pub(crate) fn wallet_settings_work_live(owner: &ViewingOwner, ticket: u64) -> bool {
+    owner.lifecycle.private_work.live(ticket)
+        && owner.lifecycle.private_work.kinds_of(&[ticket])
+            == 1 << crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL
+}
+
+pub(crate) fn wallet_settings_facts_known(facts: u32) -> bool {
+    facts & !admission::KNOWN_FACTS == 0
+}
+
+pub(crate) fn wallet_settings_foreground(owner: &ViewingOwner) -> bool {
+    owner.lifecycle.auto_lock.is_foreground()
+}
+
+pub(crate) fn wallet_settings_start_admission(owner: &ViewingOwner, facts: u32) -> u32 {
+    admission::decide_start(owner, facts)
 }
 
 #[derive(Clone)]
@@ -215,7 +410,7 @@ pub(super) struct ViewingSnapshot {
 impl ViewingSnapshot {
     fn is_current(&self, owner: &ViewingOwner) -> bool {
         !selection_mutation_pending(owner)
-            && owner.generation == self.generation
+            && owner.selection.generation == self.generation
             && crate::selected_network() == self.network
             && network::activation_epoch() == self.activation_epoch
             && selected_origin(owner) == Some(self.origin)
@@ -272,14 +467,14 @@ impl SelectedDisclosureClaim {
         let name = account_name_for_origin(
             self.identity(),
             self.snapshot.origin,
-            owner.wallet.as_deref(),
+            owner.selection.wallet.as_deref(),
         )?;
         drop(owner);
         finish_named_export(self.identity(), name)
     }
-    fn is_current(&self, owner: &ViewingOwner) -> bool {
+    pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
         !selection_mutation_pending(owner)
-            && owner.generation == self.snapshot.generation
+            && owner.selection.generation == self.snapshot.generation
             && selected_origin(owner) == Some(self.snapshot.origin)
             && crate::selected_network() == self.network
             && network::activation_epoch() == self.activation_epoch
@@ -305,7 +500,8 @@ impl Drop for SelectedExportClaim {
     fn drop(&mut self) {
         drop(self.viewing.take());
         let mut owner = cleanup_lock();
-        owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
+        owner.selection.export_worker_claims =
+            owner.selection.export_worker_claims.saturating_sub(1);
         drop(owner);
         session::pay_retirement_owed();
     }
@@ -367,7 +563,8 @@ impl SelectedAuthorizationClaim {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let identity = self.identity_arc();
-        let name = account_name_for_origin(&identity, self.origin(), owner.wallet.as_deref())?;
+        let name =
+            account_name_for_origin(&identity, self.origin(), owner.selection.wallet.as_deref())?;
         drop(owner);
         finish_named_export(&identity, name)
     }
@@ -381,10 +578,11 @@ impl SelectedAuthorizationClaim {
                 generation,
                 identity,
             } => {
-                owner.generation == *generation
-                    && owner.active_hidden.is_none()
-                    && owner.closing_hidden.is_none()
+                owner.selection.generation == *generation
+                    && owner.selection.active_hidden.is_none()
+                    && owner.selection.closing_hidden.is_none()
                     && owner
+                        .selection
                         .base_ready
                         .as_ref()
                         .is_some_and(|current| Arc::ptr_eq(current, identity))
@@ -395,16 +593,21 @@ impl SelectedAuthorizationClaim {
                 identity,
                 authorization,
             } => {
-                owner.generation == *generation
-                    && owner.closing_hidden.is_none()
+                owner.selection.generation == *generation
+                    && owner.selection.closing_hidden.is_none()
                     && owner
+                        .selection
                         .base_ready
                         .as_ref()
                         .is_some_and(|current| Arc::ptr_eq(current, base_identity))
-                    && owner.active_hidden.as_ref().is_some_and(|current| {
-                        Arc::ptr_eq(&current.identity, identity)
-                            && Arc::ptr_eq(&current.authorization, authorization)
-                    })
+                    && owner
+                        .selection
+                        .active_hidden
+                        .as_ref()
+                        .is_some_and(|current| {
+                            Arc::ptr_eq(&current.identity, identity)
+                                && Arc::ptr_eq(&current.authorization, authorization)
+                        })
             }
             #[cfg(test)]
             Self::LegacyTest => true,
@@ -453,9 +656,9 @@ fn finish_named_export(
 }
 
 pub(super) fn selected_origin(owner: &ViewingOwner) -> Option<SelectedOrigin> {
-    if owner.active_hidden.is_some() {
+    if owner.selection.active_hidden.is_some() {
         Some(SelectedOrigin::Passphrase)
-    } else if owner.base_ready.is_some() {
+    } else if owner.selection.base_ready.is_some() {
         Some(SelectedOrigin::Base)
     } else {
         None
@@ -466,19 +669,25 @@ pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
 
+#[cfg(test)]
+thread_local! {static LOCK_COUNT:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
+
 pub(super) fn healthy_lock()
 -> Result<std::sync::MutexGuard<'static, ViewingOwner>, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
+    #[cfg(test)]
+    LOCK_COUNT.with(|count| count.set(count.get() + 1));
     let mut guard = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
     if guard
+        .selection
         .pending_hidden
         .as_ref()
-        .is_some_and(|pending| pending.opened_at.elapsed() >= INSTALL_TIMEOUT)
+        .is_some_and(|pending| pending.opened_at.elapsed() >= crate::SESSION_TIMEOUT)
     {
         // Revoke the authorization as well as read admission. In-flight workers
         // keep their own bounded claim but cannot publish through a retired token.
-        guard.pending_hidden = None;
-        guard.generation = guard.generation.wrapping_add(1);
+        guard.selection.pending_hidden = None;
+        guard.selection.generation = guard.selection.generation.wrapping_add(1);
     }
     network::expire_pending(&mut guard);
     Ok(guard)
@@ -488,8 +697,35 @@ pub(super) fn is_poisoned() -> bool {
     VIEWING.get().is_some_and(Mutex::is_poisoned)
 }
 
+#[cfg(test)]
+pub(crate) fn owner_lock_free_for_test() -> bool {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| owner().try_lock().is_ok())
+            .join()
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn wallet_locked_for_test() -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.selection.wallet.is_none()
+            && owner.selection.wallet_identity.is_none()
+            && !owner.lifecycle.session_control.lock_pending()
+    })
+}
+
 /// Used only by worker destructors after dropping their payload/authorization.
 /// Recovering this guard permits drain accounting, never resuming work.
+/// A signing cleanup failed. New work stays refused for this process.
+pub(super) fn latch_signing_fault(viewing: &mut ViewingOwner) {
+    viewing
+        .lifecycle
+        .session_control
+        .report_work_fault(1 << private_work::VAULT_WORK_SIGNING_ROUND);
+}
+
 pub(super) fn cleanup_lock() -> std::sync::MutexGuard<'static, ViewingOwner> {
     owner()
         .lock()
@@ -520,34 +756,46 @@ fn erase_terminal_owned_state() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_session = std::mem::take(&mut session.state);
     let mut retired_viewing = std::mem::take(&mut *viewing);
-    retired_viewing.session_control.discard_retirement_debt();
+    retired_viewing
+        .lifecycle
+        .session_control
+        .discard_retirement_debt();
     // Cleanup may retire secrets, but cannot erase exact work receipts or faults.
-    viewing.private_work = std::mem::take(&mut retired_viewing.private_work);
-    viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
-    viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
-    viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
-    viewing.generation = retired_viewing.generation.wrapping_add(1);
-    viewing.wallet_epoch = retired_viewing.wallet_epoch;
+    viewing.lifecycle.private_work = std::mem::take(&mut retired_viewing.lifecycle.private_work);
+    viewing.lifecycle.session_control =
+        std::mem::take(&mut retired_viewing.lifecycle.session_control);
+    viewing.lifecycle.privacy_cover = std::mem::take(&mut retired_viewing.lifecycle.privacy_cover);
+    viewing.lifecycle.presentation = std::mem::take(&mut retired_viewing.lifecycle.presentation);
+    // A held camera slot survives terminal erase so unhealthy follow paths can
+    // still ask native to close that exact capture.
+    viewing.scans.camera = std::mem::take(&mut retired_viewing.scans.camera);
+    viewing.selection.generation = retired_viewing.selection.generation.wrapping_add(1);
+    viewing.selection.wallet_epoch = retired_viewing.selection.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.
-    viewing.wallet_worker = std::mem::take(&mut retired_viewing.wallet_worker);
-    viewing.export_worker_claims = retired_viewing.export_worker_claims;
-    viewing.round.preserve_work_from(&mut retired_viewing.round);
+    viewing.selection.wallet_worker = std::mem::take(&mut retired_viewing.selection.wallet_worker);
+    viewing.selection.export_worker_claims = retired_viewing.selection.export_worker_claims;
+    viewing
+        .scans
+        .round
+        .preserve_work_from(&mut retired_viewing.scans.round);
     drop(session);
     drop(viewing);
     // Round/authorization destructors may reenter the viewing owner.
     drop(retired_session);
     drop(retired_viewing);
+    crate::storage::security_log::retire_all_hidden();
     vault_api::reset_draft();
 }
 
 fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
     if owner
+        .selection
         .pending
         .as_ref()
         .is_some_and(|value| now.saturating_duration_since(value.opened_at) >= INSTALL_TIMEOUT)
     {
-        owner.pending = None;
+        owner.selection.pending = None;
         true
     } else {
         false
@@ -555,14 +803,15 @@ fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
 }
 
 pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcessViewingIdentity>> {
-    if owner.wallet_transition || owner.session_control.admission_blocked() {
+    if owner.selection.wallet_transition || owner.lifecycle.session_control.admission_blocked() {
         return None;
     }
     owner
+        .selection
         .active_hidden
         .as_ref()
         .map(|value| Arc::clone(&value.identity))
-        .or_else(|| owner.base_ready.as_ref().map(Arc::clone))
+        .or_else(|| owner.selection.base_ready.as_ref().map(Arc::clone))
 }
 
 /// Keep recovery admission serialized with the session fence until its draft
@@ -571,12 +820,12 @@ pub(super) fn with_recovery_admission<T>(
     body: impl FnOnce() -> Result<T, VaultNativeStatus>,
 ) -> Result<T, VaultNativeStatus> {
     let mut owner = healthy_lock()?;
-    if owner.session_control.admission_blocked() {
+    if owner.lifecycle.session_control.admission_blocked() {
         return Err(VaultNativeStatus::Pending);
     }
     let result = body();
     if result.is_ok() {
-        owner.session_control.recovery_admitted();
+        owner.lifecycle.session_control.recovery_admitted();
     }
     drop(owner);
     result
@@ -587,11 +836,11 @@ pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
 }
 
 pub(super) fn selection_transition_pending(owner: &ViewingOwner) -> bool {
-    owner.session_control.admission_blocked()
-        || owner.wallet_transition
-        || owner.pending.is_some()
-        || owner.pending_hidden.is_some()
-        || owner.closing_hidden.is_some()
+    owner.lifecycle.session_control.admission_blocked()
+        || owner.selection.wallet_transition
+        || owner.selection.pending.is_some()
+        || owner.selection.pending_hidden.is_some()
+        || owner.selection.closing_hidden.is_some()
 }
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, VaultNativeStatus> {
@@ -601,7 +850,7 @@ pub(super) fn snapshot() -> Result<ViewingSnapshot, VaultNativeStatus> {
         return Err(VaultNativeStatus::Pending);
     }
     Ok(ViewingSnapshot {
-        generation: owner.generation,
+        generation: owner.selection.generation,
         identity: selected_identity(&owner).ok_or(VaultNativeStatus::ViewingUnavailable)?,
         network: crate::selected_network(),
         activation_epoch: network::activation_epoch(),
@@ -614,20 +863,21 @@ pub(super) fn selected_authorization_claim(
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
-    if network::mutation_pending(owner) || owner.session_control.admission_blocked() {
+    if network::mutation_pending(owner) || owner.lifecycle.session_control.admission_blocked() {
         return Err(VaultNativeStatus::Pending);
     }
     #[cfg(test)]
     if generation == 0 {
         return Ok(SelectedAuthorizationClaim::LegacyTest);
     }
-    if owner.generation != generation {
+    if owner.selection.generation != generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
-    Ok(match owner.active_hidden.as_ref() {
+    Ok(match owner.selection.active_hidden.as_ref() {
         Some(hidden) => SelectedAuthorizationClaim::Passphrase {
             generation,
             base_identity: owner
+                .selection
                 .base_ready
                 .as_ref()
                 .cloned()
@@ -638,6 +888,7 @@ pub(super) fn selected_authorization_claim(
         None => SelectedAuthorizationClaim::Base {
             generation,
             identity: owner
+                .selection
                 .base_ready
                 .as_ref()
                 .cloned()
@@ -652,22 +903,54 @@ fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, Va
     selected_authorization_claim(&owner, generation)
 }
 
+/// Replaces the process Auto-lock delay after policy storage readback or a
+/// fail-closed read or write failure.
+pub(super) fn set_auto_lock_delay_seconds(delay: u32) {
+    if let Ok(mut owner) = healthy_lock() {
+        owner
+            .lifecycle
+            .auto_lock
+            .set_delay_seconds(u64::from(delay));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn auto_lock_delay_for_test() -> u64 {
+    owner()
+        .lock()
+        .map(|owner| owner.lifecycle.auto_lock.delay_seconds_for_test())
+        .unwrap_or(0)
+}
+
 /// Uses the established viewing-then-session lock order, without seed access.
+/// `facts` adds the native START admission check used before a setting
+/// publishes OFF; bootstrap publication passes `None`.
 pub(super) fn with_experimental_policy_update(
+    facts: Option<u32>,
     update: impl FnOnce() -> Result<(), VaultNativeStatus>,
 ) -> VaultNativeStatus {
     let viewing = match healthy_lock() {
         Ok(value) => value,
         Err(_) => return VaultNativeStatus::Internal,
     };
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return VaultNativeStatus::Internal;
     }
+    if let Some(facts) = facts {
+        if facts & !admission::KNOWN_FACTS != 0 {
+            return VaultNativeStatus::InvalidInput;
+        }
+        match admission::decide_start(&viewing, facts) {
+            admission::VAULT_ADMISSION_OK => {}
+            admission::VAULT_ADMISSION_STORAGE => return VaultNativeStatus::Unavailable,
+            _ => return VaultNativeStatus::Pending,
+        }
+    }
     if selection_mutation_pending(&viewing)
-        || viewing.round.closing.is_some()
-        || viewing.round.accepted.is_some()
-        || viewing.export_worker_claims != 0
-        || viewing.round.worker_count() != 0
+        || viewing.scans.round.closing.is_some()
+        || viewing.scans.round.accepted.is_some()
+        || viewing.selection.export_worker_claims != 0
+        || viewing.scans.round.worker_count() != 0
     {
         return VaultNativeStatus::Pending;
     }
@@ -697,7 +980,7 @@ pub(super) fn begin_selected_disclosure<T>(
     let identity = selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let claim = SelectedDisclosureClaim {
         snapshot: ViewingSnapshot {
-            generation: viewing.generation,
+            generation: viewing.selection.generation,
             identity,
             network: crate::selected_network(),
             activation_epoch: network::activation_epoch(),
@@ -720,7 +1003,7 @@ pub(super) fn take_selected_export_viewing<T>(
     let mut viewing = healthy_lock()?;
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-    if viewing.export_worker_claims == usize::MAX {
+    if viewing.selection.export_worker_claims == usize::MAX {
         return Err(VaultNativeStatus::ResourceLimit);
     }
     let (claim, value) = take(&mut session)?;
@@ -728,7 +1011,7 @@ pub(super) fn take_selected_export_viewing<T>(
         session.state = SessionState::Idle;
         return Err(VaultNativeStatus::ViewingStale);
     }
-    viewing.export_worker_claims += 1;
+    viewing.selection.export_worker_claims += 1;
     Ok((
         SelectedExportClaim {
             viewing: Some(claim),
@@ -755,7 +1038,8 @@ pub(super) fn with_address_publication_fence<T>(
 ) -> Result<T, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
     let viewing = healthy_lock()?;
-    let current = (selected_identity(&viewing).is_some() && viewing.generation == generation)
+    let current = (selected_identity(&viewing).is_some()
+        && viewing.selection.generation == generation)
         || cfg!(test) && generation == 0;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -772,9 +1056,9 @@ fn with_publication_fence<T>(
     crate::ensure_custody_healthy()?;
     let viewing = healthy_lock()?;
     let current = (selected_identity(&viewing).is_some()
-        && viewing.generation == generation
-        && viewing.round.accepted.is_none()
-        && viewing.round.closing.is_none())
+        && viewing.selection.generation == generation
+        && viewing.scans.round.accepted.is_none()
+        && viewing.scans.round.closing.is_none())
         || generation == 0;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -827,26 +1111,43 @@ pub mod wallet_selection;
 #[cfg(feature = "native-test-isolation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
-    let Ok(_gate) = crate::wallet_api::transition_gate() else {
-        return VaultNativeStatus::Internal;
+    crate::ffi_guard(
+        || {
+            let Ok(_gate) = crate::wallet_api::transition_gate() else {
+                return VaultNativeStatus::Internal;
+            };
+            let Ok(mut viewing) = healthy_lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            if crate::wallet_api::workers_pending()
+                || viewing.selection.export_worker_claims != 0
+                || viewing.selection.wallet_worker.strong_count() != 0
+                || viewing.selection.wallet.is_some()
+                || viewing.selection.base_ready.is_some()
+                || viewing.selection.pending.is_some()
+                || viewing.selection.pending_hidden.is_some()
+                || viewing.selection.active_hidden.is_some()
+                || viewing.selection.closing_hidden.is_some()
+                || !viewing
+                    .lifecycle
+                    .session_control
+                    .reset_drained_native_test()
+            {
+                return VaultNativeStatus::Pending;
+            }
+            VaultNativeStatus::Ok
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn bump_wallet_session_for_test() -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
     };
-    let Ok(mut viewing) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    if crate::wallet_api::workers_pending()
-        || viewing.export_worker_claims != 0
-        || viewing.wallet_worker.strong_count() != 0
-        || viewing.wallet.is_some()
-        || viewing.base_ready.is_some()
-        || viewing.pending.is_some()
-        || viewing.pending_hidden.is_some()
-        || viewing.active_hidden.is_some()
-        || viewing.closing_hidden.is_some()
-        || !viewing.session_control.reset_drained_native_test()
-    {
-        return VaultNativeStatus::Pending;
-    }
-    VaultNativeStatus::Ok
+    owner.selection.wallet_epoch = owner.selection.wallet_epoch.wrapping_add(1);
+    true
 }
 
 #[cfg(test)]

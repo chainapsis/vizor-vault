@@ -28,12 +28,13 @@ final class AppAppearanceController extends ChangeNotifier {
     AppAppearance.system || null => ThemeMode.system,
   };
 
-  Future<void> load() async {
+  Future<void> load({PublicBootstrap? bootstrap}) async {
     if (_disposed || busy) return;
     busy = true;
     notifyListeners();
     try {
-      final observed = await _client.read().timeout(requestTimeout);
+      final observed =
+          await (bootstrap?.theme() ?? _client.read().timeout(requestTimeout));
       if (_disposed) return;
       selection = observed;
       failure = null;

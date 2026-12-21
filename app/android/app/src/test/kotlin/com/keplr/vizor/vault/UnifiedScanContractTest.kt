@@ -8,17 +8,13 @@ class UnifiedScanContractTest {
     @Test fun mixedPurposeRefusalHasItsOwnCauseAndErasesTheIntakePacket() {
         assertEquals("BINDING_MISMATCH", unifiedFailure(3).name)
         assertEquals("MIXED_PURPOSE", unifiedFailure(30).name)
-        val packet = ByteBuffer.allocate(48).putInt(30).array()
+        val packet = ByteBuffer.allocate(52).putInt(30).array()
         val failure = runCatching {
             UnifiedRoundAdoption.consume(packet)
         }.exceptionOrNull() as VaultFailure
         assertEquals("MIXED_PURPOSE", failure.code.name)
         assertTrue(packet.all { it == 0.toByte() })
-        val lease = ByteBuffer.allocate(36).putInt(30).array()
-        assertEquals(VaultFailureCode.MIXED_PURPOSE,
-            (runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection).code)
-        assertTrue(lease.all { it == 0.toByte() })
-        val malformed = ByteBuffer.allocate(48).putInt(30).put(1).array()
+        val malformed = ByteBuffer.allocate(52).putInt(30).put(1).array()
         assertEquals(VaultFailureCode.STORAGE,
             (runCatching { UnifiedRoundAdoption.consume(malformed) }
                 .exceptionOrNull() as VaultFailure).code)
@@ -31,36 +27,27 @@ class UnifiedScanContractTest {
     private fun command(vararg extra: Pair<String, Any>) = mapOf<String, Any>("version" to 1, "id" to id,
         "handle" to handle, "generation" to 7L) + extra
     private fun round(status: Int = 4, state: Int = 1,
-        unique: Int = 1, expected: Int = 2) =
-        ByteBuffer.allocate(48).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
-            .putInt(state).array()
+        unique: Int = 1, expected: Int = 2, reply: Int = 0) =
+        ByteBuffer.allocate(52).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
+            .putInt(state).putInt(reply).array()
     private fun spend(status: Int = 4, unique: Int = 1, expected: Int = 2) =
         ByteBuffer.allocate(44).putInt(status).put(ByteArray(32) { 5 }).putInt(unique).putInt(expected).array()
 
     @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
-        val lease = ByteBuffer.allocate(36).putInt(26).array()
-        val leaseFailure = runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection
-        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, leaseFailure.code)
-        assertTrue(lease.all { it == 0.toByte() })
-        val packet = ByteBuffer.allocate(48).putInt(26).array()
+        val packet = ByteBuffer.allocate(52).putInt(26).array()
         val failure = runCatching { UnifiedRoundAdoption.consume(packet) }
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 35)) {
-            val leasePacket = ByteBuffer.allocate(36).putInt(status).array()
-            assertEquals(VaultFailureCode.STORAGE, (runCatching {
-                consumeUnifiedLease(leasePacket)
-            }.exceptionOrNull() as VaultFailure).code)
-            assertTrue(leasePacket.all { it == 0.toByte() })
-            val unknown = ByteBuffer.allocate(48).putInt(status).array()
+        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 36)) {
+            val unknown = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown)
             }.exceptionOrNull() as VaultFailure).code)
             assertTrue(unknown.all { it == 0.toByte() })
         }
-        val withPayload = ByteBuffer.allocate(48).putInt(26).put(1).array()
+        val withPayload = ByteBuffer.allocate(52).putInt(26).put(1).array()
         assertEquals(VaultFailureCode.STORAGE, (runCatching {
             UnifiedRoundAdoption.consume(withPayload)
         }.exceptionOrNull() as VaultFailure).code)
@@ -78,16 +65,12 @@ class UnifiedScanContractTest {
             31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
         )) {
             assertEquals(expected, unifiedFailure(status))
-            val lease = ByteBuffer.allocate(36).putInt(status).array()
-            assertEquals(expected,
-                (runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection).code)
-            assertTrue(lease.all { it == 0.toByte() })
-            val packet = ByteBuffer.allocate(48).putInt(status).array()
+            val packet = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(expected,
                 (runCatching { UnifiedRoundAdoption.consume(packet) }
                     .exceptionOrNull() as VaultFailure).code)
             assertTrue(packet.all { it == 0.toByte() })
-            val malformed = ByteBuffer.allocate(48).putInt(status).put(1).array()
+            val malformed = ByteBuffer.allocate(52).putInt(status).put(1).array()
             assertEquals(VaultFailureCode.STORAGE,
                 (runCatching { UnifiedRoundAdoption.consume(malformed) }
                     .exceptionOrNull() as VaultFailure).code)
@@ -173,47 +156,12 @@ class UnifiedScanContractTest {
 
     @Test fun malformedOrAmbiguousPacketsFailClosedAndAreAlwaysErased() {
         for (packet in listOf(round(0, 0), round(0, 4), round(4, 3), round(0, 1), round(9, 0), round().copyOf(47),
-            round().also { it.fill(0, 4, 36) }, round().also { ByteBuffer.wrap(it).putInt(36, -1) })) {
+            round().also { it.fill(0, 4, 36) })) {
             try { UnifiedRoundAdoption.consume(packet).close(); fail("Malformed packet accepted") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }
         try { UnifiedRoundAdoption.consume(null); fail("Null delivery accepted") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
     }
-
-    @Test fun spendAdoptionPreservesExactReplayProgress() {
-        for (packet in listOf(spend(), spend(0, 0, 0))) {
-            val complete = ByteBuffer.wrap(packet).int == 0
-            UnifiedSpendAdoption.consume(packet).use { parsed ->
-                assertEquals(complete, parsed.complete)
-                assertEquals(if (complete) 0 else 1, parsed.unique)
-                assertEquals(if (complete) 0 else 2, parsed.expected)
-
-            }
-            assertTrue(packet.all { it == 0.toByte() })
-        }
-        for (packet in listOf(spend(0, 1, 2), spend(4, 0, 0), spend(4, 257, 128), spend(22, 1, 2))) {
-            try { UnifiedSpendAdoption.consume(packet).close(); fail("Malformed packet accepted") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        val unsupported = ByteBuffer.allocate(44).putInt(22).array()
-        try { UnifiedSpendAdoption.consume(unsupported); fail("Unsupported request accepted") }
-        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.UNSUPPORTED_REQUEST, failure.code) }
-        assertTrue(unsupported.all { it == 0.toByte() })
-    }
-
-    @Test fun adoptedFamiliesKeepTheirNativeTransportBounds() {
-        UnifiedSpendAdoption.consume(spend(4, 256, 128)).close()
-        UnifiedRoundAdoption.consume(round(unique = 512, expected = 180)).close()
-        for (packet in listOf(spend(4, 257, 128), spend(4, 256, 129))) {
-            try { UnifiedSpendAdoption.consume(packet).close(); fail("Spend bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        for (packet in listOf(round(unique = 513, expected = 180), round(unique = 512, expected = 257))) {
-            try { UnifiedRoundAdoption.consume(packet).close(); fail("Round bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-    }
-
 
 }

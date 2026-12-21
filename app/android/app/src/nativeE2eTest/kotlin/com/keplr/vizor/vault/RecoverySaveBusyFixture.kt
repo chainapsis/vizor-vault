@@ -24,12 +24,11 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             val owned = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("vaultPublicRecoveryFixture", true)
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultE2ERootNamespace", "save-busy-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             activity = owned
             await { owned.hasWindowFocus() && owned.lastInventoryState == VaultInventoryState.EMPTY }
             val owner = (actor as RecoveryInstrumentation).startCheckedRecoveryComponent(owned,
-                if (restore) AndroidRecoverySession.Mode.RESTORE else AndroidRecoverySession.Mode.CREATE)
+                if (restore) RecoveryMode.RESTORE else RecoveryMode.CREATE)
             val input = RecoveryInputUi(actor, owned)
             val backup = SetupBackupUi(actor)
             stage = "confirmed input"
@@ -50,7 +49,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             await { backup.savingVisible() }
             check(if (restore) input.isComplete() else backup.confirmedVisible())
             check(owned.recoveryResult == null)
-            main { check(MainActivity::class.java.getDeclaredField("recoveryOwner")
+            main { check(MainActivity::class.java.getDeclaredField("setupFlow")
                 .apply { isAccessible = true }.get(owned) === owner) }
             check(actor.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
             actor.waitForIdleSync()
@@ -60,7 +59,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             await { owned.recoveryResult != null && !owned.nativeVault.isBusy }
             main {
                 check(owned.recoveryResult?.isSuccess == true)
-                check(MainActivity::class.java.getDeclaredField("recoveryOwner")
+                check(MainActivity::class.java.getDeclaredField("setupFlow")
                     .apply { isAccessible = true }.get(owned) == null)
             }
             val directory = owned.filesDir.resolve("save-busy-${if (restore) "restore" else "create"}").apply { mkdirs() }

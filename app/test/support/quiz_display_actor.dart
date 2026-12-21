@@ -54,7 +54,7 @@ class QuizDisplayActor extends WordDisplayActor implements QuizDisplayClient {
     if (heldAdvance case final pending?) return pending.future;
     final old = request.frame;
     final answer = lastAnswer;
-    final nextRevision = old.revision! + (answer == null ? 0 : 1);
+    final nextRevision = old.revision! + (answer == null ? 0 : 2);
     lastAnswer = null;
     if (answer?.triesLeft == 0 ||
         (old.round == 24 && answer?.feedback == QuizFeedback.correct)) {

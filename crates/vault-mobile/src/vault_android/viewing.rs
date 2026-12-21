@@ -142,10 +142,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseStatus<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = vault_passphrase_context_status();
-        let mut value = [0u8; 12];
-        value[..4].copy_from_slice(&result.kind.to_be_bytes());
-        value[4..].copy_from_slice(&result.generation.to_be_bytes());
-        native_packet(&env, result.status, &value).unwrap_or(ptr::null_mut())
+        env.byte_array_from_slice(&result.android_packet())
+            .map(|array| array.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -221,7 +220,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInvalidate
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_viewing_invalidate() as jint
+    crate::ffi_guard(
+        || vault_viewing_invalidate() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -229,5 +231,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingStatus(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_viewing_status() as jint
+    crate::ffi_guard(
+        || vault_viewing_status() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }

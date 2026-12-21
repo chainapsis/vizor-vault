@@ -684,6 +684,127 @@ void main() {
     expect(rig.unified.cancellations, isEmpty);
   });
 
+  test(
+    'early direct progress before selection receipt closes to Home notice',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final phases = <UnifiedScanPhase>[];
+      rig.app.unified.addListener(() {
+        final phase = rig.app.unified.phase;
+        if (phases.isEmpty || phases.last != phase) phases.add(phase);
+      });
+      rig.unified.selectionReceipt = Completer<void>();
+      final opening = rig.app.openUnifiedScan();
+      await _flush();
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await _flush();
+      expect(rig.unified.selections, hasLength(1));
+      rig.request.emitProgress(id, uniqueFragments: 2, expectedFragments: 9);
+      rig.unified.selectionReceipt!.complete();
+      await opening;
+      await _flush(10);
+
+      expect(rig.app.stage, AppStage.shell);
+      expect(
+        rig.app.unifiedScanFailureNotice?.message,
+        UnifiedScanController.failureMessage,
+      );
+      expect(
+        rig.app.unifiedScanFailureNotice?.supportCode,
+        'unified_scan_unavailable',
+      );
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        phases,
+        containsAllInOrder([
+          UnifiedScanPhase.candidate,
+          UnifiedScanPhase.adopting,
+          UnifiedScanPhase.closing,
+          UnifiedScanPhase.idle,
+        ]),
+      );
+    },
+  );
+
+  test(
+    'early direct scanReady before selection receipt closes to Home notice',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final phases = <UnifiedScanPhase>[];
+      rig.app.unified.addListener(() {
+        final phase = rig.app.unified.phase;
+        if (phases.isEmpty || phases.last != phase) phases.add(phase);
+      });
+      rig.unified.selectionReceipt = Completer<void>();
+      final opening = rig.app.openUnifiedScan();
+      await _flush();
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await _flush();
+      expect(rig.unified.selections, hasLength(1));
+      rig.request.emitScanReady(id);
+      rig.unified.selectionReceipt!.complete();
+      await opening;
+      await _flush(10);
+
+      expect(rig.app.stage, AppStage.shell);
+      expect(
+        rig.app.unifiedScanFailureNotice?.message,
+        UnifiedScanController.failureMessage,
+      );
+      expect(
+        rig.app.unifiedScanFailureNotice?.supportCode,
+        'unified_scan_unavailable',
+      );
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        phases,
+        containsAllInOrder([
+          UnifiedScanPhase.candidate,
+          UnifiedScanPhase.adopting,
+          UnifiedScanPhase.closing,
+          UnifiedScanPhase.idle,
+        ]),
+      );
+    },
+  );
+
+  test('scanReady delivered through selected mailbox reaches review without direct event', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.unified.selectionReceipt = Completer<void>();
+    final opening = rig.app.openUnifiedScan();
+    await _flush();
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.unified.selections, hasLength(1));
+
+    rig.unified.selectionReceipt!.complete();
+    await opening;
+    await _flush(10);
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+
+    rig.unified
+      ..selectedPhase = 'scanReady'
+      ..selectedRevision = 2
+      ..selectedUniqueFragments = 1
+      ..emitSelectedHint();
+    await _flush(10);
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.reviewing);
+    expect(rig.app.unifiedScanFailureNotice, isNull);
+    expect(rig.app.unified.terminalFailure, isNull);
+    expect(rig.request.terminated, isEmpty);
+  });
+
   testWidgets('partial request transfer keeps one camera widget identity', (
     tester,
   ) async {
@@ -709,11 +830,11 @@ void main() {
       find.byKey(const ValueKey('scan-entry-camera-placeholder')),
       findsOneWidget,
     );
-    // The simultaneous entry fade keeps the camera concealed through450ms.
-    await tester.pump(const Duration(milliseconds: 220));
+    // The simultaneous entry fade keeps the camera concealed until the 220 ms boundary.
+    await tester.pump(const Duration(milliseconds: 219));
     await tester.pump();
     expect(_StableCameraProbe.initializations, 0);
-    await tester.pump(const Duration(milliseconds: 231));
+    await tester.pump(const Duration(milliseconds: 2));
     await tester.pump();
     expect(_StableCameraProbe.initializations, 1);
     expect(_StableCameraProbe.disposals, 0);
@@ -912,7 +1033,7 @@ void main() {
       expect(find.text('Try again'), findsOneWidget);
       expect(find.text('Details for support'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Code: invalid_selected_scan_state'), findsOneWidget);
       expect(find.text('Signing phase: signing-admission'), findsOneWidget);
       expect(find.text('Failure reason: inactive'), findsOneWidget);
@@ -1206,6 +1327,9 @@ void main() {
 
       expect(rig.app.requests.phase, RequestPhase.scanning);
       expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.requests.message, isNull);
+      expect(rig.app.unifiedScanFailureNotice, isNull);
+      expect(rig.app.unified.terminalFailure, isNull);
       expect(rig.request.terminated, isEmpty);
 
       rig.hiddenFrameGate = Completer<void>();
@@ -1213,7 +1337,7 @@ void main() {
         ..selectedPhase = 'scanReady'
         ..selectedRevision = 3
         ..selectedUniqueFragments = 3
-        ..emitSelectedHint();
+        ..emitSelectedHint(3);
       await _flush(10);
       expect(rig.app.requests.phase, RequestPhase.verifying);
       rig.hiddenFrameGate!.complete();

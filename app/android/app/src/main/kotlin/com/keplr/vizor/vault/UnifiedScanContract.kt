@@ -1,9 +1,11 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
+
+internal fun isValidHandle(handle: String): Boolean =
+    handle.length == 64 && handle.all { it in '0'..'9' || it in 'a'..'f' }
 
 internal fun unifiedIdentity(value: Any?): String? = (value as? String)?.takeIf {
-    CameraFramePolicy.isValidHandle(it) && it.any { digit -> digit != '0' }
+    isValidHandle(it) && it.any { digit -> digit != '0' }
 }
 
 internal enum class UnifiedScanPurpose { ANY, ADDRESS }
@@ -68,15 +70,6 @@ internal data class UnifiedScanCommand(
     }
 }
 
-internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
-    if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in unifiedPacketStatuses) {
-        packet.fill(0)
-        throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-    return consumeNativeLeasePacket(packet)
-}
-
 internal class UnifiedRoundAdoption private constructor(
     val scan: ByteArray, val unique: Int, val expected: Int, val ready: Boolean,
 ) : AutoCloseable {
@@ -86,8 +79,8 @@ internal class UnifiedRoundAdoption private constructor(
             if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
             var scan: ByteArray? = null
             try {
-                if (packet.size != 48) throw VaultFailure(VaultFailureCode.STORAGE)
-                val value = ByteBuffer.wrap(packet)
+                if (packet.size != 52) throw VaultFailure(VaultFailureCode.STORAGE)
+                val value = packet.packetReader()
                 val status = value.int
                 if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (status == VaultStatusCode.PENDING && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
@@ -99,56 +92,11 @@ internal class UnifiedRoundAdoption private constructor(
                 scan = token
                 val unique = value.int; val expected = value.int
                 val state = value.int
-                if (token.all { it == 0.toByte() } || unique !in 0..ResponseLimits.requestUniqueFragments ||
-                    expected !in 0..ResponseLimits.requestSourceParts ||
-                    state !in 1..3 || (status == 0) != (state == 3)) throw VaultFailure(VaultFailureCode.STORAGE)
+                val frameReply = value.int
+                if (frameReply != 0) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (token.all { it == 0.toByte() } || (status == 0) != (state == 3)) throw VaultFailure(VaultFailureCode.STORAGE)
                 return UnifiedRoundAdoption(token, unique, expected, state == 3).also { scan = null }
             } finally { scan?.fill(0); packet.fill(0) }
-        }
-    }
-}
-
-internal class UnifiedSpendAdoption private constructor(
-    val scan: ByteArray,
-    val unique: Int,
-    val expected: Int,
-    val complete: Boolean,
-) : AutoCloseable {
-    override fun close() { scan.fill(0) }
-
-    companion object {
-        fun consume(packet: ByteArray?): UnifiedSpendAdoption {
-            if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-            var scan: ByteArray? = null
-            try {
-                if (packet.size != 44) throw VaultFailure(VaultFailureCode.STORAGE)
-                val source = ByteBuffer.wrap(packet)
-                val status = source.int
-                if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
-                val token = ByteArray(32).also(source::get)
-                scan = token
-                val unique = source.int
-                val expected = source.int
-                if (status == VaultStatusCode.PENDING && token.all { it == 0.toByte() } && unique == 0 && expected == 0) {
-                    throw VaultFailure(VaultFailureCode.BUSY)
-                }
-                if (status !in roundProgressStatuses) {
-                    if (token.any { it != 0.toByte() } || unique != 0 || expected != 0) {
-                        throw VaultFailure(VaultFailureCode.STORAGE)
-                    }
-                    throw VaultFailure(unifiedFailure(status))
-                }
-                val complete = status == 0
-                if (token.all { it == 0.toByte() } ||
-                    complete && (unique != 0 || expected != 0) ||
-                    !complete && (unique !in 1..256 || expected !in 1..128)) {
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                }
-                return UnifiedSpendAdoption(token, unique, expected, complete).also { scan = null }
-            } finally {
-                scan?.fill(0)
-                packet.fill(0)
-            }
         }
     }
 }

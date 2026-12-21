@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use vault_protocol::{ActionSignature, logical_manifest::LogicalOperationId, signing_round::*};
-use vault_test_host::pq_wallet::{COIN_VALUE, PqWallet};
+use vault_test_host::pq_wallet::{COIN_VALUE, Output, Payment, PqWallet, Receiver};
 
 fn fixture() -> (
     PqWallet,
@@ -16,18 +16,29 @@ fn fixture() -> (
     SpendPolicy,
     SigningRoundLimits,
 ) {
-    let w = PqWallet::public("").unwrap();
-    let export =
-        vault_test_host::round_fixture::account_from_seed(NetworkId::Testnet, w.seed()).unwrap();
+    fixture_on(NetworkId::Testnet)
+}
+
+fn fixture_on(
+    network: NetworkId,
+) -> (
+    PqWallet,
+    SigningAccountContext,
+    SpendPolicy,
+    SigningRoundLimits,
+) {
+    let w = PqWallet::public_on(network, "").unwrap();
+    let export = vault_test_host::round_fixture::account_from_seed(network, w.seed()).unwrap();
     (
         w,
         SigningAccountContext::from_account_export(&export).unwrap(),
-        SpendPolicy::provisional_exact(NetworkId::Testnet, crate::SupportedConsensusBranch::Nu8),
+        SpendPolicy::provisional_exact(network, crate::SupportedConsensusBranch::Nu8),
         SigningRoundLimits::for_signing_request().unwrap(),
     )
 }
 fn round(c: &SigningAccountContext, bytes: &[&[u8]]) -> SigningRoundRequest {
     let account = c.account_context().account_commitment();
+    let network = c.account_context().network();
     let children = bytes
         .iter()
         .enumerate()
@@ -36,7 +47,7 @@ fn round(c: &SigningAccountContext, bytes: &[&[u8]]) -> SigningRoundRequest {
                 i as u32,
                 SigningRequest::new(
                     RequestId::new([i as u8 + 1; 32]),
-                    NetworkId::Testnet,
+                    network,
                     account,
                     b.to_vec(),
                 )
@@ -44,13 +55,7 @@ fn round(c: &SigningAccountContext, bytes: &[&[u8]]) -> SigningRoundRequest {
             )
         })
         .collect();
-    SigningRoundRequest::new(
-        LogicalOperationId::new([9; 32]),
-        NetworkId::Testnet,
-        account,
-        children,
-    )
-    .unwrap()
+    SigningRoundRequest::new(LogicalOperationId::new([9; 32]), network, account, children).unwrap()
 }
 #[test]
 fn every_bonsai_field_and_order_bind_the_independent_review() {
@@ -137,6 +142,37 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let projected = checked.response_projection(600).unwrap();
     assert_eq!(projected.fragment_count(), 209);
     let signatures = signed.children()[0].signatures().to_vec();
+    let member = || {
+        c.validate_member(p, r.children()[0].request(), SpendScope::Single)
+            .unwrap()
+    };
+    let approval = || {
+        checked
+            .review()
+            .approved_payment_member(checked.review().binding(), 0)
+            .unwrap()
+    };
+    let account = PqAccount {
+        account_index: c.account_context().account_index(),
+        network: c.account_context().network(),
+        commitment: c.account_context().account_commitment(),
+        seed_fingerprint: c.transparent_context().seed_fingerprint(),
+        transparent_account: c.account_context().transparent_account_pubkey(),
+        orchard_viewing_key: c.account_context().orchard_fvk_bytes(),
+    };
+    let absent = bonsai::ProvenPqOwnKeys::prove(w.seed(), account, &[]).unwrap();
+    assert_eq!(
+        absent.sign_coin_member(member(), approval()),
+        Err(PqError::NotOwned)
+    );
+    let validated = member();
+    let proof =
+        bonsai::ProvenPqOwnKeys::prove(w.seed(), account, validated.pq_own_key_claims()).unwrap();
+    // The host fixture signs independently and sequentially. Compare bytes and ordinals.
+    assert_eq!(
+        proof.sign_coin_member(member(), approval()).unwrap(),
+        signatures
+    );
     let response = SigningRoundResponse::new_for_pending(
         &r,
         ReviewHash::new(*checked.review().binding().as_bytes()),
@@ -217,6 +253,7 @@ fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
     assert!(unsigned.pczt.len() <= bound);
     let r = round(&c, &[&unsigned.pczt]);
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let started = std::time::Instant::now();
     let signatures = bonsai::sign_coin_member(
         c.validate_member(p, r.children()[0].request(), SpendScope::Single)
             .unwrap(),
@@ -227,6 +264,7 @@ fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
         w.seed(),
     )
     .unwrap();
+    eprintln!("pq16_sign_us={}", started.elapsed().as_micros());
     assert_eq!(signatures.len(), most);
     let response = SigningRoundResponse::new_for_pending(
         &r,
@@ -243,6 +281,121 @@ fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
     assert!(!plans(most + 1));
     let over = shield(most + 1);
     assert!(prepare_request(&c, p, round(&c, &[&over.pczt]), l).is_err());
+}
+
+/// The plan of a payment that shields to one Ironwood output beside other
+/// transparent and Quantum-Safe ones, from what the wallet chose and the fee.
+fn planned_beside_ironwood(payment: &Payment, fee: u64) -> (SpendShape, CompactSignerView) {
+    let coins = payment.inputs.len();
+    let spent: Vec<u64> = payment
+        .inputs
+        .iter()
+        .map(|input| input.claimed_value.unwrap_or(COIN_VALUE))
+        .collect();
+    let beside = &payment.outputs[..payment.outputs.len() - 1];
+    let paid: Vec<u64> = beside.iter().map(|output| output.value.unwrap()).collect();
+    let shielded = spent.iter().sum::<u64>() - paid.iter().sum::<u64>() - fee;
+    let quantum_safe = beside
+        .iter()
+        .filter(|output| matches!(output.to, Receiver::PqTransparent(_)))
+        .count();
+    let shape = SpendShape {
+        ironwood_actions: 2,
+        quantum_safe_inputs: coins,
+        transparent_outputs: beside.len() - quantum_safe,
+        quantum_safe_outputs: quantum_safe,
+        transparent_actions: coins.max(beside.len()),
+        required_signatures: coins,
+        review_items: ReviewItemRule::Version7 {
+            valued_ironwood_outputs: 1,
+        },
+        ..SpendShape::default()
+    };
+    let view = CompactSignerView {
+        version_7_actions: 2,
+        quantum_safe_inputs: coins,
+        transparent_outputs: shape.transparent_outputs,
+        quantum_safe_outputs: quantum_safe,
+        external_outputs: beside.iter().filter(|o| o.origin.is_none()).count(),
+        // Both spends and the padding output are zero.
+        amounts: VarintBytes::of(spent.into_iter().chain(paid).chain([shielded, 0, 0, 0])),
+        coin_output_indices: VarintBytes::of(
+            payment
+                .inputs
+                .iter()
+                .enumerate()
+                .map(|(i, input)| input.claimed_outpoint.map_or(i as u64 + 1, |o| o.1.into())),
+        ),
+        ..CompactSignerView::default()
+    };
+    (shape, view)
+}
+
+/// Sixteen coins to a P2PKH recipient with Quantum-Safe change and an Ironwood
+/// output nearly fill the limit of a coin-funded PCZT.
+#[test]
+fn sixteen_coins_beside_two_outputs_plan_and_sign_and_a_larger_one_is_refused() {
+    let limit = vault_protocol::signing_limits::MAX_PQ_PCZT_BYTES;
+    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+        let (w, c, p, l) = fixture_on(network);
+        let change = Output {
+            to: Receiver::PqTransparent(w.commitment(0).unwrap()),
+            value: Some(300_000),
+            origin: Some(w.origin(0).unwrap()),
+        };
+        let mut payment = w.shield().unwrap();
+        payment.inputs = vec![w.input(0).unwrap(); 16];
+        payment.outputs.insert(0, change.clone());
+        payment.outputs.insert(
+            0,
+            Output {
+                to: Receiver::P2pkh,
+                value: Some(300_000),
+                origin: None,
+            },
+        );
+        let measure = |payment: &Payment| {
+            let built = w.build(payment).unwrap();
+            let (shape, view) = planned_beside_ironwood(payment, built.fee);
+            let bound = view.upper_bound_bytes().unwrap();
+            let plans = CompactSignerView::fit_one_request(&p, &[(shape, view)]);
+            println!(
+                "{network:?} 16 coins, {} outputs beside Ironwood: PCZT {}, bound {bound}",
+                shape.transparent_outputs + shape.quantum_safe_outputs,
+                built.pczt.len()
+            );
+            assert!(built.pczt.len() <= bound);
+            let request = round(&c, &[&built.pczt]);
+            let checked = prepare_request(&c, p, request.clone(), l);
+            assert_eq!(checked.is_ok(), built.pczt.len() <= limit);
+            (plans, request, checked)
+        };
+        let (plans, request, checked) = measure(&payment);
+        assert!(plans);
+        let checked = checked.unwrap();
+        let signatures = bonsai::sign_coin_member(
+            c.validate_member(p, request.children()[0].request(), SpendScope::Single)
+                .unwrap(),
+            checked
+                .review()
+                .approved_payment_member(checked.review().binding(), 0)
+                .unwrap(),
+            w.seed(),
+        )
+        .unwrap();
+        assert_eq!(signatures.len(), 16);
+
+        // Another change output passes the limit. On Testnet, whose coin type
+        // takes one byte less in every key origin, Vault still has room for
+        // it and the bound, which serves both networks, does not.
+        payment.outputs.insert(1, change.clone());
+        let (plans, _, checked) = measure(&payment);
+        assert!(!plans);
+        assert_eq!(checked.is_ok(), network == NetworkId::Testnet);
+        payment.outputs.insert(1, change);
+        let (plans, _, checked) = measure(&payment);
+        assert!(!plans && checked.is_err());
+    }
 }
 
 #[test]

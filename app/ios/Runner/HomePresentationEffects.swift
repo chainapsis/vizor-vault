@@ -34,7 +34,7 @@ struct IOSHomeMotionProjection {
 final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandler {
   static let methodChannelName = "com.keplr.vizor.vault/home_presentation"
   static let motionChannelName = "com.keplr.vizor.vault/home_motion"
-  private static let soundAsset = "assets/home3d/sounds/unlock1.wav"
+  private static let soundAsset = "assets/home3d/sounds/unlock1.flac"
 
   private let motion = CMMotionManager()
   private let motionQueue: OperationQueue = {
@@ -90,11 +90,9 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
       result(["version": 1, "gyroscope": motion.isGyroAvailable])
     case "sound":
       guard active, let sound else { result(unavailable()); return }
-      do {
-        try AVAudioSession.sharedInstance().setCategory(.ambient)
-        sound.currentTime = 0
-        result(sound.play() ? ["version": 1] : unavailable())
-      } catch { result(unavailable()) }
+      // prepareSound configures the ambient session before publishing the player.
+      sound.currentTime = 0
+      result(sound.play() ? ["version": 1] : unavailable())
     case "knock", "unlock":
       guard active else { result(unavailable()); return }
       playHaptic(unlock: call.method == "unlock")

@@ -1,0 +1,1191 @@
+//! Camera slot and physical capture owner.
+//!
+//! Native keeps only OS effects: CameraX/AVFoundation configuration, preview
+//! attachment, decoders, torch hardware, chunk drains and the real host
+//! release. This module owns the one process-wide camera slot, the camera id
+//! (separate from work tickets), the physical capture phase, consumer epoch,
+//! pause/resume/fence/rebind/first-frame/close ordering, hidden/root release,
+//! the two fault kinds and the start budget. Native reports facts through the
+//! camera events and executes the snapshot actions in order.
+//!
+//! A returned reply is authoritative for that call. Native acceptance never
+//! reads the live phase again to decide whether the reply won.
+//!
+//! The 10 s start budget ends at `CAMERA_OPENED` or the `WAKE` that proves it
+//! expired; waiting between `CAMERA_OPENED` and `CAMERA_STREAMING` has no
+//! limit. Every snapshot action must be safe to execute twice: a repeat can
+//! arrive before its acknowledgement, native executes the snapshot actions in
+//! order and acknowledges the snapshot revision, and an old or unknown
+//! acknowledgement is ignored, never an error.
+//!
+//! `CAMERA_CHANGED` asks native to read `vault_camera_snapshot(0)` and run its
+//! actions. `CAMERA_CLOSE` means close whatever camera this process holds
+//! without reading the snapshot; it repeats until `CAMERA_CAPTURE_CLOSED`.
+
+use super::{
+    address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE, admission::*, auto_lock::AutoLockEvent,
+    lifecycle::*, *,
+};
+use crate::round_api::{RoundRetirement, RoundScanHandle};
+use sha2::{Digest, Sha256};
+
+/// Native reports that the view asked to start capture. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_START: u32 = 57;
+/// Native bound/configured the physical capture. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_OPENED: u32 = 58;
+/// Preview frames are streaming. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_STREAMING: u32 = 59;
+/// The fenced source queue reached quiescence. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_FENCED: u32 = 60;
+/// The endpoint finished rebinding to the selected consumer. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_REBOUND: u32 = 61;
+/// Native released the opaque host after the hidden receipt. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_RELEASED: u32 = 62;
+/// The view/host is gone. It counts as hidden because Dart can no longer ack.
+pub const LIFECYCLE_CAMERA_DISPOSED: u32 = 63;
+/// Physical capture closed and all admitted app work drained. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_CAPTURE_CLOSED: u32 = 64;
+/// The app rendered the frozen capture hidden. `arg` is the camera id.
+pub const LIFECYCLE_CAMERA_HIDDEN: u32 = 65;
+/// A camera effect failed. `arg` is the camera id; `VAULT_FACT_CLEANUP_FAULT`
+/// escalates it to a sticky cleanup fault, otherwise it is an ordinary close
+/// (or a handoff fault while the slot is in `HANDOFF`).
+pub const LIFECYCLE_CAMERA_WORK_FAILED: u32 = 66;
+/// Acknowledges the current camera action revision. `arg` packs the camera id
+/// in the low 32 bits and the acknowledged revision in the high 32 bits. An old
+/// or unknown acknowledgement is ignored, never an error.
+pub const LIFECYCLE_CAMERA_EFFECTS_DONE: u32 = 67;
+
+/// Native reads `vault_camera_snapshot(0)` and executes the snapshot actions in
+/// order (run, pause, resume, fence, rebind, first_frame, torch, release_host),
+/// then acknowledges with [`LIFECYCLE_CAMERA_EFFECTS_DONE`].
+pub const SCAN_SIGNAL_CAMERA_CHANGED: u32 = 1 << 29;
+
+pub const VAULT_CAMERA_PHASE_NONE: u32 = 0;
+/// Flow registered by work ticket; no view/capture exists yet. Closing it
+/// completes inside Rust.
+pub const VAULT_CAMERA_PHASE_REGISTERED: u32 = 1;
+/// View reserved; camera id issued; waiting for `CAMERA_START`.
+pub const VAULT_CAMERA_PHASE_RESERVED: u32 = 2;
+/// Start accepted; the 10 s budget runs until `CAMERA_OPENED`.
+pub const VAULT_CAMERA_PHASE_STARTING: u32 = 3;
+pub const VAULT_CAMERA_PHASE_OPENED: u32 = 4;
+pub const VAULT_CAMERA_PHASE_STREAMING: u32 = 5;
+pub const VAULT_CAMERA_PHASE_PAUSED: u32 = 6;
+pub const VAULT_CAMERA_PHASE_FENCING: u32 = 7;
+pub const VAULT_CAMERA_PHASE_FENCED: u32 = 8;
+/// Consumer rebound to the selected purpose; ingress stays closed until
+/// `SELECTION_SEEN`.
+pub const VAULT_CAMERA_PHASE_HANDOFF: u32 = 9;
+pub const VAULT_CAMERA_PHASE_ACTIVE: u32 = 10;
+pub const VAULT_CAMERA_PHASE_CLOSING: u32 = 11;
+pub const VAULT_CAMERA_PHASE_CLOSED: u32 = 12;
+pub const VAULT_CAMERA_PHASE_RELEASING: u32 = 13;
+/// Failed handoff; released only after proven close, hidden and host release.
+pub const VAULT_CAMERA_PHASE_HANDOFF_FAULT: u32 = 14;
+/// Cleanup fault; sticky until process end.
+pub const VAULT_CAMERA_PHASE_CLEANUP_FAULT: u32 = 15;
+
+pub const VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS: u32 = 1;
+pub const VAULT_CAMERA_PURPOSE_UNIFIED: u32 = 2;
+pub const VAULT_CAMERA_PURPOSE_REQUEST_REVIEW: u32 = 3;
+
+/// Actions are bits executed in the order listed by [`VAULT_CAMERA_ACTION_RUN`] ..
+/// [`VAULT_CAMERA_ACTION_RELEASE_HOST`].
+pub const VAULT_CAMERA_ACTION_RUN: u32 = 1;
+pub const VAULT_CAMERA_ACTION_PAUSE: u32 = 1 << 1;
+pub const VAULT_CAMERA_ACTION_RESUME: u32 = 1 << 2;
+pub const VAULT_CAMERA_ACTION_FENCE: u32 = 1 << 3;
+pub const VAULT_CAMERA_ACTION_REBIND: u32 = 1 << 4;
+pub const VAULT_CAMERA_ACTION_FIRST_FRAME: u32 = 1 << 5;
+pub const VAULT_CAMERA_ACTION_TORCH: u32 = 1 << 6;
+pub const VAULT_CAMERA_ACTION_RELEASE_HOST: u32 = 1 << 7;
+
+pub const VAULT_CAMERA_FAULT_NONE: u32 = 0;
+pub const VAULT_CAMERA_FAULT_HANDOFF: u32 = 1;
+pub const VAULT_CAMERA_FAULT_CLEANUP: u32 = 2;
+
+/// Explicit frame outcome/reply returned by the Rust frame owner. `IGNORED`,
+/// `PAUSED`, `PROGRESS` and `TERMINAL` keep the S8c frame reply meanings;
+/// `BUSY`, `DUPLICATE`, `UNSUPPORTED`, `FATAL` and `ERROR` are explicit
+/// policy outcomes.
+pub const VAULT_CAMERA_FRAME_IGNORED: u32 = 1;
+pub const VAULT_CAMERA_FRAME_PAUSED: u32 = 2;
+pub const VAULT_CAMERA_FRAME_PROGRESS: u32 = 3;
+pub const VAULT_CAMERA_FRAME_TERMINAL: u32 = 4;
+pub const VAULT_CAMERA_FRAME_BUSY: u32 = 5;
+pub const VAULT_CAMERA_FRAME_DUPLICATE: u32 = 6;
+pub const VAULT_CAMERA_FRAME_UNSUPPORTED: u32 = 7;
+pub const VAULT_CAMERA_FRAME_FATAL: u32 = 8;
+pub const VAULT_CAMERA_FRAME_ERROR: u32 = 9;
+
+pub const VAULT_CAMERA_FRAME_ERROR_NONE: u32 = 0;
+pub const VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME: u32 = 1;
+pub const VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT: u32 = 2;
+pub const VAULT_CAMERA_FRAME_ERROR_NATIVE: u32 = 3;
+
+pub const VAULT_CAMERA_FRAME_DELIVERY_DELIVERED: u32 = 1;
+pub const VAULT_CAMERA_FRAME_DELIVERY_FAILED: u32 = 2;
+
+/// The S8d frame input bridge mirrors the bounded native scan result cap.
+/// Frame policy still enforces the much smaller fragment limit below it.
+pub(crate) const MAX_CAMERA_FRAME_INPUT_BYTES: usize = 128 * 1024;
+
+/// Keeps the generated limit table and native tests on one value.
+pub const CAMERA_START_MS: u64 = 10_000;
+const CAMERA_CLOSE_WAKE_BASE_MS: u64 = 100;
+const CAMERA_CLOSE_WAKE_MAX_MS: u64 = 5_000;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultCameraSnapshot {
+    /// Camera id; zero while no capture exists (`REGISTERED` or no slot).
+    pub ticket: u64,
+    pub consumer_epoch: u64,
+    pub phase: u32,
+    pub purpose: u32,
+    pub actions: u32,
+    pub refusal: u32,
+    pub revision: u32,
+    pub fault: u32,
+}
+
+/// One S8d frame policy result. The first seven fields match
+/// [`VaultLifecycleResult`] so native applies the same lifecycle driver.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultCameraFrameResult {
+    /// Lifecycle/frame status; flow outcomes carry the flow status.
+    pub status: u32,
+    pub effects: u32,
+    pub dirty_owners: u32,
+    pub reply: u32,
+    pub flags: u32,
+    pub ticket: u64,
+    pub wake_ms: u64,
+    /// Explicit `VAULT_CAMERA_FRAME_*` outcome, zero only for an unset result.
+    pub outcome: u32,
+    /// Explicit `VAULT_CAMERA_FRAME_ERROR_*` for `FATAL`.
+    pub error: u32,
+    /// Round intake `VaultNativeStatus` for `ERROR`.
+    pub error_status: u32,
+    /// Admitted `VAULT_CAMERA_PURPOSE_*` or zero before admission.
+    pub purpose: u32,
+    /// Exact in-flight delivery claim; native acknowledges with
+    /// `vault_camera_frame_delivered` after it applies/emits the outcome.
+    pub claim: u64,
+    pub unique_fragments: u32,
+    pub expected_fragments: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameClaim {
+    token: u64,
+    epoch: u64,
+    purpose: u32,
+    owner_ticket: u64,
+}
+
+struct Slot {
+    camera_id: u32,
+    owner_ticket: u64,
+    purpose: u32,
+    view_id: Option<i64>,
+    phase: u32,
+    actions: u32,
+    revision: u32,
+    refusal: VaultNativeStatus,
+    fault: u32,
+    consumer_epoch: u64,
+    start_deadline: u64,
+    close_pending: bool,
+    close_wait: bool,
+    close_step: u32,
+    closed: bool,
+    hidden: bool,
+    opened: bool,
+    streamed: bool,
+    first_frame_issued: bool,
+    run_acked: bool,
+    paused_from: Option<u32>,
+    rebound: bool,
+    selection_pending: bool,
+    resend: bool,
+    round_scan: Option<RoundScanHandle>,
+    start_refused: bool,
+    frame_claim: Option<FrameClaim>,
+    frame_hash: Option<[u8; 32]>,
+    frame_seq: u32,
+}
+
+impl Slot {
+    fn new(owner_ticket: u64, purpose: u32) -> Self {
+        Self {
+            camera_id: 0,
+            owner_ticket,
+            purpose,
+            view_id: None,
+            phase: VAULT_CAMERA_PHASE_REGISTERED,
+            actions: 0,
+            revision: 0,
+            refusal: VaultNativeStatus::Ok,
+            fault: VAULT_CAMERA_FAULT_NONE,
+            consumer_epoch: 0,
+            start_deadline: 0,
+            close_pending: false,
+            close_wait: false,
+            close_step: 0,
+            closed: false,
+            hidden: false,
+            opened: false,
+            streamed: false,
+            first_frame_issued: false,
+            run_acked: false,
+            paused_from: None,
+            rebound: false,
+            selection_pending: false,
+            resend: false,
+            round_scan: None,
+            start_refused: false,
+            frame_claim: None,
+            frame_hash: None,
+            frame_seq: 0,
+        }
+    }
+
+    fn snapshot(&self) -> VaultCameraSnapshot {
+        VaultCameraSnapshot {
+            ticket: u64::from(self.camera_id),
+            consumer_epoch: self.consumer_epoch,
+            phase: self.phase,
+            purpose: self.purpose,
+            actions: self.actions,
+            refusal: self.refusal as u32,
+            revision: self.revision,
+            fault: self.fault,
+        }
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.saturating_add(1).max(1);
+    }
+
+    fn add_actions(&mut self, bits: u32) {
+        if bits & !self.actions != 0 {
+            self.actions |= bits;
+            self.bump_revision();
+        }
+    }
+
+    fn remove_actions(&mut self, bits: u32) {
+        if self.actions & bits != 0 {
+            self.actions &= !bits;
+            self.bump_revision();
+        }
+    }
+
+    fn clear_actions(&mut self) {
+        self.remove_actions(u32::MAX);
+    }
+
+    fn reset_frame(&mut self) {
+        self.frame_claim = None;
+        self.frame_hash = None;
+    }
+
+    fn supports_pause(&self) -> bool {
+        matches!(
+            self.purpose,
+            VAULT_CAMERA_PURPOSE_UNIFIED | VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+        )
+    }
+
+    fn live(&self) -> bool {
+        self.phase != VAULT_CAMERA_PHASE_REGISTERED && self.phase != VAULT_CAMERA_PHASE_NONE
+    }
+
+    fn running(&self) -> bool {
+        matches!(
+            self.phase,
+            VAULT_CAMERA_PHASE_STREAMING | VAULT_CAMERA_PHASE_ACTIVE
+        )
+    }
+
+    fn issue_first_frame(&mut self) {
+        if !self.first_frame_issued {
+            self.add_actions(VAULT_CAMERA_ACTION_FIRST_FRAME | VAULT_CAMERA_ACTION_TORCH);
+        }
+    }
+
+    fn begin_close(&mut self, refusal: VaultNativeStatus) {
+        self.start_deadline = 0;
+        self.run_acked = false;
+        self.paused_from = None;
+        self.selection_pending = false;
+        self.resend = false;
+        self.start_refused = false;
+        self.clear_actions();
+        self.reset_frame();
+        self.refusal = refusal;
+        self.close_pending = true;
+        self.close_wait = true;
+        self.close_step = 0;
+        self.bump_revision();
+        self.phase = match self.fault {
+            VAULT_CAMERA_FAULT_CLEANUP => VAULT_CAMERA_PHASE_CLEANUP_FAULT,
+            VAULT_CAMERA_FAULT_HANDOFF => VAULT_CAMERA_PHASE_HANDOFF_FAULT,
+            _ => VAULT_CAMERA_PHASE_CLOSING,
+        };
+    }
+
+    fn issue_release_host(&mut self) {
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP || !self.closed || !self.hidden {
+            return;
+        }
+        self.phase = VAULT_CAMERA_PHASE_RELEASING;
+        self.add_actions(VAULT_CAMERA_ACTION_RELEASE_HOST);
+    }
+
+    fn ensure_close(&mut self, refusal: VaultNativeStatus) {
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
+            self.start_deadline = 0;
+            self.paused_from = None;
+            self.selection_pending = false;
+            self.clear_actions();
+            if !self.closed && !self.close_pending {
+                self.close_pending = true;
+                self.close_wait = true;
+                self.close_step = 0;
+                self.bump_revision();
+            }
+            return;
+        }
+        if self.closed {
+            if self.hidden {
+                self.issue_release_host();
+            }
+            return;
+        }
+        if self.close_pending
+            || matches!(
+                self.phase,
+                VAULT_CAMERA_PHASE_CLOSING
+                    | VAULT_CAMERA_PHASE_HANDOFF_FAULT
+                    | VAULT_CAMERA_PHASE_CLOSED
+            )
+        {
+            self.start_deadline = 0;
+            self.paused_from = None;
+            self.selection_pending = false;
+            self.clear_actions();
+            if self.refusal == VaultNativeStatus::Ok
+                && refusal != VaultNativeStatus::Ok
+                && self.fault == VAULT_CAMERA_FAULT_NONE
+            {
+                self.refusal = refusal;
+            }
+            if self.phase == VAULT_CAMERA_PHASE_CLOSED {
+                self.closed = true;
+                if self.hidden {
+                    self.issue_release_host();
+                }
+            } else if self.fault == VAULT_CAMERA_FAULT_HANDOFF {
+                self.phase = VAULT_CAMERA_PHASE_HANDOFF_FAULT;
+            } else {
+                self.phase = VAULT_CAMERA_PHASE_CLOSING;
+            }
+            return;
+        }
+        self.begin_close(refusal);
+    }
+
+    fn cleanup_fault(&mut self) {
+        self.fault = VAULT_CAMERA_FAULT_CLEANUP;
+        self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
+        self.refusal = VaultNativeStatus::Internal;
+        self.start_deadline = 0;
+        self.paused_from = None;
+        self.selection_pending = false;
+        self.resend = false;
+        self.start_refused = false;
+        self.clear_actions();
+        self.reset_frame();
+        self.close_wait = false;
+        self.close_step = 0;
+        self.bump_revision();
+        if !self.closed {
+            self.close_pending = true;
+        }
+    }
+
+    fn handoff_fault(&mut self) {
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            return;
+        }
+        self.fault = VAULT_CAMERA_FAULT_HANDOFF;
+        self.phase = VAULT_CAMERA_PHASE_HANDOFF_FAULT;
+        self.refusal = VaultNativeStatus::Unavailable;
+        self.start_deadline = 0;
+        self.paused_from = None;
+        self.selection_pending = false;
+        self.resend = false;
+        self.start_refused = false;
+        self.clear_actions();
+        self.reset_frame();
+        self.close_wait = true;
+        self.close_step = 0;
+        self.bump_revision();
+        if !self.closed {
+            self.close_pending = true;
+        }
+    }
+
+    fn pause(&mut self) {
+        if !self.supports_pause() {
+            if self.fault != VAULT_CAMERA_FAULT_CLEANUP && !self.closed {
+                self.ensure_close(VaultNativeStatus::Ok);
+            }
+            return;
+        }
+        let Some(current) = Some(self.phase).filter(|phase| {
+            matches!(
+                *phase,
+                VAULT_CAMERA_PHASE_STARTING
+                    | VAULT_CAMERA_PHASE_OPENED
+                    | VAULT_CAMERA_PHASE_STREAMING
+                    | VAULT_CAMERA_PHASE_FENCING
+                    | VAULT_CAMERA_PHASE_FENCED
+                    | VAULT_CAMERA_PHASE_HANDOFF
+                    | VAULT_CAMERA_PHASE_ACTIVE
+            )
+        }) else {
+            return;
+        };
+        self.paused_from = Some(current);
+        self.phase = VAULT_CAMERA_PHASE_PAUSED;
+        self.start_deadline = 0;
+        self.reset_frame();
+        self.remove_actions(VAULT_CAMERA_ACTION_RUN);
+        self.remove_actions(VAULT_CAMERA_ACTION_RESUME);
+        self.remove_actions(VAULT_CAMERA_ACTION_FIRST_FRAME);
+        self.add_actions(VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH);
+    }
+
+    fn resume(&mut self, now_ms: u64) {
+        if self.phase != VAULT_CAMERA_PHASE_PAUSED {
+            return;
+        }
+        let Some(from) = self.paused_from.take() else {
+            return;
+        };
+        self.reset_frame();
+        self.remove_actions(VAULT_CAMERA_ACTION_PAUSE);
+        let mut next = from;
+        if next == VAULT_CAMERA_PHASE_STARTING {
+            if self.streamed {
+                next = VAULT_CAMERA_PHASE_STREAMING;
+            } else if self.opened {
+                next = VAULT_CAMERA_PHASE_OPENED;
+            }
+        } else if next == VAULT_CAMERA_PHASE_OPENED && self.streamed {
+            next = VAULT_CAMERA_PHASE_STREAMING;
+        }
+        self.phase = next;
+        if next == VAULT_CAMERA_PHASE_STARTING {
+            self.start_deadline = now_ms.saturating_add(CAMERA_START_MS);
+            if self.run_acked {
+                self.add_actions(VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH);
+            } else {
+                self.add_actions(VAULT_CAMERA_ACTION_RUN | VAULT_CAMERA_ACTION_TORCH);
+            }
+        } else {
+            if next == VAULT_CAMERA_PHASE_STREAMING || next == VAULT_CAMERA_PHASE_ACTIVE {
+                self.issue_first_frame();
+            }
+            self.add_actions(VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH);
+        }
+    }
+
+    fn expire_start(&mut self, now_ms: u64) {
+        if self.phase == VAULT_CAMERA_PHASE_STARTING
+            && self.start_deadline != 0
+            && now_ms >= self.start_deadline
+        {
+            self.begin_close(VaultNativeStatus::Expired);
+        }
+    }
+
+    fn logical_phase(&self) -> Option<u32> {
+        if self.phase == VAULT_CAMERA_PHASE_PAUSED {
+            self.paused_from
+        } else {
+            Some(self.phase)
+        }
+    }
+
+    fn set_phase(&mut self, next: u32) {
+        if self.phase == VAULT_CAMERA_PHASE_PAUSED {
+            self.paused_from = Some(next);
+        } else {
+            self.phase = next;
+        }
+    }
+
+    fn on_start(&mut self, now_ms: u64, facts: u32) -> VaultNativeStatus {
+        if facts & VAULT_FACT_FOREGROUND == 0 {
+            if self.phase == VAULT_CAMERA_PHASE_RESERVED {
+                self.start_refused = true;
+            }
+            return VaultNativeStatus::ViewingStale;
+        }
+        match self.phase {
+            VAULT_CAMERA_PHASE_RESERVED => {
+                self.phase = VAULT_CAMERA_PHASE_STARTING;
+                self.start_deadline = now_ms.saturating_add(CAMERA_START_MS);
+                self.run_acked = false;
+                self.resend = false;
+                self.start_refused = false;
+                self.add_actions(VAULT_CAMERA_ACTION_RUN);
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_STARTING
+            | VAULT_CAMERA_PHASE_OPENED
+            | VAULT_CAMERA_PHASE_STREAMING
+            | VAULT_CAMERA_PHASE_PAUSED
+            | VAULT_CAMERA_PHASE_FENCING
+            | VAULT_CAMERA_PHASE_FENCED
+            | VAULT_CAMERA_PHASE_HANDOFF
+            | VAULT_CAMERA_PHASE_ACTIVE => VaultNativeStatus::Ok,
+            _ => VaultNativeStatus::Pending,
+        }
+    }
+
+    fn on_opened(&mut self) -> VaultNativeStatus {
+        match self.phase {
+            VAULT_CAMERA_PHASE_RESERVED => VaultNativeStatus::Pending,
+            VAULT_CAMERA_PHASE_STARTING => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.phase = VAULT_CAMERA_PHASE_OPENED;
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_OPENED
+            | VAULT_CAMERA_PHASE_STREAMING
+            | VAULT_CAMERA_PHASE_FENCING
+            | VAULT_CAMERA_PHASE_FENCED
+            | VAULT_CAMERA_PHASE_HANDOFF
+            | VAULT_CAMERA_PHASE_ACTIVE => {
+                self.start_deadline = 0;
+                self.opened = true;
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_PAUSED => {
+                self.start_deadline = 0;
+                self.opened = true;
+                VaultNativeStatus::Ok
+            }
+            // Late facts after a close, handoff failure or cleanup fault never
+            // reopen capture or permit a first frame.
+            _ => VaultNativeStatus::Ok,
+        }
+    }
+
+    fn on_streaming(&mut self) -> VaultNativeStatus {
+        match self.phase {
+            VAULT_CAMERA_PHASE_RESERVED => VaultNativeStatus::Pending,
+            VAULT_CAMERA_PHASE_STARTING => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.streamed = true;
+                self.phase = VAULT_CAMERA_PHASE_STREAMING;
+                self.issue_first_frame();
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_OPENED => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.streamed = true;
+                self.phase = VAULT_CAMERA_PHASE_STREAMING;
+                self.issue_first_frame();
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_STREAMING | VAULT_CAMERA_PHASE_ACTIVE => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.streamed = true;
+                self.issue_first_frame();
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_PAUSED => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.streamed = true;
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_FENCING | VAULT_CAMERA_PHASE_FENCED | VAULT_CAMERA_PHASE_HANDOFF => {
+                self.start_deadline = 0;
+                self.opened = true;
+                self.streamed = true;
+                VaultNativeStatus::Ok
+            }
+            _ => VaultNativeStatus::Ok,
+        }
+    }
+
+    fn on_fenced(&mut self) -> VaultNativeStatus {
+        match self.logical_phase() {
+            Some(VAULT_CAMERA_PHASE_FENCING) => {
+                self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
+                self.set_phase(VAULT_CAMERA_PHASE_FENCED);
+                VaultNativeStatus::Ok
+            }
+            Some(VAULT_CAMERA_PHASE_FENCED) => {
+                self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
+                VaultNativeStatus::Ok
+            }
+            _ => VaultNativeStatus::Pending,
+        }
+    }
+
+    fn apply_selection(&mut self) {
+        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
+        self.reset_frame();
+        self.set_phase(VAULT_CAMERA_PHASE_ACTIVE);
+        if !paused && self.streamed && !self.first_frame_issued {
+            self.issue_first_frame();
+        }
+    }
+
+    fn on_rebound(&mut self) -> VaultNativeStatus {
+        match self.logical_phase() {
+            Some(VAULT_CAMERA_PHASE_HANDOFF) => {
+                self.remove_actions(VAULT_CAMERA_ACTION_REBIND);
+                self.rebound = true;
+                if self.selection_pending {
+                    self.selection_pending = false;
+                    self.apply_selection();
+                }
+                VaultNativeStatus::Ok
+            }
+            Some(VAULT_CAMERA_PHASE_ACTIVE) => {
+                self.remove_actions(VAULT_CAMERA_ACTION_REBIND);
+                self.rebound = true;
+                VaultNativeStatus::Ok
+            }
+            _ => VaultNativeStatus::Pending,
+        }
+    }
+
+    fn finish_closed(&mut self) {
+        self.reset_frame();
+        self.close_pending = false;
+        self.close_wait = false;
+        self.close_step = 0;
+        self.closed = true;
+        self.start_deadline = 0;
+        self.run_acked = false;
+        self.paused_from = None;
+        self.selection_pending = false;
+        self.resend = false;
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
+            return;
+        }
+        if self.hidden {
+            self.issue_release_host();
+        } else if self.fault == VAULT_CAMERA_FAULT_HANDOFF {
+            self.phase = VAULT_CAMERA_PHASE_HANDOFF_FAULT;
+        } else {
+            self.phase = VAULT_CAMERA_PHASE_CLOSED;
+        }
+    }
+
+    fn on_closed(&mut self) -> VaultNativeStatus {
+        match self.phase {
+            VAULT_CAMERA_PHASE_CLEANUP_FAULT => {
+                self.closed = true;
+                self.close_pending = false;
+                self.close_wait = false;
+                self.close_step = 0;
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_CLOSING
+            | VAULT_CAMERA_PHASE_CLOSED
+            | VAULT_CAMERA_PHASE_RELEASING
+            | VAULT_CAMERA_PHASE_HANDOFF_FAULT => {
+                if self.close_pending || !self.closed {
+                    self.finish_closed();
+                }
+                VaultNativeStatus::Ok
+            }
+            VAULT_CAMERA_PHASE_REGISTERED | VAULT_CAMERA_PHASE_NONE => VaultNativeStatus::Pending,
+            _ => {
+                // A spontaneous physical close still moves the slot into the
+                // exact close/hidden/release path rather than leaving it live.
+                self.clear_actions();
+                self.start_deadline = 0;
+                self.paused_from = None;
+                self.finish_closed();
+                VaultNativeStatus::Ok
+            }
+        }
+    }
+
+    fn on_hidden_or_disposed(&mut self) -> VaultNativeStatus {
+        self.hidden = true;
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
+            if !self.closed && !self.close_pending {
+                self.close_pending = true;
+                self.bump_revision();
+            }
+            return VaultNativeStatus::Ok;
+        }
+        if self.closed {
+            self.issue_release_host();
+            return VaultNativeStatus::Ok;
+        }
+        if self.close_pending
+            || matches!(
+                self.phase,
+                VAULT_CAMERA_PHASE_CLOSING
+                    | VAULT_CAMERA_PHASE_CLOSED
+                    | VAULT_CAMERA_PHASE_HANDOFF_FAULT
+            )
+        {
+            self.start_deadline = 0;
+            self.paused_from = None;
+            self.clear_actions();
+            if self.fault == VAULT_CAMERA_FAULT_HANDOFF {
+                self.phase = VAULT_CAMERA_PHASE_HANDOFF_FAULT;
+            } else {
+                self.phase = VAULT_CAMERA_PHASE_CLOSING;
+            }
+            return VaultNativeStatus::Ok;
+        }
+        let refusal = self.refusal;
+        self.begin_close(refusal);
+        VaultNativeStatus::Ok
+    }
+
+    fn on_released(&mut self) -> VaultNativeStatus {
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
+            return VaultNativeStatus::Ok;
+        }
+        if self.phase != VAULT_CAMERA_PHASE_RELEASING {
+            return VaultNativeStatus::Pending;
+        }
+        self.clear_actions();
+        self.close_pending = false;
+        VaultNativeStatus::Ok
+    }
+
+    fn on_work_failed(&mut self, facts: u32) -> VaultNativeStatus {
+        if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
+            return VaultNativeStatus::Ok;
+        }
+        if facts & VAULT_FACT_CLEANUP_FAULT != 0 {
+            self.cleanup_fault();
+            return VaultNativeStatus::Ok;
+        }
+        if self.logical_phase() == Some(VAULT_CAMERA_PHASE_HANDOFF) {
+            self.handoff_fault();
+            return VaultNativeStatus::Ok;
+        }
+        if matches!(
+            self.phase,
+            VAULT_CAMERA_PHASE_CLOSING
+                | VAULT_CAMERA_PHASE_CLOSED
+                | VAULT_CAMERA_PHASE_RELEASING
+                | VAULT_CAMERA_PHASE_HANDOFF_FAULT
+        ) {
+            self.ensure_close(VaultNativeStatus::Unavailable);
+            return VaultNativeStatus::Ok;
+        }
+        self.ensure_close(VaultNativeStatus::Unavailable);
+        VaultNativeStatus::Ok
+    }
+
+    fn fence(&mut self) -> bool {
+        if !matches!(
+            self.logical_phase(),
+            Some(VAULT_CAMERA_PHASE_OPENED | VAULT_CAMERA_PHASE_STREAMING)
+        ) || self.purpose != VAULT_CAMERA_PURPOSE_UNIFIED
+            || self.fault != VAULT_CAMERA_FAULT_NONE
+            || self.close_pending
+        {
+            return false;
+        }
+        self.start_deadline = 0;
+        self.reset_frame();
+        self.set_phase(VAULT_CAMERA_PHASE_FENCING);
+        self.add_actions(VAULT_CAMERA_ACTION_FENCE);
+        true
+    }
+
+    fn handoff(&mut self, from_epoch: u64, selected_purpose: u32) -> bool {
+        if self.logical_phase() != Some(VAULT_CAMERA_PHASE_FENCED)
+            || self.purpose != VAULT_CAMERA_PURPOSE_UNIFIED
+            || self.fault != VAULT_CAMERA_FAULT_NONE
+            || self.close_pending
+            || self.consumer_epoch != from_epoch
+            || selected_purpose != VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+            || self.consumer_epoch == u64::MAX
+        {
+            return false;
+        }
+        self.purpose = selected_purpose;
+        self.consumer_epoch += 1;
+        self.reset_frame();
+        self.rebound = false;
+        self.selection_pending = false;
+        self.set_phase(VAULT_CAMERA_PHASE_HANDOFF);
+        self.start_deadline = 0;
+        self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
+        self.add_actions(VAULT_CAMERA_ACTION_REBIND);
+        true
+    }
+
+    fn selection_seen(&mut self, epoch: u64) -> bool {
+        if self.logical_phase() != Some(VAULT_CAMERA_PHASE_HANDOFF)
+            || self.fault != VAULT_CAMERA_FAULT_NONE
+            || self.close_pending
+            || self.consumer_epoch != epoch
+        {
+            return false;
+        }
+        if !self.rebound {
+            self.selection_pending = true;
+            return true;
+        }
+        self.selection_pending = false;
+        self.apply_selection();
+        true
+    }
+
+    fn frame_admitted(&self, ticket: u64, purpose: u32, epoch: Option<u64>) -> bool {
+        self.live()
+            && self.owner_ticket == ticket
+            && self.purpose == purpose
+            && self.fault == VAULT_CAMERA_FAULT_NONE
+            && !self.close_pending
+            && self.running()
+            && epoch.is_none_or(|value| value == self.consumer_epoch)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CameraOwner {
+    slot: Option<Slot>,
+    next_camera_id: u32,
+}
+
+impl CameraOwner {
+    pub(super) fn occupied(&self) -> bool {
+        self.slot.is_some()
+    }
+
+    fn snapshot(&self, camera: u64) -> VaultCameraSnapshot {
+        let Some(slot) = self.slot.as_ref() else {
+            return VaultCameraSnapshot::default();
+        };
+        if camera == 0 {
+            return slot.snapshot();
+        }
+        if camera > u64::from(u32::MAX)
+            || slot.camera_id == 0
+            || u64::from(slot.camera_id) != camera
+        {
+            return VaultCameraSnapshot::default();
+        }
+        slot.snapshot()
+    }
+
+    #[cfg(test)]
+    pub(super) fn close_for_test(&mut self) {
+        if let Some(slot) = self.slot.as_mut()
+            && slot.fault != VAULT_CAMERA_FAULT_CLEANUP
+            && slot.live()
+            && !slot.closed
+        {
+            slot.ensure_close(VaultNativeStatus::Ok);
+        }
+    }
+
+    /// A detach or user Lock closes any held capture and releases a
+    /// registered slot without native work. A cleanup fault stays sticky.
+    pub(super) fn close_for_lifecycle(&mut self) {
+        if self.slot.as_ref().is_some_and(|slot| {
+            slot.fault != VAULT_CAMERA_FAULT_CLEANUP && slot.phase == VAULT_CAMERA_PHASE_REGISTERED
+        }) {
+            self.slot = None;
+            return;
+        }
+        let Some(slot) = self.slot.as_mut() else {
+            return;
+        };
+        if slot.fault == VAULT_CAMERA_FAULT_CLEANUP || !slot.live() || slot.closed {
+            return;
+        }
+        slot.ensure_close(VaultNativeStatus::Ok);
+    }
+
+    fn pending_effects(&self) -> u32 {
+        let Some(slot) = self.slot.as_ref() else {
+            return 0;
+        };
+        let mut effects = 0;
+        if slot.actions != 0 || slot.resend {
+            effects |= SCAN_SIGNAL_CAMERA_CHANGED;
+        }
+        if slot.close_pending {
+            effects |= LIFECYCLE_EFFECT_CAMERA_CLOSE;
+        }
+        effects
+    }
+
+    pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
+        let slot = self.slot.as_ref()?;
+        if !slot.live() {
+            return None;
+        }
+        if slot.close_pending && slot.fault != VAULT_CAMERA_FAULT_CLEANUP && slot.close_wait {
+            let shift = slot.close_step.min(6);
+            let delay = CAMERA_CLOSE_WAKE_BASE_MS
+                .saturating_mul(1u64 << shift)
+                .min(CAMERA_CLOSE_WAKE_MAX_MS);
+            return Some(delay.max(2));
+        }
+        if slot.phase == VAULT_CAMERA_PHASE_STARTING && slot.start_deadline != 0 {
+            return Some(slot.start_deadline.saturating_sub(now_ms).max(1));
+        }
+        None
+    }
+
+    pub(super) fn has_wait(&self) -> bool {
+        self.slot.as_ref().is_some_and(|slot| {
+            slot.close_pending
+                || (slot.phase == VAULT_CAMERA_PHASE_STARTING && slot.start_deadline != 0)
+        })
+    }
+
+    pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
+        let close_registered = self.slot.as_ref().is_some_and(|slot| {
+            slot.phase == VAULT_CAMERA_PHASE_REGISTERED
+                && (lock || matches!(event, AutoLockEvent::Background | AutoLockEvent::LockNow))
+        });
+        if close_registered {
+            self.slot = None;
+            return;
+        }
+        let Some(slot) = self.slot.as_mut() else {
+            return;
+        };
+        if !slot.live() {
+            return;
+        }
+        if lock {
+            if slot.fault != VAULT_CAMERA_FAULT_CLEANUP && !slot.closed {
+                slot.ensure_close(VaultNativeStatus::Ok);
+            }
+            return;
+        }
+        match event {
+            AutoLockEvent::Inactive => {
+                if !slot.supports_pause() {
+                    if slot.fault != VAULT_CAMERA_FAULT_CLEANUP && !slot.closed {
+                        slot.ensure_close(VaultNativeStatus::Ok);
+                    }
+                } else {
+                    slot.pause();
+                }
+            }
+            AutoLockEvent::Active => {
+                if slot.phase == VAULT_CAMERA_PHASE_RESERVED && slot.start_refused {
+                    slot.resend = true;
+                }
+                slot.resume(now_ms);
+            }
+            AutoLockEvent::Background | AutoLockEvent::LockNow => {
+                if slot.fault != VAULT_CAMERA_FAULT_CLEANUP && !slot.closed {
+                    slot.ensure_close(VaultNativeStatus::Ok);
+                }
+            }
+            AutoLockEvent::Wake => {
+                if slot.close_pending && slot.fault != VAULT_CAMERA_FAULT_CLEANUP && slot.close_wait
+                {
+                    slot.close_step = slot.close_step.saturating_add(1);
+                }
+                slot.expire_start(now_ms);
+            }
+            AutoLockEvent::Admission => {}
+        }
+    }
+
+    fn ack(&mut self, arg: u64) {
+        let camera = arg & u64::from(u32::MAX);
+        let revision = (arg >> 32) as u32;
+        if camera == 0 || revision == 0 {
+            return;
+        }
+        let Some(slot) = self.slot.as_mut() else {
+            return;
+        };
+        if !slot.live() || u64::from(slot.camera_id) != camera || slot.revision != revision {
+            return;
+        }
+        if slot.actions & VAULT_CAMERA_ACTION_RUN != 0 {
+            slot.run_acked = true;
+        }
+        if slot.actions & VAULT_CAMERA_ACTION_FIRST_FRAME != 0 {
+            slot.first_frame_issued = true;
+        }
+        slot.actions = 0;
+        slot.resend = false;
+        if slot.close_pending {
+            slot.close_wait = false;
+            slot.close_step = 0;
+        }
+    }
+
+    fn handle(&mut self, event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultNativeStatus {
+        if event == LIFECYCLE_CAMERA_EFFECTS_DONE {
+            self.ack(arg);
+            return VaultNativeStatus::Ok;
+        }
+        if arg == 0 || arg > u64::from(u32::MAX) {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        let mut release_slot = false;
+        let status = {
+            let Some(slot) = self.slot.as_mut() else {
+                return VaultNativeStatus::InvalidHandle;
+            };
+            if !slot.live() || u64::from(slot.camera_id) != arg {
+                return VaultNativeStatus::InvalidHandle;
+            }
+            match event {
+                LIFECYCLE_CAMERA_START => slot.on_start(now_ms, facts),
+                LIFECYCLE_CAMERA_OPENED => slot.on_opened(),
+                LIFECYCLE_CAMERA_STREAMING => slot.on_streaming(),
+                LIFECYCLE_CAMERA_FENCED => slot.on_fenced(),
+                LIFECYCLE_CAMERA_REBOUND => slot.on_rebound(),
+                LIFECYCLE_CAMERA_RELEASED => {
+                    let status = slot.on_released();
+                    if status == VaultNativeStatus::Ok && slot.fault != VAULT_CAMERA_FAULT_CLEANUP {
+                        release_slot = true;
+                    }
+                    status
+                }
+                LIFECYCLE_CAMERA_DISPOSED => slot.on_hidden_or_disposed(),
+                LIFECYCLE_CAMERA_CAPTURE_CLOSED => slot.on_closed(),
+                LIFECYCLE_CAMERA_HIDDEN => slot.on_hidden_or_disposed(),
+                LIFECYCLE_CAMERA_WORK_FAILED => slot.on_work_failed(facts),
+                _ => VaultNativeStatus::InvalidInput,
+            }
+        };
+        if release_slot {
+            self.slot = None;
+        }
+        status
+    }
+
+    fn reserve_registered(&mut self, ticket: u64, view_id: i64) -> VaultLifecycleResult {
+        let mut result = VaultLifecycleResult::new(0, 0);
+        let Some(slot) = self.slot.as_mut() else {
+            result.status = VaultNativeStatus::InvalidHandle;
+            return result;
+        };
+        if slot.phase == VAULT_CAMERA_PHASE_REGISTERED {
+            if slot.owner_ticket != ticket {
+                result.status = VaultNativeStatus::InvalidHandle;
+                return result;
+            }
+            let Some(next) = self.next_camera_id.checked_add(1) else {
+                result.status = VaultNativeStatus::Internal;
+                return result;
+            };
+            self.next_camera_id = next;
+            slot.camera_id = next;
+            slot.view_id = Some(view_id);
+            slot.phase = VAULT_CAMERA_PHASE_RESERVED;
+            slot.actions = 0;
+            slot.revision = 1;
+            slot.refusal = VaultNativeStatus::Ok;
+            slot.fault = VAULT_CAMERA_FAULT_NONE;
+            slot.consumer_epoch = 1;
+            slot.start_deadline = 0;
+            slot.close_pending = false;
+            slot.close_wait = false;
+            slot.close_step = 0;
+            slot.closed = false;
+            slot.hidden = false;
+            slot.opened = false;
+            slot.streamed = false;
+            slot.first_frame_issued = false;
+            slot.run_acked = false;
+            slot.paused_from = None;
+            slot.rebound = false;
+            slot.selection_pending = false;
+            slot.resend = false;
+            slot.start_refused = false;
+            slot.reset_frame();
+            result.ticket = u64::from(next);
+            return result;
+        }
+        if slot.fault == VAULT_CAMERA_FAULT_CLEANUP
+            || slot.fault == VAULT_CAMERA_FAULT_HANDOFF
+            || slot.phase == VAULT_CAMERA_PHASE_RELEASING
+        {
+            result.reply = LIFECYCLE_REPLY_BUSY;
+            return result;
+        }
+        if slot.phase == VAULT_CAMERA_PHASE_RESERVED
+            && slot.owner_ticket == ticket
+            && slot.view_id == Some(view_id)
+        {
+            result.ticket = u64::from(slot.camera_id);
+            slot.resend = false;
+            return result;
+        }
+        result.reply = LIFECYCLE_REPLY_BUSY;
+        result
+    }
+}
+
+fn valid_purpose(purpose: u32) -> bool {
+    matches!(
+        purpose,
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS
+            | VAULT_CAMERA_PURPOSE_UNIFIED
+            | VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+    )
+}
+
+/// A camera cleanup fault latches the exact private work kind of its slot.
+fn work_fault_mask(purpose: u32) -> u32 {
+    use super::private_work::{
+        UNATTRIBUTED, VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_SIGNING_ROUND, VAULT_WORK_UNIFIED_SCAN,
+    };
+    match purpose {
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => 1 << VAULT_WORK_ADDRESS_SCAN,
+        VAULT_CAMERA_PURPOSE_UNIFIED => 1 << VAULT_WORK_UNIFIED_SCAN,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => 1 << VAULT_WORK_SIGNING_ROUND,
+        _ => UNATTRIBUTED,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+mod registration;
+pub use registration::*;
+
+mod frame_policy;
+pub use frame_policy::*;
+
+#[cfg(any(test, target_os = "android"))]
+pub(super) use registration::undelivered;
+pub(super) use registration::{event_locked, follow_locked};

@@ -11,7 +11,21 @@ class VaultFactRow extends StatelessWidget {
     this.valueStyle,
     this.semanticsIdentifier,
     super.key,
-  }) : assert(value != null || valueChild != null);
+  }) : _request = false,
+       assert(value != null || valueChild != null);
+
+  /// Request labels keep their intrinsic width and values fill the remainder.
+  const VaultFactRow.request({
+    super.key,
+    required this.label,
+    required String this.value,
+  }) : _request = true,
+       valueChild = null,
+       labelChild = null,
+       labelStyle = null,
+       valueStyle = null,
+       semanticsIdentifier = null;
+  final bool _request;
   final String label;
   final String? value;
   final Widget? valueChild;
@@ -30,29 +44,39 @@ class VaultFactRow extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final stacked = stacks(context, bounds.maxWidth);
+      final requestStyle = Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(fontSize: 16, height: 21 / 16);
       final labelWidget =
           labelChild ??
           Text(
             _keepAccountOrdinalTogether(label),
-            style:
-                labelStyle ??
-                Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                  height: 22 / 16,
-                ),
+            style: _request
+                ? requestStyle?.copyWith(
+                    color: context.colors.inkSecondary,
+                    fontWeight: FontWeight.w400,
+                  )
+                : labelStyle ??
+                      Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurface,
+                        height: 22 / 16,
+                      ),
           );
       final valueWidget =
           valueChild ??
           Text(
             _keepAccountOrdinalTogether(value!),
             textAlign: stacked ? TextAlign.start : TextAlign.end,
-            style:
-                valueStyle ??
-                Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.secondaryText,
-                  fontSize: 16,
-                  height: 22 / 16,
-                ),
+            style: _request
+                ? requestStyle?.copyWith(
+                    color: context.colors.ink,
+                    fontWeight: FontWeight.w500,
+                  )
+                : valueStyle ??
+                      Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: context.colors.inkSecondary,
+                        fontSize: 16,
+                        height: 22 / 16,
+                      ),
           );
       final row = MergeSemantics(
         child: stacked
@@ -60,88 +84,33 @@ class VaultFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
-                  const SizedBox(height: VaultSpacing.xxs),
+                  const SizedBox(height: VaultSpace.xxs),
                   valueWidget,
                 ],
               )
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: labelWidget),
-                  const SizedBox(width: VaultSpacing.md),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: bounds.maxWidth * 0.6,
+                  if (_request)
+                    Flexible(child: labelWidget)
+                  else
+                    Expanded(child: labelWidget),
+                  const SizedBox(width: VaultSpace.md),
+                  if (_request)
+                    Expanded(child: valueWidget)
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: bounds.maxWidth * 0.6,
+                      ),
+                      child: valueWidget,
                     ),
-                    child: valueWidget,
-                  ),
                 ],
               ),
       );
       return VaultIdentifiedSemantics(
         identifier: semanticsIdentifier,
         child: row,
-      );
-    },
-  );
-}
-
-/// A request-supplied label/value pair. At normal text sizes the label keeps
-/// its intrinsic width and the value owns the remaining width; large text
-/// stacks without hiding either fact.
-class VaultRequestFactRow extends StatelessWidget {
-  const VaultRequestFactRow({
-    super.key,
-    required this.label,
-    required this.value,
-    this.valueFontWeight = FontWeight.w500,
-  });
-
-  final String label;
-  final String value;
-  final FontWeight valueFontWeight;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final stacked = VaultFactRow.stacks(context, bounds.maxWidth);
-      final labelWidget = Text(
-        _keepAccountOrdinalTogether(label),
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: context.secondaryText,
-          fontSize: 16,
-          height: 21 / 16,
-          fontWeight: FontWeight.w400,
-        ),
-      );
-      final valueWidget = Text(
-        _keepAccountOrdinalTogether(value),
-        textAlign: stacked ? TextAlign.start : TextAlign.end,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontSize: 16,
-          height: 21 / 16,
-          fontWeight: valueFontWeight,
-        ),
-      );
-      return MergeSemantics(
-        child: stacked
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  labelWidget,
-                  const SizedBox(height: VaultSpacing.xxs),
-                  valueWidget,
-                ],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Flexible(child: labelWidget),
-                  const SizedBox(width: VaultSpacing.md),
-                  Expanded(child: valueWidget),
-                ],
-              ),
       );
     },
   );

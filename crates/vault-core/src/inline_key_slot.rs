@@ -48,6 +48,7 @@ impl SaplingKeySlot {
         }
     }
 
+    #[allow(unsafe_code)]
     pub(crate) fn as_ref(&self) -> &sapling::ProofGenerationKey {
         // SAFETY: new initializes the slot exactly once. There is no mutable
         // access or move-out; this borrow prevents exclusive Drop access until

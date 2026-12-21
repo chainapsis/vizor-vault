@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import subprocess
@@ -48,15 +50,45 @@ def simulator_source_selectors():
 
 class IOSNativeVaultVerifierTests(unittest.TestCase):
     @staticmethod
-    def capture_skip_details():
+    def skip_details(test_id=MODULE.CAPTURE_ONLY_TEST, reason=None):
+        reason = reason or (
+            MODULE.CAPTURE_ONLY_SKIP_REASON if test_id == MODULE.CAPTURE_ONLY_TEST
+            else MODULE.DEVICE_FAILED_CLOSE_SKIP_REASON
+        )
         return {
-            "testIdentifier": MODULE.CAPTURE_ONLY_TEST,
+            "testIdentifier": test_id,
             "testResult": "Skipped",
             "testRuns": [{"result": "Skipped", "children": [{
                 "nodeType": "Test Case Run", "result": "Skipped",
-                "name": MODULE.CAPTURE_ONLY_SKIP_REASON,
+                "name": reason,
             }]}],
         }
+
+    @staticmethod
+    def passed_details(test_id):
+        return {"testIdentifier": test_id, "testResult": "Passed",
+                "testRuns": [{"result": "Passed"}]}
+
+    @staticmethod
+    def capture_skip_details():
+        return IOSNativeVaultVerifierTests.skip_details(MODULE.CAPTURE_ONLY_TEST)
+
+    @classmethod
+    def details_output(cls, skipped_ids=()):
+        skipped = set(skipped_ids)
+        def output(command, **kwargs):
+            test_id = command[command.index("--test-id") + 1]
+            if test_id in skipped:
+                return json.dumps(cls.skip_details(test_id))
+            return json.dumps(cls.passed_details(test_id))
+        return output
+
+    def test_capture_skip_cannot_hide_a_failed_retry(self):
+        details = self.capture_skip_details()
+        details["testRuns"].append({"result": "Failed"})
+        with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(details)):
+            with self.assertRaises(AssertionError):
+                MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
 
     def test_zero_skips_requires_no_catalog_lookup(self):
         with mock.patch.object(MODULE.subprocess, "check_output") as output:
@@ -64,9 +96,38 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         output.assert_not_called()
 
     def test_only_exact_capture_skip_with_its_intentional_reason_is_allowed(self):
-        with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(self.capture_skip_details())) as output:
-            self.assertEqual(MODULE.verify_skip_policy({"skippedTests": 1}, Path("result")), [MODULE.CAPTURE_ONLY_TEST])
-        self.assertEqual(output.call_args.args[0][-2:], [MODULE.CAPTURE_ONLY_TEST, "--compact"])
+        with mock.patch.object(MODULE.subprocess, "check_output",
+                                side_effect=self.details_output((MODULE.CAPTURE_ONLY_TEST,))) as output:
+            self.assertEqual(MODULE.verify_skip_policy({"skippedTests": 1}, Path("result")),
+                             [MODULE.CAPTURE_ONLY_TEST])
+        self.assertEqual([call.args[0][-2] for call in output.call_args_list],
+                         [MODULE.CAPTURE_ONLY_TEST, MODULE.DEVICE_FAILED_CLOSE_TEST])
+
+    def test_exactly_the_two_intentional_skips_are_allowed_but_no_third(self):
+        both = (MODULE.CAPTURE_ONLY_TEST, MODULE.DEVICE_FAILED_CLOSE_TEST)
+        with mock.patch.object(MODULE.subprocess, "check_output",
+                                side_effect=self.details_output(both)):
+            self.assertEqual(MODULE.verify_skip_policy({"skippedTests": 2}, Path("result")),
+                             list(both))
+        for test_id, reason in (
+            (MODULE.DEVICE_FAILED_CLOSE_TEST, "Test skipped - unexpected failure"),
+            (MODULE.CAPTURE_ONLY_TEST, "Test skipped - unexpected failure"),
+        ):
+            details = self.skip_details(test_id, reason)
+            def output(command, **kwargs):
+                selected = command[command.index("--test-id") + 1]
+                if selected == test_id:
+                    return json.dumps(details)
+                return json.dumps(self.skip_details(selected) if selected in both else
+                                  self.passed_details(selected))
+            with mock.patch.object(MODULE.subprocess, "check_output", side_effect=output):
+                with self.assertRaises(AssertionError):
+                    MODULE.verify_skip_policy({"skippedTests": 2}, Path("result"))
+        with mock.patch.object(MODULE.subprocess, "check_output") as output:
+            for count in [3, -1, True]:
+                with self.subTest(count=count), self.assertRaises(AssertionError):
+                    MODULE.verify_skip_policy({"skippedTests": count}, Path("result"))
+        output.assert_not_called()
 
     def test_other_skips_and_inconsistent_capture_results_fail_closed(self):
         for field, value in [("testIdentifier", "VaultTests/testAnotherTest()"), ("testResult", "Passed"), ("testRuns", [])]:
@@ -80,13 +141,6 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(details)):
             with self.assertRaises(AssertionError):
                 MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
-
-    def test_multiple_skips_are_rejected_even_if_the_catalog_is_one_of_them(self):
-        with mock.patch.object(MODULE.subprocess, "check_output") as output:
-            for count in [2, 3, -1, True]:
-                with self.subTest(count=count), self.assertRaises(AssertionError):
-                    MODULE.verify_skip_policy({"skippedTests": count}, Path("result"))
-        output.assert_not_called()
 
     def test_missing_capture_result_cannot_excuse_a_skipped_required_test(self):
         with mock.patch.object(MODULE.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, ["xcrun"])):
@@ -142,6 +196,16 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                    "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}]}
         return summary, {"testNodes": cases}
 
+    def test_two_shards_require_disjoint_complete_inventory(self):
+        summary, tree = self.inventory()
+        a, b = [{"testNodes": tree["testNodes"][i::2]} for i in range(2)]
+        self.assertEqual(MODULE.verify_test_inventory(summary, [a, b]),
+                         MODULE.verify_test_inventory(summary, tree))
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, [a, a])
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, [b])
+
     def test_complete_current_inventory_passes(self):
         summary, tree = self.inventory()
         counts = MODULE.verify_test_inventory(summary, tree)
@@ -153,9 +217,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertNotIn("VaultTests/testSetupPrivateWork()", self.selectors)
 
     def test_required_suite_cases_cannot_be_replaced_by_unrelated_passes(self):
-        suites = {"AppThemePreferencesTests", "PrivateCredentialWorkTests", "PrivateWorkEffectsTests",
-                  "PrivateWorkRootDrainTests", "QrBoundaryVectorTests", "WalletPresentationChannelTests",
-                  "WalletSettingsChannelTests"}
+        suites = {"AppThemePreferencesTests", "PrivateWorkEffectsTests",
+                  "PrivateWorkRootDrainTests", "WalletPresentationChannelTests"}
         for suite in sorted(suites):
             names = {name for name in self.selectors if name.startswith(suite + "/")}
             self.assertTrue(names, suite)
@@ -199,7 +262,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_partial_suite_cannot_pass_even_when_every_critical_selector_passes(self):
         summary, tree = self.inventory()
-        suite = "OneTimeAddressVerificationPreferenceTests"
+        suite = "RustCredentialUnlockTests"
         tree["testNodes"] = [row for row in tree["testNodes"] if not row["nodeIdentifier"].startswith(suite + "/")]
         summary["passedTests"] = len(tree["testNodes"])
         with self.assertRaisesRegex(AssertionError, "partial native suite"):
@@ -245,12 +308,26 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             with self.subTest(status=status), self.assertRaises(AssertionError):
                 MODULE.verify_test_inventory(summary, tree)
 
-    def test_tree_accepts_only_the_exact_capture_catalog_skip(self):
+    def test_tree_accepts_only_the_two_intentional_skips(self):
         summary, tree = self.inventory()
         summary["skippedTests"] = 1
         tree["testNodes"].append({"nodeType": "Test Case", "nodeIdentifier": MODULE.CAPTURE_ONLY_TEST, "result": "Skipped"})
         MODULE.verify_test_inventory(summary, tree)
         tree["testNodes"][-1]["nodeIdentifier"] = "RecoveryTests/testRequiredRecovery()"
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, tree)
+        summary, tree = self.inventory()
+        summary["skippedTests"] = 2
+        summary["passedTests"] -= 1
+        tree["testNodes"] = [row for row in tree["testNodes"]
+                             if row["nodeIdentifier"] != MODULE.DEVICE_FAILED_CLOSE_TEST]
+        tree["testNodes"].extend([
+            {"nodeType": "Test Case", "nodeIdentifier": MODULE.CAPTURE_ONLY_TEST, "result": "Skipped"},
+            {"nodeType": "Test Case", "nodeIdentifier": MODULE.DEVICE_FAILED_CLOSE_TEST, "result": "Skipped"},
+        ])
+        MODULE.verify_test_inventory(summary, tree)
+        tree["testNodes"].append({"nodeType": "Test Case", "nodeIdentifier": "RecoveryTests/testThirdSkip()", "result": "Skipped"})
+        summary["skippedTests"] = 3
         with self.assertRaises(AssertionError):
             MODULE.verify_test_inventory(summary, tree)
 
@@ -265,11 +342,10 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         self.assertFalse(set(MODULE.REQUIRED_TESTS) - self.selectors)
-        self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testRustCoinRoundForwardsBothTexMembers()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
-        self.assertIn("SharedSpendTests/testSigningRoundReviewEnforcesTheRustMemberLimit()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testIndependentReviewRequiresCorrelationFacts()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("SharedSpendTests/testSigningRoundReviewByteLimitAlsoBoundsVotingMembers()", MODULE.REQUIRED_TESTS)
 
     def _run_main(self, root, summary, tree, *, bad_run=False, changed=False):
@@ -286,7 +362,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                  network="mainnet", xcresult=root, expect_no_recovery_design_attachments=False)), \
              mock.patch.object(MODULE, "source_identity", side_effect=[source, {**source, "tree": "changed"} if changed else source]), \
              mock.patch.object(MODULE.subprocess, "check_output", side_effect=result):
-            MODULE.main()
+            with contextlib.redirect_stdout(io.StringIO()):
+                MODULE.main()
 
     def test_missing_native_case_cannot_publish_partial_pass_reports(self):
         summary, tree = self.inventory()

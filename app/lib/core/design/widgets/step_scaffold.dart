@@ -8,6 +8,7 @@ import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
 import '../motion/vault_motion.dart';
+import '../theme/design_tokens.dart' show VaultMotion;
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
@@ -136,7 +137,11 @@ class StepScaffold extends StatelessWidget {
 
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
-      progress == null && hero == null && body == null && title != null;
+      navigationTitle == null &&
+      progress == null &&
+      hero == null &&
+      body == null &&
+      title != null;
 
   @override
   Widget build(BuildContext context) {
@@ -218,6 +223,7 @@ class StepScaffold extends StatelessWidget {
     final barHeight = _TopBar.heightFor(context, barTitle);
     final under = topInset + barHeight;
     final contentRevealStart = revealIndex;
+    final pushedBody = VaultPageTransition.pushedBodyOf(context);
     final page = Actions(
       actions: <Type, Action<Intent>>{
         EditableTextTapOutsideIntent:
@@ -298,10 +304,19 @@ class StepScaffold extends StatelessWidget {
                                                 for (final (index, child)
                                                     in content.indexed)
                                                   Reveal(
-                                                    index:
-                                                        contentRevealStart +
-                                                        index,
-                                                    enabled: animateContent,
+                                                    index: pushedBody == null
+                                                        ? contentRevealStart +
+                                                              index
+                                                        : 0,
+                                                    enabled:
+                                                        pushedBody ??
+                                                        animateContent,
+                                                    duration: pushedBody == null
+                                                        ? VaultMotion.entrance
+                                                        : VaultMotion.page,
+                                                    offset: pushedBody == null
+                                                        ? 10
+                                                        : 12,
                                                     child: child,
                                                   ),
                                               ],
@@ -360,4 +375,28 @@ class StepScaffold extends StatelessWidget {
       child: VaultIosEdgeBack(enabled: !backFenced, onBack: back, child: page),
     );
   }
+}
+
+/// Reveal the whole field after focus moves or the IME resizes the step body.
+class StepFieldReveal extends StatelessWidget {
+  const StepFieldReveal({super.key, required this.focus, required this.child});
+  final FocusNode focus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: focus,
+    child: child,
+    builder: (context, child) {
+      MediaQuery.viewInsetsOf(context);
+      if (focus.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && focus.hasFocus) {
+            Scrollable.ensureVisible(context, alignment: .5);
+          }
+        });
+      }
+      return child!;
+    },
+  );
 }

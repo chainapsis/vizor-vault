@@ -114,7 +114,32 @@ fn account_reveal_rejects_foreign_receive_cancelled_tampered_and_late_claims() {
                 crate::vault_custody_export_cancel(begun.lease.clone()),
                 VaultNativeStatus::Ok
             ),
-            3 => prepared.counter[0] ^= 1,
+            3 => {
+                prepared.counter[0] ^= 1;
+                // Native readback bytes are no longer ACK fields.
+                assert_eq!(
+                    raw_call(
+                        4,
+                        [
+                            &[],
+                            &prepared.doc,
+                            &prepared.counter,
+                            &[],
+                            &[],
+                            &[],
+                            &prepared.token,
+                            &[],
+                        ]
+                    )
+                    .code,
+                    INVALID
+                );
+                // An uncommitted ACK drops the staged export authorization.
+                assert_ne!(
+                    raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+                    OK
+                );
+            }
             4 => gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1)),
             5 => {
                 assert_eq!(call(6, [&[]; 8]).code, OK);

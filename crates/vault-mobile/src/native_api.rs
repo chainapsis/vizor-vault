@@ -74,6 +74,7 @@ pub enum VaultNativeStatus {
     ExpiryOutOfRange = 31,
     PqTransparentNotOwned = 33,
     MultipleExternalRecipients = 34,
+    RetiredRequest = 35,
 }
 
 impl VaultNativeStatus {
@@ -92,6 +93,7 @@ impl VaultNativeStatus {
             Self::OneTimeAddressVerificationDisabled => "one_time_address_verification_disabled",
             Self::UnsupportedRequest => "unsupported_request",
             Self::UnsupportedVersion => "unsupported_version",
+            Self::RetiredRequest => "retired_request",
             Self::RoundContinuationUnavailable => "round_continuation_unavailable",
             Self::ExternalSaplingRecipient => "external_sapling_recipient",
             Self::OrchardInflow => "orchard_inflow",
@@ -194,6 +196,8 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
 }
 
 #[cfg(test)]
+mod packet_schema;
+#[cfg(test)]
 pub(crate) mod status_table;
 
 #[cfg(test)]
@@ -236,7 +240,7 @@ mod tests {
         let names: Vec<_> = (0..=u32::from(u8::MAX))
             .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
             .collect();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();

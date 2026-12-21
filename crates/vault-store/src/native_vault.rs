@@ -144,10 +144,10 @@ pub(crate) struct FreshVaultSigningContext {
     orchard_sk: Option<Box<Zeroizing<[u8; 32]>>>,
 }
 
-/// Operation-local prepared keys. Only byte encodings owned by this crate are
-/// retained; dependency key objects are reconstructed at the signing boundary.
+/// Operation-local prepared keys. The authorizing key is borrowed by scoped
+/// signing workers from one erasing allocation.
 pub(crate) struct PreparedOperationSigningKeys {
-    orchard_sk: Box<Zeroizing<[u8; 32]>>,
+    ask: Box<crate::inline_key_slot::InlineKeySlot<orchard::keys::SpendAuthorizingKey>>,
     transparent_children: BTreeMap<TransparentChildId, Box<Zeroizing<[u8; 32]>>>,
     sapling: BTreeMap<SaplingKeyScope, Box<Zeroizing<[u8; 96]>>>,
 }
@@ -284,31 +284,19 @@ impl FreshVaultSigningContext {
 
     /// Derives each claimed own Quantum-Safe key from the seed and refuses any claim
     /// it does not own. Runs before signing keys are prepared, while the seed exists.
-    pub(crate) fn prove_pq_own_keys(
-        &self,
-        claims: &[vault_core::bonsai::PqOwnKeyClaim],
-    ) -> Result<(), vault_core::bonsai::PqError> {
-        if claims.is_empty() {
-            return Ok(());
-        }
+    pub(crate) fn prove_pq_own_keys<'a>(
+        &'a self,
+        claims: &'a [vault_core::bonsai::PqOwnKeyClaim],
+    ) -> Result<vault_core::bonsai::ProvenPqOwnKeys<'a>, vault_core::bonsai::PqError> {
         let seed = self
             .seed
             .as_ref()
             .ok_or(vault_core::bonsai::PqError::Signing)?;
-        let account = self.identity.pq_account()?;
-        vault_core::bonsai::prove_own_keys(seed.as_slice(), &account, claims)
-    }
-
-    pub(crate) fn sign_coin_member(
-        &self,
-        payment: vault_core::spend::ValidatedSpend,
-        approval: vault_core::signing_round_verification::ApprovedPaymentMember,
-    ) -> Result<Vec<vault_protocol::ActionSignature>, vault_core::bonsai::PqError> {
-        let seed = self
-            .seed
-            .as_ref()
-            .ok_or(vault_core::bonsai::PqError::Signing)?;
-        vault_core::bonsai::sign_coin_member(payment, approval, seed.as_slice())
+        vault_core::bonsai::ProvenPqOwnKeys::prove(
+            seed.as_slice(),
+            self.identity.pq_account()?,
+            claims,
+        )
     }
 
     pub(crate) fn prepare_signing_keys(
@@ -390,8 +378,16 @@ impl FreshVaultSigningContext {
         }
         let orchard_sk = self.orchard_sk.take().ok_or(VaultError::SigningFailed)?;
         self.seed = None;
+        let sk = Option::<orchard::keys::SpendingKey>::from(
+            orchard::keys::SpendingKey::from_bytes(**orchard_sk),
+        )
+        .map(crate::inline_key_slot::InlineKeySlot::new)
+        .ok_or(VaultError::DerivationFailed)?;
+        let ask = Box::new(crate::inline_key_slot::InlineKeySlot::new(
+            orchard::keys::SpendAuthorizingKey::from(sk.as_ref()),
+        ));
         Ok(PreparedOperationSigningKeys {
-            orchard_sk,
+            ask,
             transparent_children,
             sapling,
         })
@@ -436,12 +432,8 @@ impl PreparedOperationSigningKeys {
             .map(crate::inline_key_slot::InlineKeySlot::new)
             .map_err(|_| VaultError::DerivationFailed)
     }
-    pub(crate) fn orchard_spending_key(
-        &self,
-    ) -> Result<crate::inline_key_slot::InlineKeySlot<orchard::keys::SpendingKey>, VaultError> {
-        Option::from(orchard::keys::SpendingKey::from_bytes(**self.orchard_sk))
-            .map(crate::inline_key_slot::InlineKeySlot::new)
-            .ok_or(VaultError::DerivationFailed)
+    pub(crate) fn authorizing_key(&self) -> &orchard::keys::SpendAuthorizingKey {
+        self.ask.as_ref().as_ref()
     }
 
     pub(crate) fn transparent_secret_key(
@@ -879,19 +871,34 @@ impl VaultMaterial {
         key: &orchard::keys::SpendingKey,
         transparent: &transparent::keys::AccountPrivKey,
     ) -> Result<AccountExport, VaultError> {
+        let sapling = crate::derive_sapling_dfvk(self.network, self.account_index, seed)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        self.export_viewing_keys(
+            seed,
+            FullViewingKey::from(key).to_bytes(),
+            sapling.to_bytes(),
+            transparent,
+        )
+    }
+
+    fn export_viewing_keys(
+        &self,
+        seed: &[u8],
+        orchard: [u8; 96],
+        sapling: [u8; 128],
+        transparent: &transparent::keys::AccountPrivKey,
+    ) -> Result<AccountExport, VaultError> {
         let params = crate::network_params(self.network);
         let transparent_account_pubkey: [u8; 65] = transparent
             .to_account_pubkey()
             .serialize()
             .try_into()
             .map_err(|_| VaultError::DerivationFailed)?;
-        let sapling = crate::derive_sapling_dfvk(self.network, self.account_index, seed)
-            .map_err(|_| VaultError::DerivationFailed)?;
         let ufvk = Ufvk::try_from_items(
             Revision::R0,
             vec![
-                Uitem::Data(Fvk::Orchard(FullViewingKey::from(key).to_bytes())),
-                Uitem::Data(Fvk::Sapling(sapling.to_bytes())),
+                Uitem::Data(Fvk::Orchard(orchard)),
+                Uitem::Data(Fvk::Sapling(sapling)),
                 Uitem::Data(Fvk::P2pkh(transparent_account_pubkey)),
             ],
         )
@@ -982,6 +989,12 @@ impl VaultMaterial {
             orchard,
             transparent,
         )?);
+        Self::identity_from_export(export)
+    }
+
+    fn identity_from_export(
+        export: TemporaryAccountExport,
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
         let signing_account = SigningAccountContext::from_account_export(export.export())
             .map_err(|_| VaultError::DerivationFailed)?;
         let account = signing_account.account_context();
@@ -1015,14 +1028,52 @@ impl VaultMaterial {
         &self,
         seed: &[u8],
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
-        let mut identity = self.process_viewing_identity_from_seed(seed)?;
-        // Prepare with the same seed before the whole identity can be published.
-        identity.prepared_pq_address = Some(Zeroizing::new(
-            identity
-                .pq_receive_address_from_seed(seed)
-                .map_err(|_| VaultError::DerivationFailed)?,
-        ));
-        Ok(identity)
+        let network = self.network;
+        let index = self.account_index;
+        // Only borrow the seed. Private keys stay in their deriving thread's
+        // erasing slots and every worker joins before the caller drops the seed.
+        std::thread::scope(|scope| {
+            let orchard = std::thread::Builder::new()
+                .spawn_scoped(scope, || {
+                    let sk = crate::derive_spending_key(network, index, seed)
+                        .map_err(|_| VaultError::DerivationFailed)?;
+                    Ok::<_, VaultError>(FullViewingKey::from(sk.as_ref()).to_bytes())
+                })
+                .map_err(|_| VaultError::DerivationFailed)?;
+            let pq = std::thread::Builder::new()
+                .spawn_scoped(scope, || {
+                    vault_core::bonsai::prepare_receive_address(seed, network, index)
+                })
+                .map_err(|_| VaultError::DerivationFailed)?;
+            let transparent = transparent::keys::AccountPrivKey::from_seed(
+                &crate::network_params(network),
+                seed,
+                vault_core::zip32_account(index),
+            )
+            .map(crate::inline_key_slot::InlineKeySlot::new)
+            .map_err(|_| VaultError::DerivationFailed)?;
+            let sapling = crate::derive_sapling_dfvk(network, index, seed)
+                .map_err(|_| VaultError::DerivationFailed)?;
+            let orchard = orchard.join().map_err(|_| VaultError::DerivationFailed)??;
+            let export = TemporaryAccountExport::new(self.export_viewing_keys(
+                seed,
+                orchard,
+                sapling.to_bytes(),
+                transparent.as_ref(),
+            )?);
+            drop(transparent);
+            let mut identity = Self::identity_from_export(export)?;
+            let account = identity
+                .pq_account()
+                .map_err(|_| VaultError::DerivationFailed)?;
+            identity.prepared_pq_address = Some(
+                pq.join()
+                    .map_err(|_| VaultError::DerivationFailed)?
+                    .and_then(|address| address.bind(&account))
+                    .map_err(|_| VaultError::DerivationFailed)?,
+            );
+            Ok(identity)
+        })
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -1380,13 +1431,18 @@ mod tests {
         let keys = context
             .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
             .unwrap();
-        assert!(
-            keys.orchard_spending_key()
-                .unwrap()
-                .as_ref()
-                .to_bytes()
-                .as_slice()
-                == orchard.as_slice()
+        let expected = crate::derive_spending_key(
+            context.identity.binding.network,
+            context.identity.binding.account_index,
+            seed.as_slice(),
+        )
+        .unwrap();
+        let expected_ask = crate::inline_key_slot::InlineKeySlot::new(
+            orchard::keys::SpendAuthorizingKey::from(expected.as_ref()),
+        );
+        assert_eq!(
+            orchard::keys::SpendValidatingKey::from(keys.authorizing_key()),
+            orchard::keys::SpendValidatingKey::from(expected_ask.as_ref())
         );
         // SAFETY: The boxed context stays allocated and exclusively owned even
         // though its optional payloads were moved. Observe bytes through asm.
@@ -1467,7 +1523,10 @@ mod tests {
                 assert_eq!(seed_derivations_on_this_thread(), before + 1);
 
                 let keys = material().pq_account_keys(passphrase, &prepared).unwrap();
-                assert_eq!((keys.start_index(), keys.public_keys().len()), (0, 2));
+                assert_eq!(
+                    (keys.start_index(), keys.public_keys().len()),
+                    (0, usize::from(vault_protocol::pq_keys::ACCOUNT_QR_PQ_KEYS))
+                );
                 let commitment =
                     single_key::commitment(ParameterSet::Bonsai, &keys.public_keys()[0]).unwrap();
                 assert!(parsed.commitment() == &commitment);

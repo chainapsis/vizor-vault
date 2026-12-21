@@ -42,7 +42,7 @@ fn decode_rejection_aborts_only_the_exact_successor_or_replacement() {
         abi_next_request_replacement,
     ] {
         let (scan, candidate, response, payload) = stage(fixture);
-        let original = Zeroizing::new(redisplay(&response).unwrap().metadata().to_vec());
+        let original = Zeroizing::new(redisplay(&response, NOW_MS).unwrap().metadata().to_vec());
         assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
         assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
         assert!(matches!(
@@ -51,7 +51,7 @@ fn decode_rejection_aborts_only_the_exact_successor_or_replacement() {
         ));
         assert!(payload.upgrade().is_some());
         assert_eq!(
-            redisplay(&response).unwrap().metadata(),
+            redisplay(&response, NOW_MS).unwrap().metadata(),
             original.as_slice()
         );
         assert!(commit_prepared(&candidate.candidate, candidate.binding.as_bytes()).is_err());
@@ -60,6 +60,7 @@ fn decode_rejection_aborts_only_the_exact_successor_or_replacement() {
             let viewing = viewing_api::owner().lock().unwrap();
             RoundTerminalCancelToken(
                 viewing
+                    .scans
                     .round
                     .accepted
                     .as_ref()
@@ -124,7 +125,7 @@ fn staged_abort_joins_snapshot_cleanup_before_restoring_predecessor() {
     assert!(commit_prepared(&candidate.candidate, candidate.binding.as_bytes()).is_err());
     drop(snapshot);
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
 }
 
 #[test]
@@ -169,6 +170,7 @@ fn initial_commit_publishes_exact_immutable_review_and_one_receipt() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     assert!(matches!(
@@ -182,9 +184,10 @@ fn initial_commit_publishes_exact_immutable_review_and_one_receipt() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
-    let approved = approve(committed.review(), candidate.binding).unwrap();
+    let approved = approve(committed.review(), candidate.binding, NOW_MS).unwrap();
     rollback_authorization(approved.lease).unwrap();
     terminal_cancel(committed.terminal_cancel()).unwrap();
     assert!(commit_prepared(&candidate.candidate, candidate.binding.as_bytes()).is_err());
@@ -207,9 +210,9 @@ fn staged_commit_destroys_response_only_after_commit_and_preserves_delivery_rule
         let committed =
             commit_prepared(&candidate.candidate, candidate.binding.as_bytes()).unwrap();
         assert!(payload.upgrade().is_none());
-        assert!(redisplay(&response).is_err());
+        assert!(redisplay(&response, NOW_MS).is_err());
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
         drop(viewing);
         assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
         assert!(review(committed.review()).is_err());
@@ -223,7 +226,7 @@ fn original_scan_cleans_up_committed_but_undelivered_replacement() {
     let committed = commit_prepared(&candidate.candidate, candidate.binding.as_bytes()).unwrap();
     assert_eq!(cancel_intake(&scan.scan), Ok(()));
     assert!(payload.upgrade().is_none());
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert!(review(committed.review()).is_err());
     assert!(matches!(
         prepared_state(&candidate.candidate),
@@ -233,6 +236,7 @@ fn original_scan_cleans_up_committed_but_undelivered_replacement() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -261,7 +265,7 @@ fn old_handoff_cannot_cancel_a_later_scan_even_after_that_scan_rolls_back() {
     cancel_intake(&next.scan).unwrap();
     assert!(abort_prepared(&candidate.candidate).is_err());
     assert!(prepared_state(&candidate.candidate).is_err());
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
 }
 
 #[test]
@@ -277,11 +281,12 @@ fn prepared_replay_keeps_exact_response_without_candidate_or_commit() {
     };
     assert_eq!(replay.response.handle, response.handle);
     assert_eq!(replay.response.acknowledgement, response.acknowledgement);
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
     assert!(
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .commit_receipt
             .is_none()
@@ -306,7 +311,7 @@ fn prepared_snapshot_and_predecessor_drain_after_lifecycle_invalidation() {
     drop(snapshot);
     assert!(review_payload.upgrade().is_none());
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     assert!(prepared_state(&candidate.candidate).is_err());
 }
 
@@ -375,6 +380,7 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     assert!(matches!(
@@ -386,6 +392,7 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .commit_receipt
             .is_none()
@@ -394,10 +401,11 @@ fn prepared_worker_fault_refuses_commit_without_rotating_the_predecessor() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
 }
 
 #[test]
@@ -412,6 +420,7 @@ fn commit_receipt_refuses_a_sticky_accounting_fault_at_the_final_drop_fence() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     release_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -423,6 +432,7 @@ fn commit_receipt_refuses_a_sticky_accounting_fault_at_the_final_drop_fence() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(false);
     assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
@@ -447,11 +457,12 @@ fn exact_cancel_during_preparation_cannot_publish_a_candidate_or_rotate_predeces
         release_pause(&PREPARE_FINAL_FENCE_PAUSE);
         assert!(worker.join().unwrap().is_err());
         assert_eq!(cancelled, Err(VaultNativeStatus::Pending));
-        assert!(!redisplay(&response).unwrap().metadata().is_empty());
+        assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
         assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .commit_receipt
                 .is_none()
@@ -476,7 +487,7 @@ fn lifecycle_retirement_during_preparation_prevents_late_candidate_publication()
     assert!(worker.join().unwrap().is_err());
     assert_eq!(invalidated, VaultNativeStatus::Pending);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
 }
 
 #[test]
@@ -485,8 +496,8 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     let (_, candidate, response, payload) = stage(abi_next_request_successor);
     let generation = {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        let generation = viewing.generation;
-        viewing.generation += 1;
+        let generation = viewing.selection.generation;
+        viewing.selection.generation += 1;
         generation
     };
     assert!(matches!(
@@ -495,8 +506,8 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     ));
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.generation = generation;
-        viewing.round.accepted.as_mut().unwrap().delivery = RoundDeliveryState::DeliveryLost;
+        viewing.selection.generation = generation;
+        viewing.scans.round.accepted.as_mut().unwrap().delivery = RoundDeliveryState::DeliveryLost;
     }
     assert!(matches!(
         commit_prepared(&candidate.candidate, candidate.binding.as_bytes()),
@@ -505,13 +516,14 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .accepted
         .as_mut()
         .unwrap()
         .delivery = RoundDeliveryState::AwaitingExplicitAcknowledgement;
     assert!(payload.upgrade().is_some());
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
 }
 
@@ -556,7 +568,7 @@ fn assert_early_preparation_error_keeps_payload_counted(fault: u8, expected: Vau
     // Guard construction can fail before installing a rollback guard. Join the
     // exact scan normally; do not reset the owner to make the assertion pass.
     let _ = cancel_intake(&scan.scan);
-    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
     terminal_cancel(&terminal).unwrap();
     assert_eq!(
         violations, 0,
@@ -586,10 +598,10 @@ fn canonical_information_replay_reuses_exact_response_without_material_sign_or_c
     .unwrap();
     let first = complete_intake(scan.scan, &request);
     let response = sign_response(&first, &selection);
-    let metadata = redisplay(&response).unwrap().metadata().to_vec();
+    let metadata = redisplay(&response, NOW_MS).unwrap().metadata().to_vec();
     let predecessor = {
         let viewing = viewing_api::owner().lock().unwrap();
-        Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+        Arc::downgrade(&viewing.scans.round.accepted.as_ref().unwrap().accepted)
     };
     let activity = test_activity::counts();
     for malformed in [true, false, false] {
@@ -622,16 +634,17 @@ fn canonical_information_replay_reuses_exact_response_without_material_sign_or_c
                 viewing_api::owner()
                     .lock()
                     .unwrap()
+                    .scans
                     .round
                     .commit_receipt
                     .is_none()
             );
         }
         assert_eq!(test_activity::counts(), activity);
-        assert_eq!(redisplay(&response).unwrap().metadata(), metadata);
+        assert_eq!(redisplay(&response, NOW_MS).unwrap().metadata(), metadata);
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(predecessor.ptr_eq(&Arc::downgrade(
-            &viewing.round.accepted.as_ref().unwrap().accepted
+            &viewing.scans.round.accepted.as_ref().unwrap().accepted
         )));
     }
     terminal_cancel(first.terminal_cancel()).unwrap();

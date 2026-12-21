@@ -200,9 +200,11 @@ class _WalletNamePageState extends State<WalletNamePage> {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
+                padding: EdgeInsets.symmetric(
                   horizontal: 24,
-                  vertical: 40,
+                  vertical: MediaQuery.viewInsetsOf(context).bottom > 0
+                      ? 24
+                      : 40,
                 ),
                 child: Column(
                   children: [
@@ -220,36 +222,39 @@ class _WalletNamePageState extends State<WalletNamePage> {
                     const SizedBox(height: 24),
                     VaultIdentifiedSemantics(
                       identifier: VaultSemanticIds.settingsNameInput,
-                      child: TextField(
-                        controller: _name,
-                        focusNode: _focus,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        enableIMEPersonalizedLearning: false,
-                        smartQuotesType: SmartQuotesType.disabled,
-                        smartDashesType: SmartDashesType.disabled,
-                        spellCheckConfiguration:
-                            const SpellCheckConfiguration.disabled(),
-                        autofillHints: null,
-                        enableInteractiveSelection: false,
-                        contextMenuBuilder: null,
-                        textAlign: TextAlign.center,
-                        textInputAction: TextInputAction.done,
-                        textCapitalization: TextCapitalization.words,
-                        onChanged: (_) => setState(() => _nameError = null),
-                        onSubmitted: (_) => unawaited(_save()),
-                        style: nameStyle,
-                        cursorColor: c.onDarkCard,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          filled: false,
-                          contentPadding: EdgeInsets.zero,
-                          hintText: 'Vault name',
-                          hintStyle: nameStyle.copyWith(
-                            color: c.onDarkCard.withValues(alpha: .6),
+                      child: StepFieldReveal(
+                        focus: _focus,
+                        child: TextField(
+                          controller: _name,
+                          focusNode: _focus,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          enableIMEPersonalizedLearning: false,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          smartDashesType: SmartDashesType.disabled,
+                          spellCheckConfiguration:
+                              const SpellCheckConfiguration.disabled(),
+                          autofillHints: null,
+                          enableInteractiveSelection: false,
+                          contextMenuBuilder: null,
+                          textAlign: TextAlign.center,
+                          textInputAction: TextInputAction.done,
+                          textCapitalization: TextCapitalization.words,
+                          onChanged: (_) => setState(() => _nameError = null),
+                          onSubmitted: (_) => unawaited(_save()),
+                          style: nameStyle,
+                          cursorColor: c.onDarkCard,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            contentPadding: EdgeInsets.zero,
+                            hintText: 'Vault name',
+                            hintStyle: nameStyle.copyWith(
+                              color: c.onDarkCard.withValues(alpha: .6),
+                            ),
                           ),
                         ),
                       ),

@@ -16,6 +16,12 @@ API = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 
 
 class AndroidSourcePartTests(unittest.TestCase):
+    def test_wrong_callback_cannot_claim_camera_delivery(self):
+        value = self.evidence()
+        value["callbackKind"] = "direct_intake"
+        with self.assertRaises(RuntimeError):
+            API["verify_evidence"](value)
+
     def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
         root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
         account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
@@ -200,7 +206,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         conditional = gradle.split("if (sourcePartBoundaryE2e.get()) {", 1)[1]
         self.assertIn("addGeneratedSourceDirectory", conditional)
         self.assertIn('"source-part-boundary-fixtures"', gradle)
-        self.assertIn("CameraFramePolicy.nativePayload", view)
+        self.assertIn("E2ECameraFixturePolicy.nativePayload", view)
         self.assertIn("activity.dispatchCameraFrame(consumer, payload)", view)
         self.assertNotIn("NativeBridge.call(payload)", view)
         self.assertNotIn("boundaryErrorCaptured", view)
@@ -209,18 +215,22 @@ class AndroidSourcePartTests(unittest.TestCase):
         error_path = view.split("private fun receiveResponse", 1)[1].split("val sharedFinal", 1)[0]
         self.assertEqual(error_path.count("recordResponse(response, true)"), 1)
         self.assertIn("captureRecord.noteFailure(reason)", error_path)
-        self.assertIn("activity.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
+        self.assertIn("activity.scanSession.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
         self.assertIn("captureRecord.close", error_path)
         self.assertIn("if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null", view)
         self.assertIn("check(activity.intakeBudgetInput == null && activity.byteBoundaryInput == null)", view)
         self.assertIn("fun sourcePartsSnapshot()", view)
+        self.assertIn(
+            "private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read",
+            view,
+        )
         rebound = view.split("private fun sourcePartRebound", 1)[1].split("fun sourcePartFrameResult", 1)[0]
         self.assertIn("check(record === activeRecord)", rebound)
-        self.assertIn("record.selectedMailbox).read(binding", rebound)
+        self.assertIn("val snapshot = readSelected(ticket, source.id, consumer.handle)", rebound)
         self.assertIn('snapshot["revision"] == 1', rebound)
         self.assertIn('progress["uniqueFragments"] == 1', rebound)
-        self.assertIn("binding.captureGeneration == record.source.admission.generation", rebound)
-        self.assertIn("binding.consumerEpoch == record.consumerEpoch", rebound)
+        self.assertIn("consumer.generation == source.admission.generation", rebound)
+        self.assertIn("record.consumerEpoch == consumer.generation", rebound)
         self.assertIn("activity.unifiedCaptures.sourcePartFrameResult(captureRecord, ordinal, bytes)", view)
         release = view.split("private fun sourcePartReleased", 1)[1].split("fun viewCreated", 1)[0]
         self.assertIn('checkNotNull(record.failure).name.lowercase(Locale.ROOT)', release)

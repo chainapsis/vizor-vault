@@ -10,6 +10,20 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
+/** Thin relay over Rust `vault_appearance_begin` / `vault_appearance_finish`. */
+internal interface AppearanceTicketBackend {
+    fun begin(nowMs: Long): ByteArray?
+    fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
+}
+
+internal object RustAppearanceTicketBackend : AppearanceTicketBackend {
+    override fun begin(nowMs: Long): ByteArray? = NativeBridge.appearanceBegin(nowMs)
+    override fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray? =
+        NativeBridge.appearanceFinish(ticket, workStatus, theme, nowMs)
+}
+
+internal var appearanceTicketBackend: AppearanceTicketBackend = RustAppearanceTicketBackend
+
 /** Only public display preferences cross this channel; no wallet/session authority. */
 internal class AppAppearanceChannel(
     activity: Activity,
@@ -20,12 +34,10 @@ internal class AppAppearanceChannel(
     private val channel = MethodChannel(messenger, "com.keplr.vizor.vault/app_appearance")
     private var repaint: (() -> Unit)? = changed
     private val main = Handler(Looper.getMainLooper())
-    private var request = 0L
 
     private companion object {
         // Serialize across engine replacement, including failed-commit rollback.
         val storage = Executors.newSingleThreadExecutor()
-        const val REQUEST_MS = 1500L
         const val PASSWORD_KEYBOARD_DEFAULT = true
     }
 
@@ -69,7 +81,8 @@ internal class AppAppearanceChannel(
             pinShuffle(call, result)
             return
         }
-        if (call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
+        val bootstrap = call.method == "bootstrapPublicState"
+        if (!bootstrap && call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
             if (call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite") {
                 passwordKeyboard(call, result)
             } else result.notImplemented()
@@ -83,27 +96,74 @@ internal class AppAppearanceChannel(
             result.error("invalid_argument", "Invalid theme request.", null); return
         }
         val context = currentActivity()?.applicationContext ?: return unavailable(result)
-        val ticket = ++request
-        val deadline = SystemClock.elapsedRealtime() + REQUEST_MS
+        val begun = appearanceTicketBackend.begin(SystemClock.elapsedRealtime())
+        if (begun == null || begun.size != 20) return unavailable(result)
+        val b = requireNotNull(AppearanceTicketPacket.decode(begun))
+        val beginStatus = b.status
+        val ticket = b.ticket
+        val deadline = b.deadlineMs
+        if (beginStatus != VaultStatusCode.OK || ticket == 0L) return unavailable(result)
         storage.execute {
-            val observed = try {
-                if (SystemClock.elapsedRealtime() >= deadline) null
-                else if (theme != null) AppThemePreferences.write(context, theme)
-                else AppThemePreferences.read(context)
-            } catch (_: Exception) { null }
+            var workStatus = AppearanceWork.FAILED
+            var observed: AppTheme? = null
+            try {
+                if (SystemClock.elapsedRealtime() < deadline) {
+                    observed = if (theme != null) AppThemePreferences.write(context, theme)
+                    else AppThemePreferences.read(context)
+                    workStatus = AppearanceWork.OK
+                }
+            } catch (_: Exception) {
+                workStatus = AppearanceWork.FAILED
+            }
+            val preferences = mutableMapOf<String, Any>("version" to 1)
+            if (bootstrap) {
+                // Use the same storage queue and defaults as individual reads.
+                for ((name, key, default) in listOf(
+                    Triple("pinShuffle", "pin_shuffle", true),
+                    Triple("setupComplete", "pin_shuffle_setup_complete", false),
+                    Triple("passwordKeyboard", "password_keyboard", PASSWORD_KEYBOARD_DEFAULT),
+                )) {
+                    try {
+                        preferences[name] = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
+                            .getBoolean(key, default)
+                    } catch (_: Exception) {
+                        // An absent field is unreadable, never a confirmed setting.
+                    }
+                }
+            }
+            val themeCode = when (observed) {
+                AppTheme.LIGHT -> AppearanceTheme.LIGHT
+                AppTheme.DARK -> AppearanceTheme.DARK
+                else -> AppearanceTheme.SYSTEM
+            }
             main.post {
+                val finished = appearanceTicketBackend.finish(
+                    ticket, workStatus, themeCode, SystemClock.elapsedRealtime(),
+                )
                 val activity = currentActivity()
-                if (activity == null || ticket != request || observed == null ||
-                    SystemClock.elapsedRealtime() >= deadline) {
+                if (activity == null || finished == null || finished.size != 16) {
+                    return@post unavailable(result)
+                }
+                val f = requireNotNull(AppearanceResultPacket.decode(finished))
+                val status = f.status
+                val outcome = f.outcome
+                val approvedTheme = when (f.theme) {
+                    AppearanceTheme.LIGHT -> AppTheme.LIGHT
+                    AppearanceTheme.DARK -> AppTheme.DARK
+                    else -> AppTheme.SYSTEM
+                }
+                val apply = f.apply
+                if (status != VaultStatusCode.OK || outcome != AppearanceOutcome.COMPLETED || apply != 1) {
                     return@post unavailable(result)
                 }
                 try {
-                    AppAppearance.apply(activity, observed)
+                    AppAppearance.apply(activity, approvedTheme)
                     repaint?.invoke()
                 } catch (_: Exception) {
                     return@post unavailable(result)
                 }
-                result.success(mapOf("version" to 1, "theme" to observed.wire))
+                preferences["theme"] = approvedTheme.wire
+                result.success(preferences)
             }
         }
     }

@@ -67,11 +67,12 @@ class NameBoundary(unittest.TestCase):
     def test_derived_paint_stays_in_the_live_context_projection(self):
         # Retained Home names are checked by behaviour in
         # app/test/wallet_display_owner_test.dart, not by source shape.
-        controller=(ROOT/'app/lib/app/app_controller.dart').read_text()
+        controller='\n'.join(p.read_text() for p in (ROOT/'app/lib/app').glob('app_*.dart'))
         owner=(ROOT/'app/lib/features/wallet/state/wallet_display_owner.dart').read_text()
         discard=owner.split('void discardIdentity() {',1)[1].split('\n  }',1)[0]
         self.assertIn('_displayIdentity = null;',discard)
-        session=controller.split('void onNativeSessionState(SessionState state) {',1)[1].split('\n  }',1)[0]
+        events=(ROOT/'app/lib/app/app_session.dart').read_text()
+        session=events.split('void _onNativeSessionState(SessionState state) {',1)[1].split('\n  }',1)[0]
         changed_context=session.split('if (previous != null && previous.context != state.context) {',1)[1].split('\n    }',1)[0]
         self.assertIn('displayOwner.discardIdentity();',changed_context)
         self.assertNotIn("? 'Wallet' : 'Vault $selectedWalletNumber'",controller)

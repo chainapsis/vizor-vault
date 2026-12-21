@@ -16,7 +16,7 @@ fn intake(
             return Err(status);
         }
     }
-    let hidden = crate::vault_round_camera_stopped(begun.scan);
+    let hidden = crate::round_camera_stopped_test(begun.scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let result = crate::vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -24,7 +24,7 @@ fn intake(
 }
 
 fn metadata(response: crate::VaultRoundResponseHandle) -> Value {
-    let result = crate::vault_round_redisplay(response);
+    let result = crate::vault_round_redisplay(response, NOW_MS);
     let bytes = Buffer(result.metadata_json);
     assert_eq!(result.status, VaultNativeStatus::Ok);
     serde_json::from_slice(bytes.bytes()).unwrap()
@@ -56,6 +56,7 @@ fn finish_public(
             ready.review.clone(),
             reviewed.review_binding.as_ptr(),
             reviewed.review_binding.len(),
+            NOW_MS,
         )
     };
     assert_eq!(approved.status, VaultNativeStatus::Ok);
@@ -65,6 +66,7 @@ fn finish_public(
             approved.lease,
             selection.payload.as_ptr(),
             selection.payload.len(),
+            NOW_MS,
         )
     };
     assert_eq!(finished.status, VaultNativeStatus::Ok);
@@ -108,7 +110,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
         let baseline = metadata(prior.clone().into());
         let (prior_owner, operation_id) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = &viewing.round.accepted.as_ref().unwrap().accepted;
+            let accepted = &viewing.scans.round.accepted.as_ref().unwrap().accepted;
             (
                 Arc::downgrade(accepted),
                 accepted.binding.request.operation_id,
@@ -156,7 +158,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
             let viewing = viewing_api::owner().lock().unwrap();
             assert!(Arc::ptr_eq(
                 &prior_owner.upgrade().unwrap(),
-                &viewing.round.accepted.as_ref().unwrap().accepted
+                &viewing.scans.round.accepted.as_ref().unwrap().accepted
             ));
         }
         let valid = intake(&setup.request).unwrap();
@@ -164,7 +166,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
         assert_ne!(valid.terminal_cancel.bytes, prior_terminal.0.bytes);
         let signed = finish_public(&valid, &setup.selection);
         assert_request_metadata(&setup.request, &metadata(signed));
-        let stale = crate::vault_round_redisplay(prior.clone().into());
+        let stale = crate::vault_round_redisplay(prior.clone().into(), NOW_MS);
         let bytes = Buffer(stale.metadata_json);
         assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
         assert!(bytes.bytes().is_empty());
@@ -190,7 +192,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
         assert_request_metadata(&setup.request, &baseline);
         let prior_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
-            Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+            Arc::downgrade(&viewing.scans.round.accepted.as_ref().unwrap().accepted)
         };
         let next = replacement(&setup.request);
         assert_ne!(
@@ -212,7 +214,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
             let viewing = viewing_api::owner().lock().unwrap();
             assert!(Arc::ptr_eq(
                 &prior_prefix.upgrade().unwrap(),
-                &viewing.round.accepted.as_ref().unwrap().accepted
+                &viewing.scans.round.accepted.as_ref().unwrap().accepted
             ));
         }
         let adopted = intake(&next).unwrap();
@@ -230,7 +232,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
             VaultNativeStatus::InvalidHandle
         );
         assert_eq!(metadata(current), current_metadata);
-        let old = crate::vault_round_redisplay(original);
+        let old = crate::vault_round_redisplay(original, NOW_MS);
         let bytes = Buffer(old.metadata_json);
         assert_eq!(old.status, VaultNativeStatus::InvalidHandle);
         assert!(bytes.bytes().is_empty());

@@ -3,38 +3,43 @@
 
 use super::*;
 
-const BIND: u32 = 1;
-const PROTECT: u32 = 2;
-const OBSERVE: u32 = 3;
-const SETTLE: u32 = 4;
-const WORD_SETTLED: u32 = 5;
-const RETRY: u32 = 6;
-const READY: u32 = 7;
-const REMOVED: u32 = 8;
-const DETACH: u32 = 9;
-const SNAPSHOT: u32 = 10;
+pub(crate) const BIND: u32 = 1;
+pub(crate) const PROTECT: u32 = 2;
+pub(crate) const OBSERVE: u32 = 3;
+pub(crate) const SETTLE: u32 = 4;
+pub(crate) const WORD_SETTLED: u32 = 5;
+pub(crate) const RETRY: u32 = 6;
+pub(crate) const READY: u32 = 7;
+pub(crate) const REMOVED: u32 = 8;
+pub(crate) const DETACH: u32 = 9;
+pub(crate) const SNAPSHOT: u32 = 10;
 
-const OS_SAFE: u32 = 4;
-const SURFACES_SAFE: u32 = 8;
-const WORD_BORROW: u32 = 16;
-const NATIVE_FAULT: u32 = 32;
-const FORCE: u32 = 64;
-const SELECTION_RETIRED: u32 = 128;
-const DID_REMOVE: u32 = 256;
-const ATTACH: u32 = 512;
+pub(crate) const OS_SAFE: u32 = 4;
+pub(crate) const SURFACES_SAFE: u32 = 8;
+pub(crate) const WORD_BORROW: u32 = 16;
+pub(crate) const NATIVE_FAULT: u32 = 32;
+pub(crate) const FORCE: u32 = 64;
+pub(crate) const SELECTION_RETIRED: u32 = 128;
+pub(crate) const DID_REMOVE: u32 = 256;
+pub(crate) const ATTACH: u32 = 512;
+// The custody inventory, in the two low bits of the facts.
+pub(crate) const INVENTORY_DEFERRED: u32 = 0;
+pub(crate) const INVENTORY_EMPTY: u32 = 1;
+pub(crate) const INVENTORY_OCCUPIED: u32 = 2;
+pub(crate) const INVENTORY_UNAVAILABLE: u32 = 3;
 const KNOWN_FACTS: u32 = 1023;
 const MAX_EPOCH: u64 = i64::MAX as u64;
 
-pub(super) const HELD: u32 = 1;
-const RELEASABLE: u32 = 2;
-const PUBLISH: u32 = 4;
-const INSTALL: u32 = 8;
-const ATTACHED: u32 = 16;
-const EXHAUSTED: u32 = 32;
+pub(crate) const HELD: u32 = 1;
+pub(crate) const RELEASABLE: u32 = 2;
+pub(crate) const PUBLISH: u32 = 4;
+pub(crate) const INSTALL: u32 = 8;
+pub(crate) const ATTACHED: u32 = 16;
+pub(crate) const EXHAUSTED: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
-enum State {
+pub(crate) enum State {
     Open = 1,
     Locked = 2,
     Empty = 3,
@@ -68,7 +73,7 @@ struct Tuple {
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
-enum Reply {
+pub(crate) enum Reply {
     Snapshot = 0,
     Remove = 1,
     Released = 2,
@@ -119,7 +124,7 @@ pub(super) struct PrivacyCover {
 
 impl PrivacyCover {
     pub(super) fn inventory_unavailable(&self) -> bool {
-        self.inventory == 3
+        self.inventory == INVENTORY_UNAVAILABLE
     }
 }
 
@@ -133,7 +138,7 @@ impl Default for PrivacyCover {
                 selection: 1,
                 state: State::Unavailable,
             },
-            inventory: 0,
+            inventory: INVENTORY_DEFERRED,
             attached: false,
             held: true,
             waiting: false,
@@ -401,16 +406,19 @@ impl PrivacyCover {
 mod tests;
 
 fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
-    if facts & NATIVE_FAULT != 0 || owner.session_control.cleanup_faulted() || inventory == 3 {
+    if facts & NATIVE_FAULT != 0
+        || owner.lifecycle.session_control.cleanup_faulted()
+        || inventory == INVENTORY_UNAVAILABLE
+    {
         State::Unavailable
-    } else if owner.session_control.lock_pending() || owner.wallet_transition {
+    } else if owner.lifecycle.session_control.lock_pending() || owner.selection.wallet_transition {
         State::LockUnconfirmed
-    } else if owner.wallet.is_some() && selected_identity(owner).is_some() {
+    } else if owner.selection.wallet.is_some() && selected_identity(owner).is_some() {
         State::Open
     } else {
         match inventory {
-            1 => State::Empty,
-            2 => State::Locked,
+            INVENTORY_EMPTY => State::Empty,
+            INVENTORY_OCCUPIED => State::Locked,
             _ => State::Unavailable,
         }
     }
@@ -418,11 +426,12 @@ fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
 
 fn releasable(owner: &ViewingOwner, state: State) -> bool {
     state.guidance()
-        || (!owner.wallet_transition
-            && !owner.session_control.lock_or_fault()
-            && owner.pending.is_none()
-            && owner.pending_hidden.is_none()
+        || (!owner.selection.wallet_transition
+            && !owner.lifecycle.session_control.lock_or_fault()
+            && owner.selection.pending.is_none()
+            && owner.selection.pending_hidden.is_none()
             && owner
+                .selection
                 .closing_hidden
                 .as_ref()
                 .is_none_or(|value| !value.has_claims()))
@@ -481,29 +490,34 @@ pub extern "C" fn vault_privacy_transition(
             None
         };
         let mut owner = healthy_lock()?;
-        if event != BIND && context != owner.privacy_cover.owner {
+        if event != BIND && context != owner.lifecycle.privacy_cover.owner {
             return Err(VaultNativeStatus::ViewingStale);
         }
         if event != SNAPSHOT && facts & 3 != 0 {
-            owner.privacy_cover.inventory = facts & 3;
+            owner.lifecycle.privacy_cover.inventory = facts & 3;
         }
         let next = if event == SNAPSHOT {
-            owner.privacy_cover.current.state
+            owner.lifecycle.privacy_cover.current.state
         } else {
-            state(&owner, owner.privacy_cover.inventory, facts)
+            state(&owner, owner.lifecycle.privacy_cover.inventory, facts)
         };
         let allowed = releasable(&owner, next);
         let lock_epoch = if event == SNAPSHOT {
             None
         } else {
             owner
+                .lifecycle
                 .session_control
-                .privacy_lock_epoch(owner.generation, owner.wallet_epoch)?
+                .privacy_lock_epoch(owner.selection.generation, owner.selection.wallet_epoch)?
         };
         let (reply, effects) = owner
+            .lifecycle
             .privacy_cover
             .apply(event, facts, next, allowed, candidate, lock_epoch)?;
-        Ok(owner.privacy_cover.result(reply, effects, allowed))
+        Ok(owner
+            .lifecycle
+            .privacy_cover
+            .result(reply, effects, allowed))
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
     .unwrap_or_else(VaultPrivacyCoverResult::failure)
@@ -518,7 +532,7 @@ pub(crate) fn delivery_failed(event: u32, result: &VaultPrivacyCoverResult) {
         return;
     }
     if let Ok(mut owner) = healthy_lock() {
-        let cover = &mut owner.privacy_cover;
+        let cover = &mut owner.lifecycle.privacy_cover;
         if cover.owner == result.owner
             && cover.current.cover == result.cover_epoch
             && cover.current.selection == result.selection_epoch

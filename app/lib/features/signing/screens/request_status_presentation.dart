@@ -95,6 +95,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.multipleExternalRecipientsMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+      const ControllerMessage(ControllerMessageCode.retiredRequest),
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,
       ),
@@ -200,6 +201,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.retiredRequest,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {
     // After an approval attempt the refusal page is skipped; keep its heading.

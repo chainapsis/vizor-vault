@@ -1,13 +1,6 @@
 import Foundation
 
-enum IOSSelectedReauthorizationPurpose: UInt8 {
-  case ordinarySign = 1
-  case sharedSpendFinish = 2
-  case signingRoundFinish = 3
-  case phrase = 4
-  /// The Quantum-Safe keys of the account QR require a fresh protected read.
-  case pqAccountQr = 6
-
+extension IOSSelectedReauthorizationPurpose {
   func intent(token: VaultNativeToken) -> Data {
     IOSWalletBytes.tokenData(token, prefix: rawValue)
   }

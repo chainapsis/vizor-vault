@@ -4,6 +4,20 @@ import XCTest
 
 @MainActor
 final class AppPrivacyCoverTests: XCTestCase {
+  func testSafeActivationProtectsOnceIncludingDeferredCustody() {
+    for resumed in [true, false] {
+      var publications = resumed ? 1 : 0
+      SceneDelegate.ensureProtection(resumed) { publications += 1 }
+      XCTAssertEqual(publications, 1)
+    }
+  }
+
+  func testActivityFlagsAgreeWithSessionSnapshot() {
+    let mask = VAULT_SNAPSHOT_PRIVATE_PRESENTATION | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE
+    XCTAssertEqual(vault_activity_flags(), vault_session_snapshot(0).flags & mask)
+    XCTAssertEqual(mask & (VAULT_SNAPSHOT_LOCK_FAILED | VAULT_SNAPSHOT_ADDITION), 0)
+  }
+
 
   func testReadyWaitsForActualRemovalAndCannotReleaseANewerCover() throws {
     let h = PrivacyHarness(); h.bind(); h.deferRemoval = true
@@ -147,103 +161,6 @@ final class AppPrivacyCoverTests: XCTestCase {
       XCTAssertEqual(try h.ready(fields)["status"] as? String, "unsafe")
     }
     XCTAssertEqual(h.releases, 0)
-  }
-
-  func testActualOperationCompletionDoesNotWaitForThePrivacyFrame() throws {
-    let h = PrivacyHarness()
-    h.bind()
-    let id = String(repeating: "3", count: 64)
-    var reply: Any?
-    let operation = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
-    XCTAssertTrue(operation.begin(id: id, current: { true }, cancel: { _, _ in false }, reply: { reply = $0 }))
-    operation.didAdmitSecurityOwner()
-    operation.complete(id: id, value: ["status": "changed"])
-    XCTAssertEqual((reply as? [String: Any])?["next"] as? String, "done")
-    XCTAssertTrue(h.owner.requiresCover)
-    XCTAssertEqual(h.releases, 0)
-  }
-
-  func testPendingCommitKeepsPrivacyResponsiveAndRevokesBeforeExactWorkerCleanup() throws {
-    for reason in ["background", "lock", "capture", "detached"] {
-      let h = PrivacyHarness()
-      let gate = IOSVaultStorageGate()
-      let root = try gate.reserveOwner(), use = try root.acquireUse()
-      let entered = expectation(description: "accepted commit worker \(reason)")
-      let settled = expectation(description: "exact commit cleanup \(reason)")
-      let release = DispatchSemaphore(value: 0)
-      defer { release.signal(); use.close(); root.close() }
-      let id = String(repeating: "4", count: 64)
-      var challenge: [String: Any]?
-      var submission: [String: Any]?
-      var revoked: [String: Any]?
-      var cancellations = 0
-      var revocations: [String] = []
-      let operation = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { h.safe }, selectedSession: { nil },
-        sendRevoked: { _, reason in revocations.append(reason) })
-      XCTAssertTrue(operation.begin(id: id, current: { root.isCurrent }, cancel: { _, _ in
-        cancellations += 1
-        return true // Accepted work still owns its exact cleanup.
-      }, reply: { challenge = $0 as? [String: Any] }))
-      let code = reason == "capture" ? "vault_screen_capture_active" : "vault_recovery_interrupted"
-      let failed: [String: Any] = ["version": 1, "id": String(repeating: "5", count: 64),
-        "generation": 1, "revision": 3, "phase": "failed", "code": code]
-      let prompt = IOSCredentialPrompt(purpose: .confirm, completion: { result in
-        guard case .success(let input) = result else { XCTFail("Commit was not accepted"); return }
-        input.erase()
-        DispatchQueue(label: "privacy-pending-commit").async {
-          entered.fulfill()
-          XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
-          DispatchQueue.main.async {
-            use.close(); root.close()
-            operation.complete(id: id, value: failed)
-            settled.fulfill()
-          }
-        }
-      })
-      try operation.bind(prompt, current: { root.isCurrent }, settled: {})
-      func call(_ method: String, _ fields: [String: Any], reply: @escaping (Any?) -> Void) throws {
-        let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance().encode(
-          FlutterMethodCall(methodName: method, arguments: fields))))
-        defer { packet.finish() }
-        let decoded = try XCTUnwrap(packet.methodCall()).1
-        operation.handle(method, fields: decoded, packet: packet, reply: reply)
-      }
-      let fields: [String: Any] = ["version": 1, "operation": id,
-        "token": try XCTUnwrap(challenge?["token"]), "method": "pin",
-        "primary": FlutterStandardTypedData(bytes: Data("012345".utf8)), "confirmation": NSNull()]
-      try call("commit", fields) { submission = $0 as? [String: Any] }
-      wait(for: [entered], timeout: 3)
-      h.bind(); h.allowRemoval()
-      XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "released")
-      XCTAssertNil(submission, "Privacy readiness is independent of the blocked commit")
-      h.safe = false
-      h.protect(cover: 3)
-      if reason == "detached" { h.detach() }
-      else { h.enqueue(7, reply: 3, flags: 17) }
-      operation.revoke(reason: reason)
-      try call("revoke", ["version": 1, "operation": id]) { revoked = $0 as? [String: Any] }
-      XCTAssertTrue(operation.isRevoked)
-      XCTAssertEqual(cancellations, 1)
-      XCTAssertEqual(revocations, [reason])
-      XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "unsafe")
-      var stale: [String: Any]?
-      try call("commit", fields) { stale = $0 as? [String: Any] }
-      XCTAssertEqual(stale?["code"] as? String, "staleOperation")
-      XCTAssertNil(submission); XCTAssertNil(revoked)
-      XCTAssertThrowsError(try gate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
-      release.signal()
-      wait(for: [settled], timeout: 3)
-      XCTAssertEqual(submission?["next"] as? String, "done")
-      let value = (submission?["result"] as? [String: Any])?["value"] as? [String: Any]
-      XCTAssertEqual(value?["phase"] as? String, "failed")
-      XCTAssertEqual(value?["code"] as? String, code)
-      XCTAssertEqual((revoked?["result"] as? [String: Any])?["outcome"] as? String, "completed")
-      XCTAssertNoThrow(try gate.reserveRemoval().close())
-      if reason == "detached" {
-        h.safe = true
-        XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "unsafe")
-      }
-    }
   }
 
   func testOldWindowRemovalCannotMutateAReattachedContext() throws {

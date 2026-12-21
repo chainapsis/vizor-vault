@@ -30,6 +30,87 @@ class VaultType {
   /// The smallest text in the app (user request, 2026-11-26).
   static const double minSize = 16;
 
+  // Fixed operational roles shared with the theme and layout measurements.
+  static const uiFamily = 'Geist';
+  static const valueFamily = 'Geist Mono';
+  static const badge = TextStyle(
+    fontSize: 12,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+  );
+  static const sheetBody = TextStyle(fontSize: 16, height: 22 / 16);
+  static const scanStatus = TextStyle(
+    fontFamily: uiFamily,
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    height: 22 / 16,
+    letterSpacing: 0,
+  );
+  static const scanGuidance = TextStyle(
+    fontFamily: uiFamily,
+    fontSize: 16,
+    fontWeight: FontWeight.w500,
+    height: 22 / 16,
+  );
+  static const permissionTitle = TextStyle(
+    fontSize: 24,
+    height: 32 / 24,
+    fontWeight: FontWeight.w600,
+  );
+  static const permissionMessage = TextStyle(fontSize: 16, height: 24 / 16);
+  static const reviewCode = TextStyle(
+    fontFamily: 'Menlo',
+    fontFamilyFallback: ['Courier', 'monospace'],
+    fontSize: 17,
+    height: 24 / 17,
+    fontWeight: FontWeight.w700,
+    letterSpacing: .2,
+  );
+  static const brand = TextStyle(
+    fontFamily: serifFamily,
+    fontSize: 56,
+    fontWeight: FontWeight.w500,
+    fontFeatures: serifFigures,
+    height: 1.08,
+  );
+  static const task = TextStyle(
+    fontFamily: serifFamily,
+    fontSize: 24,
+    fontWeight: FontWeight.w500,
+    fontFeatures: serifFigures,
+    height: 28 / 24,
+    letterSpacing: -.4,
+  );
+  static const amount = TextStyle(
+    fontFamily: serifFamily,
+    fontSize: 32,
+    fontWeight: FontWeight.w500,
+    fontFeatures: serifFigures,
+    height: 38 / 32,
+  );
+  static const value = TextStyle(
+    fontFamily: valueFamily,
+    fontSize: 13,
+    height: 1.6,
+  );
+
+  /// Centered short-status titles; review titles use the task role.
+  static const status = TextStyle(
+    fontFamily: serifFamily,
+    fontSize: 28,
+    fontWeight: FontWeight.w500,
+    fontFeatures: serifFigures,
+    height: 32 / 28,
+  );
+  static const action = TextStyle(
+    fontFamily: uiFamily,
+    fontSize: 16,
+    fontWeight: FontWeight.w500,
+    fontFeatures: [FontFeature.tabularFigures()],
+    letterSpacing: 0,
+    height: 1.3,
+  );
+
   /// Every role, for checks.
   List<TextStyle> get all => [
     displayLarge,

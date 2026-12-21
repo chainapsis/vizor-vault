@@ -1,348 +1,200 @@
 import Foundation
 
 extension NativeBridge {
+  /// Thin S8d frame relay over Rust `vault_camera_frame`. Rust owns bounds,
+  /// normalization, purpose-specific non-ASCII/oversize rules, duplicate
+  /// suppression, epoch gating, fatal classification and the delivery claim.
   func submitScanFrame(
-    admission: IOSCameraAdmission,
+    cameraId: UInt64,
+    consumerEpoch: UInt64,
+    handle: String,
     fragment: String,
-    completion: @escaping (Data) -> Void
+    completion: @escaping (Data, UInt64) -> Void
   ) {
     precondition(Thread.isMainThread)
-    let handle = admission.handle
+    guard accountDisplayIsSafe, cameraAuthorized else {
+      completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
+    }
     guard let root = cameraStorageOwner(handle), let frameUse = try? root.acquireUse() else {
-      completion(IOSQrCameraResponse.error("camera_inactive")); return
+      completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
     }
-    if unifiedScans.ownsHandle(handle) {
-      defer { frameUse.close() }
-      guard cameraAdmissions.isActive(admission), cameraCanStart(handle),
-            admission.purpose == .unified else {
-        completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      let status: String
-      switch unifiedScans.receive(handle: handle, fragment: fragment) {
-      case .unsupported: status = "unifiedUnsupported"
-      case .candidate: status = "unifiedCandidate"
-      case .inactive:
-        completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      completion(Self.jsonData(["ok": true, "handle": handle, "status": status])!)
-      return
-    }
-    if admission.purpose == .receiveAddress {
-      defer { frameUse.close() }
-      guard cameraAdmissions.isActive(admission), cameraCanStart(handle) else {
-        completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      let accepted = addressScans.acceptCandidate(handle, text: fragment) { cameraAdmissions.complete(admission) }
-      if !accepted, !cameraAdmissions.isActive(admission) {
-        completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      completion(Self.jsonData(["ok": true, "handle": handle, "status": accepted ? "addressAccepted" : "addressInvalid"])!)
-      return
-    }
-    if signingRounds.ownsHandle(handle) {
-      guard IOSQrFrameValidator.isValidFragment(fragment),
-            cameraAdmissions.isActive(admission), cameraCanStart(handle),
-            let ticket = lifecycleGate.ticketIfActive(),
-            let token = signingRounds.token(for: handle) else {
-        frameUse.close(); completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      let bytes = Array(fragment.utf8)
-      let admissionTicket = rustAdmission.ticket()
-      let scanHandle = IOSNativeHandle(token)
-      rustQueue.async {
-        let reply: IOSNativeHandle<VaultRoundScanResult>? = self.rustAdmission.dispatch(admissionTicket) {
-          guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.cameraAdmissions.isActive(admission) else { return nil }
-          var scan = bytes.withUnsafeBufferPointer {
-            vault_round_scan_frame(scanHandle.value, $0.baseAddress, $0.count)
+    let admissionTicket = rustAdmission.ticket()
+    rustQueue.async {
+      var bytes = Array(fragment.utf8)
+      defer { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
+      let frame: VaultCameraFrameResult? = self.rustAdmission.dispatch(admissionTicket) {
+        guard frameUse.isCurrent else { return nil }
+        return bytes.withUnsafeBufferPointer {
+          vault_camera_frame(cameraId, consumerEpoch, $0.baseAddress, $0.count)
+        }
+      } ?? nil
+      DispatchQueue.main.async {
+        defer { frameUse.close() }
+        guard let frame else {
+          completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
+        }
+        let claim = frame.claim
+        self.cameraApplyResult(VaultLifecycleResult(
+          status: frame.status, effects: frame.effects, dirty_owners: frame.dirty_owners, reply: frame.reply,
+          flags: frame.flags, ticket: frame.ticket, wake_ms: frame.wake_ms))
+        guard frame.status == 0 else {
+          self.finishScanFrame(cameraId: cameraId, claim: claim, delivered: false)
+          completion(IOSQrCameraResponse.error("camera_native"), 0)
+          return
+        }
+        switch frame.outcome {
+        case VAULT_CAMERA_FRAME_IGNORED, VAULT_CAMERA_FRAME_DUPLICATE, VAULT_CAMERA_FRAME_BUSY:
+          completion(Data(), claim)
+        case VAULT_CAMERA_FRAME_PAUSED:
+          completion(IOSQrCameraResponse.unifiedPaused(handle: handle), claim)
+        case VAULT_CAMERA_FRAME_UNSUPPORTED:
+          completion(Self.jsonData(["ok": true, "handle": handle, "status": "unifiedUnsupported"]) ?? Data(), claim)
+        case VAULT_CAMERA_FRAME_FATAL:
+          switch frame.error {
+          case VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT:
+            _ = self.rejectSharedSpendCameraResource(cameraId: cameraId, handle: handle)
+            completion(IOSQrCameraResponse.error("camera_resource_limit"), claim)
+          case VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME:
+            completion(IOSQrCameraResponse.error("camera_invalid_frame"), claim)
+          default:
+            completion(IOSQrCameraResponse.error("camera_native"), claim)
           }
-          defer { withUnsafeMutableBytes(of: &scan) { IOSSharedSpendBytes.erase($0) } }
-          return IOSNativeHandle(scan)
-        } ?? nil
-        scanHandle.close()
-        DispatchQueue.main.async {
-          defer { reply?.close(); frameUse.close() }
-          // A frame already consumed by Rust must advance this exact scanner
-          // even under cover. A skipped dispatch can be scanned again.
-          let retained = frameUse.isCurrent && self.rustAdmission.isCurrent(admissionTicket) &&
-            self.cameraAdmissions.isActive(admission) && self.signingRounds.canPauseCamera(handle)
-          if retained, reply == nil, !self.lifecycleGate.isCurrent(ticket) {
-            completion(IOSQrCameraResponse.error("camera_inactive")); return
+        case VAULT_CAMERA_FRAME_PROGRESS, VAULT_CAMERA_FRAME_TERMINAL, VAULT_CAMERA_FRAME_ERROR:
+          switch frame.purpose {
+          case VAULT_CAMERA_PURPOSE_UNIFIED:
+            let status = frame.outcome == VAULT_CAMERA_FRAME_TERMINAL
+              ? "unifiedCandidate" : "unifiedUnsupported"
+            completion(Self.jsonData(["ok": true, "handle": handle, "status": status]) ?? Data(), claim)
+          case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS:
+            let status = frame.outcome == VAULT_CAMERA_FRAME_TERMINAL
+              ? "addressAccepted" : "addressInvalid"
+            completion(Self.jsonData(["ok": true, "handle": handle, "status": status]) ?? Data(), claim)
+          case VAULT_CAMERA_PURPOSE_REQUEST_REVIEW:
+            guard let value = self.signingRounds.acceptCameraFrame(frame, handle: handle),
+                  let response = Self.jsonData(value),
+                  IOSQrCameraResponse.classify(response) != .invalid else {
+              completion(IOSQrCameraResponse.error("camera_native"), claim); return
+            }
+            completion(response, claim)
+          default:
+            completion(Data(), claim)
           }
-          guard retained, let reply, let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
-                let response = Self.jsonData(value),
-                IOSQrCameraResponse.classify(response) != .invalid else {
-            self.releaseCamera(admission)
-            completion(IOSQrCameraResponse.error("camera_native")); return
-          }
-          completion(response)
+        default:
+          completion(IOSQrCameraResponse.error("camera_native"), claim)
         }
       }
-      return
     }
-    frameUse.close()
-    completion(IOSQrCameraResponse.error("camera_inactive"))
   }
 
-  func reserveCamera(viewId: Int64, handle: String) -> IOSCameraAdmission? {
-    precondition(Thread.isMainThread)
-    guard cameraCanStart(handle) else { return nil }
-    return cameraAdmissions.reserve(viewId: viewId, handle: handle)
+  /// Acknowledges an exact nonzero S8d delivery claim once after emission.
+  func finishScanFrame(cameraId: UInt64, claim: UInt64, delivered: Bool) {
+    guard claim != 0 else { return }
+    let status = vault_camera_frame_delivered(
+      cameraId, claim,
+      delivered ? VAULT_CAMERA_FRAME_DELIVERY_DELIVERED : VAULT_CAMERA_FRAME_DELIVERY_FAILED)
+    checkCameraStatus(status, delivery: true)
   }
 
-  private func cameraStorageOwner(_ handle: String) -> IOSVaultStorageGate.Owner? {
+  /// Physical storage root paired with a camera scan handle.
+  func cameraStorageOwner(_ handle: String) -> IOSVaultStorageGate.Owner? {
     unifiedScans.storageOwner(for: handle) ?? signingRounds.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle)
   }
 
-  func acquireCameraUse(_ admission: IOSCameraAdmission) -> IOSVaultStorageGate.Use? {
+  /// Work ticket used by the Rust camera reservation for this scan view.
+  func cameraWorkTicket(forHandle handle: String) -> UInt64? {
+    if let ticket = addressScans.workTicket(forHandle: handle) { return ticket }
+    if let ticket = unifiedScans.workTicket(forHandle: handle) { return ticket }
+    if let ticket = signingRounds.workTicket(forHandle: handle) { return ticket }
+    return nil
+  }
+
+  func cameraCanAdmitReservation(handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission), cameraCanStart(admission.handle),
-          let root = cameraStorageOwner(admission.handle) else { return nil }
-    return try? root.acquireUse()
+    guard lifecycleGate.ticketIfActive() != nil,
+          accountDisplayIsSafe, cameraAuthorized,
+          admissionFailure(VAULT_ADMIT_CAMERA) == nil else { return false }
+    return cameraStorageOwner(handle) != nil
   }
 
-  func attachCamera(
-    _ admission: IOSCameraAdmission,
-    close: @escaping () -> Void,
-    prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)? = nil,
-    transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
-    transferred: ((IOSCameraAdmission) -> Void)? = nil,
-    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil,
-    releaseCaptureRoot: ((IOSStableCaptureIdentity) -> Bool)? = nil
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    guard cameraCanStart(admission.handle) else { return false }
-    return cameraAdmissions.attach(
-      admission, close: close, prepareTransfer: prepareTransfer,
-      transferPreflight: transferPreflight,
-      transferred: transferred,
-      terminalClose: terminalClose,
-      releaseCaptureRoot: releaseCaptureRoot)
-  }
-
-  func unifiedCaptureSource(_ admission: IOSCameraAdmission) -> IOSCaptureConsumer? {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return nil }
-    return unifiedScans.captureSource(for: admission)
-  }
-
-  func installUnifiedCapture(
-    _ record: IOSCaptureCleanupRecord,
-    admission: IOSCameraAdmission
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    return unifiedScans.installCapture(record, admission: admission)
-  }
-
-  @discardableResult
-  func failUnifiedCaptureInstallation(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.quarantine(admission) else { return false }
-    return unifiedScans.captureInstallationFailed(admission)
-  }
-
-  @discardableResult
-  func quarantineUnifiedCapture(_ admission: IOSCameraAdmission) -> Bool {
-    return cameraAdmissions.quarantine(admission)
-  }
-
-  @discardableResult
-  func reportUnifiedCaptureCleanupFailure(
-    _ record: IOSCaptureCleanupRecord
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    return unifiedScans.captureCleanupFailed(record)
-  }
-
-  func prepareUnifiedAddressCapture(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    return unifiedScans.prepareTerminalAddressCapture(admission)
-  }
-
-  func closeUnifiedCamera(
-    _ admission: IOSCameraAdmission,
-    completion: @escaping (IOSUnifiedCaptureStop?) -> Void
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    return cameraAdmissions.closeUnified(admission) { stopped in
-      guard stopped else {
-        completion(nil)
-        return
-      }
-      completion(IOSUnifiedCaptureStop(handle: admission.handle, admission: admission))
-    }
-  }
-
-  func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    return cameraAdmissions.isActive(admission) && cameraCanStart(admission.handle)
-  }
-
-  /// Read-only presentation metadata. This never grants camera ingress/work,
-  /// authentication, ownership, acceptance, hidden receipts or cleanup authority.
-  func isCameraPresentationCurrent(_ admission: IOSCameraAdmission) -> Bool {
+  /// Read-only presentation metadata. This grants no camera ingress or cleanup
+  /// authority; Rust owns both.
+  func isCameraPresentationCurrent(cameraId: UInt64, handle: String) -> Bool {
     precondition(Thread.isMainThread)
     return lifecycleGate.ticketIfActive() != nil && accountDisplayIsSafe &&
-      cameraAdmissions.isActive(admission) && cameraStorageOwner(admission.handle)?.isCurrent == true
+      cameraAdapter.isCurrent(cameraId) && cameraStorageOwner(handle)?.isCurrent == true
   }
 
-  func canAcceptTransferredCamera(
-    _ source: IOSCameraAdmission,
-    to selected: IOSCameraAdmission,
-    paused: Bool = false
-  ) -> Bool {
+  func cameraRefused(ownerTicket: UInt64, refusal: UInt32) {
     precondition(Thread.isMainThread)
-    return source.purpose == .unified && selected.purpose == .requestReview &&
-      source.token == selected.token && source.viewId == selected.viewId &&
-      source.generation == selected.generation && source.handle != selected.handle &&
-      cameraAdmissions.isActive(source) && canTransferSigningCamera(selected, paused: paused)
-  }
-
-  // Transfer of a paused camera changes ownership only. It cannot authorize
-  // starting a session or delivering a frame under the cover.
-  func canTransferSigningCamera(_ selected: IOSCameraAdmission, paused: Bool) -> Bool {
-    if paused && !lifecycleGate.foregroundActive {
-      return selected.purpose == .requestReview && signingRounds.canPauseCamera(selected.handle)
-    }
-    return cameraCanStart(selected.handle)
-  }
-
-  /// A frame refused by transient inactivity keeps a retained unified or
-  /// multi-frame signing capture paused instead of ending it.
-  func shouldRetainPausedCamera(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    switch admission.purpose {
-    case .unified: return unifiedScans.canPauseCamera(admission.handle)
-    case .requestReview: return signingRounds.canPauseCamera(admission.handle)
-    case .receiveAddress: return false
-    }
-  }
-
-  func confirmAddressCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    return admission.purpose == .receiveAddress && addressScans.cameraStopped(admission.handle)
-  }
-
-  func confirmSharedSpendCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    if admission.purpose == .requestReview, signingRounds.ownsHandle(admission.handle),
-       let token = signingRounds.token(for: admission.handle) {
-      var native = rustAdmission.transition { vault_round_camera_stopped(token) }
-      defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
-      return signingRounds.cameraStopped(handle: admission.handle, result: native) {
-        if self.unifiedScans.selectedCaptureClosed(handle: admission.handle) {
-          return true
-        }
-        return self.cameraAdmissions.complete(admission)
+    guard let lease = cameraAdapter.lease(ownerTicket: ownerTicket) else { return }
+    let failure: IOSVaultFailure = refusal == 5 ? .expired : .unavailable
+    switch lease.purpose {
+    case VAULT_CAMERA_PURPOSE_UNIFIED:
+      unifiedScans.cameraFailed(ownerTicket: ownerTicket, failure: failure)
+    case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS:
+      addressScans.cancelHandle(lease.handle)
+    default:
+      if let id = signingRounds.id(for: lease.handle) {
+        signingRounds.cancelHandle(id: id, handle: lease.handle)
       }
     }
-    return false
   }
 
-  func registerScanPreviewCameraWork(_ admission: IOSCameraAdmission) -> Bool {
+  func rejectSharedSpendCameraResource(cameraId: UInt64, handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    let id = admission.purpose == .unified ? unifiedScans.currentId : signingRounds.id(for: admission.handle)
-    // This handoff belongs to unified intake and its selected signing route.
-    guard let id else { return true }
-    return scanPreviewPresentation.registerCameraWork(id: id, admission: admission)
+    guard let lease = cameraAdapter.lease, lease.cameraId == cameraId,
+          lease.isRequestReview, lifecycleGate.ticketIfActive() != nil,
+          signingRounds.ownsHandle(handle), let id = signingRounds.id(for: handle) else {
+      return false
+    }
+    signingRounds.cancelHandle(id: id, handle: handle)
+    return true
   }
+}
 
-  func scanPreviewCameraClosing(_ admission: IOSCameraAdmission) {
-    scanPreviewPresentation.cameraClosing(admission)
-  }
+// MARK: - Camera lifecycle relay from the process adapter
 
-  func retainScanPreviewCameraForSelection(_ admission: IOSCameraAdmission) -> Bool {
+extension NativeBridge {
+  func cameraDidReportCaptureClosed(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
-    return scanPreviewPresentation.retainCameraWorkForSelection(admission)
+    _ = addressScans.cameraCaptureClosed(ownerTicket: ownerTicket)
+    unifiedScans.cameraClosed(ownerTicket: ownerTicket)
+    // A ready unified adoption is still in TRANSFERRING and reports its own
+    // result scanReady in the adopt reply; only later round frames publish here.
+    if !unifiedScans.isTransferring(ownerTicket: ownerTicket) {
+      _ = signingRounds.cameraCaptureClosed(ownerTicket: ownerTicket)
+    }
   }
 
-  func unifiedCandidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
+  func cameraDidReportFenced(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    return unifiedScans.candidateRequiresTerminalClose(admission)
+    unifiedScans.cameraQuiet(ownerTicket: ownerTicket)
   }
 
-  func confirmUnifiedCameraFenced(_ admission: IOSCameraAdmission) -> Bool {
+  func cameraDidReleaseHost(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission) else { return false }
-    return unifiedScans.cameraFenced(admission)
-  }
-
-  func scanPreviewCameraTransferred(
-    _ source: IOSCameraAdmission,
-    to selected: IOSCameraAdmission
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    return scanPreviewPresentation.transferCameraWork(source, to: selected)
-  }
-
-  func canTransferScanPreviewCamera(
-    _ source: IOSCameraAdmission,
-    to selected: IOSCameraAdmission
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    return scanPreviewPresentation.canTransferCameraWork(source, to: selected)
-  }
-
-  func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {
-    scanPreviewPresentation.cameraDrained(admission)
     notifyPrivacyCoverMayBeRemovedIfSafe()
   }
 
-  func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
+  func cameraDidObserveCleanupFault(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
-    return unifiedScans.cameraStopped(admission)
+    if unifiedScans.operation?.ticket == ownerTicket { unifiedScans.markCleanupFault() }
+    if let root = cameraStorageOwnerByTicket(ownerTicket) { root.block() }
+    if let root = cameraStorageOwnerByTicket(ownerTicket) { retireScanRootForCleanup(root) }
   }
 
-  @discardableResult
-  func rejectSharedSpendCameraResource(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    if admission.purpose == .requestReview, cameraAdmissions.isActive(admission),
-       lifecycleGate.ticketIfActive() != nil, signingRounds.ownsHandle(admission.handle),
-       let id = signingRounds.id(for: admission.handle) {
-      signingRounds.cancelHandle(id: id, handle: admission.handle)
-      return true
-    }
-    return false
+  private func cameraStorageOwnerByTicket(_ ticket: UInt64) -> IOSVaultStorageGate.Owner? {
+    if let root = unifiedScans.operation?.storageOwner, unifiedScans.operation?.ticket == ticket { return root }
+    if let root = signingRounds.operation?.storageOwner,
+       root.privateWork?.ticket == ticket { return root }
+    if let root = addressScans.ownerRoot(forTicket: ticket) { return root }
+    return nil
   }
 
-  func releaseCamera(_ admission: IOSCameraAdmission) {
-    precondition(Thread.isMainThread)
-    let selected = unifiedScans.ownsSelectedCapture(handle: admission.handle)
-    guard IOSUnifiedSelectedCameraAdmission.release(
-      admission, ownsSelectedCapture: selected, registry: cameraAdmissions
-    ) else { return }
-    if unifiedScans.ownsHandle(admission.handle) {
-      unifiedScans.cancelHandle(admission.handle)
-    } else if signingRounds.ownsHandle(admission.handle) {
-      if let id = signingRounds.id(for: admission.handle) {
-        signingRounds.cancelHandle(id: id, handle: admission.handle)
-      }
-    } else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
-  }
-
-  @discardableResult
-  func cancelUnifiedCapture(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    guard admission.purpose == .unified,
-          cameraAdmissions.isActive(admission),
-          unifiedScans.ownsHandle(admission.handle) else { return false }
-    unifiedScans.cancelHandle(admission.handle)
-    return true
-  }
-
-  @discardableResult
-  func cancelUnifiedSelectedCapture(_ admission: IOSCameraAdmission) -> Bool {
-    precondition(Thread.isMainThread)
-    guard admission.purpose == .requestReview,
-          cameraAdmissions.isActive(admission),
-          unifiedScans.ownsSelectedCapture(handle: admission.handle),
-          let id = signingRounds.id(for: admission.handle) else { return false }
-    signingRounds.cancelHandle(id: id, handle: admission.handle)
-    return true
+  private func retireScanRootForCleanup(_ root: IOSVaultStorageGate.Owner) {
+    revokeQrKeepAwake()
+    revokeUnifiedScan()
+    signingRounds.interrupt()
+    addressScans.interrupt()
   }
 }

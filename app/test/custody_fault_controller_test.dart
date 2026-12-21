@@ -536,7 +536,7 @@ void main() {
       await settle();
       await rig.app.closeAccountReveal(
         returnHome: false,
-        message: AppMessage.accountQrExpired,
+        message: AppMessage.accountDisplayExpired,
       );
       expect(rig.app.stage, AppStage.accountReveal);
       await rig.app.closeAccountReveal();

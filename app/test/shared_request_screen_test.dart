@@ -1,3 +1,7 @@
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultStatusBlock;
+
+import 'support/packed_qr.dart';
 import 'support/synthetic_round_amounts.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/wallet_context_fixture.dart';
@@ -47,7 +51,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
@@ -774,10 +777,9 @@ final class _ScreenRig {
         'index': arguments['index'],
         'count': captureFrames?.length ?? 1,
         'size': captureFrame(arguments['index'] as int)?['size'] ?? 21,
-        'modules': Uint8List.fromList(
+        'modules': packedQr(
           (captureFrame(arguments['index'] as int)?['modules'] as String? ??
-                  '1${List.filled(440, '0').join()}')
-              .codeUnits,
+              '1${List.filled(440, '0').join()}'),
         ),
       },
       'cancelSigningScan' => {
@@ -1197,7 +1199,7 @@ void main() {
     (
       'unsupported_version',
       ScreenCopy.updateRequestRefusal,
-      ScreenCopy.androidUpdateRequestRefusalDetail,
+      ScreenCopy.googlePlayUpdate.refusalDetail,
     ),
   ]) {
     testWidgets('split refusal keeps $code and its actions together', (
@@ -1269,10 +1271,7 @@ void main() {
       if (code == 'unsupported_version') {
         await tester.tap(guide);
         await tester.pumpAndSettle();
-        expect(
-          find.text(ScreenCopy.androidOfflineUpdateSource),
-          findsOneWidget,
-        );
+        expect(find.text(ScreenCopy.googlePlayUpdate.source), findsOneWidget);
         final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
         expect(tester.getRect(done).right, lessThanOrEqualTo(420));
         expect(find.byType(VaultTaskFrame), findsOneWidget);
@@ -1290,6 +1289,7 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
+    ('retired_request', ScreenCopy.retiredRequestRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
     testWidgets('refusal $code after an approval attempt keeps its heading', (
@@ -1417,7 +1417,7 @@ void main() {
     (
       'unsupported_version',
       ScreenCopy.updateRequestRefusal,
-      ScreenCopy.androidUpdateRequestRefusalDetail,
+      ScreenCopy.googlePlayUpdate.refusalDetail,
       false,
     ),
     (
@@ -1905,10 +1905,7 @@ void main() {
         if (scenario == 'unsupported-version') {
           await tester.tap(find.text(ScreenCopy.howToUpdate));
           await tester.pumpAndSettle();
-          expect(
-            find.text(ScreenCopy.androidOfflineUpdateSource),
-            findsOneWidget,
-          );
+          expect(find.text(ScreenCopy.googlePlayUpdate.source), findsOneWidget);
           await tester.tap(vaultControl(VaultSemanticIds.offlineUpdateDone));
           await tester.pumpAndSettle();
         }
@@ -3014,7 +3011,10 @@ void main() {
                 .expand((review) => review.paymentDestinations)
                 .toList();
             expect(destinations, hasLength(transactions ? 2 : 3));
-            expect(find.byType(VaultCautionCard), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('vault-caution-card')),
+              findsOneWidget,
+            );
             expect(find.byType(BadgeNote), findsNothing);
             expect(find.text(title), findsOneWidget);
             final recipientsWarning = transactions
@@ -3235,7 +3235,10 @@ void main() {
                 : 'The recipient’s address and amount, along with amounts moving between pools, are public.';
             expect(find.text(disclosure), findsOneWidget);
             if (output.pool == SpendPool.ironwood) {
-              expect(find.byType(VaultCautionCard), findsOneWidget);
+              expect(
+                find.byKey(const ValueKey('vault-caution-card')),
+                findsOneWidget,
+              );
               expect(find.byType(BadgeNote), findsNothing);
             }
             final direction = output.pool == SpendPool.transparent
@@ -3648,13 +3651,11 @@ void main() {
         final recipient = review.payments.single;
         expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
         expect(find.text(ScreenCopy.unifiedAddress), findsNothing);
-        final address = tester.widget<VaultChunkedValue>(
-          find.descendant(
-            of: find.byType(AddressBlock),
-            matching: find.byType(VaultChunkedValue),
-          ),
+        expect(
+          tester.widget<AddressBlock>(find.byType(AddressBlock)).address,
+          recipient.address,
         );
-        expect(address.value, recipient.address);
+        final address = tester.widget<Text>(find.text(recipient.address));
         expect(address.style?.fontSize, 17);
         expect(
           address.semanticsLabel,
@@ -3872,7 +3873,7 @@ void main() {
         ControllerMessageCode.cameraPermissionRequired,
       );
       expect(find.byType(SharedScanPresentation), findsOneWidget);
-      expect(find.byType(VaultStatusPanel), findsNothing);
+      expect(find.byType(VaultStatusBlock), findsNothing);
       expect(find.byType(ResultBadge), findsNothing);
       expect(find.text(ScreenCopy.allowCameraToScan), findsOneWidget);
       expect(find.text(ScreenCopy.cameraSettingsGuidance), findsOneWidget);
@@ -3982,7 +3983,7 @@ void main() {
           onOpenApplicationSettings: () async {},
         );
         expect(find.byType(SharedScanPresentation), findsOneWidget);
-        expect(find.byType(VaultStatusPanel), findsNothing);
+        expect(find.byType(VaultStatusBlock), findsNothing);
         expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
         expect(
           find.text(controllerMessageText(ControllerMessage(code))),
@@ -6423,13 +6424,12 @@ void main() {
               .state<ScrollableState>(find.byType(Scrollable).first)
               .position;
           expect(position.pixels, 0);
-          final full = tester.widget<VaultChunkedValue>(
+          final full = tester.widget<Text>(
             find.descendant(
               of: address,
-              matching: find.byType(VaultChunkedValue),
+              matching: find.text(outputs[index].address),
             ),
           );
-          expect(full.value, outputs[index].address);
           expect(
             full.semanticsLabel,
             ScreenCopy.fullAddress(outputs[index].address),
@@ -7140,14 +7140,10 @@ void main() {
           final recipient = find.byKey(
             const ValueKey('verified-value-output-address-0'),
           );
-          final chunked = tester.widget<VaultChunkedValue>(
-            find.descendant(
-              of: recipient,
-              matching: find.byType(VaultChunkedValue),
-            ),
+          final full = tester.widget<Text>(
+            find.descendant(of: recipient, matching: find.text(address)),
           );
-          expect(chunked.value, address);
-          expect(chunked.semanticsLabel, ScreenCopy.fullAddress(address));
+          expect(full.semanticsLabel, ScreenCopy.fullAddress(address));
           expect(find.text('Signing with'), findsNothing);
           expect(find.text('Tx fee'), findsOneWidget);
           expect(find.text('Total leaving'), findsOneWidget);

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 
 import 'support/design_capture.dart';
 import 'support/independent_native_review_fixtures.dart';
@@ -51,9 +50,7 @@ void main() {
           .toSet();
       await pumpProductReview(tester, capture.review);
       Finder address(String value) => find.byWidgetPredicate(
-        (w) =>
-            (w is VaultChunkedValue && w.value == value) ||
-            (w is AddressBlock && w.address == value),
+        (w) => w is AddressBlock && w.address == value,
       );
       for (final value in {...padding, destination.address}) {
         expect(address(value), findsNothing);

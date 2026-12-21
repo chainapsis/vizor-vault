@@ -233,6 +233,20 @@ final class ScreenshotShieldTests: XCTestCase {
     XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: false), .ignore)
   }
 
+  func testUnsafeCaptureCoversIdleWindowWithoutPrivatePresentation() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: IOSVaultCoordinator(admission: admission), admission: admission, testPresentationSafe: { false })
+    XCTAssertFalse(bridge.hasPrivatePresentation)
+    let scene = SceneDelegate()
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    scene.window = window
+    scene.testNativeBridge = bridge
+    scene.reconcileCapture(safe: false)
+    XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    XCTAssertTrue(bridge.requiresPrivacyCover)
+  }
+
   func testSceneInformsWithConfirmedShieldAndIgnoresWithoutOne() {
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(admission: admission), admission: admission)
@@ -250,16 +264,5 @@ final class ScreenshotShieldTests: XCTestCase {
     scene.testScreenshotTaken()
     XCTAssertEqual(blocked, 1)
     XCTAssertEqual(bridge.requiresPrivacyCover, coverBefore, "Informing changes no cover requirement")
-  }
-
-  func testCredentialScreenshotRevocationNamesScreenshotCause() throws {
-    var result: Result<IOSWalletPIN, IOSVaultFailure>?
-    let prompt = IOSCredentialPrompt(purpose: .unlock) { result = $0 }
-    let client = try CredentialProtocolTestClient.forPrompt(prompt)
-    client.owner.revoke(reason: "screenshot")
-    guard case .failure(let failure)? = result else { return XCTFail("PIN entry was not interrupted") }
-    XCTAssertEqual(failure, .screenshotTaken)
-    XCTAssertEqual(failure.channelCode, "vault_screenshot_taken")
-    XCTAssertFalse(prompt.isCurrent)
   }
 }

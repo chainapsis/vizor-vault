@@ -237,6 +237,10 @@ final class _Service implements UnifiedScanClient {
       maxSelectedReadsInFlight = selectedReadsInFlight;
     }
     log.add('selected-read');
+    final revision = selectedRevision;
+    final phase = selectedPhase;
+    final consumed = selectedConsumed;
+    final code = selectedCode;
     try {
       await selectedReadGate?.future;
       if (selectedReadFailure case final failure?) throw failure;
@@ -245,13 +249,13 @@ final class _Service implements UnifiedScanClient {
         'id': selection.session.id,
         'handle': selection.selectedHandle,
         'status': 'snapshot',
-        'revision': selectedRevision,
-        'phase': selectedPhase,
-        'consumed': selectedConsumed,
-        if (selectedPhase == 'scanning' || selectedPhase == 'scanReady') ...{
+        'revision': revision,
+        'phase': phase,
+        'consumed': consumed,
+        if (phase == 'scanning' || phase == 'scanReady') ...{
           'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
         } else
-          'code': selectedCode,
+          'code': code,
       }, selection);
     } finally {
       selectedReadsInFlight--;
@@ -761,6 +765,30 @@ void main() {
     }
   }
 
+  for (final detached in [false, true]) {
+    test('Settings return retries once unless detached=$detached', () async {
+      final value = rig();
+      value.camera.allowed = false;
+      await value.controller.start();
+      var opens = 0;
+      Future<void> open() async {
+        opens++;
+      }
+
+      await value.controller.openApplicationSettings(open);
+      await value.controller.openApplicationSettings(open);
+      expect(opens, 1);
+      value.controller.onLifecycle(AppLifecycleState.hidden);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      if (detached) value.controller.onLifecycle(AppLifecycleState.detached);
+      value.camera.allowed = true;
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+      expect(value.camera.requests, detached ? 1 : 2);
+      await value.controller.close();
+    });
+  }
+
   test('closing on Settings return cancels the queued camera retry', () async {
     final value = rig();
     value.camera.allowed = false;
@@ -826,7 +854,7 @@ void main() {
       value.service.selectionReceipt!.complete();
       await _flush();
       expect(value.prepared.single.commits, 1);
-      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReads, 3);
       expect(value.log, [
         'adopt',
         'prepare',
@@ -834,6 +862,8 @@ void main() {
         'apply-scanning',
         'selection-ack',
         'commit',
+        'selected-read',
+        'apply-scanning',
         'selected-read',
         'apply-scanning',
       ]);
@@ -915,6 +945,131 @@ void main() {
     },
   );
 
+  test(
+    'binding activation reads immediately past a hint before the timer',
+    () async {
+      final value = rig();
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.service.selectedReads, 1);
+
+      value.service.selectedReadGate = Completer<void>();
+      value.service.selectionReceipt!.complete();
+      await _flush();
+      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReadsInFlight, 1);
+
+      // The pending post-commit read already snapshotted revision 1. Its hint
+      // arrives while no reconciliation binding exists yet and is ignored.
+      value.service.selectedRevision = 2;
+      value.service.emitSelectedHint();
+      await _flush();
+      expect(value.service.selectedReads, 2);
+
+      value.service.selectedReadGate!.complete();
+      await _flush(8);
+      expect(value.service.selectedReads, 3);
+      expect(value.log, [
+        'adopt',
+        'prepare',
+        'selected-read',
+        'apply-scanning',
+        'selection-ack',
+        'commit',
+        'selected-read',
+        'apply-scanning',
+        'selected-read',
+        'apply-scanning',
+      ]);
+    },
+  );
+
+  test('binding activation read stops once its request closes', () async {
+    final value = rig();
+    value.service.selectionReceipt = Completer<void>();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.service.selectedReads, 1);
+
+    final postCommit = Completer<void>();
+    value.service.selectedReadGate = postCommit;
+    value.service.selectionReceipt!.complete();
+    await _flush();
+    expect(value.service.selectedReads, 2);
+    expect(value.service.selectedReadsInFlight, 1);
+
+    final immediate = Completer<void>();
+    value.service
+      ..selectedReadGate = immediate
+      ..selectedRevision = 2;
+    postCommit.complete();
+    await _flush();
+    expect(value.service.selectedReads, 3);
+    expect(value.service.selectedReadsInFlight, 1);
+
+    value.prepared.single.active = false;
+    value.controller.selectedOperationSettled();
+    value.service.emitSelectedHint(3);
+    await _flush();
+    expect(value.service.selectedReads, 3);
+
+    immediate.complete();
+    await _flush(8);
+    expect(value.service.selectedReads, 3);
+    expect(value.prepared.single.cleanups, 0);
+    expect(value.controller.canStart, isTrue);
+  });
+
+  test(
+    'binding activation read coalesces a hint once and fails once',
+    () async {
+      final value = rig();
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.service.selectedReads, 1);
+
+      final postCommit = Completer<void>();
+      value.service.selectedReadGate = postCommit;
+      value.service.selectionReceipt!.complete();
+      await _flush();
+      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReadsInFlight, 1);
+
+      final immediate = Completer<void>();
+      value.service
+        ..selectedReadGate = immediate
+        ..selectedRevision = 2
+        ..selectedPhase = 'error'
+        ..selectedCode = 'denied';
+      postCommit.complete();
+      await _flush();
+      expect(value.service.selectedReads, 3);
+      expect(value.service.selectedReadsInFlight, 1);
+
+      value.service.emitSelectedHint(3);
+      await _flush();
+      expect(value.service.selectedReads, 3);
+      immediate.complete();
+      await _flush(8);
+      expect(value.service.selectedReads, 3);
+      expect(value.service.consumedRevisions, [2]);
+      expect(value.prepared.single.terminalCode, 'denied');
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.prepared.single.cleanupArguments.single?.code, 'denied');
+    },
+  );
+
   test('selected hints coalesce behind one mailbox read', () async {
     final value = rig();
     await value.controller.start();
@@ -922,7 +1077,7 @@ void main() {
       _event(value.service.session, 'candidate'),
     );
     await _flush();
-    expect(value.service.selectedReads, 2);
+    expect(value.service.selectedReads, 3);
 
     value.service.selectedReadGate = Completer<void>();
     value.service.selectedRevision = 2;
@@ -930,17 +1085,17 @@ void main() {
     value.service.emitSelectedHint();
     value.service.emitSelectedHint();
     await _flush();
-    expect(value.service.selectedReads, 3);
+    expect(value.service.selectedReads, 4);
     expect(value.service.selectedReadsInFlight, 1);
     expect(value.service.maxSelectedReadsInFlight, 1);
 
     value.service.selectedRevision = 3;
     value.service.emitSelectedHint();
     await _flush();
-    expect(value.service.selectedReads, 3);
+    expect(value.service.selectedReads, 4);
     value.service.selectedReadGate!.complete();
     await _flush(8);
-    expect(value.service.selectedReads, 4);
+    expect(value.service.selectedReads, 5);
     expect(value.service.maxSelectedReadsInFlight, 1);
   });
 
@@ -953,17 +1108,17 @@ void main() {
         _event(value.service.session, 'candidate'),
       );
       await _flush();
-      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReads, 3);
 
       value.controller.onLifecycle(AppLifecycleState.inactive);
       await _flush();
-      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReads, 3);
       expect(value.prepared.single.cleanups, 0);
 
       value.service.selectedRevision = 2;
       value.controller.onLifecycle(AppLifecycleState.resumed);
       await _flush();
-      expect(value.service.selectedReads, 3);
+      expect(value.service.selectedReads, 4);
       expect(value.prepared.single.cleanups, 0);
 
       value.controller.onLifecycle(AppLifecycleState.paused);
@@ -1024,7 +1179,7 @@ void main() {
     await _flush(8);
 
     expect(value.prepared.single.cleanups, 0);
-    expect(value.log.where((entry) => entry == 'apply-scanning'), hasLength(2));
+    expect(value.log.where((entry) => entry == 'apply-scanning'), hasLength(3));
     expect(value.controller.canStart, isTrue);
   });
 
@@ -1437,34 +1592,31 @@ void main() {
     },
   );
 
-  test(
-    'retired requests close with unsupported guidance for both purposes',
-    () async {
-      for (final purpose in UnifiedScanPurpose.values) {
-        final value = rig();
-        await value.controller.start(purpose: purpose);
-        value.service.eventsController.add(
-          _event(value.service.session, 'error', errorCode: 'unsupported_qr'),
-        );
-        await _flush();
-        expect(value.controller.phase, UnifiedScanPhase.idle);
-        expect(value.controller.terminalFailure?.supportCode, 'unsupported_qr');
-        expect(
-          value.controller.terminalFailure?.message,
-          UnifiedScanController.unsupportedMessage,
-        );
-        expect(
-          controllerMessageText(value.controller.terminalFailure!.message),
-          "This QR isn't a request or address from Vizor Wallet.",
-        );
-        expect(value.prepared, isEmpty);
-        expect(value.service.selectionAcks, isEmpty);
-        expect(value.service.cancels, hasLength(1));
-      }
-    },
-  );
+  test('retired requests ask for a Wallet update for both purposes', () async {
+    for (final purpose in UnifiedScanPurpose.values) {
+      final value = rig();
+      await value.controller.start(purpose: purpose);
+      value.service.eventsController.add(
+        _event(value.service.session, 'error', errorCode: 'retired_request'),
+      );
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.terminalFailure?.supportCode, 'retired_request');
+      expect(
+        value.controller.terminalFailure?.message,
+        const ControllerMessage(ControllerMessageCode.retiredRequest),
+      );
+      expect(
+        controllerMessageText(value.controller.terminalFailure!.message),
+        ScreenCopy.retiredRequestRefusalDetail,
+      );
+      expect(value.prepared, isEmpty);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.service.cancels, hasLength(1));
+    }
+  });
 
-  test('only an unsupported request version advises an update', () async {
+  test('only an unsupported request version advises a Vault update', () async {
     for (final refusal in [
       (
         code: 'unsupported_request',
@@ -1683,6 +1835,12 @@ void main() {
             support: 'camera_inactive',
             message: UnifiedScanController.invalidCameraResultMessage,
           ),
+          for (final code in ['camera_timeout', 'camera_stale'])
+            (
+              source: code,
+              support: code,
+              message: UnifiedScanController.invalidCameraResultMessage,
+            ),
           (
             source: 'camera_invalid_frame',
             support: 'camera_invalid_frame',

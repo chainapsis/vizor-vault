@@ -21,8 +21,12 @@ pub const PQ_PUBLIC_KEY_BYTES: usize = 40;
 pub const PQ_SCHEME_BONSAI: u8 = 1;
 /// The regular key profile, as the key derivation numbers it.
 pub const PQ_PROFILE_REGULAR: u8 = 0;
-/// The keys an account QR carries when it carries any: indices 0 and 1.
-pub const ACCOUNT_QR_PQ_KEYS: u8 = 2;
+/// The key an account QR carries when it carries any: index 0 only, per the
+/// ZIP 333 initial `[0, 1)` single-key restriction.
+///
+/// [`MAX_PQ_KEYS`] remains `10` for decoder schema extensibility; enabling
+/// additional indices or scope 1 requires a future `vv-account` version bump.
+pub const ACCOUNT_QR_PQ_KEYS: u8 = 1;
 
 fn check_count(count: usize) -> Result<(), Error> {
     if count == 0 || count > MAX_PQ_KEYS {

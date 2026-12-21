@@ -1,4 +1,5 @@
 use super::*;
+use crate::round_api::NOW_MS;
 use std::mem::{align_of, offset_of, size_of};
 
 type Fixture = fn() -> (
@@ -27,7 +28,7 @@ fn prepare(
             VaultNativeStatus::Ok | VaultNativeStatus::Pending
         ));
     }
-    let hidden = vault_round_camera_stopped(scan.clone());
+    let hidden = crate::round_camera_stopped_test(scan.clone());
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let prepared = vault_round_prepare_hidden(hidden.hidden);
     assert_eq!(prepared.status, VaultNativeStatus::Ok);
@@ -112,7 +113,7 @@ fn prepared_c_copy_failure_is_empty_and_abort_retains_the_real_response() {
             (aborted_state.status, aborted_state.state),
             (VaultNativeStatus::Ok, 4)
         );
-        let display = vault_round_redisplay(response);
+        let display = vault_round_redisplay(response, NOW_MS);
         assert_eq!(display.status, VaultNativeStatus::Ok);
         // SAFETY: this test owns the exact returned metadata allocation.
         unsafe { crate::vault_mobile_free(display.metadata_json) };
@@ -157,7 +158,7 @@ fn prepared_c_commit_is_idempotent_and_lost_delivery_uses_original_scan() {
     assert_eq!(first.terminal_cancel.bytes, duplicate.terminal_cancel.bytes);
     assert_eq!(vault_round_cancel_intake(scan), VaultNativeStatus::Ok);
     assert_ne!(
-        vault_round_redisplay(response).status,
+        vault_round_redisplay(response, NOW_MS).status,
         VaultNativeStatus::Ok
     );
     assert_ne!(

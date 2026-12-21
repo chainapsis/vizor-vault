@@ -232,7 +232,15 @@ extension _HomeLayout on _HomeContentState {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,
                   runSpacing: 4,
-                  children: [if (widget.isTestnet) const TestnetBadge()],
+                  children: [
+                    Swap(
+                      duration: VaultMotion.quick,
+                      rise: 4,
+                      child: widget.isTestnet
+                          ? const TestnetBadge()
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -355,7 +363,7 @@ class _NetworkStrip extends StatelessWidget {
     children: [
       TextSpan(
         text: held ? ScreenCopy.connectedToNetwork : ScreenCopy.online,
-        style: TextStyle(
+        style: context.type.callout.copyWith(
           color: context.colors.ink,
           fontWeight: FontWeight.w600,
         ),
@@ -421,19 +429,17 @@ class _LeaveWith extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      child: child,
-      builder: (context, child) {
-        final t = _curve.transform(animation.value);
-        return Opacity(
-          opacity: 1 - t,
-          child: Transform.translate(
-            offset: Offset(0, still ? 0 : dy * t),
-            child: child,
-          ),
-        );
-      },
+    final progress = animation.drive(CurveTween(curve: _curve));
+    return FadeTransition(
+      opacity: ReverseAnimation(progress),
+      child: AnimatedBuilder(
+        animation: progress,
+        child: child,
+        builder: (_, child) => Transform.translate(
+          offset: Offset(0, still ? 0 : dy * progress.value),
+          child: child,
+        ),
+      ),
     );
   }
 }

@@ -76,6 +76,13 @@ class JavaPrerequisiteTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True, check=False,
         )
 
+    def test_e2e_rejects_an_old_jdk_before_build_work(self):
+        self.java("17")
+        result = self.run_lane("android-e2e")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("JDK 21", result.stderr)
+        self.assertFalse(self.marker.exists())
+
     def test_outer_required_check_environment_is_not_inherited(self):
         outer = self.root / "artifacts/outer-run"
         outer.mkdir(parents=True)

@@ -247,8 +247,14 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var value = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'appAppearanceRead') {
-        return {'version': 1, 'theme': 'system'};
+      if (call.method == 'bootstrapPublicState') {
+        return {
+          'version': 1,
+          'theme': 'system',
+          'pinShuffle': value,
+          'setupComplete': false,
+          'passwordKeyboard': value,
+        };
       }
       if (call.method == 'pinShuffleWrite') {
         value = call.arguments['enabled'] as bool;
@@ -342,8 +348,14 @@ void main() {
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,
           (call) async {
-            if (call.method == 'appAppearanceRead') {
-              return {'version': 1, 'theme': 'system'};
+            if (call.method == 'bootstrapPublicState') {
+              return {
+                'version': 1,
+                'theme': 'system',
+                'pinShuffle': false,
+                'setupComplete': false,
+                'passwordKeyboard': enabled,
+              };
             }
             if (call.method == 'passwordKeyboardWrite') {
               enabled = call.arguments['enabled'] as bool;
@@ -914,6 +926,8 @@ void main() {
           tester.element(control).visitAncestorElements((element) {
             if (element.widget case final Opacity fade) {
               opacity *= fade.opacity;
+            } else if (element.widget case final FadeTransition fade) {
+              opacity *= fade.opacity.value;
             }
             return true;
           });

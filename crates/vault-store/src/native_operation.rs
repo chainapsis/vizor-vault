@@ -232,21 +232,19 @@ impl NativeSigningRoundOperation {
         fresh
             .try_reserve_exact(members.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for member in members {
-            fresh.push(
-                crate::signing_member::revalidate(
-                    member,
-                    context.identity().signing_account(),
-                    &context,
-                )
-                .map_err(|error| {
-                    map_member_finish_error(error, SigningRoundFinishError::Revalidation)
-                })?,
-            );
-            #[cfg(test)]
-            if revalidation_failure == Some(fresh.len() - 1) {
-                return Err(SigningRoundFinishError::Revalidation);
-            }
+        // Complete every exact revalidation before rebuilding the review or
+        // granting workers any access to prepared signing keys.
+        ordered_members(members.len(), members, &mut fresh, |member| {
+            crate::signing_member::revalidate(
+                member,
+                context.identity().signing_account(),
+                &context,
+            )
+            .map_err(|error| map_member_finish_error(error, SigningRoundFinishError::Revalidation))
+        })?;
+        #[cfg(test)]
+        if revalidation_failure.is_some_and(|ordinal| ordinal < fresh.len()) {
+            return Err(SigningRoundFinishError::Revalidation);
         }
         #[cfg(test)]
         if SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.replace(false)) {
@@ -301,14 +299,14 @@ impl NativeSigningRoundOperation {
         for member in &fresh {
             member.collect_pq_own_key_claims(&mut pq_claims);
         }
-        context
-            .prove_pq_own_keys(&pq_claims)
+        let proven = (!pq_claims.is_empty() || fresh.iter().any(|member| member.coin_funded()))
+            .then(|| context.prove_pq_own_keys(&pq_claims))
+            .transpose()
             .map_err(|error| match error {
                 vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
                 _ => SigningRoundFinishError::Signing,
             })?;
         // Keep the results private until every child and coordinate has passed.
-        use crate::signing_member::MemberSigningState;
         let mut states = Vec::new();
         states
             .try_reserve_exact(fresh.len())
@@ -316,7 +314,7 @@ impl NativeSigningRoundOperation {
         for (ordinal, member) in fresh.into_iter().enumerate() {
             states.push(
                 member
-                    .sign_coins(&context, &review, prepared_review.binding(), ordinal)
+                    .sign_coins(proven.as_ref(), &review, prepared_review.binding(), ordinal)
                     .map_err(|error| match error {
                         vault_core::bonsai::PqError::NotOwned => {
                             SigningRoundFinishError::PqKeyNotOwned
@@ -335,23 +333,12 @@ impl NativeSigningRoundOperation {
         items
             .try_reserve_exact(states.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for ((_ordinal, expected), state) in expected.into_iter().zip(states) {
-            let signatures = match state {
-                MemberSigningState::Signed(s) => s,
-                MemberSigningState::Pending(member) => {
-                    member
-                        .sign(&signing_keys)
-                        .map_err(|error| {
-                            map_member_finish_error(error, SigningRoundFinishError::Signing)
-                        })?
-                        .signatures
-                }
-            };
-            items.push(SigningRoundResponseItem::new(signatures));
-            let actual = items
-                .last()
-                .expect("just pushed response item")
-                .signatures();
+        sign_members(states, &signing_keys, &mut items)?;
+        if items.len() != expected.len() {
+            return Err(SigningRoundFinishError::BindingMismatch);
+        }
+        for ((_ordinal, expected), item) in expected.into_iter().zip(&items) {
+            let actual = item.signatures();
             if actual.len() != expected.len()
                 || actual
                     .iter()
@@ -457,6 +444,75 @@ pub(crate) fn prepare_signing_request(
         request: test_request,
         #[cfg(test)]
         revalidation_failure: None,
+    })
+}
+
+// All members and ownership claims have passed before dispatch. Workers borrow
+// only the prepared keys. Join in request order, keeping partial results private.
+fn sign_members(
+    states: Vec<crate::signing_member::MemberSigningState>,
+    keys: &crate::native_vault::PreparedOperationSigningKeys,
+    items: &mut Vec<SigningRoundResponseItem>,
+) -> Result<(), SigningRoundFinishError> {
+    use crate::signing_member::MemberSigningState;
+    let sign = |state| {
+        let signatures = match state {
+            MemberSigningState::Signed(signatures) => signatures,
+            MemberSigningState::Pending(member) => {
+                member
+                    .sign(keys)
+                    .map_err(|error| {
+                        map_member_finish_error(error, SigningRoundFinishError::Signing)
+                    })?
+                    .signatures
+            }
+        };
+        Ok(SigningRoundResponseItem::new(signatures))
+    };
+    let pending = states
+        .iter()
+        .filter(|state| matches!(state, MemberSigningState::Pending(_)))
+        .count();
+    ordered_members(pending, states, items, sign)
+}
+
+fn ordered_members<T: Send, R: Send>(
+    pending: usize,
+    states: Vec<T>,
+    items: &mut Vec<R>,
+    apply: impl Fn(T) -> Result<R, SigningRoundFinishError> + Sync,
+) -> Result<(), SigningRoundFinishError> {
+    let apply = &apply;
+    let workers = pending
+        .min(4)
+        .min(std::thread::available_parallelism().map_or(1, usize::from));
+    if workers < 2 {
+        for state in states {
+            items.push(apply(state)?);
+        }
+        return Ok(());
+    }
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::with_capacity(workers);
+        let width = states.len().div_ceil(workers);
+        let mut remaining = states.into_iter();
+        while !remaining.as_slice().is_empty() {
+            let batch: Vec<_> = remaining.by_ref().take(width).collect();
+            jobs.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        batch
+                            .into_iter()
+                            .map(apply)
+                            .collect::<Result<Vec<_>, SigningRoundFinishError>>()
+                    })
+                    .map_err(|_| SigningRoundFinishError::ResourceLimit)?,
+            );
+        }
+        for job in jobs {
+            items.extend(job.join().map_err(|_| SigningRoundFinishError::Signing)??);
+        }
+        Ok(())
     })
 }
 

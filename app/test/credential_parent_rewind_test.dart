@@ -36,7 +36,25 @@ void main() {
     'biometricAvailability': 'available',
   };
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
-  test('PIN confirm rewind advances the same parent with a fresh child exactly once', () async {
+  test('only a failed setup may report revision zero before admission', () {
+    final receipt = {
+      'version': 1,
+      'id': id,
+      'generation': 1,
+      'revision': 0,
+      'phase': 'failed',
+      'code': 'vault_storage',
+    };
+    expect(SetupFlowSnapshot.parse(receipt, id).code, 'vault_storage');
+    expect(
+      () => SetupFlowSnapshot.parse(
+        {...receipt, 'phase': 'restoreInput'}..remove('code'),
+        id,
+      ),
+      throwsA(isA<NativeFailure>()),
+    );
+  });
+  test('a terminal rewind cannot relaunch a second passcode change', () async {
     final operations = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'launchVaultPasscodeChange');
@@ -55,12 +73,13 @@ void main() {
               'status': 'changed',
             });
     });
-    final result = await PlatformVaultClient(
-      credentialOperations: const TerminalCredentialRunner(),
-    ).changePasscode(id);
-    expect(result, PasscodeChangeOutcome.changed);
-    expect(operations, hasLength(2));
-    expect(operations.toSet(), hasLength(2));
+    await expectLater(
+      PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).changePasscode(id),
+      throwsA(isA<NativeFailure>()),
+    );
+    expect(operations, hasLength(1));
     expect(
       operations.every((value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value)),
       isTrue,

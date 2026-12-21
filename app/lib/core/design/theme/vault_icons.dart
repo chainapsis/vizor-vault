@@ -74,7 +74,6 @@ abstract final class VaultIcons {
   static const keyboardDelete = IconData(0xe14a, fontFamily: _symbols);
   static const delete = IconData(0xe872, fontFamily: _symbols);
   static const rotate = IconData(0xe863, fontFamily: _symbols); // autorenew
-  static const vote = IconData(0xe175, fontFamily: _symbols); // how_to_vote
   static const arrowForward = IconData(
     0xe5c8,
     fontFamily: _symbols,

@@ -25,6 +25,39 @@ void main() {
     await flush();
     await native.dispose();
   });
+  test(
+    'change confirm back requests a fresh set prompt without revoking',
+    () async {
+      final result = controller.run(
+        id(21),
+        CredentialFlow.change,
+        () async => native.need(id(21), purpose: CredentialPurpose.confirm),
+      );
+      await flush();
+      await controller.perform(CredentialAction.back);
+      expect(controller.frame?.purpose, CredentialPurpose.set);
+      expect(native.revokes, 0);
+      await controller.perform(CredentialAction.cancel);
+      await result;
+    },
+  );
+  test(
+    'observed inventory can complete unlock without a selected session',
+    () async {
+      const observed = CredentialResult(
+        CredentialOutcome.completed,
+        null,
+        false,
+        {'version': 2, 'status': 'observed', 'inventory': <String, dynamic>{}},
+      );
+      final result = await controller.run(
+        id(22),
+        CredentialFlow.unlock,
+        () async => CredentialDone(id(22), observed),
+      );
+      expect(result.value, observed.value);
+    },
+  );
   for (final reject in [false, true]) {
     test(
       'terminal settlement clears input once before context acceptance, rejection=$reject',

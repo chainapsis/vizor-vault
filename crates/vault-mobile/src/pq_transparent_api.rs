@@ -161,6 +161,20 @@ pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
     .unwrap();
 }
 
+/// True while an unused purpose-6 reveal grant exists for the selected wallet's
+/// current action and has not expired. The reveal flow checks this before
+/// rendering; the actual QR call still consumes the grant once.
+pub(crate) fn reveal_grant_ready(viewing: &viewing_api::ViewingOwner) -> bool {
+    let Ok(grant) = REVEAL_GRANT.lock() else {
+        return false;
+    };
+    grant.as_ref().is_some_and(|grant| {
+        grant.purpose == ACCOUNT_QR_READ
+            && Instant::now() < grant.deadline
+            && wallet_selection::action_is_current_in(viewing, &grant.action)
+    })
+}
+
 /// Takes the reveal grant out, so that no later call can use it whatever this one returns.
 fn take_reveal_grant() -> Result<Option<RevealGrant>, VaultNativeStatus> {
     Ok(REVEAL_GRANT
@@ -202,7 +216,7 @@ fn authorized_read(
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
         let authorization =
-            viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
+            viewing_api::selected_authorization_claim(&viewing, viewing.selection.generation)?;
         check_reveal_grant(grant, purpose, payload, &viewing)?;
         authorization
     };
@@ -254,8 +268,8 @@ fn account_qr(
         .map_err(|_| VaultNativeStatus::ResponseLimit)
 }
 
-/// Returns the selected vault's account QR with Quantum storage keys 0 and 1
-/// for the selected network.
+/// Returns the selected vault's account QR with Quantum storage key 0 (ZIP 333
+/// initial `[0, 1)` single-key restriction) for the selected network.
 /// The caller passes the protected record from a fresh read with purpose 6.
 /// Nothing is stored.
 ///

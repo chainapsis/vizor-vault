@@ -52,7 +52,7 @@ internal class E2EIntakeBudgetInput private constructor(
                     if (!recovery && failureId == "decoded-ascii-limit") {
                         val prefix = "ur:vv-round-request/"
                         check(frame == prefix + "x".repeat(4097 - prefix.length))
-                    } else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
+                    } else check(frame.length <= 4096 && E2ECameraFixturePolicy.fragmentError(frame) == null)
                 }
             }
             val indexes = carrier.getJSONArray("schedule")

@@ -148,7 +148,7 @@ class _KeyboardDismissCheckPainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xff0088ff)
+        ..color = VaultColors.iosKeyboardAction
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.7
         ..strokeCap = StrokeCap.round

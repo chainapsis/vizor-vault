@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../theme/design_tokens.dart';
+
 /// Shakes its child sideways — the "no" gesture for a wrong PIN or word.
 /// Shake it by bumping [trigger], or call [ShakerState.shake] through a
 /// `GlobalKey<ShakerState>` where only one instance can exist at a time.
@@ -28,10 +30,19 @@ class Shaker extends StatefulWidget {
 class ShakerState extends State<Shaker> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 420),
+    duration: VaultMotion.entrance,
   );
 
-  void shake() => _controller.forward(from: 0);
+  void shake() {
+    if (!mounted || VaultMotion.reduced(context)) return;
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (VaultMotion.reduced(context)) _controller.reset();
+  }
 
   @override
   void didUpdateWidget(Shaker oldWidget) {

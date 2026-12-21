@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct IndependentRounds {
     pub(super) first: SigningRoundRequest,
     second: SigningRequest,
@@ -65,6 +66,14 @@ pub(super) fn begin_base() -> (
 }
 
 pub(super) fn independent_rounds() -> IndependentRounds {
+    static ROUNDS: [std::sync::OnceLock<IndependentRounds>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    ROUNDS[crate::selected_network() as usize - 1]
+        .get_or_init(build_independent_rounds)
+        .clone()
+}
+
+fn build_independent_rounds() -> IndependentRounds {
     let account = retained_round_fixture(RetainedRoundCase::Ordinary)
         .account
         .account_commitment;
@@ -146,8 +155,9 @@ pub(super) fn sign_response(
     let binding = snapshot.review_binding();
     drop(snapshot);
     finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         selection.payload.as_slice(),
+        NOW_MS,
     )
     .unwrap()
     .response

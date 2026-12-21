@@ -955,11 +955,12 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
     assert_eq!(snapshot.projected_response_geometry().fragment_count, 209);
     let binding = snapshot.review_binding();
     drop(snapshot);
-    let lease = approve(begun.review(), binding).unwrap().lease;
-    let handle = finish(lease, selection.payload.as_slice())
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+    let handle = finish(lease, selection.payload.as_slice(), NOW_MS)
         .unwrap()
         .response;
-    let metadata: Value = serde_json::from_slice(redisplay(&handle).unwrap().metadata()).unwrap();
+    let metadata: Value =
+        serde_json::from_slice(redisplay(&handle, NOW_MS).unwrap().metadata()).unwrap();
     assert_eq!(metadata["frameCount"], 209);
     let response = {
         let owner = OWNER.get().unwrap().lock().unwrap();
@@ -982,12 +983,16 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         let fragment = encoder.next_fragment().unwrap();
         let qr =
             QrCode::with_error_correction_level(fragment.to_ascii_uppercase(), EcLevel::M).unwrap();
-        let modules: Vec<u8> = qr
-            .into_colors()
-            .into_iter()
-            .map(|c| if c == Color::Dark { b'1' } else { b'0' })
-            .collect();
-        assert_eq!(response_frame(&handle, i).unwrap().modules(), modules);
+        let frame = response_frame(&handle, i).unwrap();
+        let packed = frame.modules();
+        assert_eq!(packed.len(), (qr.width() * qr.width()).div_ceil(8));
+        for (bit, color) in qr.into_colors().into_iter().enumerate() {
+            assert_eq!(
+                packed[bit / 8] & (128 >> (bit % 8)) != 0,
+                color == Color::Dark
+            );
+        }
+        drop(frame);
         if let SigningRoundResponseReceiveStatus::Complete(r) =
             receiver.receive(&fragment, Duration::ZERO).unwrap()
         {
@@ -1163,9 +1168,9 @@ fn finish_signs_both_coin_classes_and_linked_tex() {
         .unwrap();
         let begun = prepare_request(request, policy, limits()).unwrap();
         let binding = review(begun.review()).unwrap().review_binding();
-        let lease = approve(begun.review(), binding).unwrap().lease;
-        let result = finish(lease, selection.payload.as_slice()).unwrap();
-        assert!(redisplay(&result.response).is_ok());
+        let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+        let result = finish(lease, selection.payload.as_slice(), NOW_MS).unwrap();
+        assert!(redisplay(&result.response, NOW_MS).is_ok());
         {
             let owner = OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &owner.state else {
@@ -1203,9 +1208,9 @@ fn coin_round_refuses_foreign_input_on_finish() {
     let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
     let begun = prepare_request(request, policy, limits()).unwrap();
     let binding = review(begun.review()).unwrap().review_binding();
-    let lease = approve(begun.review(), binding).unwrap().lease;
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
     assert!(matches!(
-        finish(lease, selection.payload.as_slice()),
+        finish(lease, selection.payload.as_slice(), NOW_MS),
         Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     assert!(review(begun.review()).is_err());

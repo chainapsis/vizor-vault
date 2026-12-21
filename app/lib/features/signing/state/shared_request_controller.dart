@@ -239,6 +239,8 @@ final class SharedRequestController extends ChangeNotifier {
     'camera_invalid_frame',
     'camera_invalid_handle',
     'camera_native',
+    'camera_timeout',
+    'camera_stale',
     'camera_permission',
     'camera_resource_limit',
     'camera_unavailable',
@@ -544,10 +546,15 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void _applyAdoptedProgress(SharedRequestAdoption adoption) {
-    if (adoption._progress.uniqueFragments < uniqueFragments ||
-        (expectedFragments != 0 &&
-            adoption._progress.expectedFragments != expectedFragments)) {
+    if (expectedFragments != 0 &&
+        adoption._progress.expectedFragments != expectedFragments) {
       throw const NativeFailure('invalid_selected_scan_state');
+    }
+    if (adoption._progress.uniqueFragments < uniqueFragments) {
+      // A direct progress event already advanced the committed request past
+      // this selected mailbox snapshot. Keep the newer progress and let the
+      // next mailbox revision catch up instead of failing the request.
+      return;
     }
     uniqueFragments = adoption._progress.uniqueFragments;
     expectedFragments = adoption._progress.expectedFragments;
@@ -1785,6 +1792,12 @@ final class SharedRequestController extends ChangeNotifier {
           VaultNativeStatus.unsupportedVersion,
         ) =>
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.retiredRequest,
+        ) =>
+      const ControllerMessage(ControllerMessageCode.retiredRequest),
     NativeFailure()
         when _matchesRequestRefusal(
               failure,

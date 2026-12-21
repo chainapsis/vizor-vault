@@ -10,6 +10,7 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
 
 ## Documentation
 
+- [Vault simulator](crates/vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,
   validation boundaries and modules, including [Bonsai signing in vault-core](crates/vault-core/src/bonsai/mod.rs).

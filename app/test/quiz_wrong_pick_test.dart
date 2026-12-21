@@ -25,33 +25,6 @@ List<String> displayedWords(QuizDisplayController quiz) => [
   for (var i = 0; i < 5; i++) quiz.choices!.word(i),
 ];
 
-QuizChoices reorderedChoices(SetupFlowSnapshot frame) {
-  final shift = (frame.revision! - 10) % 5;
-  final words = [...quizCanaries.skip(shift), ...quizCanaries.take(shift)];
-  return QuizDisplayReply.parse(
-    {
-      ...QuizDisplayRequest(frame).fields,
-      'phase': 'quizReady',
-      'triesLeft': frame.triesLeft,
-      'status': 'choices',
-      'choices': <Object?>[...words],
-    },
-    QuizDisplayRequest(frame).fields,
-    QuizReplyKind.advance,
-  ) as QuizChoices;
-}
-
-/// The native contract reissues the same five words in a new order on retry.
-class ReshufflingQuizActor extends QuizDisplayActor {
-  @override
-  Future<QuizDisplayReply> advanceQuiz(QuizDisplayRequest request) async {
-    final reply = await super.advanceQuiz(request);
-    if (reply is! QuizChoices) return reply;
-    reply.choices.dispose();
-    return lastChoices = reorderedChoices(reply.frame);
-  }
-}
-
 class QuizRig {
   QuizRig({void Function(SetupFlowSnapshot)? onComplete}) {
     quiz = QuizDisplayController(
@@ -63,7 +36,7 @@ class QuizRig {
       onComplete: onComplete ?? (_) {},
     );
   }
-  final native = ReshufflingQuizActor()..feedback = QuizFeedback.wrong;
+  final native = QuizDisplayActor()..feedback = QuizFeedback.wrong;
   late final QuizDisplayController quiz;
 
   Future<void> dispose(WidgetTester tester) async {
@@ -71,7 +44,7 @@ class QuizRig {
     quiz.dispose();
     final held = native.heldAdvance;
     if (held != null && !held.isCompleted) {
-      held.complete(reorderedChoices(quizFrame(revision: 11, tries: 2)));
+      held.complete(publicQuizChoices(quizFrame(revision: 12, tries: 2)));
       await tester.pump();
     }
     await native.dispose();
@@ -146,7 +119,7 @@ void main() {
       tester.widget<Semantics>(tries).properties.label,
       '2 wrong picks left',
     );
-    expect(rig.quiz.isWrongPick(5), isTrue);
+    expect(rig.quiz.isWrongPick(1), isTrue);
     expect(tester.getRect(option(5)).right, lessThanOrEqualTo(hinge.left));
     final retry = rig.quiz.choices!;
     await tester.tap(back);
@@ -181,15 +154,13 @@ void main() {
     final initial = displayedWords(rig.quiz);
     await rig.quiz.choose(1);
     await tester.pump(const Duration(milliseconds: 520));
-    expect(displayedWords(rig.quiz).toSet(), initial.toSet());
-    expect(displayedWords(rig.quiz), isNot(initial));
-    expect(displayedWords(rig.quiz).last, initial.first);
+    expect(displayedWords(rig.quiz), initial);
     expect(rig.quiz.canChoose, isTrue);
     expect(rig.native.answers, 1);
-    await rig.quiz.choose(5);
-    expect(rig.native.answers, 1, reason: 'the same wrong word is unavailable');
-    expect(rig.quiz.isWrongPick(5), isTrue);
     await rig.quiz.choose(1);
+    expect(rig.native.answers, 1, reason: 'the same wrong word is unavailable');
+    expect(rig.quiz.isWrongPick(1), isTrue);
+    await rig.quiz.choose(2);
     expect(
       rig.native.answers,
       2,
@@ -197,22 +168,21 @@ void main() {
     );
   });
 
-  testWidgets('two wrong words stay marked by identity after reshuffling', (
+  testWidgets('two wrong words stay marked in their original slots', (
     tester,
   ) async {
     final rig = QuizRig();
     addTearDown(() => rig.dispose(tester));
     await rig.quiz.run();
-    await rig.quiz.choose(1);
-    await tester.pump(const Duration(milliseconds: 520));
-    await rig.quiz.choose(1);
-    await tester.pump(const Duration(milliseconds: 520));
-    expect(displayedWords(rig.quiz).toSet(), quizCanaries.toSet());
-    expect(rig.quiz.isWrongPick(4), isTrue);
-    expect(rig.quiz.isWrongPick(5), isTrue);
-    expect(rig.quiz.isWrongPick(1), isFalse);
-    await rig.quiz.choose(4);
-    await rig.quiz.choose(5);
+    for (final slot in [1, 2]) {
+      await rig.quiz.choose(slot);
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(displayedWords(rig.quiz), quizCanaries);
+      for (var i = 1; i <= 5; i++) {
+        expect(rig.quiz.isWrongPick(i), i <= slot);
+      }
+      await rig.quiz.choose(slot);
+    }
     expect(rig.native.answers, 2);
   });
 
@@ -230,14 +200,14 @@ void main() {
       reason: 'positive retention control',
     );
     rig.native.feedback = QuizFeedback.correct;
-    await rig.quiz.choose(1);
+    await rig.quiz.choose(2);
     await tester.pump(const Duration(milliseconds: 260));
     expect(rig.quiz.frame.round, 2);
     expect(rig.quiz.hasWrongPicks, isFalse);
     for (var slot = 1; slot <= 5; slot++) {
       expect(rig.quiz.isWrongPick(slot), isFalse);
     }
-    await rig.quiz.choose(4);
+    await rig.quiz.choose(1);
     expect(
       rig.native.answers,
       3,
@@ -253,7 +223,7 @@ void main() {
     addTearDown(() => rig.dispose(tester));
     await rig.quiz.run();
     for (var attempt = 1; attempt <= 3; attempt++) {
-      await rig.quiz.choose(1);
+      await rig.quiz.choose(attempt);
       expect(rig.quiz.hasWrongPicks, isTrue, reason: 'prime before clearing');
       expect(rig.quiz.choices, isNotNull);
       await tester.pump(const Duration(milliseconds: 520));
@@ -331,7 +301,7 @@ void main() {
       }
       expect(rig.native.advances, 2, reason: 'the pending retry was exercised');
       rig.native.heldAdvance!.complete(
-        reorderedChoices(quizFrame(revision: 11, tries: 2)),
+        publicQuizChoices(quizFrame(revision: 12, tries: 2)),
       );
       await tester.pump();
       for (final word in quizCanaries) {
@@ -343,8 +313,7 @@ void main() {
         );
         expect(tester.widget<FadeTransition>(fade.first).opacity.value, 1);
       }
-      expect(displayedWords(rig.quiz).toSet(), quizCanaries.toSet());
-      expect(displayedWords(rig.quiz).last, quizCanaries.first);
+      expect(displayedWords(rig.quiz), quizCanaries);
     });
 
     testWidgets('${platform.name} wrong word is grey without a red fill or X', (
@@ -409,24 +378,20 @@ void main() {
         });
         try {
           await mountQuiz(tester, rig, platform);
+          List<Rect> positions() => [
+            for (final word in quizCanaries) tester.getRect(find.text(word)),
+          ];
+          final initial = positions();
           final before = tester.getSemantics(option(1)).getSemanticsData();
           expect(before.flagsCollection.isButton, isTrue);
           expect(before.hasAction(SemanticsAction.tap), isTrue);
           await rig.quiz.choose(1);
           await tester.pump(const Duration(milliseconds: 520));
           await tester.pump();
-          expect(
-            option(5),
-            findsOneWidget,
-            reason: 'the reshuffled word is present',
-          );
-          final unavailable = tester.getSemantics(option(5)).getSemanticsData();
-          expect(
-            unavailable.label,
-            platform == TargetPlatform.iOS
-                ? 'fixture, unavailable'
-                : 'Option 5, unavailable',
-          );
+          await tester.pumpAndSettle();
+          expect(positions(), initial);
+          final unavailable = tester.getSemantics(option(1)).getSemanticsData();
+          expect(unavailable.label, 'Option 1, unavailable');
           expect(unavailable.flagsCollection.isEnabled, Tristate.isFalse);
           expect(unavailable.flagsCollection.isButton, isFalse);
           expect(unavailable.flagsCollection.isFocused, Tristate.none);
@@ -435,7 +400,7 @@ void main() {
             tester
                 .widget<GestureDetector>(
                   find.descendant(
-                    of: option(5),
+                    of: option(1),
                     matching: find.byType(GestureDetector),
                   ),
                 )
@@ -446,20 +411,20 @@ void main() {
             tester
                 .widget<FocusableActionDetector>(
                   find.descendant(
-                    of: option(5),
+                    of: option(1),
                     matching: find.byType(FocusableActionDetector),
                   ),
                 )
                 .enabled,
             isFalse,
           );
-          await tester.tap(option(5), warnIfMissed: false);
+          await tester.tap(option(1), warnIfMissed: false);
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           expect(rig.native.answers, 1);
-          final available = tester.getSemantics(option(1)).getSemanticsData();
+          final available = tester.getSemantics(option(2)).getSemanticsData();
           expect(available.hasAction(SemanticsAction.tap), isTrue);
           expect(available.flagsCollection.isButton, isTrue);
-          await tester.tap(option(1));
+          await tester.tap(option(2));
           expect(rig.native.answers, 2);
         } finally {
           semantics.dispose();
@@ -531,14 +496,14 @@ void main() {
         VaultColors.light.inkSecondary,
       );
       rig.native.feedback = QuizFeedback.correct;
-      await rig.quiz.choose(1);
+      await rig.quiz.choose(2);
       await tester.pump();
       expect(
         tester.widget<Text>(find.text('sample')).style?.color,
         VaultColors.light.ok,
       );
       expect(
-        find.descendant(of: option(1), matching: find.byIcon(VaultIcons.check)),
+        find.descendant(of: option(2), matching: find.byIcon(VaultIcons.check)),
         findsOneWidget,
       );
       expect(

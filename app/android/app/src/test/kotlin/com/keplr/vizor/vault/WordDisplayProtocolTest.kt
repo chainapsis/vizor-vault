@@ -21,6 +21,16 @@ class WordDisplayProtocolTest {
         }
     }
 
+    @Test fun internalErrorsNeverBecomeQuizFeedbackOrPermissionSuccess() {
+        val failed = LifecycleResult(status = VaultStatusCode.INTERNAL, reply = SetupOutcome.CHOICE_CORRECT)
+        assertEquals(WordDisplayFailure.CLEANUP_UNCERTAIN, failed.setupDisplayFailure(WordDisplayFailure.STALE_READ))
+        val gate = AndroidVaultStorageGate()
+        assertTrue(!cameraStatusOK(failed.status, gate))
+        assertTrue(gate.hasCleanupFault)
+        assertEquals(LifecycleReply.PERMISSION_UNAVAILABLE,
+            cameraPermissionReply(LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = 3)))
+    }
+
     @Test fun exactMethodsTypesFieldsAndPositiveInt64CorrelationsOnly() {
         for (request in listOf(phrase, setup)) for (action in listOf("awaitTerminal", "consume")) {
             val method = "wordDisplay.${if (request.setup) "setup" else "phrase"}.$action"
@@ -114,7 +124,7 @@ class WordDisplayProtocolTest {
         assertEquals(setup.fields() + mapOf("status" to "retired", "cleanup" to "settled"),
             decoded(WordDisplayReply.Retired(setup, false)))
         assertEquals(setup.fields() + mapOf("phase" to "backupConfirmed", "status" to "advanced", "cleanup" to "settled"),
-            decoded(WordDisplayReply.Advanced(setup, SetupBackupPhase.CONFIRMED)))
+            decoded(WordDisplayReply.Advanced(round.copy(slot = 1).finishedQuiz(129), SetupBackupPhase.CONFIRMED)))
         assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Answered(round, false, 3)) }.isFailure)
         assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Words(round, dictionary, { 0 }, {}, 3)) }.isFailure)
         assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Words(round, dictionary, { it }, {}, 0)) }.isFailure)

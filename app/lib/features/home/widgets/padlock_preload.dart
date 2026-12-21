@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
@@ -23,6 +24,27 @@ class LoadedPadlock {
   final KeyDisintegration keyDisintegration;
 }
 
+// Scene.warmUp yields between pipeline slices. Check again at each actual
+// draw, including a slice resumed after waiting for the raster thread.
+final class _PreloadScene extends Scene {
+  bool warming = false;
+  bool skipped = false;
+
+  @override
+  void renderViews(
+    List<RenderView> views,
+    ui.Canvas canvas, {
+    ui.Rect? region,
+    double? pixelRatio,
+  }) {
+    if (warming && PadlockPreload._resume != null) {
+      skipped = true;
+      return;
+    }
+    super.renderViews(views, canvas, region: region, pixelRatio: pixelRatio);
+  }
+}
+
 /// Loads home's padlock before home is on screen, so home can show it at
 /// once instead of waiting for it.
 ///
@@ -42,6 +64,23 @@ abstract final class PadlockPreload {
 
   /// A start asked for, not yet begun (see [start]'s `after`).
   static Timer? _soon;
+  static Completer<void>? _resume;
+
+  static void setCredentialChecking(bool checking) {
+    if (checking) {
+      _resume ??= Completer<void>();
+    } else {
+      final resume = _resume;
+      _resume = null;
+      resume?.complete();
+    }
+  }
+
+  static Future<void> _whenIdle() async {
+    while (_resume != null) {
+      await _resume!.future;
+    }
+  }
 
   /// Told when the model file changes in a debug session, so the home on
   /// screen can bind the new parts.
@@ -82,6 +121,7 @@ abstract final class PadlockPreload {
   /// Forgets what was started, without disposing of it: for tests.
   @visibleForTesting
   static void debugReset() {
+    setCredentialChecking(false);
     _waiting = null;
     _soon?.cancel();
     _soon = null;
@@ -89,12 +129,13 @@ abstract final class PadlockPreload {
 
   /// After the screen's own entrance has played: the PIN screen, the end of
   /// setup.
-  static const Duration afterEntrance = Duration(milliseconds: 900);
+  static const Duration afterEntrance = Duration(milliseconds: 350);
 
   /// After the end of setup's picture has landed (the tick, then its spring).
   static const Duration afterConnected = Duration(milliseconds: 1300);
 
-  static Future<LoadedPadlock> _load() {
+  static Future<LoadedPadlock> _load() async {
+    if (_resume != null) await _whenIdle();
     final stand = debugLoad;
     if (stand != null) return stand();
     return _loadScene();
@@ -102,13 +143,14 @@ abstract final class PadlockPreload {
 
   static Future<LoadedPadlock> _loadScene() async {
     await Scene.initializeStaticResources();
-    final scene = Scene();
+    final scene = _PreloadScene();
     try {
       final look = await PadlockLook.load();
       final lock = await loadScene(
         model,
         onReload: (node) => onReload?.call(node),
       );
+      await _whenIdle();
       await scene.loadEnvironment(environment, showSkybox: false);
       look.applyToScene(scene);
       look.applyToModel(lock);
@@ -117,24 +159,36 @@ abstract final class PadlockPreload {
       // Compile every pipeline now, so the first frame that shows the lock
       // (mid fade-in) doesn't stall. Any camera will do: the shaders are
       // the same from every side.
-      Future<void> warmUp() => scene.warmUp(
-        [
-          RenderView(
-            camera: PerspectiveCamera(
-              position: vm.Vector3(0, 1, -12),
-              target: vm.Vector3(0, 1, 0),
-            ),
-          ),
-        ],
-        // Every part of the lock, whatever this camera sees of it, and
-        // both shader tiers: measured on a phone, the first frames that
-        // showed it still built pipelines (40 ms each) without these.
-        includeOffscreen: true,
-        allShadingTiers: true,
-        // In slices, so the screen it loads behind (the PIN, the end of
-        // setup) keeps its frames while it compiles.
-        sliceBudget: const Duration(milliseconds: 6),
-      );
+      Future<void> warmUp() async {
+        do {
+          await _whenIdle();
+          scene.skipped = false;
+          scene.warming = true;
+          try {
+            await scene.warmUp(
+              [
+                RenderView(
+                  camera: PerspectiveCamera(
+                    position: vm.Vector3(0, 1, -12),
+                    target: vm.Vector3(0, 1, 0),
+                  ),
+                ),
+              ],
+              // Every part of the lock, whatever this camera sees of it, and
+              // both shader tiers: measured on a phone, the first frames that
+              // showed it still built pipelines (40 ms each) without these.
+              includeOffscreen: true,
+              allShadingTiers: true,
+              // In slices, so the screen it loads behind (the PIN, the end of
+              // setup) keeps its frames while it compiles.
+              sliceBudget: const Duration(milliseconds: 6),
+            );
+          } finally {
+            scene.warming = false;
+          }
+        } while (scene.skipped);
+      }
+
       // The cutout and grain pipelines must also be ready before their first
       // visible use. Restore the ordinary materials after the discarded draw.
       await keyDisintegration.warmUp(warmUp);

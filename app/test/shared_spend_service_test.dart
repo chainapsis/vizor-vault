@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -145,7 +146,7 @@ void main() {
             'index': 1,
             'count': 2,
             'size': 21,
-            'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
+            'modules': packedQr(('0' * (21 * 21))),
           },
           'cancelSigningScan' => {
             'version': 1,
@@ -229,7 +230,7 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': Uint8List.fromList(('0' * 441).codeUnits),
+        'modules': packedQr(('0' * 441)),
       };
     });
     final service = PlatformSigningRoundClient(
@@ -270,7 +271,7 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': Uint8List.fromList(('0' * 441).codeUnits),
+        'modules': packedQr(('0' * 441)),
       };
       mutation(frameReply);
       mockCredentialMethods(messenger, channel, (_) async => frameReply);
@@ -712,6 +713,7 @@ void main() {
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
+      'retired_request',
       'round_continuation_unavailable',
       'orchard_inflow',
       'external_sapling_recipient',
@@ -904,6 +906,8 @@ void main() {
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
         ('vault_unsupported_version', 'unsupported_version'),
+        ('retired_request', 'retired_request'),
+        ('vault_retired_request', 'retired_request'),
         (
           'vault_round_continuation_unavailable',
           'round_continuation_unavailable',

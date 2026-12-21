@@ -1,339 +1,237 @@
 import Foundation
 
+/// Runs the address check Rust orders. Rust owns the phase, the candidate, the
+/// deadline and what a close waits for. This keeps the storage root, the camera
+/// alias, the shown result and the callers still owed an answer. Everything
+/// here belongs to the main thread except the verify worker.
 final class IOSVaultAddressScan {
   struct Adoption { let handle: String }
-  private enum Phase { case preparing, scanning, completing, stoppingCamera, candidate, authorizing, presenting, retiring }
-  private final class Operation {
+  enum CandidateReply: Equatable { case accepted, invalid, inactive }
+  typealias Verified = (Result<[String: Any], IOSVaultFailure>) -> Void
+  private final class Flow {
     let id: String
-    let storageOwner: IOSVaultStorageGate.Owner
-    let network: IOSVaultNetwork
-    var ticket: UInt64?
-    var standaloneWork: IOSPrivateWorkRegistration?
-    var parentWork: IOSPrivateWorkRegistration?
-    private var protected = false
-    func protect(_ action: () -> Void) {
-      guard !protected else { return }
-      protected = true
-      action()
-    }
-    var phase = Phase.preparing
-    var handle: VaultNativeToken?
-    var alias: String?
-    var candidate: IOSAddressBytes?
+    let alias: String
+    let root: IOSVaultStorageGate.Owner
+    let work: IOSPrivateWorkRegistration
     var result: IOSAddressVerificationResult?
-    var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
-    var cleanup: Result<Void, IOSVaultFailure>?
-    var terminal: (() -> Void)?
-    var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, storageOwner: IOSVaultStorageGate.Owner,
-         network: IOSVaultNetwork, ticket: UInt64?) {
-      self.id = id; self.storageOwner = storageOwner; self.network = network
-      self.ticket = ticket
+    var verified: Verified?
+    var hidden: [(Result<Bool, IOSVaultFailure>) -> Void] = []
+    /// Runs after the ticket of a standalone check ended.
+    var ended: (() -> Void)?
+    init(id: String, alias: String, root: IOSVaultStorageGate.Owner, work: IOSPrivateWorkRegistration) {
+      self.id = id; self.alias = alias; self.root = root; self.work = work
     }
-    func clearHandle() {
-      withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-      handle = nil
-    }
+    var state: VaultFlowSnapshot { vault_flow_snapshot(work.ticket) }
   }
-  private let coordinator: IOSVaultCoordinator
-  private let now: () -> TimeInterval
+  private let storageGate: IOSVaultStorageGate
+  private let lifecycle: IOSLifecycleDriver
   private let foreground: () -> Bool
-  private let cameraOccupied: () -> Bool
-  private let beginNative: () -> VaultNativeLeaseResult
-  private let makeAlias: () -> String?
-  private let registerCamera: (String) -> Bool
-  private let clearCamera: (String) -> Void
-  private let cancelNative: (VaultNativeToken) -> UInt32
+  private let reportCameraHidden: (UInt64) -> Void
   private let revoke: (String) -> Void
   private let protect: () -> Void
-  private let work: IOSPrivateWork
   private let workEffects: IOSPrivateWorkEffects
-  private var operation: Operation?
-  var hasOwner: Bool { operation != nil }
-  var hasCleanupFault: Bool { work.faulted || coordinator.hasCleanupFault }
-  var requiresPrivacyCover: Bool { hasCleanupFault || operation?.phase == .retiring }
+  private let worker: DispatchQueue
+  private let makeAlias: () -> String?
+  private var flow: Flow?
+  var hasOwner: Bool { flow != nil }
+  var hasCleanupFault: Bool { vault_work_faults() != 0 }
+  var requiresPrivacyCover: Bool { hasCleanupFault || flow.map { $0.state.phase >= VAULT_FLOW_CLOSING } == true }
 
-  init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-       foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
-       beginNative: @escaping () -> VaultNativeLeaseResult, registerCamera: @escaping (String) -> Bool,
-       clearCamera: @escaping (String) -> Void, cancelNative: @escaping (VaultNativeToken) -> UInt32,
-       revoke: @escaping (String) -> Void, protect: @escaping () -> Void, work: IOSPrivateWork,
-       workEffects: IOSPrivateWorkEffects,
+  init(storageGate: IOSVaultStorageGate, lifecycle: IOSLifecycleDriver, foreground: @escaping () -> Bool,
+       reportCameraHidden: @escaping (UInt64) -> Void = { _ in },
+       revoke: @escaping (String) -> Void, protect: @escaping () -> Void, workEffects: IOSPrivateWorkEffects,
+       worker: DispatchQueue = DispatchQueue(label: "com.keplr.vizor.vault.address", qos: .userInitiated),
        makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias) {
-    self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
-    self.beginNative = beginNative; self.registerCamera = registerCamera; self.clearCamera = clearCamera
-    self.cancelNative = cancelNative; self.revoke = revoke; self.protect = protect
-    self.work = work
-    self.workEffects = workEffects
-    self.makeAlias = makeAlias
+    self.storageGate = storageGate; self.lifecycle = lifecycle; self.foreground = foreground
+    self.reportCameraHidden = reportCameraHidden
+    self.revoke = revoke; self.protect = protect; self.workEffects = workEffects
+    self.worker = worker; self.makeAlias = makeAlias
   }
 
   func start(id: String, completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    guard !hasCleanupFault else { completion(.failure(.storage)); return }
-    guard !hasOwner, !coordinator.isBusy, !cameraOccupied() else { completion(.failure(.busy)); return }
-    guard foreground() else { completion(.failure(.inactive)); return }
+    guard flow == nil else { completion(.failure(.busy)); return }
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else { completion(.failure(.native)); return }
     let root: IOSVaultStorageGate.Owner
-    do { root = try coordinator.storageGate.reserveOwner() }
+    do { root = try storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    var begin = beginNative()
-    defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains(where: { $0 != 0 }) }
-    guard begin.status == 0, nonzero else {
-      let mapped = VaultNativeStatusTable.scanBeginFailure(begin.status)
-      if mapped == .storage || nonzero { work.fault() }
-      let failure: IOSVaultFailure = hasCleanupFault ? .storage : mapped
-      root.close(); completion(.failure(failure)); return
+    var ended: (() -> Void)?
+    guard let work = workEffects.bind(VAULT_WORK_ADDRESS_SCAN, root: root, protect: protect,
+      retire: { [weak self] _ in self?.interrupt() }, ended: { ended?() }) else {
+      root.close(); completion(.failure(hasCleanupFault ? .storage : .busy)); return
     }
-    let current = Operation(id: id, storageOwner: root, network: .selected, ticket: nil)
-    let registration = workEffects.begin(VAULT_WORK_ADDRESS_SCAN, using: work, retire: { [weak self, weak current] reason in
-      guard let self, let current else { return }
-      self.retire(current, reason: reason == .unknown ? .storage : .cancelled)
-    })
-    current.standaloneWork = registration; current.ticket = registration?.ticket
-    root.privateWork = registration
-    if let registration {
-      root.whenDrained { [work, protect, coordinator] clean in
-        let finish = {
-          _ = registration.end(confirmed: clean)
-          if work.faulted { coordinator.storageGate.block(); current.protect(protect) }
-          let terminal = current.terminal; current.terminal = nil
-          terminal?()
-        }
-        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
-      }
+    let current = Flow(id: id, alias: alias, root: root, work: work)
+    ended = { [weak current] in current?.ended?() }
+    flow = current
+    let status = report(VAULT_LIFECYCLE_SCAN_START, current)
+    guard status == 0 else {
+      flow = nil; root.close()
+      completion(.failure(VaultNativeStatusTable.addressVerificationFailure(status))); return
     }
-    operation = current
-    current.handle = begin.lease
-    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
-      retire(current, reason: .native); completion(.failure(.native)); return
-    }
-    current.alias = alias
-    if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
-    guard registerCamera(current.alias!) else { retire(current, reason: .native); completion(.failure(.native)); return }
-    guard operation === current, current.phase == .preparing else { completion(.failure(.cancelled)); return }
-    if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
-    current.phase = .scanning
-    completion(.success(Adoption(handle: current.alias!)))
+    let state = current.state
+    completion(state.phase == VAULT_FLOW_SCANNING ? .success(Adoption(handle: alias)) : .failure(failure(state)))
   }
 
-  func adoptUnified(
-    id: String,
-    native: VaultNativeLeaseResult,
-    storageOwner: IOSVaultStorageGate.Owner,
-    candidate: IOSUnifiedFrozenFrame,
-    stopped: IOSUnifiedCaptureStop,
-    network: IOSVaultNetwork,
-    bindCapture: (String) -> Bool
-  ) -> Result<[String: Any], IOSVaultFailure> {
+  /// Rust already moved the unified candidate into a check on the root's work.
+  func adoptUnified(id: String, status: UInt32, storageOwner: IOSVaultStorageGate.Owner,
+                    bindCapture: (String) -> Bool) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
-    let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
-    guard native.status == 0, nonzero else {
-      let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(native.status)
-      if nonzero { _ = cancelled(native.lease) }
-      if nonzero || failure == nil { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : (failure ?? .storage))
+    guard status == 0 else {
+      let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(status)
+      if failure == nil { storageOwner.privateWork?.fault(); storageOwner.block() }
+      return .failure(hasCleanupFault ? .storage : failure ?? .storage)
     }
-    guard var bytes = candidate.copy(), (1...512).contains(bytes.count),
-          bytes.allSatisfy({ (0x21...0x7e).contains($0) }), network == .selected else {
-      if !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : .native)
+    guard let work = storageOwner.privateWork else { return .failure(.storage) }
+    guard flow == nil, storageOwner.isCurrent, foreground(),
+          let alias = IOSUnifiedScanCommand.identity(makeAlias()),
+          bindCapture(alias) else {
+      lifecycle.send(VAULT_LIFECYCLE_FLOW_END, work.ticket)
+      return .failure(hasCleanupFault ? .storage : .cancelled)
     }
-    defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
-      if !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : .native)
-    }
-    guard !hasCleanupFault, !hasOwner, !coordinator.isBusy,
-          storageOwner.isCurrent, foreground(), alias != stopped.handle else {
-      if !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : .cancelled)
-    }
-    guard let parentWork = storageOwner.privateWork, parentWork.kind == VAULT_WORK_UNIFIED_SCAN,
-          parentWork.live else {
-      if !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : .busy)
-    }
-    guard stopped.claim(selectedHandle: alias), bindCapture(alias) else {
-      if !cancelled(native.lease) { latch(storageOwner) }
-      if work.faulted { storageOwner.block() }
-      return .failure(work.faulted ? .storage : .cancelled)
-    }
-    let current = Operation(
-      id: id, storageOwner: storageOwner, network: network, ticket: nil)
-    current.parentWork = parentWork
-    current.handle = native.lease
-    current.alias = alias
-    current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
-    current.phase = .candidate
-    operation = current
-    if let failure = activeFailure(current) {
-      retire(current, reason: failure)
-      return .failure(failure)
-    }
-    return .success([
-      "version": 1, "id": id, "handle": alias,
-    ])
-  }
-  func isPresentationReady(id: String, handle: String) -> Bool {
-    guard let current = operation, current.id == id, current.alias == handle,
-          current.phase == .presenting, current.storageOwner.isCurrent else { return false }
-    return activeFailure(current) == nil
+    flow = Flow(id: id, alias: alias, root: storageOwner, work: work)
+    return .success(["version": 1, "id": id, "handle": alias])
   }
 
-  func ownsHandle(_ handle: String) -> Bool { operation?.alias == handle }
+  func isPresentationReady(id: String, handle: String) -> Bool {
+    guard let flow, flow.id == id, flow.alias == handle, flow.root.isCurrent, foreground() else { return false }
+    return flow.state.phase == VAULT_FLOW_PRESENTING
+  }
+  func ownsHandle(_ handle: String) -> Bool { flow?.alias == handle }
+  func workTicket(forHandle handle: String) -> UInt64? {
+    guard let flow, flow.alias == handle else { return nil }
+    return flow.work.ticket
+  }
+  func ownerRoot(forTicket ticket: UInt64) -> IOSVaultStorageGate.Owner? {
+    guard let flow, flow.work.ticket == ticket else { return nil }
+    return flow.root
+  }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
-    guard let current = operation, current.alias == handle, current.phase != .retiring,
-          current.storageOwner.isCurrent else { return nil }
-    return current.storageOwner
+    guard let flow, flow.alias == handle, flow.root.isCurrent, flow.state.phase < VAULT_FLOW_CLOSING else { return nil }
+    return flow.root
   }
   func allowsCamera(_ handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.alias == handle, current.phase == .scanning else { return false }
-    if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    return true
+    guard let flow, flow.alias == handle, foreground() else { return false }
+    return flow.state.phase == VAULT_FLOW_SCANNING
   }
-  func acceptCandidate(_ handle: String, text: String, completeCamera: () -> Bool) -> Bool {
+  /// Explicit Rust frame reply decides this call; native never infers
+  /// acceptance from effect bits or from a later live phase read.
+  func acceptCandidate(_ handle: String, text: String) -> CandidateReply {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.alias == handle, current.phase == .scanning else { return false }
-    if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    guard (1...512).contains(text.utf8.count), text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
+    guard let flow, flow.alias == handle else { return .inactive }
     var bytes = Array(text.utf8)
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard let classified = bytes.withUnsafeBufferPointer({ IOSAddressClassification.classify($0) }) else {
-      retire(current, reason: .storage); return false
+    let result = bytes.withUnsafeBufferPointer { vault_flow_fragment(flow.work.ticket, $0.baseAddress, $0.count) }
+    lifecycle.apply(result)
+    guard result.status == 0 else { return .inactive }
+    switch result.reply {
+    case VAULT_CAMERA_FRAME_TERMINAL:
+      return .accepted
+    case VAULT_CAMERA_FRAME_PROGRESS, VAULT_CAMERA_FRAME_PAUSED:
+      return .invalid
+    default:
+      return .inactive
     }
-    guard classified.status == 0, classified.category == 1 else {
-      if let failure = classified.terminalFailure { retire(current, reason: failure) }
-      return false
-    }
-    current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
-    current.phase = .completing
-    guard completeCamera() else { retire(current, reason: .native); return false }
-    guard operation === current, current.phase == .completing else { return false }
-    if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    current.phase = .stoppingCamera
-    return true
   }
-  func cameraStopped(_ handle: String) -> Bool {
+
+  /// Relays the address flow fact after physical close reported camera event 64.
+  @discardableResult
+  func cameraCaptureClosed(ownerTicket: UInt64) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.alias == handle, current.phase == .stoppingCamera else { return false }
-    if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    current.phase = .candidate
-    return true
+    guard let flow, flow.work.ticket == ownerTicket, flow.state.phase == VAULT_FLOW_STOPPING,
+          report(VAULT_LIFECYCLE_CAMERA_CLOSED, flow) == 0 else { return false }
+    return flow.state.phase == VAULT_FLOW_CANDIDATE
   }
-  func verify(id: String, completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+
+  func verify(id: String, completion: @escaping Verified) {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id else { completion(.failure(.cancelled)); return }
-    guard current.phase == .candidate, let handle = current.handle, let candidate = current.candidate else { completion(.failure(.busy)); return }
-    current.completion = completion
-    if let failure = activeFailure(current) { retire(current, reason: failure); return }
-    current.phase = .authorizing
-    guard let actionDeadline = IOSProtectedAction.deadline(now: now()) else {
-      retire(current, reason: .expired); return
-    }
-    coordinator.withStorageOwner(current.storageOwner) {
-      coordinator.verifyAddress(handle: handle, candidate: candidate, network: current.network, deadline: actionDeadline) { verified in
-      guard self.operation === current, current.phase == .authorizing else { return }
-      switch verified {
-      case .failure(let failure): self.retire(current, reason: failure)
-      case .success(let result):
-        guard let copy = result.copy() else { self.retire(current, reason: .native); return }
-        current.result = copy
-        if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
-        self.coordinator.discardResponse { cleanup in
-          guard self.operation === current, current.phase == .authorizing else { return }
-          if case .failure = cleanup { self.retire(current, reason: .storage); return }
-          if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
-          // The protected coordinator releases its result; retain an owned copy
-          // only until this owner retires or is hidden.
-          guard let presentation = current.result?.presentation(handle: current.alias!) else { self.retire(current, reason: .native); return }
-          current.candidate?.close(); current.candidate = nil
-          current.phase = .presenting
-          let callback = current.completion; current.completion = nil
-          callback?(.success(presentation))
-        }
-      }
-    } }
+    guard let flow, flow.id == id else { completion(.failure(.cancelled)); return }
+    guard flow.verified == nil else { completion(.failure(.busy)); return }
+    flow.verified = completion
+    let status = report(VAULT_LIFECYCLE_ADDRESS_VERIFY, flow)
+    if status != 0 { answer(flow, .failure(VaultNativeStatusTable.addressVerificationFailure(status))) }
   }
   @discardableResult func cancel(id: String, userCancelled: Bool = false) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id else { return false }
-    retire(current, reason: .cancelled, userCancelled: userCancelled); return true
+    guard let flow, flow.id == id else { return false }
+    report(userCancelled ? VAULT_LIFECYCLE_SCAN_CANCEL : VAULT_LIFECYCLE_FLOW_END, flow)
+    return true
   }
-  func cancelHandle(_ handle: String) { precondition(Thread.isMainThread); if let current = operation, current.alias == handle { retire(current, reason: .cancelled) } }
-  func interrupt() {
-    precondition(Thread.isMainThread)
-    guard let current = operation else { return }
-    retire(current, reason: .cancelled)
-  }
+  func cancelHandle(_ handle: String) { if ownsHandle(handle) { interrupt() } }
+  func interrupt() { if let flow { cancel(id: flow.id) } }
   func acknowledgeHidden(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id else { completion(hasCleanupFault ? .failure(.storage) : .success(false)); return }
-    guard current.phase == .retiring else { completion(.failure(.busy)); return }
-    current.waiters.append(completion); finishAcknowledged(current)
-  }
-  private func activeFailure(_ current: Operation) -> IOSVaultFailure? {
-    if hasCleanupFault { return .storage }
-    if let parent = current.parentWork { if !parent.live { return .cancelled } }
-    else if let ticket = current.ticket {
-      if work.retirement(ticket) != .live { return work.faulted ? .storage : .cancelled }
-    } else { return .busy }
-    if !current.storageOwner.isCurrent { return .cancelled }
-    return foreground() ? nil : .cancelled
+    guard let flow, flow.id == id else { completion(hasCleanupFault ? .failure(.storage) : .success(false)); return }
+    flow.hidden.append(completion)
+    reportCameraHidden(flow.work.ticket)
+    let status = report(VAULT_LIFECYCLE_HIDDEN, flow)
+    if status != 0 { flow.hidden.popLast()?(.failure(VaultNativeStatusTable.addressVerificationFailure(status))) }
   }
 
-  private func retire(_ current: Operation, reason: IOSVaultFailure, userCancelled: Bool = false) {
-    guard operation === current, current.phase != .retiring else { return }
-    // A healthy foreground user cancel omits only the transient scene plate.
-    let userCancellation = userCancelled && activeFailure(current) == nil
-    current.phase = .retiring
-    if reason == .storage { latch(current.storageOwner) }
-    current.result?.close(); current.result = nil
-    if !userCancellation { current.protect(protect) }
-    revoke(current.id)
-    if let hex = current.alias { clearCamera(hex) }
-    if let token = current.handle, !cancelled(token) { latch(current.storageOwner) }
-    // A cleanup fault after a skipped plate still protects immediately.
-    let faultedBeforeCleanup = userCancellation && hasCleanupFault
-    if faultedBeforeCleanup { current.protect(protect) }
-    coordinator.cancel { cleanup in
-      if case .failure = cleanup { self.latch(current.storageOwner) }
-      current.clearHandle()
-      current.candidate?.close(); current.candidate = nil
-      if self.hasCleanupFault { current.storageOwner.block() }
-      if userCancellation, !faultedBeforeCleanup, self.hasCleanupFault { current.protect(self.protect) }
-      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
-      let callback = current.completion; current.completion = nil
-      callback?(.failure(self.hasCleanupFault ? .storage : reason))
-      self.finishAcknowledged(current)
+  /// Runs one address effect of a lifecycle result. Explicit cases; unknown or
+  /// retired bits never fall through to a flow change.
+  func effect(_ effect: UInt32) {
+    guard let flow else { return }
+    switch effect {
+    case VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY: runVerify(flow)
+    case VAULT_LIFECYCLE_EFFECT_FLOW_COVER: protect()
+    case VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE:
+      flow.result?.close(); flow.result = nil
+      revoke(flow.id)
+      report(VAULT_LIFECYCLE_EFFECTS_DONE, flow)
+    case VAULT_SCAN_SIGNAL_FLOW_CHANGED: changed(flow)
+    default: break
     }
   }
-  private func cancelled(_ token: VaultNativeToken) -> Bool { VaultNativeStatusTable.releasedStatuses.contains(cancelNative(token)) }
-  func applyRetirements() {
-    guard let current = operation, let ticket = current.ticket else { return }
-    switch work.retirement(ticket) {
-    case .live: break
-    case .unknown: retire(current, reason: .storage)
-    default: retire(current, reason: .cancelled)
+
+  @discardableResult private func report(_ event: UInt32, _ flow: Flow, fault: Bool = false) -> UInt32 {
+    lifecycle.send(event, flow.work.ticket, facts: (foreground() ? VAULT_FACT_FOREGROUND : 0) |
+      (fault ? VAULT_FACT_CLEANUP_FAULT : 0)).status
+  }
+  private func runVerify(_ flow: Flow) {
+    // The use keeps the root, and so the ticket, until the worker returned.
+    guard let use = try? flow.root.acquireUse() else { report(VAULT_LIFECYCLE_WORK_DONE, flow); return }
+    worker.async {
+      var value = vault_address_verify(flow.work.ticket)
+      let result = IOSAddressVerificationResult.accept(&value)
+      withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      DispatchQueue.main.async {
+        flow.result = try? result.get()
+        var fault = false
+        if case .failure(.storage) = result { fault = true }
+        self.report(VAULT_LIFECYCLE_WORK_DONE, flow, fault: fault)
+        if flow.state.phase != VAULT_FLOW_PRESENTING { flow.result?.close(); flow.result = nil }
+        use.close()
+      }
     }
   }
-  private func latch(_ owner: IOSVaultStorageGate.Owner) { work.fault(); owner.block() }
-  private func finishAcknowledged(_ current: Operation) {
-    guard operation === current, let cleanup = current.cleanup, !current.waiters.isEmpty else { return }
-    operation = nil
-    if case .failure = cleanup { current.storageOwner.block() }
-    let callbacks = current.waiters; current.waiters.removeAll()
-    let replyExclusion = current.storageOwner.retainTerminalReply()
-    let finish = {
-      defer { replyExclusion?.close() }
-      if self.hasCleanupFault { current.protect(self.protect) }
-      callbacks.forEach { $0(self.hasCleanupFault ? .failure(.storage) : cleanup.map { true }) }
+  private func failure(_ state: VaultFlowSnapshot) -> IOSVaultFailure {
+    state.refusal == 0 ? .cancelled : VaultNativeStatusTable.addressVerificationFailure(state.refusal)
+  }
+  private func answer(_ flow: Flow, _ value: Result<[String: Any], IOSVaultFailure>) {
+    let verified = flow.verified; flow.verified = nil
+    verified?(value)
+  }
+  private func changed(_ flow: Flow) {
+    let state = flow.state
+    if state.phase == VAULT_FLOW_PRESENTING, let shown = flow.result?.presentation(handle: flow.alias) {
+      answer(flow, .success(shown)); return
     }
-    // Standalone end and its reply follow the root's last actual child, even
-    // when hidden acknowledgement precedes an in-flight worker's drain.
-    if current.ticket != nil { current.terminal = finish }
-    current.storageOwner.close()
-    if current.ticket == nil { finish() }
+    guard state.phase >= VAULT_FLOW_DRAINED else { return }
+    if hasCleanupFault { flow.root.block() }
+    answer(flow, .failure(failure(state)))
+    guard state.phase == VAULT_FLOW_CLOSED else { return }
+    self.flow = nil
+    let reply = flow.root.retainTerminalReply()
+    let finish = { [self] in
+      defer { reply?.close() }
+      flow.hidden.forEach { $0(hasCleanupFault ? .failure(.storage) : .success(true)) }
+      flow.hidden.removeAll(); flow.ended = nil
+    }
+    // A standalone reply follows the end of its own work, after the last child.
+    let standalone = flow.work.kind == VAULT_WORK_ADDRESS_SCAN
+    if standalone { flow.ended = finish }
+    flow.root.close()
+    if !standalone { finish() }
   }
 }

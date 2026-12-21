@@ -319,7 +319,7 @@ void main() {
       await rig.app.refreshInventory();
       rig.app.recoveryMessage = AppMessage.phraseInterrupted;
       await mount(tester, rig);
-      rig.app.recoveryMessage = AppMessage.accountQrPresentationFailed;
+      rig.app.recoveryMessage = AppMessage.accountDisplayFailed;
       rig.app.selectSection(AppSection.home);
       await tester.pumpAndSettle();
       expect(
@@ -329,7 +329,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(
-        find.text(AppCopy.message(AppMessage.accountQrPresentationFailed)),
+        find.text(AppCopy.message(AppMessage.accountDisplayFailed)),
         findsOneWidget,
       );
       await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
@@ -404,6 +404,12 @@ void main() {
         'unsupported-version',
         'unsupported_version',
         ScreenCopy.updateRequestRefusal,
+        ResultTone.neutral,
+      ),
+      (
+        'retired-request',
+        'retired_request',
+        ScreenCopy.retiredRequestRefusal,
         ResultTone.neutral,
       ),
       (

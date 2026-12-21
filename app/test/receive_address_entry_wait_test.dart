@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_controller.dart' show AppStage;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
@@ -18,12 +19,14 @@ import 'package:vizor_vault/features/account/screens/receive_address_screen.dart
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/receive_address_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
 // Public synthetic parser-valid display data; no wallet material is disclosed.
 AccountDisplay _display(String symbol) => AccountDisplay.fromReceiveAddress({
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${symbol * 76}',
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},
@@ -144,9 +147,12 @@ void main() {
       expect(tester.widget<Reveal>(pageFade).enabled, isTrue);
       await tester.pump(const Duration(milliseconds: 100));
       final opacity = find
-          .descendant(of: pageFade, matching: find.byType(Opacity))
+          .descendant(of: pageFade, matching: find.byType(FadeTransition))
           .first;
-      expect(tester.widget<Opacity>(opacity).opacity, inExclusiveRange(0, 1));
+      expect(
+        tester.widget<FadeTransition>(opacity).opacity.value,
+        inExclusiveRange(0, 1),
+      );
       await tester.pumpAndSettle();
       expect(rig.app.waitingForReceiveAddress, isFalse);
       expect(rig.app.accountDisplay, same(display));
@@ -201,11 +207,11 @@ void main() {
       await _paint(tester);
       await tester.pumpAndSettle();
       expect(rig.app.waitingForReceiveAddress, isFalse);
-      expect(rig.app.accountMessage, AppMessage.accountRevealStorage);
+      expect(rig.app.accountMessage, AppMessage.accountRevealActive);
       expect(find.byType(ReceiveAddressScreen), findsOneWidget);
       expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
       expect(
-        find.text(AppCopy.message(AppMessage.accountRevealStorage)),
+        find.text(AppCopy.message(AppMessage.accountRevealActive)),
         findsOneWidget,
       );
       expect(vaultControl(VaultSemanticIds.receiveAddressQr), findsNothing);
@@ -279,7 +285,7 @@ void main() {
   });
 
   testWidgets(
-    'rotation and Done cleanup retain Receive instead of returning to waiting Home',
+    'rotation retains Receive, and Done shows Home while cleanup is open',
     (tester) async {
       final rig = await mount(tester);
       rig.account.onReceiveAddressReveal = () async => _display('q');
@@ -307,8 +313,9 @@ void main() {
       await tester.tap(find.text(ScreenCopy.done));
       await _paint(tester);
       expect(rig.app.waitingForReceiveAddress, isFalse);
-      expect(tester.element(find.byType(ReceiveAddressScreen)), same(page));
-      expect(find.byType(HomeContent), findsNothing);
+      expect(rig.app.stage, AppStage.accountReveal);
+      expect(find.byType(HomeContent), findsOneWidget);
+      expect(find.byType(ReceiveAddressScreen), findsNothing);
       cleanup.complete();
       await _paint(tester);
       expect(find.byType(HomeContent), findsOneWidget);

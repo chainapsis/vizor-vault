@@ -459,17 +459,20 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
                     raise RuntimeError(f"QR bench marker in APK: {name}")
         test_components_absent = all(
             marker not in archive.read(name)
-            for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name)
+            for name in archive.namelist()
+            if re.fullmatch(r"classes[0-9]*\.dex", name)
+            or (name.startswith("lib/") and name.endswith(".so"))
             for marker in (
+                b"preseeded-wallet", b"vaultPreseededSigningProfile", b"root64.bin",
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
+                b"E2ESelectedMailbox", b"flowSelectedObservation",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
-                b"CreationFilesystemProbe", b"vault.android-creation-filesystem-probe.v1",
                 b"vault.custody-fault-ui.v1", b"flutterCustodyFaultCases",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )
-        test_assets_absent = not any(name.startswith("assets/native-vault/") for name in archive.namelist())
+        test_assets_absent = not any(name.startswith(("assets/native-vault/", "assets/preseeded-wallet/")) for name in archive.namelist())
     abis = sorted({name.split("/")[1] for name in libraries})
 
     legacy_domains, legacy_count = excluded_domains(backup_tree)

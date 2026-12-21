@@ -154,7 +154,7 @@ final class QuizDisplayController extends ChangeNotifier
     if (_closed || _suspended || !isCurrent()) return;
     final previous = _frame;
     final answer = _answer;
-    // A wrong answer keeps this position visible until its reshuffled payload
+    // A wrong answer keeps this position visible until its next revision
     // (or exhausted result) arrives. Other transitions retire the old words.
     if (answer?.feedback != QuizFeedback.wrong) _retireChoices();
     _busy = true;
@@ -179,7 +179,7 @@ final class QuizDisplayController extends ChangeNotifier
       );
       if (_closed || !isCurrent()) return;
       if (reply is QuizDisplayRejected) throw reply.failure;
-      final revision = previous.revision! + (answer == null ? 0 : 1);
+      final revision = previous.revision! + (answer == null ? 0 : 2);
       if (reply is QuizChoices) {
         final frame = reply.frame;
         final round =

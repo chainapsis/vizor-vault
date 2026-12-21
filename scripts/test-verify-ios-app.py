@@ -99,8 +99,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
         evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [],
                     "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
                     "authenticationEvents": [], "nativeCreations": 1, "protectedReads": 1,
-                    "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
-                    "retirementReceipts": [], "retirementEmptyObservations": []}
+                    "corruptFixtureReads": 0, "cameraAuthorization": 3}
         M["verify_native_evidence"](evidence, self.gate())
         for index in range(4):
             self.assert_rejected(lambda gate: gate["processes"].pop(index))
@@ -231,7 +230,7 @@ class SharedSpendEventOwnerRoutingTests(unittest.TestCase):
         return source[start:source.index("\n  }\n", start)]
 
     def test_bridge_gates_event_recording_on_every_consumer_not_one_lane(self):
-        handler = self._body(self.bridge, "private func handleSigningRoundEvent")
+        handler = self._body(self.bridge, "func handleSigningRoundEvent")
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
         self.assertIn("if IOSAppE2E.recordsSharedSpendEvents {", handler)
         self.assertNotIn("isSourcePartBoundaryEnabled", handler)

@@ -58,26 +58,6 @@ class ConnectionSettingsTest {
             Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS), ConnectionSettings.actions("wifi"))
     }
 
-    @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
-        val activity = testMainActivityController().get()
-        val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
-            .apply { isAccessible = true }
-        for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
-            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
-        }
-        for (payload in listOf("{\"op\":\"reset\",\"extra\":true}", "{\"op\":1}", "{}")) {
-            val result = call.invoke(activity, payload.encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
-        }
-        // An unstarted host has no foreground admission. Reaching that refusal
-        // proves the command was admitted without starting a Flutter engine or JNI.
-        for (op in listOf("reset")) {
-            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"session_inactive\"}", result.decodeToString())
-        }
-    }
-
     @Test fun everyDocumentedIntegerAndUnexpectedValueIsNormalized() {
         val expected = mapOf(
             Settings.Global.AIRPLANE_MODE_ON to mapOf(0 to "off", 1 to "on"),
@@ -169,7 +149,7 @@ class ConnectionSettingsTest {
                     assertNull(shadowOf(controller.get()).nextStartedActivity)
                 }
             }
-            assertFalse(ConnectionSettings.handle(controller.get(), MethodCall("nativeCall", null), Reply()))
+            assertFalse(ConnectionSettings.handle(controller.get(), MethodCall("vaultInspect", null), Reply()))
         } finally { controller.pause().stop().destroy() }
     }
 

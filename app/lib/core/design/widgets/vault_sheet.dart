@@ -16,6 +16,44 @@ import '../theme/tokens.dart';
 part 'vault_row_press.dart';
 part 'vault_sheet_contents.dart';
 
+/// One route policy for floating sheets and the edge-attached private sheet.
+/// Private content cannot be dragged or remain painted during dismissal.
+Future<T?> showVaultSheetRoute<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  required bool enableDrag,
+  Color? privateSurface,
+}) {
+  final sensitive = privateSurface != null;
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: !sensitive,
+    enableDrag: !sensitive && enableDrag,
+    showDragHandle: false,
+    backgroundColor: privateSurface ?? Colors.transparent,
+    shape: sensitive
+        ? const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(VaultSheetTokens.radius),
+            ),
+          )
+        : null,
+    elevation: 0,
+    barrierColor: VaultSheetTokens.scrim,
+    sheetAnimationStyle: VaultMotion.reduced(context)
+        ? AnimationStyle.noAnimation
+        : AnimationStyle(
+            duration: VaultSheetTokens.enter,
+            reverseDuration: sensitive ? Duration.zero : VaultSheetTokens.exit,
+          ),
+    constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
+    builder: sensitive
+        ? (context) => VaultSheetExitRetirement(child: builder(context))
+        : builder,
+  );
+}
+
 /// Details retain their content and warnings without nesting another card.
 class VaultSheetScope extends InheritedWidget {
   const VaultSheetScope({super.key, required super.child});
@@ -53,10 +91,10 @@ class VaultFloatingSheet extends StatelessWidget {
   static double bottomGapFor(BuildContext context) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     if (keyboard > 0) return keyboard + VaultSheetTokens.margin;
-    return VaultSheetTokens.margin +
-        (Theme.of(context).platform == TargetPlatform.iOS
-            ? 0
-            : MediaQuery.viewPaddingOf(context).bottom);
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    return Theme.of(context).platform == TargetPlatform.iOS
+        ? math.max(VaultSheetTokens.margin, bottom)
+        : VaultSheetTokens.margin + bottom;
   }
 
   @override
@@ -83,7 +121,7 @@ class VaultFloatingSheet extends StatelessWidget {
             builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
               child: VaultSheetScope(
-                child: _SheetExitRetirement(
+                child: VaultSheetExitRetirement(
                   child: Stack(
                     children: [
                       MediaQuery.removePadding(
@@ -125,14 +163,15 @@ class VaultFloatingSheet extends StatelessWidget {
 
 /// The card may exit for 160ms; its dismissed content must leave immediately.
 /// Only dimensions are retained, never a widget snapshot or raster.
-class _SheetExitRetirement extends StatefulWidget {
-  const _SheetExitRetirement({required this.child});
+class VaultSheetExitRetirement extends StatefulWidget {
+  const VaultSheetExitRetirement({super.key, required this.child});
   final Widget child;
   @override
-  State<_SheetExitRetirement> createState() => _SheetExitRetirementState();
+  State<VaultSheetExitRetirement> createState() =>
+      VaultSheetExitRetirementState();
 }
 
-class _SheetExitRetirementState extends State<_SheetExitRetirement> {
+class VaultSheetExitRetirementState extends State<VaultSheetExitRetirement> {
   ModalRoute<dynamic>? _route;
   Size _size = Size.zero;
   bool _retired = false;

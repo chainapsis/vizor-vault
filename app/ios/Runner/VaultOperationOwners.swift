@@ -5,7 +5,6 @@ extension IOSVaultCoordinator {
   typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
   enum Intent {
-    case create(VaultNativeToken, IOSVaultAnswers, IOSViewingInstallOwner)
     case read(IOSVaultReadIntent)
     case exportAccount(IOSAccountExportOwner)
     case inspect
@@ -43,7 +42,6 @@ extension IOSVaultCoordinator {
     var timer: DispatchWorkItem?
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
-    var passphraseAttempt: PassphraseAttempt?
     let diagnostics: IOSPhraseDiagnosticTrace?
     var delivered = false
     var responseStage = ResponseStage.raw
@@ -51,6 +49,8 @@ extension IOSVaultCoordinator {
     var phraseRead: (() -> Void)?
     var cancelPhraseRead: (() -> Void)?
     var accountAuthorizationPending = false
+    // Only the continuation is parked. No QR bytes are produced until ACTIVE.
+    var pendingAccountExport: (slot: UInt64, dispatch: () -> Void)?
     var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
@@ -61,30 +61,6 @@ extension IOSVaultCoordinator {
       self.custody = custody
       self.completion = completion
       self.diagnostics = diagnostics
-    }
-  }
-
-  final class PassphraseAttempt {
-    let id = UUID()
-    let deadline: TimeInterval
-    private let lock = NSLock()
-    private var active = true
-    var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
-    var timer: DispatchWorkItem?
-
-    init(deadline: TimeInterval, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-      self.deadline = deadline
-      self.completion = completion
-    }
-
-    func isCurrent(now: () -> TimeInterval) -> Bool {
-      lock.lock(); defer { lock.unlock() }
-      return active && now() < deadline
-    }
-
-    func cancel() {
-      lock.lock(); active = false; lock.unlock()
-      timer?.cancel()
     }
   }
 
@@ -111,6 +87,7 @@ extension IOSVaultCoordinator {
     let current: () -> Bool
     let deadline: TimeInterval
     var token: VaultNativeToken?
+    var resume: ((Bool) -> Void)?
     var generation: IOSWalletBytes?
     init(
       target: IOSVaultNetwork,

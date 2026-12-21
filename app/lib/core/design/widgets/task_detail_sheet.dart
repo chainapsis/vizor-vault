@@ -15,23 +15,10 @@ Future<T?> showVaultSheet<T>(
       entry.canPopNotifier.value = canDismiss?.call() ?? true;
   dismissalListenable?.addListener(updateDismissal);
   try {
-    return await showModalBottomSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+    return await showVaultSheetRoute<T>(
+      context,
       // A guarded editor must not be dragged past its pending Save boundary.
       enableDrag: canDismiss == null,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      barrierColor: VaultSheetTokens.scrim,
-      sheetAnimationStyle: VaultMotion.reduced(context)
-          ? AnimationStyle.noAnimation
-          : const AnimationStyle(
-              duration: VaultSheetTokens.enter,
-              reverseDuration: VaultSheetTokens.exit,
-            ),
-      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
       builder: (context) {
         if (canDismiss != null && route == null) {
           route = ModalRoute.of<T>(context);

@@ -26,6 +26,26 @@ E2E_SOURCE = "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivi
 INSTRUMENTATION_SOURCE = "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/CreationModeInstrumentation.kt"
 
 
+# Production creates the draft only after Rust completes the credential child.
+# The direct-recovery fixture is compiled only for JVM tests and the E2E app.
+SETUP_SOURCES = {
+    str(Path(MAIN_SOURCE).with_name("AndroidSetupSession.kt")): ("SetupFlowRelay(activity, host,",),
+    str(Path(MAIN_SOURCE).with_name("SetupFlowRelay.kt")): (
+        "RustSetupOwnerBackend", "backend.begin(ticket,", "SetupMode.CREATE",
+        "SetupCommand.BEGIN_QUIZ", "SetupCommand.CHOOSE_QUIZ", "NativeBridge.setupSave(",
+    ),
+    str(Path(MAIN_SOURCE).with_name("NativeOwners.kt")): (
+        "NativeBridge.setupBegin(", "NativeBridge.setupAction(", "NativeBridge.setupWorkDone(",
+    ),
+    "crates/vault-mobile/src/viewing_api/setup_flow/mod.rs": (
+        "outcome == CHILD_COMPLETED && create", "crate::vault_api::setup_draft_create()",
+    ),
+    "crates/vault-mobile/src/viewing_api/setup_flow/quiz.rs": (
+        "crate::vault_api::setup_draft_quiz_begin()", "crate::vault_api::setup_draft_quiz_choose(",
+    ),
+}
+
+
 def run(command, *, cwd=ROOT, timeout=180):
     result = subprocess.run(
         [str(item) for item in command], cwd=cwd, text=True,
@@ -64,18 +84,22 @@ def verify_sources(expected: dict[str, str], head: str) -> None:
 
 
 def verify_source_boundary() -> None:
-    main = (ROOT / MAIN_SOURCE).read_text()
     e2e = (ROOT / E2E_SOURCE).read_text()
     runner = (ROOT / INSTRUMENTATION_SOURCE).read_text()
     gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
-    for token in ("createRecoveryNative(resetIfOwned", "DirectRecoveryNative(resetIfOwned)"):
-        if token not in main:
-            raise RuntimeError("Production recovery-native factory seam is incomplete")
-    for forbidden in ("vaultCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices"):
-        if forbidden in main:
+    for name, required in SETUP_SOURCES.items():
+        source = (ROOT / name).read_text()
+        if any(token not in source for token in required):
+            raise RuntimeError(f"Production Rust setup path is incomplete in {name}")
+    main = ROOT / MAIN_SOURCE
+    production = main.read_text() + "\n".join(p.read_text() for p in main.parent.rglob("*.kt") if p != main)
+    for forbidden in ("vaultCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices",
+                      "createRecoveryNative(", "DirectRecoveryNative(", "NativeBridge.vaultCreate("):
+        if forbidden in production:
             raise RuntimeError("Test creation adapter escaped into the main source set")
     for token in (
         'intent.getBooleanExtra("vaultCreationMode", false)',
+        "DirectRecoveryNative(resetIfOwned)",
         "return generatedWordRelay.wrap(object",
         "direct.create().also",
         "direct.restore(words).also",
@@ -85,7 +109,7 @@ def verify_source_boundary() -> None:
         if token not in e2e:
             raise RuntimeError("Excluded e2e creation adapter is incomplete")
     factory = re.search(
-        r"^    internal override fun createRecoveryNative\(.*?^    }\n", e2e, re.MULTILINE | re.DOTALL,
+        r"^    internal fun createRecoveryNative\(.*?^    }\n", e2e, re.MULTILINE | re.DOTALL,
     )
     if factory is None:
         raise RuntimeError("Excluded e2e creation factory is incomplete")
@@ -94,6 +118,12 @@ def verify_source_boundary() -> None:
     creation_branch = factory.group(0).split("if (!creationMode) return direct", 1)[-1]
     if any(f"override fun {method}" in creation_branch for method in ("beginBackupQuiz", "chooseBackupQuiz")):
         raise RuntimeError("Creation-mode adapter must not override the Rust backup proof")
+    compact = " ".join(gradle.split())
+    fixture_dir = '.java.srcDir("src/recoveryFixtures/kotlin")'
+    allowed = ('sourceSets.maybeCreate("test" + variant.replaceFirstChar { it.uppercase() }) ',
+               'sourceSets.getByName("e2e")')
+    if compact.count("src/recoveryFixtures/") != 2 or any(group + fixture_dir not in compact for group in allowed):
+        raise RuntimeError("Recovery fixtures must be isolated to test variants and e2e")
     if 'sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")' not in gradle:
         raise RuntimeError("Native e2e test source set is not isolated")
     for token in ("vaultCreationModeE2e", "CreationModeInstrumentation", "RecoveryInstrumentation"):

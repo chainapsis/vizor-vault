@@ -48,11 +48,11 @@ void main() {
             home: Scaffold(body: VaultProblemDetails(problem: problem)),
           ),
         );
-        expect(find.text('Code: vault_custody_corrupt'), findsNothing);
+        expect(find.text('vault_custody_corrupt'), findsNothing);
         expect(find.text(expectedStatus), findsNothing);
         await tester.tap(find.text('Details for support'));
         await tester.pumpAndSettle();
-        expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
+        expect(find.text('vault_custody_corrupt'), findsOneWidget);
         expect(
           find.text('Diagnostic: ${diagnostic.phase} / ${diagnostic.reason}'),
           findsOneWidget,
@@ -92,6 +92,6 @@ void main() {
     );
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
-    expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
+    expect(find.text('vault_custody_corrupt'), findsOneWidget);
   });
 }

@@ -99,11 +99,13 @@ final class _WalletRetirement {
       try {
         _record(attempt, await _client.launch(attempt.id));
       } catch (error) {
-        // A typed admission refusal can leave no native attempt. Only an
-        // exact absent query may release that refusal; unknown replies retain
-        // their existing unconfirmed-removal recovery path.
+        // A busy, inactive or native proved refusal means the removal never
+        // began. Only an exact absent query may release that refusal; every
+        // other failure retains the unconfirmed-removal recovery path.
         attempt.launchRefused =
-            error is NativeFailure && error.code == 'vault_busy';
+            error is NativeFailure &&
+            (NativeFailureInfo(error).deferred ||
+                error.code == 'retirement_refused');
         _retainFailure(attempt, error);
         await _query(attempt);
       }
@@ -260,16 +262,26 @@ final class _WalletRetirement {
   }
 
   Future<void> _acceptRemovedReceipt(_RetirementAttempt attempt) async {
-    while (!_app._disposed && !_app._active && identical(_attempt, attempt)) {
-      _app._resume ??= Completer<void>();
-      await _app._resume!.future;
+    // Only native knows whether deletion reset the network. Cold entry verifies
+    // before inventory. The close-only path has no inventory read of its own.
+    _app._networkVerified = false;
+    var verified = false;
+    while (true) {
+      while (!_app._disposed && !_app._active && identical(_attempt, attempt)) {
+        _app._resume ??= Completer<void>();
+        await _app._resume!.future;
+      }
+      if (_app._disposed || !identical(_attempt, attempt)) return;
+      if (!_cleanupSafe ||
+          !_app.requests.canAcceptVerifiedRetirement ||
+          !_app.addresses.canAcceptVerifiedRetirement) {
+        throw const NativeFailure('vault_storage');
+      }
+      if (attempt.selectionRetired || verified) break;
+      await _app._vault.verifyNetwork();
+      verified = true;
     }
-    if (_app._disposed || !identical(_attempt, attempt)) return;
-    if (!_cleanupSafe ||
-        !_app.requests.canAcceptVerifiedRetirement ||
-        !_app.addresses.canAcceptVerifiedRetirement) {
-      throw const NativeFailure('vault_storage');
-    }
+    _app._networkVerified = verified && !attempt.selectionRetired;
     // The exact native receipt proves deletion of the selected slot. Other
     // slots are not queried or exposed by the completion surface.
     _app.requests.acceptVerifiedVaultRetirement();

@@ -56,8 +56,14 @@ void main() {
         messenger.setMockMethodCallHandler(
           const MethodChannel('com.keplr.vizor.vault/app_appearance'),
           (call) async {
-            if (call.method == 'appAppearanceRead') {
-              return {'version': 1, 'theme': 'system'};
+            if (call.method == 'bootstrapPublicState') {
+              return {
+                'version': 1,
+                'theme': 'system',
+                'pinShuffle': stored,
+                'setupComplete': previous,
+                'passwordKeyboard': stored,
+              };
             }
             if (call.method == 'pinShuffleSetupRead') {
               return {'version': 1, 'enabled': previous};

@@ -10,7 +10,7 @@ internal class VaultObservationChannel(
     private val storage: AndroidVaultStorageGate,
     private val worker: Executor,
     private val ui: Executor,
-    private val refusal: () -> VaultFailureCode?,
+    private val refusal: (facts: Int) -> VaultFailureCode?,
     private val inventory: () -> AndroidVaultInventory,
     private val capacity: () -> Boolean,
     private val capabilities: () -> Map<String, Any>,
@@ -57,6 +57,10 @@ internal class VaultObservationChannel(
         return true
     }
 
+    /** Rust's storage reason keeps its own message; it is never reported as a busy owner. */
+    private fun refuse(result: MethodChannel.Result, code: VaultFailureCode, message: String) = result.error(
+        androidVaultChannelCode(code), if (code == VaultFailureCode.STORAGE) "Custody cleanup was not confirmed." else message, null)
+
     private fun <T> observe(
         subject: String,
         call: MethodCall,
@@ -64,25 +68,20 @@ internal class VaultObservationChannel(
         inspect: () -> T,
         publish: (T) -> Unit,
     ) {
-        val refused = refusal()
+        val refused = refusal(0)
         when {
             call.arguments != null -> result.error("invalid_argument", "Vault $subject takes no arguments.", null)
-            refused == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            refused != null -> result.error("vault_busy", "Vault $subject is unavailable now.", null)
+            refused != null -> refuse(result, refused, "Vault $subject is unavailable now.")
             else -> {
                 val ticket = admission.ticket()
                 val storageTicket = storage.observationTicket()
                 worker.execute {
                     val value = inspect()
                     ui.execute {
-                        val stale = refusal()
-                        when {
-                            stale == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            stale != null || !admission.isCurrent(ticket) || storageTicket == null ||
-                                !storage.isObservationCurrent(storageTicket) ->
-                                result.error("vault_inactive", "Vault $subject was interrupted.", null)
-                            else -> publish(value)
-                        }
+                        val current = admission.isCurrent(ticket) && storageTicket != null && storage.isObservationCurrent(storageTicket)
+                        val interrupted = refusal(if (current) 0 else AdmissionFact.STALE)
+                        if (interrupted == null) publish(value)
+                        else refuse(result, interrupted, "Vault $subject was interrupted.")
                     }
                 }
             }

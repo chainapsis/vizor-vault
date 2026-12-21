@@ -114,7 +114,7 @@ class SharedScanViewport extends StatelessWidget {
         ? MediaQuery.viewPaddingOf(context)
         : EdgeInsets.zero;
     final warningStyle = context.type.callout.copyWith(
-      color: Colors.white,
+      color: VaultColors.cameraInk,
       fontWeight: FontWeight.w500,
     );
     final warning = connectionStatus;
@@ -127,7 +127,7 @@ class SharedScanViewport extends StatelessWidget {
     final headingWidth = width - 2 * headingInset;
     var heading = balancedTitleLayout(
       title: title,
-      style: context.type.title2.copyWith(color: Colors.white),
+      style: context.type.title2.copyWith(color: VaultColors.cameraInk),
       scaler: scaler,
       direction: Directionality.of(context),
       maxWidth: headingWidth,
@@ -143,14 +143,7 @@ class SharedScanViewport extends StatelessWidget {
       }
     }
     final titleHeight = _height(context, title, heading, headingWidth);
-    const status = TextStyle(
-      fontFamily: 'Geist',
-      fontSize: 16,
-      fontWeight: FontWeight.w600,
-      height: 22 / 16,
-      letterSpacing: 0,
-      color: Colors.white,
-    );
+    final status = VaultType.scanStatus.copyWith(color: VaultColors.cameraInk);
     final statusBudget = math.min(
       height * .29,
       math.max(88.0, scaler.scale(22) * 3),
@@ -243,8 +236,8 @@ class SharedScanViewport extends StatelessWidget {
       math.max(_ScanTorchHint.glyphSize, hintLabel.height),
     );
     final hintLabelFits =
-        _ScanTorchHint.glyphSize + VaultSpacing.xs + hintLabel.width <=
-            window.width - 2 * VaultSpacing.lg &&
+        _ScanTorchHint.glyphSize + VaultSpace.xs + hintLabel.width <=
+            window.width - 2 * VaultSpace.lg &&
         window.bottom - _ScanTorchHint.bottomInset - hintRowHeight >=
             window.center.dy + titleHeight / 2;
     final hintCompact =
@@ -281,10 +274,13 @@ class SharedScanViewport extends StatelessWidget {
                 child: CustomPaint(painter: _ScanCardShade(window)),
               ),
             if (completionVisual case final visual?)
-              ColoredBox(
-                key: const ValueKey('scan-completion-dim'),
-                color: (fullScreen ? Colors.black : VaultColors.light.ink)
-                    .withValues(alpha: .6 * visual.backdropProgress),
+              AnimatedBuilder(
+                animation: visual.backdrop ?? kAlwaysDismissedAnimation,
+                builder: (_, _) => ColoredBox(
+                  key: const ValueKey('scan-completion-dim'),
+                  color: (fullScreen ? Colors.black : VaultColors.light.ink)
+                      .withValues(alpha: .6 * visual.backdropProgress),
+                ),
               ),
             if (completionVisual == null && verifying)
               const IgnorePointer(
@@ -324,11 +320,17 @@ class SharedScanViewport extends StatelessWidget {
                 child: SizedBox.expand(
                   key: const ValueKey('scan-viewport-square'),
                   child: motion.brackets(
-                    Opacity(
-                      key: const ValueKey('scan-completion-corners'),
-                      opacity: fullScreen || completionVisual == null
-                          ? 1
-                          : 1 - completionVisual!.backdropProgress,
+                    AnimatedBuilder(
+                      animation:
+                          completionVisual?.backdrop ??
+                          kAlwaysDismissedAnimation,
+                      builder: (_, child) => Opacity(
+                        key: const ValueKey('scan-completion-corners'),
+                        opacity: fullScreen || completionVisual == null
+                            ? 1
+                            : 1 - completionVisual!.backdropProgress,
+                        child: child,
+                      ),
                       child: _ScanCorners(
                         window: Offset.zero & window.size,
                         torch: torchHint,
@@ -337,7 +339,7 @@ class SharedScanViewport extends StatelessWidget {
                                 completionVisual == null &&
                                 (mutedCorners || verifying)
                             ? VaultColors.light.inkTertiary
-                            : Colors.white,
+                            : VaultColors.cameraInk,
                       ),
                     ),
                   ),
@@ -384,12 +386,19 @@ class SharedScanViewport extends StatelessWidget {
                             const SizedBox(height: 8),
                           ],
                           if (fullScreen && effectiveProgress != null) ...[
-                            ScanProgressBar(
-                              key: const ValueKey('scan-progress-follower'),
-                              progress: effectiveProgress!,
-                              width: window.width,
-                              strokeWidth: progressStrokeWidth,
-                              onProgressComplete: onProgressComplete,
+                            AnimatedBuilder(
+                              animation:
+                                  completionVisual?.pulse ??
+                                  kAlwaysDismissedAnimation,
+                              builder: (_, _) => ScanProgressBar(
+                                key: const ValueKey('scan-progress-follower'),
+                                progress: effectiveProgress!,
+                                width: window.width,
+                                strokeWidth:
+                                    completionVisual?.strokeWidth ??
+                                    progressStrokeWidth,
+                                onProgressComplete: onProgressComplete,
+                              ),
                             ),
                             const SizedBox(height: 14),
                             if (statusLabel == ScreenCopy.checkingRequest ||
@@ -439,7 +448,7 @@ class SharedScanViewport extends StatelessWidget {
                               key: const ValueKey('shared-scan-message-slot'),
                               duration: VaultMotion.reduced(context)
                                   ? Duration.zero
-                                  : const Duration(milliseconds: 140),
+                                  : VaultMotion.feedback,
                               child: Text(
                                 label,
                                 key: ValueKey(label),
@@ -457,24 +466,27 @@ class SharedScanViewport extends StatelessWidget {
                             ),
                           if (!fullScreen && effectiveProgress != null) ...[
                             const SizedBox(height: 16),
-                            ScanProgressBar(
-                              key: const ValueKey('scan-progress-follower'),
-                              progress: effectiveProgress!,
-                              strokeWidth: progressStrokeWidth,
-                              onProgressComplete: onProgressComplete,
+                            AnimatedBuilder(
+                              animation:
+                                  completionVisual?.pulse ??
+                                  kAlwaysDismissedAnimation,
+                              builder: (_, _) => ScanProgressBar(
+                                key: const ValueKey('scan-progress-follower'),
+                                progress: effectiveProgress!,
+                                strokeWidth:
+                                    completionVisual?.strokeWidth ??
+                                    progressStrokeWidth,
+                                onProgressComplete: onProgressComplete,
+                              ),
                             ),
                           ],
                           if (showCameraGuidance && !fullScreen) ...[
                             const SizedBox(height: 12),
-                            const Text(
+                            Text(
                               ScreenCopy.scanKeepCameraGuidance,
                               textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: 'Geist',
-                                fontSize: 16,
-                                height: 22 / 16,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.white,
+                              style: VaultType.scanGuidance.copyWith(
+                                color: VaultColors.cameraInk,
                               ),
                             ),
                           ],
@@ -503,12 +515,12 @@ class SharedScanViewport extends StatelessWidget {
                 child: motion.footer(
                   Center(
                     child: IconTheme(
-                      data: const IconThemeData(color: Colors.white),
+                      data: const IconThemeData(color: VaultColors.cameraInk),
                       child: Theme(
                         data: Theme.of(context).copyWith(
                           iconButtonTheme: IconButtonThemeData(
                             style: IconButton.styleFrom(
-                              foregroundColor: Colors.white,
+                              foregroundColor: VaultColors.cameraInk,
                             ),
                           ),
                         ),

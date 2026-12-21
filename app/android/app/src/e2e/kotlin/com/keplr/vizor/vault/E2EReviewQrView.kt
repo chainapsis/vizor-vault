@@ -83,7 +83,9 @@ internal class E2ESharedSpendStops {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
-internal class E2EUnifiedCaptures {
+internal class E2EUnifiedCaptures(
+    private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read,
+) {
     private data class AddressRelease(
         val source: ScanCaptureSource,
         val selectedHandle: String,
@@ -106,29 +108,28 @@ internal class E2EUnifiedCaptures {
         JSONArray(sourcePartRecords.map { JSONObject(it.toString()) })
     }
 
-    private fun sourcePartRebound(record: ScanCaptureRecord, consumer: CameraAdmission) {
+    private fun sourcePartRebound(activity: E2EMainActivity, record: ScanCaptureRecord, consumer: CameraAdmission) {
         synchronized(sourcePartGate) {
             val item = activeSourceParts ?: return
             check(record === activeRecord)
-            val binding = checkNotNull(record.selectedBinding)
-            check(binding.handle == consumer.handle && binding.id == record.source.id &&
-                binding.captureToken == record.source.admission.token &&
-                binding.viewId == record.source.admission.viewId &&
-                binding.captureGeneration == record.source.admission.generation &&
-                binding.rootGeneration == record.source.rootGeneration &&
-                binding.consumerEpoch == record.consumerEpoch && consumer.token == binding.captureToken &&
-                consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
-                consumer.purpose == binding.purpose)
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
+            val source = record.source
+            check(consumer.handle == record.currentHandle && consumer.handle != source.handle &&
+                consumer.token == source.admission.token &&
+                consumer.viewId == source.admission.viewId &&
+                consumer.generation == source.admission.generation &&
+                consumer.purpose == CameraPurpose.REQUEST_REVIEW &&
+                record.consumerEpoch == consumer.generation)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(source.id, consumer.handle))
+            val snapshot = readSelected(ticket, source.id, consumer.handle)
             check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
                 snapshot["revision"] == 1 && snapshot["consumed"] == false)
             val progress = snapshot["progress"] as Map<*, *>
             check(progress["uniqueFragments"] == 1)
             check(!item.has("neutral"))
-            item.put("selectedHandle", binding.handle)
-                .put("selectedToken", binding.captureToken).put("selectedGeneration", binding.captureGeneration)
-                .put("selectedViewId", binding.viewId).put("selectedRootGeneration", binding.rootGeneration)
-                .put("consumerEpoch", binding.consumerEpoch)
+            item.put("selectedHandle", consumer.handle)
+                .put("selectedToken", consumer.token).put("selectedGeneration", consumer.generation)
+                .put("selectedViewId", consumer.viewId).put("selectedRootGeneration", source.rootGeneration)
+                .put("consumerEpoch", consumer.generation)
                 .put("neutral", JSONObject(snapshot).put("ordinal", 1))
         }
     }
@@ -182,7 +183,7 @@ internal class E2EUnifiedCaptures {
     }
 
     fun viewCreated(admission: CameraAdmission) {
-        if (admission.purpose == CameraPurpose.SHARED_SPEND) {
+        if (admission.purpose == CameraPurpose.REQUEST_REVIEW) {
             val prior = records.lastOrNull()?.takeIf {
                 it.optString("selection") == "request" && it.optBoolean("presentationReleased")
             }
@@ -257,9 +258,9 @@ internal class E2EUnifiedCaptures {
         }
     }
 
-    fun rebound(record: ScanCaptureRecord, previous: Long, next: Long, consumer: CameraAdmission,
-        frames: List<String>) {
-        check(record === activeRecord && consumer.purpose == CameraPurpose.SHARED_SPEND)
+    fun rebound(activity: E2EMainActivity, record: ScanCaptureRecord, previous: Long, next: Long,
+        consumer: CameraAdmission, frames: List<String>) {
+        check(record === activeRecord && consumer.purpose == CameraPurpose.REQUEST_REVIEW)
         check(record.source.admission.token == consumer.token && record.source.admission.viewId == consumer.viewId)
         check(next == previous + 1 && record.consumerEpoch == next)
         check(frames.isNotEmpty() && frames.first() == firstFragment)
@@ -279,7 +280,7 @@ internal class E2EUnifiedCaptures {
             .put("selectedTailCount", frames.size - 1)
             .put("selectedPlatformResultCount", 0)
             .put("firstFragmentReinjected", false)
-        sourcePartRebound(record, consumer)
+        sourcePartRebound(activity, record, consumer)
     }
 
     fun stopped(record: ScanCaptureRecord, syntheticPumpWasRunning: Boolean,
@@ -308,15 +309,24 @@ internal class E2EUnifiedCaptures {
         item.put("appWorkDrained", true)
     }
 
-    fun releasePresentation(record: ScanCaptureRecord) {
+    fun releasePresentation(activity: E2EMainActivity, record: ScanCaptureRecord) {
         check(record === activeRecord && record.closedAndDrained && !record.presentationReleased)
         val item = checkNotNull(activeEvidence)
         val binding = record.selectedBinding
         var selectedSnapshot: Map<String, Any?>? = null
+        var flowObservation: Map<String, Any?>? = null
         if (binding != null) {
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
-            check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
+            val snapshot = readSelected(ticket, binding.id, binding.handle)
+            if (snapshot["status"] != "snapshot" || snapshot["consumed"] != true) {
+                throw AssertionError(
+                    "Selected presentation requires a consumed mailbox: status=${snapshot["status"]} " +
+                        "phase=${snapshot["phase"]} consumed=${snapshot["consumed"]} " +
+                        "revision=${snapshot["revision"]} retired=${snapshot["retired"]}",
+                )
+            }
             selectedSnapshot = snapshot
+            flowObservation = snapshot
             item.put("selectedMailboxRead", true)
                 .put("selectedMailboxRevision", snapshot["revision"])
                 .put("selectedMailboxPhase", snapshot["phase"])
@@ -324,21 +334,32 @@ internal class E2EUnifiedCaptures {
         }
         if (field("selection") == "address") {
             val source = record.source
-            val selectedHandle = checkNotNull(record.selectedAddressHandle)
             val operation = checkNotNull(nativeOperation)
+            val selectedHandle = checkNotNull(field("selectedHandle") as? String)
             val key = checkNotNull(field("key"))
             fun keyField(name: String) = key.javaClass.getDeclaredField(name)
                 .apply { isAccessible = true }.get(key)
             check(keyField("id") == source.id && keyField("handle") == source.handle &&
                 keyField("generation") == source.generation && field("capture") === record)
             check(field("selectedHandle") == selectedHandle && selectedHandle != source.handle)
-            check(record.selectedBinding == null && record.selectedMailbox == null && record.consumerEpoch == 1L)
-            val phase = field("phase").toString()
-            // Operation.frame is the current nullable ByteArray, erased by adopt's finally.
-            val frameField = operation.javaClass.getDeclaredField("frame").apply { isAccessible = true }
-            check(frameField.type == ByteArray::class.java)
-            val frameWasNull = frameField.get(operation) == null
-            check(phase == "HANDOFF" && frameWasNull)
+            check(record.selectedBinding == null && record.consumerEpoch == 1L)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(source.id, selectedHandle))
+            val observation = readSelected(ticket, source.id, selectedHandle)
+            check(observation["status"] == "absent")
+            flowObservation = observation
+            val flowPhase = (observation["flowPhase"] as Number).toInt()
+            val phase = when (flowPhase) {
+                UnifiedPhase.HANDOFF -> "HANDOFF"
+                UnifiedPhase.PASSIVE -> "PASSIVE"
+                else -> "OTHER_$flowPhase"
+            }
+            // Rust owns the adopted neutral candidate; the operation keeps no frame bytes.
+            val frameWasNull = operation.javaClass.declaredFields.none { candidate ->
+                candidate.type == ByteArray::class.java && runCatching {
+                    candidate.isAccessible = true; candidate.get(operation) != null
+                }.getOrDefault(false)
+            }
+            check(phase in setOf("HANDOFF", "PASSIVE") && frameWasNull)
             check(item.getString("sourceHandle") == source.handle &&
                 item.getLong("physicalToken") == source.admission.token &&
                 item.getInt("physicalViewId") == source.admission.viewId &&
@@ -354,7 +375,9 @@ internal class E2EUnifiedCaptures {
                 .put("selectedViewId", source.admission.viewId)
                 .put("selectedGeneration", source.admission.generation)
         }
-        item.put("hiddenAdoptionObserved", field("phase").toString() == "HANDOFF")
+        val observedPhase = (flowObservation?.get("flowPhase") as? Number)?.toInt()
+        item.put("hiddenAdoptionObserved",
+                observedPhase == UnifiedPhase.HANDOFF || observedPhase == UnifiedPhase.PASSIVE)
             .put("selection", field("selection"))
             .put("presentationAckExact", true)
             .put("presentationReleased", true)
@@ -373,7 +396,7 @@ internal class E2EUnifiedCaptures {
             expectedIndex != records.lastIndex) return false
         val released = addressReleases[expectedIndex] ?: return false
         val item = records.getOrNull(expectedIndex) ?: return false
-        return released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L &&
+        return released.phase in setOf("HANDOFF", "PASSIVE") && released.neutralFrameWasNull && released.consumerEpoch == 1L &&
             item.optString("selection") == "address" && item.optBoolean("hiddenAdoptionObserved") &&
             item.optBoolean("presentationAckExact") && item.optBoolean("presentationReleased") &&
             item.optString("sourceHandle") == released.source.handle &&
@@ -406,7 +429,7 @@ internal class E2EUnifiedCaptures {
         check(expectedIndex == records.lastIndex)
         val released = checkNotNull(addressReleases[expectedIndex])
         val item = records[expectedIndex]
-        check(released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L)
+        check(released.phase in setOf("HANDOFF", "PASSIVE") && released.neutralFrameWasNull && released.consumerEpoch == 1L)
         check(item.getString("selection") == "address" && item.getBoolean("hiddenAdoptionObserved") &&
             item.getBoolean("presentationAckExact") && item.getBoolean("presentationReleased"))
         check(item.getString("sourceHandle") == released.source.handle &&
@@ -424,9 +447,12 @@ internal class E2EUnifiedCaptures {
         latest.put("retiredWithoutSelection", true)
     }
 
-    fun unsupported() {
-        check(field("phase").toString() == "SCANNING" &&
-            field("lastGuidance") == ("unsupported_qr" to null))
+    fun unsupported(activity: E2EMainActivity) {
+        val record = checkNotNull(activeRecord)
+        val ticket = checkNotNull(activity.unifiedTicketForObservation(record.source.id, record.source.handle))
+        val observation = readSelected(ticket, record.source.id, record.source.handle)
+        check(observation["flowPhase"] == UnifiedPhase.SCANNING &&
+            observation["flowKind"] == FlowKind.NONE && observation["status"] == "absent")
         records.last().put("unsupportedObserved", true)
     }
     fun requestPresentationConfirmed(): Boolean = records.lastOrNull()?.let {
@@ -479,12 +505,13 @@ internal class E2EReviewQrViewFactory(
         val map = args as? Map<*, *>
         val handle = map?.get("handle") as? String
         check(map?.size == 1 && handle != null)
-        val admission = activity.reserveCamera(viewId, handle)
+        val lease = activity.reserveCamera(viewId, handle)
             ?: activity.unifiedCaptures.replacementAttempt(handle)
+        val admission = CameraAdmission(lease.cameraId, lease.viewId, lease.handle,
+            lease.consumerEpoch, lease.purpose)
         activity.unifiedCaptures.viewCreated(admission)
-        val view = E2EReviewQrView(activity, messenger, viewId, admission, captures)
-        check(activity.attachCamera(admission, view::closeForLifecycle,
-            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null))
+        val view = E2EReviewQrView(activity, messenger, viewId, lease, admission, captures)
+        if (!RustCameraAdapter.attach(view, lease.cameraId)) view.rejectStale()
         return view
     }
 }
@@ -493,19 +520,20 @@ internal class E2EReviewQrView(
     private val activity: E2EMainActivity,
     messenger: BinaryMessenger,
     viewId: Int,
+    private val lease: RustCameraLease,
     private val admission: CameraAdmission,
     private val captures: E2EReviewCaptures,
-) : PlatformView, ScanCaptureResources {
+) : PlatformView, ScanCaptureResources, RustCameraHost {
     private val surface = E2ERasterPreview(activity, admission, activity.previewHandoffEvidence)
     private val channel = MethodChannel(messenger, "com.keplr.vizor.vault/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val captureRecord = checkNotNull(activity.createCaptureRecord(admission, this)).also {
+    private val captureRecord = checkNotNull(activity.createCameraCapture(lease, this)).also {
         if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.captureCreated(activity, it)
     }
     private var captureUse: AndroidVaultStorageGate.Use? = null
     private var startupDebt: ScanCaptureRecord.Debt? = null
-    private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose == CameraPurpose.SHARED_SPEND)
+    private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose == CameraPurpose.REQUEST_REVIEW)
         captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS ||
         (admission.purpose == CameraPurpose.UNIFIED && activity.unifiedAddressFixture != null))
@@ -562,7 +590,7 @@ internal class E2EReviewQrView(
             }
             check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 257)
             List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
+                check(frame.length in 1..2048 && E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
         }
     private var started = false
@@ -570,6 +598,14 @@ internal class E2EReviewQrView(
     private var syntheticPumpRunning = false
     private var selectedTailPending = false
     @Volatile private var closed = false
+    @Volatile private var paused = false
+    @Volatile private var fenced = false
+    @Volatile private var selectedConsumer: CameraAdmission? = null
+    private var physicalClosed = false
+    private var pendingAddressReply: String? = null
+    private var pendingSharedAccepted: ByteArray? = null
+    private var pendingSharedHandle: String? = null
+    private var pendingSharedWasRunning = false
     private val stopCounted = AtomicBoolean()
     private val cleanupStarted = AtomicBoolean()
 
@@ -587,7 +623,7 @@ internal class E2EReviewQrView(
                     if (!started && !closed) {
                         started = true
                         startupDebt = captureRecord.admit(ScanCaptureDebt.STARTUP, captureRecord.consumerEpoch)
-                        captureUse = activity.acquireCaptureUse(captureRecord)
+                        captureUse = activity.acquireCameraStorageUse()
                         if (startupDebt == null || captureUse == null) {
                             startupDebt?.close(); startupDebt = null
                             captureRecord.failCleanup()
@@ -596,13 +632,12 @@ internal class E2EReviewQrView(
                         if (activity.hasBoundaryDiagnostics) {
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
-                        syntheticPumpEverStarted = true
-                        syntheticPumpRunning = true
-                        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
-                        surface.whenSyntheticPresented {
-                            startupDebt?.close(); startupDebt = null
-                            if (!closed && activity.isCameraActive(admission) &&
-                                !activity.shouldPauseAppFaultFrames()) submit(0)
+                        val facts = activity.admissionFacts() or
+                            if (AndroidAutoLock.deviceSafe(activity)) AdmissionFact.DEVICE_SAFE else 0
+                        val outcome = RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_START, lease.cameraId, facts)
+                        if (outcome.status != VaultStatusCode.OK) {
+                            captureUse?.close(); captureUse = null
+                            captureRecord.close {}
                         }
                     }
                 }
@@ -621,8 +656,9 @@ internal class E2EReviewQrView(
         try {
             worker.execute {
                 try {
-                    val consumer = activity.currentCameraConsumer(admission)
-                    if (!workerDebt.canRun || consumer == null || !activity.isCameraActive(consumer)) return@execute
+                    val consumer = currentConsumer(admission)
+                    if (!workerDebt.canRun || consumer == null || !activity.isCameraActive(consumer) ||
+                        paused || fenced) return@execute
                     check(consumer.token == admission.token && consumer.viewId == admission.viewId &&
                         consumer.generation == admission.generation)
                     if (admission.purpose == CameraPurpose.UNIFIED && index == 0) {
@@ -640,7 +676,7 @@ internal class E2EReviewQrView(
                                     // The first decoded fragment enters the native neutral gate once.
                                     if (!activity.acceptUnifiedCamera(
                                             admission, sourceFrames.first().toByteArray(Charsets.US_ASCII))) {
-                                        activity.unifiedCaptures.unsupported()
+                                        activity.unifiedCaptures.unsupported(activity)
                                     }
                                 } finally { nativeDebt.close() }
                             } finally { mainDebt.close() }
@@ -653,13 +689,10 @@ internal class E2EReviewQrView(
                         val posted = main.post {
                             try {
                                 if (!mainDebt.canRun || closed || !activity.isCameraActive(consumer)) return@post
-                                check(activity.acceptAddressCamera(consumer, checkNotNull(addressInput).second))
-                                captureRecord.close { outcome ->
-                                    if (outcome.isSuccess && activity.confirmAddressCameraStopped(consumer)) {
-                                        val response = JSONObject().put("ok", true).put("handle", consumer.handle)
-                                            .put("status", "addressAccepted").toString().encodeToByteArray()
-                                        emitResult(response)
-                                    }
+                                pendingAddressReply = "addressAccepted"
+                                if (!activity.acceptAddressCamera(consumer, checkNotNull(addressInput).second)) {
+                                    pendingAddressReply = null
+                                    captureRecord.close {}
                                 }
                             } finally { mainDebt.close() }
                         }
@@ -667,12 +700,12 @@ internal class E2EReviewQrView(
                         return@execute
                     }
             // This excluded length probe reaches the JNI bound directly. Normal
-            // camera input is rejected by CameraFramePolicy before native dispatch.
+            // camera input is rejected by fixture bounds before native dispatch.
             val payload = if (activity.intakeBudgetInput?.nativeLengthProbe == true) {
-                check(consumer.purpose == CameraPurpose.SHARED_SPEND)
+                check(consumer.purpose == CameraPurpose.REQUEST_REVIEW)
                 sourceFrames[index].encodeToByteArray()
             } else checkNotNull(
-                CameraFramePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
+                E2ECameraFixturePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
             )
             if (activity.hasBoundaryDiagnostics) {
                 activity.appFaultCounters.deliveredFrames.incrementAndGet()
@@ -712,31 +745,23 @@ internal class E2EReviewQrView(
                 it.name.equals(parsed.getString("error"), ignoreCase = true)
             } ?: VaultFailureCode.NATIVE
             captureRecord.noteFailure(reason)
-            activity.cancelCaptureConsumer(captureRecord, consumer, reason)
+            activity.scanSession.cancelCaptureConsumer(captureRecord, consumer, reason)
             captureRecord.close { if (admission.purpose != CameraPurpose.UNIFIED) emitResult(rejected) else rejected.fill(0) }
             return
         }
-        val sharedFinal = consumer.purpose == CameraPurpose.SHARED_SPEND &&
+        val sharedFinal = consumer.purpose == CameraPurpose.REQUEST_REVIEW &&
             parsed.getString("status") == "preflightComplete"
         if (sharedFinal) {
             check(index == sourceFrames.lastIndex)
             activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
-            check(activity.acceptSharedSpendPreflight(consumer))
-            val syntheticPumpWasRunning = syntheticPumpRunning
-            captureRecord.close { outcome ->
-                check(outcome.isSuccess)
-                val confirmed = activity.confirmSharedSpendCameraStopped(consumer)
-                activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
-                activity.sharedSpendStops.stopped(consumer.handle, syntheticPumpWasRunning, confirmed)
-                check(confirmed)
-                if (admission.purpose != CameraPurpose.UNIFIED) {
-                    val accepted = JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
-                        .toString().encodeToByteArray()
-                    recordResponse(accepted, false)
-                    emitResult(accepted)
-                }
-            }
+            pendingSharedWasRunning = syntheticPumpRunning
+            pendingSharedHandle = consumer.handle
+            pendingSharedAccepted = if (admission.purpose != CameraPurpose.UNIFIED) {
+                JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
+                    .toString().encodeToByteArray()
+            } else null
             response.fill(0)
+            RustCameraAdapter.closeWithoutSnapshot()
             return
         }
         // No flat review payload is a valid camera completion after retirement.
@@ -744,7 +769,7 @@ internal class E2EReviewQrView(
         // A current round still needs every selected-tail fragment before its
         // preflightComplete reply above. Keep that progress pump independent
         // of the removed flat final-review response path.
-        check(consumer.purpose == CameraPurpose.SHARED_SPEND &&
+        check(consumer.purpose == CameraPurpose.REQUEST_REVIEW &&
             index < sourceFrames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
         recordResponse(response, false)
         response.fill(0)
@@ -784,9 +809,12 @@ internal class E2EReviewQrView(
     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (record !== captureRecord || closed || admission.purpose != CameraPurpose.UNIFIED) return false
-        val consumer = activity.currentCameraConsumer(admission) ?: return false
-        if (consumer.purpose != CameraPurpose.SHARED_SPEND || record.consumerEpoch != next) return false
-        activity.unifiedCaptures.rebound(record, previous, next, consumer, sourceFrames)
+        val handle = RustCameraAdapter.presentation(admission.token)?.handle ?: return false
+        if (handle == record.source.handle) return false
+        val consumer = admission.copy(handle = handle, purpose = CameraPurpose.REQUEST_REVIEW)
+        lease.consumerEpoch = next
+        selectedConsumer = consumer
+        activity.unifiedCaptures.rebound(activity, record, previous, next, consumer, sourceFrames)
         if (sourceFrames.size > 1) {
             selectedTailPending = true
             main.post(selectedTailPump)
@@ -794,12 +822,18 @@ internal class E2EReviewQrView(
         return true
     }
 
+    private fun currentConsumer(physical: CameraAdmission): CameraAdmission? {
+        val active = RustCameraAdapter.leaseFor(physical.token) ?: return null
+        selectedConsumer?.let { if (active.purpose == CameraPurpose.REQUEST_REVIEW) return it }
+        return if (active.purpose == physical.purpose) physical else null
+    }
+
     private val selectedTailPump = object : Runnable {
         override fun run() {
             if (closed || !selectedTailPending) return
-            val consumer = activity.currentCameraConsumer(admission)
-            if (consumer?.purpose == CameraPurpose.SHARED_SPEND && captureRecord.ingressOpen &&
-                activity.isCameraActive(consumer)) {
+            val consumer = currentConsumer(admission)
+            if (consumer?.purpose == CameraPurpose.REQUEST_REVIEW && captureRecord.ingressOpen &&
+                !fenced && activity.isCameraActive(consumer)) {
                 selectedTailPending = false
                 submit(1)
             } else main.postDelayed(this, 5)
@@ -814,21 +848,28 @@ internal class E2EReviewQrView(
     }
 
     fun closeForLifecycle() {
-        if (!captureRecord.closedAndDrained) captureRecord.revokePending()
         captureRecord.close {}
     }
 
     override fun stop(record: ScanCaptureRecord) {
         if (record !== captureRecord) { record.failCleanup(); return }
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            if (!main.post { stopOnMain(record) }) record.failCleanup()
-            return
-        }
-        stopOnMain(record)
+        if (RustCameraAdapter.leaseFor(lease.cameraId) != null) {
+            RustCameraAdapter.closeWithoutSnapshot()
+        } else finishPhysicalClose(record, ok = true)
     }
 
-    private fun stopOnMain(record: ScanCaptureRecord) {
-        if (record !== captureRecord || !cleanupStarted.compareAndSet(false, true)) return
+    override fun closeCameraPhysically(completion: (Boolean) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { closeCameraPhysically(completion) }
+            return
+        }
+        finishPhysicalClose(captureRecord, ok = true)
+        completion(true)
+    }
+
+    private fun finishPhysicalClose(record: ScanCaptureRecord, ok: Boolean) {
+        if (physicalClosed) return
+        physicalClosed = true
         val syntheticPumpWasRunning = syntheticPumpRunning
         closed = true
         selectedTailPending = false
@@ -838,16 +879,124 @@ internal class E2EReviewQrView(
         markStopped()
         surface.view.visibility = View.INVISIBLE
         surface.closeSynthetic()
-        record.observeConcealed(record.source)
-        record.observeEndpointRetired(record.source)
         worker.shutdown()
-        record.observeUnbound(record.source)
-        record.observeCameraClosed(record.source)
         addressInput?.let { activity.addressCaptures.stopped(it.first) }
         if (admission.purpose == CameraPurpose.UNIFIED) {
             activity.unifiedCaptures.stopped(record, syntheticPumpWasRunning,
                 if (syntheticPumpEverStarted) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED)
         }
+        if (ok) {
+            RustCameraAdapter.reportHiddenOnce(lease.cameraId, 0)
+        }
+    }
+
+    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit) {
+        when (action) {
+            CameraAction.RUN -> runAction(completion)
+            CameraAction.PAUSE -> {
+                paused = true
+                completion()
+            }
+            CameraAction.RESUME -> {
+                paused = false
+                completion()
+            }
+            CameraAction.FENCE -> {
+                fenced = true
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, lease.cameraId, 0)
+                activity.onCameraFenced(lease)
+                completion()
+            }
+            CameraAction.REBIND -> {
+                lease.consumerEpoch = snapshot.consumerEpoch
+                CameraPurpose.fromRust(snapshot.purpose)?.let { lease.purpose = it }
+                fenced = true
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, lease.cameraId, 0)
+                completion()
+            }
+            CameraAction.FIRST_FRAME, CameraAction.TORCH -> completion()
+            CameraAction.RELEASE_HOST -> {
+                RustCameraAdapter.releaseHost(lease.cameraId)
+                completion()
+            }
+            else -> completion()
+        }
+    }
+
+    override fun openIngress(cameraId: Long) {
+        if (cameraId != lease.cameraId || closed) return
+        fenced = false
+        if (selectedTailPending) main.post(selectedTailPump)
+    }
+
+    override fun cameraRefused(cameraId: Long, refusal: Int) {
+        if (cameraId != lease.cameraId) return
+        val reason = if (refusal == 5) VaultFailureCode.EXPIRED else VaultFailureCode.UNAVAILABLE
+        activity.cameraFlowFailure(lease, reason)
+        if (lease.purpose != CameraPurpose.UNIFIED && !closed) {
+            emitResult(JSONObject().put("ok", false)
+                .put("error", if (refusal == 5) "camera_timeout" else "camera_unavailable")
+                .toString().toByteArray())
+        }
+    }
+
+    private fun runAction(completion: () -> Unit) {
+        if (closed || syntheticPumpEverStarted) { completion(); return }
+        syntheticPumpEverStarted = true
+        syntheticPumpRunning = true
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
+        surface.whenSyntheticPresented {
+            try {
+                startupDebt?.close(); startupDebt = null
+                if (closed) return@whenSyntheticPresented
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_OPENED, lease.cameraId, 0)
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_STREAMING, lease.cameraId, 0)
+                if (!closed && activity.isCameraActive(admission) && !activity.shouldPauseAppFaultFrames()) submit(0)
+            } finally { completion() }
+        }
+    }
+
+    override fun releaseCameraHost(): Boolean {
+        return try {
+            try { channel.setMethodCallHandler(null) } catch (_: Exception) {}
+            try { worker.shutdownNow() } catch (_: Exception) {}
+            RustCameraAdapter.detach(this)
+            true
+        } catch (_: Throwable) { false }
+    }
+
+    override fun captureClosedReported(ok: Boolean) {
+        if (!ok) { captureRecord.failCleanup(); return }
+        try {
+            captureRecord.observeConcealed(captureRecord.source)
+            captureRecord.observeEndpointRetired(captureRecord.source)
+            captureRecord.observeUnbound(captureRecord.source)
+            captureRecord.observeCameraClosed(captureRecord.source)
+        } catch (_: Throwable) { captureRecord.failCleanup() }
+        val confirmed = activity.onCameraCaptureClosed(lease)
+        pendingAddressReply?.let { status ->
+            pendingAddressReply = null
+            emitResult(JSONObject().put("ok", true).put("handle", lease.handle)
+                .put("status", status).toString().encodeToByteArray())
+        }
+        pendingSharedHandle?.let { handle ->
+            val accepted = pendingSharedAccepted
+            pendingSharedHandle = null
+            pendingSharedAccepted = null
+            activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
+            activity.sharedSpendStops.stopped(handle, pendingSharedWasRunning, confirmed)
+            check(confirmed)
+            accepted?.let {
+                recordResponse(it, false)
+                emitResult(it)
+                it.fill(0)
+            }
+        }
+    }
+
+    fun rejectStale() {
+        main.post { if (!closed) emitResult(JSONObject().put("ok", false)
+            .put("handle", admission.handle).put("error", "camera_stale").toString().toByteArray()) }
     }
 
     override fun appWorkDrained(record: ScanCaptureRecord) {
@@ -865,15 +1014,11 @@ internal class E2EReviewQrView(
         } catch (_: Throwable) { record.failCleanup() }
     }
 
-    override fun cleanupFailed(record: ScanCaptureRecord) {
-        activity.captureCleanupFailed(record)
-    }
-
     override fun releasePresentation(record: ScanCaptureRecord) {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(record === captureRecord && record.closedAndDrained)
         surface.view.removeAllViews()
-        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.releasePresentation(record)
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.releasePresentation(activity, record)
     }
 
     private fun markStopped() {
@@ -884,6 +1029,7 @@ internal class E2EReviewQrView(
     }
 
     override fun dispose() {
-        captureRecord.close {}
+        if (closed) return
+        RustCameraAdapter.reportDisposed(lease.cameraId, 0)
     }
 }

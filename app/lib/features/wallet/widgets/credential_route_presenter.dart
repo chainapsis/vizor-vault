@@ -12,6 +12,8 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
 import 'credential_route_form.dart';
+import 'password_keyboard.dart';
+import 'password_keyboard_presence.dart';
 import '../screens/wallet_entry_public_screen.dart';
 
 /// Local credential form above the Navigator, retained cleared until adoption.
@@ -34,7 +36,8 @@ class CredentialRoutePresenter extends StatefulWidget {
 }
 
 class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final _keyboard = PasswordKeyboardPresence(this);
   final _presentation = GlobalKey<_CredentialPresentationState>();
   late final _transition =
       AnimationController(vsync: this, duration: CredentialPageMotion.duration)
@@ -49,6 +52,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   CredentialFormState? _previous;
   bool _previousCovered = false;
   bool _returning = false;
+
+  /// A concealed page comes back as it was. Only a new request enters.
+  bool _restoring = false;
   Object? _destination;
   int? _concealment;
   PrivacyCoverController? _privacy;
@@ -82,7 +88,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) setState(_finish);
+    setState(() {
+      if (state != AppLifecycleState.resumed) _finish();
+    });
   }
 
   @override
@@ -91,6 +99,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   }
 
   void _finish() {
+    // A form retired in this frame asks the keyboard to leave after the build.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _keyboard.settle());
     _transition.stop();
     _opacity = const AlwaysStoppedAnimation(1);
     _offset = const AlwaysStoppedAnimation(0);
@@ -134,6 +144,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           _concealment != null &&
           _concealment != credentials.concealmentGeneration;
       final retired = _previous != null && frame == null;
+      if (retired && concealed) _restoring = true;
+      if (credentials.phase == CredentialRoutePhase.absent) _restoring = false;
       final ordinaryReturn = retired && !_previousCovered;
       final destination = widget.destinationIdentity ?? widget.child.key;
       final destinationChanged = _destination != destination;
@@ -145,7 +157,11 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           destinationChanged &&
           !ordinaryReturn &&
           !_returning;
-      if (!_allowed || covered || concealed || interruptedDestination) {
+      if (!_allowed ||
+          covered ||
+          concealed ||
+          interruptedDestination ||
+          (frame != null && _restoring)) {
         _finish();
       } else if (frame != null && _previous == null) {
         _returning = false;
@@ -173,11 +189,12 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       } else if (frame != null && _returning) {
         _finish();
       }
+      if (frame != null) _restoring = false;
       _previous = frame;
       _previousCovered = covered;
       _destination = destination;
       _concealment = credentials.concealmentGeneration;
-      return Stack(
+      final page = Stack(
         fit: StackFit.expand,
         children: [
           ExcludeSemantics(
@@ -241,8 +258,16 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                 ),
               ),
             ),
+          // Outside the page pose: the keyboard has its own travel, and it can
+          // finish leaving after its form is gone.
+          if (_active &&
+              !covered &&
+              !concealed &&
+              !(_privacy?.covered ?? false))
+            PasswordKeyboardPanel(presence: _keyboard),
         ],
       );
+      return PasswordKeyboardScope(presence: _keyboard, child: page);
     },
   );
 
@@ -262,6 +287,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     WidgetsBinding.instance.removeObserver(this);
     _privacy?.removeListener(_privacyChanged);
     _transition.dispose();
+    _keyboard.dispose();
     super.dispose();
   }
 }
@@ -286,6 +312,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation> {
   final _title = GlobalKey();
   CredentialMethodShape Function()? _shape;
   CredentialMethodShape? _methodOrigin;
+  bool _settlePinKeypad = false;
 
   VoidCallback _registerShape(CredentialMethodShape Function() shape) {
     _shape = shape;
@@ -298,13 +325,22 @@ class _CredentialPresentationState extends State<_CredentialPresentation> {
   void didUpdateWidget(_CredentialPresentation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.frame.identity != widget.frame.identity) {
+      // Resume and concealment mount a new presentation, so feedback they
+      // retain cannot replay this motion.
+      _settlePinKeypad =
+          oldWidget.frame.method == CredentialMethod.pin &&
+          widget.frame.method == CredentialMethod.pin &&
+          const {
+            CredentialFeedback.mismatch,
+            CredentialFeedback.delayed,
+          }.contains(widget.frame.feedback);
       // Native switches the empty controls directly. Their layout follows the
       // OS keyboard inset; a second fade would hide that movement. Keep only
       // public geometry to continue the logo's position through a closing IME.
       _methodOrigin =
           oldWidget.frame.flow == CredentialFlow.unlock &&
               oldWidget.frame.method != widget.frame.method &&
-              !MediaQuery.disableAnimationsOf(context)
+              !VaultMotion.reduced(context)
           ? _shape?.call()
           : null;
       _shape = null;
@@ -320,6 +356,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation> {
     titleKey: _title,
     registerShape: _registerShape,
     methodOrigin: _methodOrigin,
+    settlePinKeypad: _settlePinKeypad,
   );
 
   @override

@@ -105,10 +105,13 @@ void main() {
       .first;
 
   double bodyOpacity(WidgetTester tester) => tester
-      .widget<Opacity>(
-        find.descendant(of: bodyReveal(), matching: find.byType(Opacity)).first,
+      .widget<FadeTransition>(
+        find
+            .descendant(of: bodyReveal(), matching: find.byType(FadeTransition))
+            .first,
       )
-      .opacity;
+      .opacity
+      .value;
 
   testWidgets(
     'split signing settings retain the pane through Unlock and Save',
@@ -968,7 +971,7 @@ void main() {
             find.descendant(
               of: toast,
               matching: find.text(
-                AppCopy.message(AppMessage.vaultBiometricsChangeFailed),
+                AppCopy.message(AppMessage.vaultSigningPolicyChangeFailed),
               ),
             ),
             findsOneWidget,

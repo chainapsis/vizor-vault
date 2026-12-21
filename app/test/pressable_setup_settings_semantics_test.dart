@@ -413,6 +413,21 @@ void main() {
     );
   }
 
+  testWidgets('compact name editor clears the Save dock', (tester) async {
+    final rig = await _opened(tester);
+    await _mount(tester, WalletNamePage(controller: rig.app));
+    tester.view.physicalSize = const Size(360, 667);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(TextField)).bottom,
+      lessThan(tester.getRect(find.text('Save')).top),
+    );
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+  });
+
   for (final failedAvatar in [false, true]) {
     testWidgets(
       'independent controls: Name avatar selected/retry failed=$failedAvatar',

@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 31] = [
+pub(super) const ALL: [VaultNativeStatus; 32] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -40,6 +40,7 @@ pub(super) const ALL: [VaultNativeStatus; 31] = [
     ExpiryOutOfRange,
     PqTransparentNotOwned,
     MultipleExternalRecipients,
+    RetiredRequest,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +105,7 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | OneTimeAddressVerificationDisabled
         | UnsupportedRequest
         | UnsupportedVersion
+        | RetiredRequest
         | RoundContinuationUnavailable
         | ExternalSaplingRecipient
         | OrchardInflow
@@ -181,9 +183,10 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | SaplingNewFunds
         | MultipleExternalRecipients
         | ExpiryOutOfRange => Admission::Prefixed,
-        OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
-            Admission::PrefixedAndBare
-        }
+        OneTimeAddressVerificationDisabled
+        | UnsupportedRequest
+        | UnsupportedVersion
+        | RetiredRequest => Admission::PrefixedAndBare,
         MixedPurpose | PqTransparentNotOwned => Admission::Excluded,
         Ok | InvalidHandle | Pending | Expired | InvalidLease | Unavailable | Internal
         | ResponseLimit | ViewingUnavailable | ViewingStale | PassphraseMismatch
@@ -271,6 +274,8 @@ fn status_numbers(values: &[VaultNativeStatus]) -> String {
         .join(", ")
 }
 
+mod constants;
+mod enums;
 mod labels;
 
 fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
@@ -477,7 +482,7 @@ fn swift_source(statuses: &[VaultNativeStatus]) -> String {
         out.push_str(&format!("    \"{cause}\",\n"));
     }
     out.push_str("  ]\n}\n");
-    out
+    out + &enums::swift()
 }
 
 fn dart_source(statuses: &[VaultNativeStatus]) -> String {
@@ -577,7 +582,7 @@ fn constant_name(status: VaultNativeStatus) -> String {
 }
 
 fn c_header(statuses: &[VaultNativeStatus]) -> String {
-    // Only the status enum is generated. Never rewrite the surrounding ABI declarations.
+    // Only the marked blocks are generated. Never rewrite the surrounding ABI declarations.
     let live = std::fs::read_to_string(root().join(C_HEADER)).expect("mobile header");
     let (prefix, rest) = live.split_once(BEGIN).expect("status enum start");
     let (_, suffix) = rest.split_once(END).expect("status enum end");
@@ -590,7 +595,9 @@ fn c_header(statuses: &[VaultNativeStatus]) -> String {
         ));
     }
     out.push_str(&format!("}};\n{END}{suffix}"));
-    out
+    let (prefix, rest) = out.split_once(constants::BEGIN).expect("constants start");
+    let (_, suffix) = rest.split_once(constants::END).expect("constants end");
+    super::packet_schema::header(&format!("{prefix}{}{suffix}", constants::c()))
 }
 
 fn sources(statuses: &[VaultNativeStatus]) -> [(&'static str, String); 4] {
@@ -807,10 +814,16 @@ fn refusal_failures_are_their_cause_keys() {
 
 #[test]
 fn native_status_tables_match_rust() {
+    super::packet_schema::contracts(&root());
+    enums::credential_contract(&root());
     crate::spend_api::review_codes::check(&root());
     crate::adapter_contracts::check_file(
         &root().join("app/lib/features/address_check/native/address_labels.dart"),
         labels::dart().as_bytes(),
+    );
+    crate::adapter_contracts::check_file(
+        &root().join(constants::KOTLIN),
+        constants::kotlin(HEADER).as_bytes(),
     );
     for (path, source) in sources(&ALL) {
         assert_eq!(missing_rows(path, &source), Vec::<String>::new());

@@ -183,7 +183,6 @@ abstract final class VaultSemanticIds {
   static const retirementRecheck = 'vault.retirement.recheck';
   static const recoverySteps = 'vault.recovery.steps';
   static const recoveryExposure = 'vault.recovery.exposure';
-  static const recoveryDetails = 'vault.recovery.details';
   static const setupProtectionDetails = 'vault.setup.protection_details';
 
   static const reviewSource = 'vault.review.source';

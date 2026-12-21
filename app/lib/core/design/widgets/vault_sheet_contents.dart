@@ -55,7 +55,7 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
       ),
     );
     final body = DefaultTextStyle.merge(
-      style: const TextStyle(fontSize: 16, height: 22 / 16),
+      style: VaultType.sheetBody,
       child: contents,
     );
     Widget scrolling({required bool includeHeader}) => ScrollAffordance(
@@ -164,32 +164,19 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                   end: VaultSheetTokens.closeEnd,
                   child: VaultIdentifiedSemantics(
                     identifier: widget.closeIdentifier,
-                    child: IconButton(
+                    child: VaultCircularButton.action(
                       key: widget.closeKey,
                       onPressed: widget.onClose,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        shape: const StadiumBorder(),
-                        minimumSize: const Size.square(
-                          VaultSheetTokens.closeSize,
-                        ),
-                        maximumSize: const Size.square(
-                          VaultSheetTokens.closeSize,
-                        ),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      targetSize: VaultSheetTokens.closeSize,
+                      visualKey: const ValueKey('vault-sheet-close-circle'),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        shape: BoxShape.circle,
                       ),
-                      icon: VaultCircularButton(
-                        visualKey: const ValueKey('vault-sheet-close-circle'),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surface,
-                          shape: BoxShape.circle,
-                        ),
-                        child: VaultIcon(
-                          VaultGlyph.close,
-                          size: VaultSheetTokens.closeGlyph,
-                          semanticLabel: widget.closeLabel,
-                        ),
+                      child: VaultIcon(
+                        VaultGlyph.close,
+                        size: VaultSheetTokens.closeGlyph,
+                        semanticLabel: widget.closeLabel,
                       ),
                     ),
                   ),

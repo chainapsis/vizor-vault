@@ -1,36 +1,28 @@
 package com.keplr.vizor.vault
 
-import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-
-private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
-    prepareRoundSigning(lease, ByteArray(32) { 0x55 }, onPublished = {})
-
 
 class VaultStorageGateTest {
-    @Test fun retirementJoinRequiresEachExactNativeReceiptAndActualRootChildDrain() {
+    @Test fun retirementKeepsEachTicketUntilItsReceiptAndActualRootChildDrain() {
         for (failEnd in listOf(false, true)) {
             val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
             val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
-            val parent = effects.bind(RustPrivateWork.CREDENTIAL, root, { it() }, {}, { root.close() })!!
-            val operation = effects.begin(RustPrivateWork.CREDENTIAL) {}!!
-            assertTrue(effects.ownsRoot(root)); assertTrue(effects.hasLiveWork)
+            val parent = effects.bind(PrivateWorkCode.CREDENTIAL, root, { it() }, {}, { root.close() })!!
+            val operation = effects.begin(PrivateWorkCode.CREDENTIAL) {}!!
+            assertTrue(effects.ownsRoot(root)); assertTrue(parent.live && operation.live)
             work.retirements[parent.ticket] = PrivateWorkRetirement.LOCK
             work.retirements[operation.ticket] = PrivateWorkRetirement.LOCK
             work.failEnd = failEnd
-            var joined: Boolean? = null
-            effects.applyRetirementsAndJoin { joined = it }
-            assertNull(joined); assertFalse(effects.hasLiveWork)
+            effects.applyRetirements()
+            assertFalse(parent.live || operation.live)
             operation.end(confirmed = true)
-            assertNull(joined)
+            assertEquals(setOf(parent.ticket), work.pending)
             child.close()
-            assertEquals(!failEnd, joined)
+            assertEquals(failEnd, work.faulted)
             assertFalse(effects.hasWork); assertFalse(effects.ownsRoot(root))
         }
     }
@@ -68,10 +60,10 @@ class VaultStorageGateTest {
         val owner = gate.reserveOwner(); val child = owner.acquireUse()
         val work = TestPrivateWork()
         val effects = PrivateWorkEffects { work }
-        val registration = effects.bind(RustPrivateWork.UNIFIED_SCAN, owner, { it() }, { fail("Clean drain") }) { owner.close() }!!
+        val registration = effects.bind(PrivateWorkCode.UNIFIED_SCAN, owner, { it() }, { fail("Clean drain") }) { owner.close() }!!
         assertSame(registration, owner.privateWork)
-        assertEquals(RustPrivateWork.UNIFIED_SCAN, registration.kind)
-        assertNull(effects.bind(RustPrivateWork.SIGNING_ROUND, owner, { it() }, {}, {}))
+        assertEquals(PrivateWorkCode.UNIFIED_SCAN, registration.kind)
+        assertNull(effects.bind(PrivateWorkCode.SIGNING_ROUND, owner, { it() }, {}, {}))
         work.retirements[registration.ticket] = PrivateWorkRetirement.BACKGROUND
         effects.applyRetirements()
         assertEquals(setOf(registration.ticket), work.pending)
@@ -99,33 +91,7 @@ class VaultStorageGateTest {
         } finally { executor.shutdown() }
     }
 
-    @get:Rule val temporary = TemporaryFolder()
 
-    private class Fixture(path: Path) {
-        val gate = AndroidVaultStorageGate()
-        val keys = SyntheticVaultKeys()
-        val native = SyntheticVaultNative()
-        val expectations = SyntheticVaultExpectations()
-        val blobs = jvmVaultBlobs(path)
-        private var owner: AndroidVaultStorageGate.Owner? = null
-        private fun root(): AndroidVaultStorageGate.Owner = owner?.takeIf { it.isCurrent }
-            ?: gate.reserveOwner().also { owner = it }
-        val first get() = AndroidVaultStore(keys, blobs, native, expectations, root())
-        val second get() = AndroidVaultStore(keys, blobs, native, expectations, root())
-        fun remove(): AndroidVaultStorageGate.Removal {
-            owner?.close()
-            owner = null
-            return gate.reserveRemoval()
-        }
-        val lifetime = AndroidVaultLifetime().also { it.resume() }
-        val ticket = lifetime.reserve()
-
-        fun create() = first.prepareCreation(AndroidVaultProfile.STRONGBOX).use {
-            it.confirmAndPersist(it.cipher, ByteArray(32), ByteArray(6), lifetime, ticket)
-        }
-    }
-
-    private fun fixture() = Fixture(temporary.newFolder().toPath())
     private fun rejects(code: VaultFailureCode, body: () -> Unit) {
         try { body(); fail("Expected a stable custody rejection") }
         catch (failure: VaultFailure) { assertEquals(code, failure.code) }
@@ -256,70 +222,6 @@ class VaultStorageGateTest {
         assertTrue(gate.isObservationCurrent(gate.observationTicket()!!))
     }
 
-    @Test fun reservationExcludesEveryPreparedUseAndCannotBeReleasedByAnOldTicket() {
-        val f = fixture()
-        val old = f.remove()
-        rejects(VaultFailureCode.BUSY) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        rejects(VaultFailureCode.BUSY) { f.second.prepareRoundForTest(ByteArray(32) { 1 }) }
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        assertNull(f.keys.current)
-        assertEquals(0, f.native.confirmations)
-        old.close()
-        val current = f.remove()
-        old.close()
-        old.block()
-        rejects(VaultFailureCode.CANCELLED) { old.requireCurrent() }
-        current.requireCurrent()
-        rejects(VaultFailureCode.BUSY) { f.second.prepareRoundForTest(ByteArray(32) { 1 }) }
-        current.close()
-        f.create()
-    }
-
-    @Test fun preparedCreationBlocksRemovalUntilCancellationOrConfirmedCommitDrains() {
-        val f = fixture()
-        val pending = f.first.prepareCreation(AndroidVaultProfile.STRONGBOX)
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        pending.close()
-        pending.close()
-        assertNull(f.keys.current)
-        f.remove().close()
-        f.create()
-        f.remove().close()
-        assertNotNull(f.keys.current)
-    }
-
-    @Test fun preparedReadFromEitherStoreBlocksRemovalThroughUseAndExactCleanup() {
-        val f = fixture()
-        f.create()
-        val first = f.first.prepareRoundForTest(ByteArray(32) { 1 })
-        val second = f.second.prepareRoundForTest(ByteArray(32) { 1 })
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        first.finish(first.cipher, f.lifetime, f.ticket).fill(0)
-        first.close()
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        second.finish(second.cipher, f.lifetime, f.ticket).fill(0)
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        second.close()
-        assertEquals(2, f.native.signatures)
-        f.remove().use { it.requireCurrent() }
-    }
-
-    @Test fun cleanPreparationAndNativeFailuresReleaseTheirUseAfterCleanup() {
-        val f = fixture()
-        f.keys.observed = f.keys.observed.copy(hardwareAuthentication = true)
-        rejects(VaultFailureCode.UNAVAILABLE) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        assertNull(f.keys.current)
-        f.remove().close()
-        f.keys.observed = SyntheticVaultKeys.observation()
-        f.create()
-        f.native.signingStatus = 9
-        val read = f.second.prepareRoundForTest(ByteArray(32) { 1 })
-        rejects(VaultFailureCode.STORAGE) { read.finish(read.cipher, f.lifetime, f.ticket) }
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        read.close()
-        f.remove().close()
-    }
-
     @Test fun staleUseCannotFaultOrReleaseAReplacement() {
         val gate = AndroidVaultStorageGate()
         val old = gate.acquireObservation()
@@ -385,53 +287,5 @@ class VaultStorageGateTest {
                 gate.reserveRemoval().close()
             }
         } finally { worker.shutdownNow() }
-    }
-
-    @Test fun failedPreparationAndAuthenticationDenialReleaseOnlyTheirOwnUse() {
-        val f = fixture()
-        rejects(VaultFailureCode.CUSTODY_MISSING) { f.first.prepareRoundForTest(ByteArray(32) { 1 }) }
-        f.remove().close()
-        f.create()
-        val read = f.second.prepareRoundForTest(ByteArray(32) { 1 })
-        rejects(VaultFailureCode.DENIED) { read.finish(null, f.lifetime, f.ticket) }
-        rejects(VaultFailureCode.BUSY) { f.remove() }
-        read.close()
-        read.close()
-        f.remove().close()
-        assertEquals(0, f.native.signatures)
-    }
-
-    @Test fun removalWaitsForRunningNativeUseEvenWhenCloseRacesIt() {
-        val f = fixture()
-        f.create()
-        val entered = CountDownLatch(1)
-        val drain = CountDownLatch(1)
-        val closing = CountDownLatch(1)
-        val worker = Executors.newFixedThreadPool(2)
-        val read = f.first.prepareRoundForTest(ByteArray(32) { 1 })
-        f.native.afterSigning = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
-        try {
-            val use = worker.submit { read.finish(read.cipher, f.lifetime, f.ticket).fill(0) }
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
-            val close = worker.submit { closing.countDown(); read.close() }
-            assertTrue(closing.await(5, TimeUnit.SECONDS))
-            rejects(VaultFailureCode.BUSY) { f.remove() }
-            assertFalse(close.isDone)
-            drain.countDown()
-            use.get(5, TimeUnit.SECONDS)
-            close.get(5, TimeUnit.SECONDS)
-            assertEquals(1, f.native.signatures)
-            f.remove().close()
-        } finally { drain.countDown(); worker.shutdownNow() }
-    }
-
-    @Test fun uncertainCreationCleanupBlocksOtherStoresInsteadOfGrantingRemoval() {
-        val f = fixture()
-        val creation = f.first.prepareCreation(AndroidVaultProfile.STRONGBOX)
-        f.keys.cleanupNoop = true
-        rejects(VaultFailureCode.STORAGE) { creation.close() }
-        rejects(VaultFailureCode.STORAGE) { f.remove() }
-        rejects(VaultFailureCode.STORAGE) { f.second.prepareRoundForTest(ByteArray(32) { 1 }) }
-        assertNotNull(f.keys.current)
     }
 }

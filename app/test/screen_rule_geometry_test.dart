@@ -1,8 +1,11 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailsLink;
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
@@ -11,7 +14,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel, VaultSupportDetails;
+    show VaultSupportDetails;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultStatusBlock;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
@@ -80,12 +83,12 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
-            home: const Scaffold(
-              body: VaultStatusPanel(
+            home: Scaffold(
+              body: VaultResult.embedded(
                 icon: VaultGlyph.warning,
                 title: 'Public status',
                 message: 'Public explanation',
-                primary: Text('Public action'),
+                actions: const [Text('Public action')],
                 supportDetails: Text('Sanitized public detail'),
               ),
             ),
@@ -110,7 +113,7 @@ void main() {
         final support = find.byType(VaultSupportDetails);
         final link = find.descendant(
           of: support,
-          matching: find.byType(TextButton),
+          matching: find.byType(DetailsLink),
         );
         expect(
           tester.getTopLeft(find.text('Public action')).dy -
@@ -250,18 +253,12 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final ios = platform == TargetPlatform.iOS;
-          final source = find.text(
-            ios
-                ? ScreenCopy.iosOfflineUpdateSource
-                : ScreenCopy.androidOfflineUpdateSource,
+          final copy = ScreenCopy.updateCopy(
+            ios: platform == TargetPlatform.iOS,
           );
+          final source = find.text(copy.source);
           final title = find.text(ScreenCopy.offlineUpdate);
-          final summary = find.text(
-            ios
-                ? ScreenCopy.iosOfflineUpdateSummary
-                : ScreenCopy.androidOfflineUpdateSummary,
-          );
+          final summary = find.text(copy.summary);
           expect(
             tester.getRect(source).top -
                 tester.getRect(find.byType(VaultAppIcon)).bottom,
@@ -283,15 +280,7 @@ void main() {
           expect(tester.widget<Text>(one).style!.fontSize, 16);
           final done = find.widgetWithText(VaultButton, ScreenCopy.done);
           final dock = tester.getRect(done);
-          await tester.ensureVisible(
-            find.text(
-              (ios
-                      ? ScreenCopy.iosOfflineUpdateSteps
-                      : ScreenCopy.androidOfflineUpdateSteps)
-                  .last
-                  .detail,
-            ),
-          );
+          await tester.ensureVisible(find.text(copy.steps.last.detail));
           await tester.pumpAndSettle();
           expect(tester.getRect(done), dock);
           expect(done.hitTestable(), findsOneWidget);

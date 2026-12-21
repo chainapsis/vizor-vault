@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Required-check results must describe execution, not only a parent exit."""
+import ast
 import contextlib
+import functools
 import importlib.util
 import os
 from pathlib import Path
@@ -149,6 +151,56 @@ class ExecutionReceipts(unittest.TestCase):
         self.assertEqual(len(calls), len(set(calls)), "every registry command is wired once")
         self.assertIsNone(re.search(r"^\s*(?:cargo (?:test|fmt|build|clippy|run)|fvm |python3 scripts/)", entry_point, re.MULTILINE))
 
+    @staticmethod
+    def discover_suites(root):
+        def is_suite(path):
+            if path.name != "run-python-tests.py" and re.search(r"^test|[-_]tests?$", path.stem, re.I):
+                return True
+            tree = ast.parse(path.read_text(), filename=str(path))
+            return any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and node.name.startswith("test_")
+                       # This helper assembles an xcodebuild argv for two runners.
+                       and (path.relative_to(root).as_posix(), node.name) != ("scripts/signing-ui-ios.py", "test_command")
+                       for node in ast.walk(tree))
+        return {p.relative_to(root).as_posix() for p in (root / "scripts").rglob("*.py") if is_suite(p)}
+
+    def test_nested_and_nonstandard_suites(self):
+        nested = self.directory / "scripts/sub"
+        nested.mkdir(parents=True, exist_ok=True)
+        for name in ("test-a", "test_b", "c_test", "extra"):
+            (nested / (name + ".py")).write_text("def test_real(): pass" if name == "extra" else "")
+        self.assertEqual(len(self.discover_suites(self.directory)), 4)
+
+    def test_doc_gate_requires_executed_examples(self):
+        root = Path(__file__).resolve().parents[1]
+        spec = next(r for r in checks.load_registry(root)["checks"] if r["id"] == "host.doc-vault-mobile")
+        self.assertEqual(spec["format"], "rust")
+        for count, ignored in [(0, 0), (1, 1), (1, 0)]:
+            text = f"Doc-tests vault_mobile\nrunning {count} tests\n"
+            if count:
+                text += "test crates/vault-mobile/src/lib.rs - (line 5) ... " + ("ignored" if ignored else "ok") + "\n"
+            text += f"test result: ok. {count-ignored} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out\n"
+            (self.directory / "doc.log").write_text(text)
+            parsed = checks.collect_step(self.directory, spec["id"], spec, {"log": "doc.log"})
+            self.assertEqual(parsed["complete"], count > ignored)
+
+    def test_host_registry_accounts_for_every_python_test_script(self):
+        root = Path(__file__).resolve().parents[1]
+        discovered = self.discover_suites(root)
+        registered = {arg for row in checks.load_registry(root)["checks"] if row["lane"] == "host"
+                      for arg in row["argv"] if arg.startswith("scripts/") and arg.endswith(".py") and arg in discovered}
+        standalone = {
+            "scripts/test-camera-ui-runners.py",  # Device runner harness.
+            "scripts/test-generate-vault-icons.py",  # Design tool dependencies.
+            "scripts/test-run-e2e-suite.py",  # Device E2E runner harness.
+            "scripts/test-settings-ui-runners.py",  # Device UI runner harness.
+            "scripts/test-verify-core-flows-e2e.py",  # Device E2E verifier harness.
+            "scripts/test-verify-credential-e2e.py",  # Device E2E verifier harness.
+            "scripts/test-verify-lifecycle-e2e.py",  # Device E2E verifier harness.
+        }
+        self.assertFalse(registered & standalone, "registered suites must leave the standalone list")
+        self.assertEqual(discovered, registered | standalone)
+
     def test_command_filter_and_other_report_path_are_refused(self):
         argv = ["fvm", "flutter", "test", "--no-pub", "--file-reporter", "@flutter-reporter"]
         actual = argv[:-1] + ["json:" + str(self.directory / "flutter-events.jsonl")]
@@ -211,6 +263,48 @@ class FrameworkEvidence(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
 
+    def test_plain_unittest_requires_executed_tests(self):
+        log = self.directory / "summary.log"
+        for total, outcome, passed in ((0, "OK", False), (2, "OK (skipped=2)", False),
+                                       (1, "OK (skipped=2)", False), (2, "FAILED", False),
+                                       (2, "OK (skipped=1)", True), (2, "OK", True)):
+            with self.subTest(total=total, outcome=outcome):
+                log.write_text(f"Ran {total} tests in 0.001s\n\n{outcome}\n")
+                result = checks.collect_step(self.directory, "suite", {"format": "unittest"}, {"log": log.name})
+                self.assertEqual(result["complete"], passed)
+                self.assertEqual(checks.check_coverage(result["outcomes"], [])["status"] == "PASSED", passed)
+
+    def test_method_inventory_rejects_incomplete_or_ambiguous_logs(self):
+        spec = {"format": "unittest-methods", "anchorSuffixes": ["Suite/test_required"]}
+        log = self.directory / "methods.log"
+
+        def collect(text):
+            log.write_text(text)
+            return checks.collect_step(self.directory, "suite", spec, {"log": log.name})
+
+        method = "test_required (__main__.Suite.test_required) ... ok\n"
+        summary = "Ran 1 test in 0.001s\n\nOK\n"
+        self.assertTrue(collect(method + summary)["complete"])
+        self.assertTrue(collect(method.replace(".test_required)", ")") + summary)["complete"])
+        for invalid in (
+            summary, method, method + summary * 2, method + summary.replace("OK", "FAILED"),
+            method + summary.replace("1 test", "2 tests"),
+            method * 2 + summary.replace("1 test", "2 tests"),
+            method.replace("Suite", "OtherSuite") + summary,
+            method.replace("ok", "skipped 'optional'") + summary.replace("OK", "OK (skipped=1)"),
+            method.replace("ok", "FAIL") + summary,
+        ):
+            with self.subTest(log=invalid):
+                self.assertFalse(collect(invalid)["complete"])
+
+    def test_method_registry_requires_explicit_unique_anchors_and_verbose_output(self):
+        row = {"id": "suite", "argv": ["python3", "suite.py", "-v"],
+               "format": "unittest-methods", "anchorSuffixes": ["Suite/test_required"]}
+        for edit in ({"argv": row["argv"][:-1]}, {"anchorSuffixes": []},
+                     {"anchorSuffixes": row["anchorSuffixes"] * 2}, {"anchorSuffixes": ["test"]}):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                checks.validate_registry({"schema": 1, "contracts": {}, "checks": [{**row, **edit}]})
+
     def flutter(self, *, complete=True, finish=True, duplicate=False, failure=False):
         events = [
             {"type": "start"},
@@ -268,6 +362,19 @@ class FrameworkEvidence(unittest.TestCase):
                      '<testsuite tests="0" failures="0" errors="0" skipped="0"/>'):
             path.write_text(text)
             self.assertFalse(checks.parse_junit([path], "debug")["complete"])
+
+    def test_nextest_requires_each_outcome_and_matching_summary(self):
+        raw = ("Nextest run ID example\nStarting 1 test across 2 binaries (1 test skipped)\n"
+               "PASS [ 0.01s] (1/1) vault-mobile owner::required\n"
+               "SKIP [      ] (───) vault-mobile::session_contract ignored\n"
+               "Summary [ 0.02s] 1 test run: 1 passed, 1 skipped\n")
+        parsed = checks.parse_rust(raw)
+        self.assertTrue(parsed["complete"])
+        self.assertTrue(checks.parse_rust(raw.replace("1 passed", "1 passed (1 slow)"))["complete"])
+        self.assertEqual(parsed["outcomes"][0]["id"], "Running unittests src/lib.rs::owner::required")
+        for bad in (raw.split("Summary")[0], raw.replace("SKIP", "missing"),
+                    raw.replace("1 passed", "2 passed"), raw + raw):
+            self.assertFalse(checks.parse_rust(bad)["complete"])
 
     def test_rust_needs_individual_tests_and_terminal_summary(self):
         raw = 'Running unittests src/lib.rs (target/debug/deps/example)\ntest owner::required ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n'
@@ -694,6 +801,22 @@ class AnchorsMatchSources(unittest.TestCase):
         rows = checks.load_registry(root)["checks"]
         self.assertEqual(anchor_sources.unresolved_anchors(root, rows), [])
 
+    def test_method_anchors_match_declared_tests_and_registered_commands(self):
+        root = Path(__file__).resolve().parents[1]
+        commands = (root / "scripts/verify.sh").read_text().splitlines()
+        for row in checks.load_registry(root)["checks"]:
+            if row.get("format") != "unittest-methods":
+                continue
+            with self.subTest(check=row["id"]):
+                self.assertIn("  run_check " + row["id"] + " " + " ".join(row["argv"]), commands)
+                source = root / row["argv"][-2]
+                declared = {
+                    suite.name + "/" + method.name
+                    for suite in ast.parse(source.read_text()).body if isinstance(suite, ast.ClassDef)
+                    for method in suite.body if isinstance(method, ast.FunctionDef)
+                }
+                self.assertFalse(set(row["anchorSuffixes"]) - declared)
+
     def test_commented_and_unreached_dart_declarations_do_not_count(self):
         self.assert_dart("""void main() {
   // test('line', run);
@@ -805,6 +928,36 @@ class DisplayCoverage(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # Mutations change source bytes, not just paths. Cache only the pure
+        # lexical passes, keyed by the full input, for this class's lifetime.
+        for name in ("mask", "pairs", "squeeze"):
+            original = getattr(anchor_sources, name)
+            cls.addClassCleanup(setattr, anchor_sources, name, original)
+            setattr(anchor_sources, name, functools.lru_cache(maxsize=512)(original))
+        # Only edited() mutates Rust sources in this isolated tree. Invalidate
+        # every module that transitively read the edited file, including a
+        # producer whose deletion would otherwise disappear from its inventory.
+        original_tests = anchor_sources.rust_tests
+        cache = {}
+        dependencies = []
+
+        def cached_tests(path, modules=(), mod_rs=True):
+            key = (path, modules, mod_rs)
+            if key not in cache:
+                dependencies.append({path})
+                try:
+                    rows = tuple(original_tests(path, modules, mod_rs))
+                    cache[key] = rows, dependencies[-1]
+                finally:
+                    dependencies.pop()
+            rows, files = cache[key]
+            if dependencies:
+                dependencies[-1].update(files)
+            return iter(rows)
+
+        cls.test_cache = cache
+        cls.addClassCleanup(setattr, anchor_sources, "rust_tests", original_tests)
+        anchor_sources.rust_tests = cached_tests
         temporary = tempfile.TemporaryDirectory(prefix="vault-check-coverage-")
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
@@ -819,7 +972,14 @@ class DisplayCoverage(unittest.TestCase):
                         for path in directory.rglob("*") if path.is_file()}
 
     def uncovered(self, rows=None):
-        return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
+        # One inventory visits each producer for many fixture/anchor pairs.
+        # Keep parsed files only for the duration of this immutable observation.
+        with contextlib.ExitStack() as stack:
+            for name in ("rust_source", "chain_holds", "string_list"):
+                original = getattr(anchor_sources, name)
+                stack.callback(setattr, anchor_sources, name, original)
+                setattr(anchor_sources, name, functools.cache(original))
+            return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
 
     def every(self, side, fixtures=None):
         return {side + " " + name for name in (self.fixtures if fixtures is None else fixtures)}
@@ -832,10 +992,16 @@ class DisplayCoverage(unittest.TestCase):
     def edited(self, name, start, end, replacement):
         path = self.root / name
         original = path.read_text()
+        def invalidate():
+            for key, (_, files) in list(self.test_cache.items()):
+                if path in files:
+                    del self.test_cache[key]
+        invalidate()
         path.write_text(original[:start] + replacement + original[end:])
         try:
             yield
         finally:
+            invalidate()
             path.write_text(original)
 
     def calls(self, name, pattern):
@@ -946,15 +1112,23 @@ class WalletEvidence(unittest.TestCase):
     PASSED_LOG = ("external_peer::send ok\n"
                   "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n")
 
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory(prefix="vault-check-template-")
+        cls.addClassCleanup(temporary.cleanup)
+        cls.template = Path(temporary.name) / "vault"
+        cls.older = cls.commit(cls.template, {"source.txt": "older"})
+        cls.head = cls.commit(cls.template, {"source.txt": "head"})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-wallet-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.vault = self.directory / "vault"
-        self.older = self.commit(self.vault, {"source.txt": "older"})
-        self.head = self.commit(self.vault, {"source.txt": "head"})
+        shutil.copytree(self.template, self.vault)
 
-    def commit(self, root, files):
+    @staticmethod
+    def commit(root, files):
         if not (root / ".git").exists():
             subprocess.run(["git", "init", "-q", str(root)], check=True)
         for name, content in files.items():

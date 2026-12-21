@@ -61,8 +61,7 @@ class CreationModeInstrumentation : Instrumentation() {
             val owned = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("vaultCreationMode", true)
-                    .putExtra("vaultMultiWalletStoreMode", true),
+                    .putExtra("vaultCreationMode", true),
             ) as E2EMainActivity
             activity = owned
             waitForIdleSync()
@@ -478,15 +477,7 @@ class CreationModeInstrumentation : Instrumentation() {
         }
     }
 
-    private fun fullAddressLabel(address: String): String {
-        val prefixes = listOf("zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1",
-            "textest1", "utest1", "tex1", "zs1", "u1")
-        val prefix = prefixes.firstOrNull { address.startsWith(it, ignoreCase = true) }
-        val offset = prefix?.length ?: 0
-        val groups = (if (offset == 0) emptyList() else listOf(address.take(offset))) +
-            address.drop(offset).chunked(4)
-        return "Full address, " + groups.joinToString(" ")
-    }
+    private fun fullAddressLabel(address: String): String = "Full address, $address"
 
 
 

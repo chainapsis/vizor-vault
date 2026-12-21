@@ -67,6 +67,13 @@ void main() {
       }),
       isNull,
     );
+    expect(
+      OperationRevoked.parse({
+        ...fixture['operationRevoked'] as Map,
+        'reason': 'user',
+      })?.reason,
+      CredentialRevocationReason.user,
+    );
     expect(OperationRevoked.parse(fixture['operationRevoked']), isNotNull);
     expect(
       OperationRevoked.parse({

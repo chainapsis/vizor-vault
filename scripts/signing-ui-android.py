@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -265,8 +266,15 @@ def built_apks() -> tuple[Path, Path]:
     return app, test
 
 
+TARGET = ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
+VERIFIER = TARGET / "debug/verify_signing_round_app_response"
+
+
 def prepare_build(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build, app, test = run_build(output)
+    command(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+             "--bin", VERIFIER.name, "--target-dir", TARGET], timeout=1800)
+    build["verifierSha256"] = digest(VERIFIER)
     if source_identity() != identity:
         raise AdapterError("source identity changed during Android signing UI build")
     build.update(appSha256=digest(app), testArtifactSha256=digest(test))
@@ -279,6 +287,7 @@ def load_prebuilt(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build = receipt["build"]
     app, test = built_apks()
     if (receipt.get("source") != identity or build["exitCode"] != 0
+            or build["verifierSha256"] != digest(VERIFIER)
             or build["appSha256"] != digest(app) or build["testArtifactSha256"] != digest(test)):
         raise AdapterError("Android preflight build does not match source or APKs")
     return build, app, test
@@ -306,37 +315,130 @@ def pull_error_context(stderr: bytes) -> str:
     return "unclassified"
 
 
+def adb_failure_context(stdout: str, stderr: str) -> str:
+    # Prefer the package manager's structured INSTALL_* refusal over adb's
+    # generic wrapper line so callers can see the actual install failure.
+    combined = "\n".join(part for part in (stderr, stdout) if part)
+    for pattern in (r"Failure \[[^\]\r\n]{1,300}\]", r"\bINSTALL_[A-Z0-9_]+\b"):
+        match = re.search(pattern, combined, re.IGNORECASE)
+        if match:
+            return match.group(0)
+    for line in reversed(combined.splitlines()):
+        line = line.strip()
+        if line:
+            return line[:200]
+    return "no adb error text"
+
+
+def package_paths(target: list[object], package: str) -> list[str]:
+    result = subprocess.run(
+        [str(item) for item in target + ["shell", "pm", "path", package]],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    stdout = (result.stdout or "").strip()
+    stderr = (result.stderr or "").strip()
+    if result.returncode == 0 and not stderr:
+        return stdout.splitlines() if stdout else []
+    if result.returncode == 1 and not stdout and not stderr:
+        return []
+    raise AdapterError(
+        f"failed to inspect {package} package path "
+        f"(adb pm path exit {result.returncode}, {adb_failure_context(stdout, stderr)})"
+    )
+
+
+def wait_for_package_manager(target: list[object], *, attempts: int = 120) -> None:
+    for attempt in range(attempts):
+        try:
+            paths = package_paths(target, "android")
+        except AdapterError:
+            paths = []
+        if any(line.startswith("package:") for line in paths):
+            return
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    raise AdapterError("Android package manager did not answer pm path before the first case")
+
+
+def install_e2e_package(target: list[object], package: str, apk: Path) -> None:
+    result = subprocess.run(
+        [str(item) for item in target + ["install", "-r", apk]],
+        cwd=ROOT, capture_output=True, text=True, timeout=180,
+    )
+    if result.returncode:
+        raise AdapterError(
+            f"failed to install {package} "
+            f"(adb install exit {result.returncode}, {adb_failure_context(result.stdout, result.stderr)})"
+        )
+
+
+def remove_existing_e2e_package(target: list[object], package: str) -> bool:
+    if not package_paths(target, package):
+        return False
+    result = subprocess.run(
+        [str(item) for item in target + ["uninstall", package]],
+        cwd=ROOT, capture_output=True, text=True, timeout=180,
+    )
+    if result.returncode or (result.stdout or "").strip() != "Success":
+        raise AdapterError(
+            f"failed to remove existing E2E package {package} "
+            f"(adb uninstall exit {result.returncode}, {adb_failure_context(result.stdout, result.stderr)})"
+        )
+    if package_paths(target, package):
+        raise AdapterError(f"existing E2E package {package} remains installed after removal")
+    return True
+
+
 def installed_apk(target: list[object], package: str, destination: Path,
                   expected_sha: str) -> dict:
-    paths = command(target + ["shell", "pm", "path", package]).splitlines()
+    paths = package_paths(target, package)
     if len(paths) != 1 or re.fullmatch(
             r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
         raise AdapterError(f"{package} does not have one bounded installed base APK")
     remote = paths[0].removeprefix("package:")
-    pull = subprocess.run(
-        [str(item) for item in target + ["pull", remote, destination]],
-        cwd=ROOT, capture_output=True, timeout=180,
-    )
-    if pull.returncode:
-        raise AdapterError(
-            f"failed to capture installed artifact for {package} "
-            f"(adb pull exit {pull.returncode}, {pull_error_context(pull.stderr)})"
-        )
-    bounded_regular(destination, 512 * 1024 * 1024, "installed APK")
-    if digest(destination) != expected_sha:
+    result = subprocess.run(
+        [str(item) for item in target + ["shell", "sha256sum", remote]],
+        cwd=ROOT, capture_output=True, timeout=180)
+    if result.returncode:
+        raise AdapterError(f"failed to hash installed artifact for {package} "
+                           f"(adb sha256sum exit {result.returncode}, {pull_error_context(result.stderr)})")
+    if result.stdout.split() != [expected_sha.encode(), remote.encode()] or result.stderr:
         raise AdapterError(f"installed APK differs from selected artifact for {package}")
     return {"package": package, "remotePath": remote, "sha256": expected_sha}
+
+
+def matches_installation(target, selected):
+    for apk, package in selected:
+        if not package_paths(target, package):
+            return False
+        try:
+            installed_apk(target, package, None, digest(apk))
+        except AdapterError as error:
+            if "differs from selected artifact" in str(error):
+                return False
+            raise
+    return True
 
 
 def install_build(target: list[object], aapt: Path, app: Path, test: Path,
                   output: Path) -> tuple[dict, dict]:
     selected = ((app, PACKAGE, "installed-app.apk"),
                 (test, TEST_PACKAGE, "installed-test.apk"))
-    records = []
     for apk, package, name in selected:
         verify_apk_package(aapt, apk, package)
+    reuse = matches_installation(target, [(apk, package) for apk, package, _ in selected])
+    if reuse:
+        for package in (TEST_PACKAGE, PACKAGE):
+            if command(target + ["shell", "pm", "clear", package]) != "Success":
+                raise AdapterError("failed to clear matching E2E installation")
+    else:
+        for package in (TEST_PACKAGE, PACKAGE):
+            remove_existing_e2e_package(target, package)
+    records = []
+    for apk, package, name in selected:
         sha = digest(apk)
-        command(target + ["install", "-r", apk], timeout=180)
+        if not reuse:
+            install_e2e_package(target, package, apk)
         records.append(installed_apk(target, package, output / name, sha))
     return ({"appSha256": records[0]["sha256"],
              "testArtifactSha256": records[1]["sha256"]},
@@ -352,6 +454,8 @@ def instrumentation_command(target: list[object], invocation: str) -> list[objec
     profile = PROFILES[invocation]
     if profile is not None:
         value += ["-e", "signingRoundProfile", profile]
+        if profile in {"independent", "pq16", "voting-single", "voting-multi"}:
+            value += ["-e", "preseededWallet", "true"]
     return value + [TEST_ID]
 
 
@@ -492,12 +596,11 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
 def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
                    ur_types: dict[str, str]) -> dict:
     fields = {
-        "case", "round", "replay", "requestFrameCount", "requestSha256",
+        "case", "round", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
         "selectedPayloadReadDelta", "selectedPasscodePromptDelta",
         "syntheticOsAuthenticationPromptDelta",
         "responseMatrices", "decodedResponseFrames", "displayedResponseFrames",
-        "responsePixelEvidence", "responseCryptographicVerification",
     }
     case, round_index = expected
     if not isinstance(value, dict) or set(value) != fields:
@@ -526,7 +629,6 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     if case == "pq16" and request_count != 18:
         raise AdapterError("expected 18 PQ16 request frames")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
-            or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
             or value["requestFrameCount"] != request_count
             or value["requestSha256"] != sha_bytes(request)
@@ -539,9 +641,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or type(value["syntheticOsAuthenticationPromptDelta"]) is not int
             or value["syntheticOsAuthenticationPromptDelta"] != 0
             or value["authenticationEventDelta"] != 2
-            or type(value["authenticationEventDelta"]) is not int
-            or value["responsePixelEvidence"] != "ZXing native-matrix raster and displayed screenshot crop"
-            or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
+            or type(value["authenticationEventDelta"]) is not int):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
     if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
@@ -628,7 +728,7 @@ def validate_synthetic_request_handoff(record: object, frame_count: int) -> None
             or value["immutableOrigin"] is not True
             or not _capture_handle(value["selectedHandle"])
             or value["selectedHandle"] == value["sourceHandle"]
-            or value["selectedPurpose"] != "SHARED_SPEND"
+            or value["selectedPurpose"] != "REQUEST_REVIEW"
             or value["selectedToken"] != value["physicalToken"]
             or type(value["selectedToken"]) is not int
             or value["selectedViewId"] != value["physicalViewId"]
@@ -714,6 +814,31 @@ def validate_unified_handoffs(value: object, invocation: str,
     return value
 
 
+def validate_second_request_cancellation(value: object, invocation: str) -> None:
+    if invocation != "ordinary":
+        if value is not None:
+            raise AdapterError(
+                "Android non-ordinary signing-round evidence reported a second-request cancellation"
+            )
+        return
+    if not isinstance(value, dict) or set(value) != {
+        "selectedPayloadReadsBefore", "selectedPayloadReadsAfter",
+        "selectedPayloadReadDelta", "backActionReturned",
+    }:
+        raise AdapterError("Android second-request cancellation observation shape changed")
+    before = value["selectedPayloadReadsBefore"]
+    after = value["selectedPayloadReadsAfter"]
+    delta = value["selectedPayloadReadDelta"]
+    if (type(before) is not int or before != 1
+            or type(after) is not int or after != 1
+            or type(delta) is not int or delta != 0
+            or value["backActionReturned"] is not True):
+        raise AdapterError(
+            "Android second-request cancellation did not observe one prior selected-payload read "
+            "and zero new reads before Back"
+        )
+
+
 def validate_evidence(value: dict, invocation: str, app_apk: Path,
                       expected_app_sha: str) -> list[dict]:
     bounded_regular(app_apk, 512 * 1024 * 1024, "installed fixture app APK")
@@ -722,23 +847,19 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
         raise AdapterError("fixture authority differs from selected installed app artifact")
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
-        "schema", "syntheticOnly", "network", "profile",
+        "schema", "syntheticOnly", "network", "profile", "preseededWallet",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
-        "secondRequestCancelledBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "votingReviewValidated",
-        "syntheticLogicalHandoffs", "finalNative",
+        "secondRequestCancellation", "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
-    voting = invocation.startswith("voting-")
     if (set(value) != fields or value.get("schema") != "vault.android-signing-round-app-e2e.v2"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
+            or value.get("preseededWallet") is not (invocation != "ordinary")
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None
-                   for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
-            or value.get("secondRequestCancelledBeforeProtectedRead") is not (invocation == "ordinary")
-            or value.get("doneTerminallyRetiresOwner") is not True
-            or value.get("votingReviewValidated") is not voting):
+                   for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))):
         raise AdapterError("Android signing-round aggregate evidence changed")
+    validate_second_request_cancellation(value.get("secondRequestCancellation"), invocation)
     # This is a synthetic transport witness tied to the selected APK, not
     # protocol identity or authority to sign/adopt an operation.
     require_sha(value.get("pairingSha256"), "captured account export digest")
@@ -810,8 +931,7 @@ def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], 
         stdout = output / f"{stem}-original-pczt.json"
         stderr = output / f"{stem}-original-pczt.stderr"
         command_line = [
-            "cargo", "run", "--locked", "--offline", "-p", "vault-test-host",
-            "--bin", "verify_signing_round_app_response", "--",
+            str(VERIFIER),
             item["case"], str(item["round"]), str(frames),
         ]
         with stdout.open("xb") as out, stderr.open("xb") as err:
@@ -891,7 +1011,7 @@ def run_instrumentation(target: list[object], invocation: str, output: Path,
             "counts": {"total": 1, "executed": 1, "passed": 1, "failed": 0,
                        "skipped": 0, "notRun": 0, "expectedFailures": 0},
         },
-        "completion": {"observed": True, "label": completion,
+        "completion": {"preseededWallet": evidence["preseededWallet"], "observed": True, "label": completion,
                        "evidenceSha256": evidence_sha},
         "originalPczt": {
             "required": True, "verified": True,
@@ -940,11 +1060,13 @@ def run_case(args: argparse.Namespace) -> Path:
         return output / "build-receipt.json"
     adb, aapt = find_android_tools()
     target, device = validate_owned_emulator(adb, args.serial, args.avd)
+    wait_for_package_manager(target)
     output.mkdir(parents=True)
-    CAPTURE_PREFLIGHT["preflight"](
-        "android", device=args.serial, appearance="light",
-        resources=args.resource_manifest, owner=args.resource_owner,
-        output=output / "capture-preflight", adb=adb)
+    if not args.prebuilt:
+        CAPTURE_PREFLIGHT["preflight"](
+            "android", device=args.serial, appearance="light",
+            resources=args.resource_manifest, owner=args.resource_owner,
+            output=output / "capture-preflight", adb=adb)
     build_record, app, test = (load_prebuilt(args.prebuilt, identity) if args.prebuilt
                                else prepare_build(output, identity))
     build, installation = install_build(target, aapt, app, test, output)
@@ -962,11 +1084,13 @@ def run_case(args: argparse.Namespace) -> Path:
             output=invocation_output / "capture-preflight", adb=adb)
         _, record = run_instrumentation(
             target, invocation, invocation_output, args.case_id,
-            definition["flow"], definition["completion"], identity, build, output / "installed-app.apk",
+            definition["flow"], definition["completion"], identity, build, app,
         )
         invocation_records.append(record)
         if source_identity() != identity:
             raise AdapterError("source identity changed during Android signing UI execution")
+    if digest(VERIFIER) != build_record["verifierSha256"]:
+        raise AdapterError("original-PCZT verifier changed")
     check_installed_unchanged(target, installation["artifacts"], output)
     if command(target + ["shell", "cat", "/proc/sys/kernel/random/boot_id"]) != device["bootId"]:
         raise AdapterError("Owned Android emulator restarted during the gate")
@@ -1003,7 +1127,12 @@ def main() -> int:
     phase.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
     try:
-        receipt = run_case(args)
+        if args.build_only:
+            receipt = run_case(args)
+        else:
+            lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+            with lock("android", args.serial, "signing-android"):
+                receipt = run_case(args)
         print(f"PASS: Android signing UI case receipt {receipt}")
         return 0
     except (AdapterError, CAPTURE_PREFLIGHT["PreflightError"], OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

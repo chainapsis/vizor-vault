@@ -117,7 +117,7 @@ class _RotateAddressButton extends StatelessWidget {
                   ),
                   duration: VaultMotion.reduced(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 300),
+                      : VaultMotion.addressPage,
                   curve: VaultMotion.easeOut,
                   builder: (_, value, child) => Transform.rotate(
                     angle: value * 2 * math.pi,

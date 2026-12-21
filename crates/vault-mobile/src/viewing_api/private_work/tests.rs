@@ -23,8 +23,12 @@ fn inactive_retires_reveals_but_preserves_exact_retained_work() {
     );
     let retained = [signing, unified, credential, setup];
     assert!(retained.iter().all(|ticket| *ticket != 0));
-    let decision =
-        crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_INACTIVE, 100, 1, 0, 0);
+    let decision = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_INACTIVE,
+        100,
+        1,
+        0,
+    );
     assert_eq!(decision.lock, 0);
     for ticket in [address, reveal] {
         assert_eq!(vault_work_retirement(ticket), VAULT_WORK_RETIRE_INACTIVE);
@@ -34,7 +38,12 @@ fn inactive_retires_reveals_but_preserves_exact_retained_work() {
     }
     assert_eq!(vault_work_begin(VAULT_WORK_CREDENTIAL), 0);
     // Foreground never revives a retired ticket or silently drops debt.
-    crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_ACTIVE, 110, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_ACTIVE,
+        110,
+        1,
+        0,
+    );
     assert_eq!(vault_work_retirement(address), VAULT_WORK_RETIRE_INACTIVE);
     assert_eq!(
         vault_work_phase(address, VAULT_WORK_PHASE_RETAINED),
@@ -52,19 +61,23 @@ fn inactive_retires_reveals_but_preserves_exact_retained_work() {
 fn background_retires_retained_work_during_grace_without_claiming_cleanup() {
     let _guard = crate::lock_process_owner_for_test();
     let signing = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let result = crate::vault_auto_lock_event(
-        super::super::auto_lock::AUTO_LOCK_BACKGROUND,
+    let result = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_BACKGROUND,
         1_000,
         1,
         30,
-        0,
     );
     assert_eq!(result.lock, 0);
     assert_eq!(result.admitted, 0);
     assert_eq!(vault_work_retirement(signing), VAULT_WORK_RETIRE_BACKGROUND);
     assert_eq!(vault_work_pending(), 1 << VAULT_WORK_SIGNING_ROUND);
     assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
-    crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_ACTIVE, 1_100, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_ACTIVE,
+        1_100,
+        1,
+        0,
+    );
     assert_eq!(vault_work_retirement(signing), VAULT_WORK_RETIRE_BACKGROUND);
     assert_eq!(vault_work_end(signing), VaultNativeStatus::Ok);
     assert_eq!(vault_work_retirement(signing), u32::MAX);
@@ -75,8 +88,12 @@ fn lock_fences_new_registrations_and_retains_exact_cleanup_debt() {
     let _guard = crate::lock_process_owner_for_test();
     let address = begin();
     let signing = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let result =
-        crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_LOCK_NOW, 1, 1, 0, 0);
+    let result = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_LOCK_NOW,
+        1,
+        1,
+        0,
+    );
     assert_eq!(result.lock, 1);
     for ticket in [address, signing] {
         assert_eq!(vault_work_retirement(ticket), VAULT_WORK_RETIRE_LOCK);
@@ -124,7 +141,12 @@ fn retained_owner_entering_private_phase_while_inactive_is_retired() {
         vault_work_phase(setup, VAULT_WORK_PHASE_RETAINED),
         VaultNativeStatus::Ok
     );
-    crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_INACTIVE, 100, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_INACTIVE,
+        100,
+        1,
+        0,
+    );
     assert_eq!(vault_work_retirement(setup), 0);
     assert_eq!(
         vault_work_phase(setup, VAULT_WORK_PHASE_PRIVATE),
@@ -145,10 +167,13 @@ fn exhausted_signed_ticket_range_does_not_reissue_the_last_ticket() {
     let _guard = crate::lock_process_owner_for_test();
     let previous = {
         let mut viewing = owner().lock().unwrap();
-        std::mem::replace(&mut viewing.private_work.last_ticket, i64::MAX as u64)
+        std::mem::replace(
+            &mut viewing.lifecycle.private_work.last_ticket,
+            i64::MAX as u64,
+        )
     };
     let ticket = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
-    owner().lock().unwrap().private_work.last_ticket = previous;
+    owner().lock().unwrap().lifecycle.private_work.last_ticket = previous;
     assert_eq!(ticket, 0);
     assert_eq!(vault_work_pending(), 0);
 }
@@ -190,13 +215,20 @@ fn work_fault_fences_session_admission_and_keeps_each_reported_source() {
         vault_work_fault(VAULT_WORK_ADDRESS_SCAN),
         VaultNativeStatus::Ok
     );
-    let state = crate::vault_session_transition(super::super::session::SESSION_STATE, 0, 0);
+    let state = crate::viewing_api::session::test_commands::session_command(
+        super::super::session::SESSION_STATE,
+        0,
+        0,
+    );
     assert_ne!(
         state.flags & super::super::session::SESSION_CLEANUP_FAULT,
         0
     );
-    let refused =
-        crate::vault_session_transition(super::super::session::SESSION_ADMISSION_BEGIN, 0, 0);
+    let refused = crate::viewing_api::session::test_commands::session_command(
+        super::super::session::SESSION_ADMISSION_BEGIN,
+        0,
+        0,
+    );
     assert_eq!(refused.status, VaultNativeStatus::Internal);
     assert_eq!(vault_work_faults(), ADDRESS);
     assert_eq!(crate::vault_session_snapshot(1).fault, 1);
@@ -208,8 +240,11 @@ fn work_fault_fences_session_admission_and_keeps_each_reported_source() {
 #[test]
 fn session_cleanup_failure_is_the_same_fault_seen_by_private_work() {
     let _guard = crate::lock_process_owner_for_test();
-    let failed =
-        crate::vault_session_transition(super::super::session::SESSION_CLEANUP_FAILED, 0, 0);
+    let failed = crate::viewing_api::session::test_commands::session_command(
+        super::super::session::SESSION_CLEANUP_FAILED,
+        0,
+        0,
+    );
     assert_eq!(failed.status, VaultNativeStatus::Internal);
     assert_ne!(
         failed.flags & super::super::session::SESSION_CLEANUP_FAULT,
@@ -269,13 +304,13 @@ fn poisoned_secret_cleanup_preserves_registered_work_and_fault_receipts() {
     assert!(super::super::cleanup_if_poisoned());
     assert!(super::super::cleanup_if_poisoned());
     let viewing = super::super::cleanup_lock();
-    assert_eq!(viewing.private_work.pending.len(), 1);
-    assert_eq!(viewing.private_work.pending[0].ticket, ticket);
+    assert_eq!(viewing.lifecycle.private_work.pending.len(), 1);
+    assert_eq!(viewing.lifecycle.private_work.pending[0].ticket, ticket);
     assert_eq!(
-        viewing.private_work.pending[0].kind,
+        viewing.lifecycle.private_work.pending[0].kind,
         VAULT_WORK_ADDRESS_SCAN
     );
-    assert_eq!(viewing.session_control.cleanup_faults(), ADDRESS);
+    assert_eq!(viewing.lifecycle.session_control.cleanup_faults(), ADDRESS);
     drop(viewing);
     assert_eq!(vault_work_faults(), u32::MAX);
     assert_eq!(vault_work_begin(VAULT_WORK_ADDRESS_SCAN), 0);

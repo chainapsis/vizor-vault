@@ -16,8 +16,7 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
         let keys = account_keys(wallet.seed(), &account).unwrap();
         assert_eq!(account.account_index.value(), 0);
         assert_eq!(keys.start_index(), 0);
-        assert_eq!(keys.public_keys().len(), 2);
-        assert_ne!(keys.public_keys()[0], keys.public_keys()[1]);
+        assert_eq!(keys.public_keys().len(), 1);
         for (key_index, key) in (keys.start_index()..).zip(keys.public_keys()) {
             let mut spend = wallet.payment().unwrap();
             spend.inputs[0] = wallet.input(key_index).unwrap();
@@ -149,10 +148,10 @@ fn another_seed_cannot_export_keys_or_receive_addresses() {
     }
 }
 
-/// An account QR carries keys 0 and 1. The receive address commits to key 0.
+/// An account QR carries key 0 (ZIP 333 `[0, 1)` restriction). The receive address commits to key 0.
 #[test]
 fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
-    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 1);
     let [main, test] = [
         (
             NetworkId::Mainnet,
@@ -170,7 +169,7 @@ fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
     .map(|(network, expected, opposite, prefix)| {
         let (wallet, account) = selected(network);
         let keys = account_keys(wallet.seed(), &account).unwrap();
-        assert!(keys.public_keys() == wallet.public_keys(0, 2).unwrap());
+        assert!(keys.public_keys() == wallet.public_keys(0, 1).unwrap());
         assert_eq!(
             (keys.scheme(), keys.profile(), keys.start_index()),
             (1, 0, 0)
@@ -226,8 +225,17 @@ fn exported_binding_verifies_only_for_the_selected_account_and_ordered_keys() {
         assert!(verifies(&keys, &account.commitment, 0));
         assert!(!verifies(&keys, &account.commitment, 1));
         assert!(!verifies(&keys, &COMMITMENT, 0));
-        let mut changed = keys.public_keys().to_vec();
-        changed.reverse();
+        // The account exports only index zero. Reversing a singleton does
+        // not change the signed message. Substitute index one at equal length.
+        let mut pair = wallet.public_keys(0, 2).unwrap();
+        let changed = vec![pair[1]];
+        let ordered = AccountPqKeys::new(pair.clone()).unwrap();
+        pair.reverse();
+        let reversed = AccountPqKeys::new(pair).unwrap();
+        assert!(
+            ordered.binding_digest(&account.commitment).unwrap()
+                != reversed.binding_digest(&account.commitment).unwrap()
+        );
         assert!(!verifies(
             &AccountPqKeys::new(changed).unwrap(),
             &account.commitment,

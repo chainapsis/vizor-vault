@@ -5,9 +5,7 @@ import Security
 
 /// The native-selected protocol network (`vault_signer_network` wire values).
 /// Only explicit Settings activation changes it; QR data never selects it.
-enum IOSVaultNetwork: UInt32 {
-  case mainnet = 1, testnet = 2
-
+extension IOSVaultNetwork {
   var label: String { self == .mainnet ? "mainnet" : "testnet" }
 
   static var selected: IOSVaultNetwork {
@@ -89,27 +87,19 @@ final class IOSVaultDisplayBuffer {
 /// A viewing handle has no spending authority. Its protected-read owner keeps
 /// exact cleanup responsibility until the native camera/review owner takes it.
 enum IOSVaultReadResult {
-  case created
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
-  case address(IOSAddressVerificationResult)
   case phrase(IOSPhraseWords)
   case signingRoundReview(IOSSigningRoundReview)
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
-  case creationViewingPrepared(IOSViewingInstallOwner)
-  case passphrasePrepared(IOSPassphraseContextOwner)
-  case passphraseOpened
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
-    if case .address(let result) = self { result.close() }
     if case .phrase(let words) = self { words.close() }
     if case .signingRoundReview(let review) = self { review.close() }
     if case .signingRoundResponse(let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
-    if case .creationViewingPrepared(let owner) = self { owner.cancel() }
-    if case .passphrasePrepared(let owner) = self { _ = owner.cancel() }
   }
 }
 
@@ -129,12 +119,6 @@ enum IOSNativeOwner {
           let dictionary = object as? [String: Any], dictionary.count == 1 else { return false }
     return dictionary["ok"] as? Bool == true
   }
-}
-
-enum IOSAccountExportKind: UInt32 {
-  case account = 1
-  case receiveAddress = 2
-  case pqReceiveAddress = 3
 }
 
 /// Owns one selected-context export lease from consent until the rendered QR
@@ -235,11 +219,9 @@ final class IOSAccountExportOwner {
 enum IOSVaultReadIntent {
   case signingRoundReview(IOSNativeHandle<VaultNativeToken>)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
-  case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(IOSNativeHandle<VaultNativeToken>)
-  case passphrase(IOSPassphraseContextOwner)
   /// Bound to the reveal id. Rust keeps no lease for this read, only its one-use
   /// reveal grant, which the reveal call, Lock or the next read ends.
   /// The account QR with Quantum-Safe keys, bound to the reveal id like the address.
@@ -269,126 +251,10 @@ final class IOSVaultStore {
   }
 
   #if DEBUG
-  private var fixtureKeychain: IOSVaultKeychain?
-  private var fixtureExpectations: IOSVaultExpectations?
-  private let network: IOSVaultNetwork = .mainnet
-
-  init(
-    _: IOSVaultCoordinator.StoreAccess,
-    testKeychain: IOSVaultKeychain,
-    sessions: IOSVaultNativeSessions,
-    expectations: IOSVaultExpectations,
-    testMultiWallet: IOSMultiWalletStore? = nil
-  ) {
-    fixtureKeychain = testKeychain
-    fixtureExpectations = expectations
+  init(_: IOSVaultCoordinator.StoreAccess, sessions: IOSVaultNativeSessions, testMultiWallet: IOSMultiWalletStore) {
     self.sessions = sessions
-    multiWallet = testMultiWallet ?? IOSMultiWalletStore(
-      roots: IOSWalletRootStore(keychain: testKeychain))
+    multiWallet = testMultiWallet
   }
-
-  func removeConfirmed() -> Result<Void, IOSVaultFailure> {
-    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
-      return .failure(.storage)
-    }
-    return IOSVaultRemoval.perform(keychain: keychain, expectations: expectations, network: network)
-  }
-
-  /// Resumes only a creation transaction proven by the exact durable journal.
-  /// Keychain presence may be interaction-required here; normal inventory still
-  /// performs its fresh metadata inspection before custody can be used.
-  func reconcilePendingCreation() throws {
-    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
-      throw IOSVaultFailure.storage
-    }
-    try IOSVaultStorage.withLock {
-      guard let pending = try expectations.recoverCreationJournal() else { return }
-      guard pending.network == network else { throw IOSVaultFailure.storage }
-      let form = try expectations.readForm()
-      let identities = try IOSVaultQueries.presentIdentities(keychain, network: network)
-      let expected = IOSVaultIdentity.bound
-      switch pending.state {
-      case .prepared:
-        guard form == nil, identities.isEmpty else { throw IOSVaultFailure.storage }
-        try expectations.deleteCreation(pending)
-      case .authorized:
-        switch (form, identities) {
-        case (nil, let present) where present.isEmpty:
-          try expectations.deleteCreation(pending)
-        case (nil, let present) where present == [expected]:
-          try expectations.commitNew()
-          guard try expectations.readForm() == .bound(network) else {
-            throw IOSVaultFailure.storage
-          }
-          try expectations.deleteCreation(pending)
-        case (.some(let currentForm), let present)
-          where currentForm == .bound(network) && present == [expected]:
-          try expectations.deleteCreation(pending)
-        default: throw IOSVaultFailure.storage
-        }
-      }
-    }
-  }
-
-  // Called inside the foreground commit gate. This context cannot present UI.
-  func addConfirmed(_ buffer: IOSNativeVaultBuffer, viewing: IOSViewingInstallOwner) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    IOSVaultStorage.withLock { addConfirmedLocked(buffer, viewing: viewing) }
-  }
-
-  private func addConfirmedLocked(_ buffer: IOSNativeVaultBuffer, viewing: IOSViewingInstallOwner) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
-      return .failure(.storage)
-    }
-    // Any canonical marker, pending creation or fixed Keychain identity is
-    // occupied; creation never replaces an existing custody record.
-    do {
-      guard try expectations.readForm() == nil,
-            try expectations.recoverCreationJournal() == nil,
-            try IOSVaultQueries.presentIdentities(keychain, network: network).isEmpty
-      else { return .failure(.alreadyExists) }
-    } catch let failure as IOSVaultFailure { return .failure(failure) }
-    catch { return .failure(.unavailable) }
-    guard buffer.status == 0 else {
-      return .failure(VaultNativeStatusTable.creationFailure(buffer.status))
-    }
-    return autoreleasepool {
-      buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
-        guard bytes.count == IOSVaultQueries.payloadBytes,
-              vault_custody_validate(bytes.baseAddress, bytes.count) == 0,
-              sessions.networkStatus(bytes) == 0,
-              let value = CFDataCreateWithBytesNoCopy(
-                nil, bytes.baseAddress, bytes.count, kCFAllocatorNull
-              ) else { return .failure(.corrupt) }
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        defer { context.invalidate() }
-        // Fresh custody always uses the identity bound to this namespace network.
-        guard let query = IOSVaultQueries.addition(value, context: context, identity: .bound) else {
-          return .failure(.unavailable)
-        }
-        let viewingPreparedStatus = viewing.withToken {
-          sessions.viewingInstallPrepare(
-            $0, UnsafeBufferPointer(start: bytes.baseAddress, count: bytes.count))
-        }
-        guard viewingPreparedStatus == 0 else { return .failure(.storage) }
-        let creationPrepared: IOSVaultPendingCreation
-        let authorized: IOSVaultPendingCreation
-        do {
-          creationPrepared = try expectations.prepareCreation(network)
-          authorized = try expectations.authorizeCreation(creationPrepared)
-        } catch { return .failure(.storage) }
-        let status = keychain.add(query)
-        guard status == errSecSuccess else { return .failure(.keychain(status)) }
-        do { try expectations.commitNew() }
-        catch { return .failure(.storage) }
-        do { try expectations.deleteCreation(authorized) }
-        catch { return .failure(.storage) }
-        return .success(.creationViewingPrepared(viewing))
-      } ?? .failure(.native)
-    }
-  }
-
   #endif
 
   // The caller owns cancellation and the exact operation lifetime.
@@ -401,7 +267,8 @@ final class IOSVaultStore {
     now: @escaping () -> TimeInterval,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
     authorizationIntent: Data = Data(),
-    authorizationGrant: Data = Data()
+    authorizationGrant: Data = Data(),
+    authorizeQuantumDisplay: () -> IOSVaultFailure? = { nil }
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     func failed(_ failure: IOSVaultFailure, reason: String? = nil)
       -> Result<IOSVaultReadResult, IOSVaultFailure> {
@@ -411,7 +278,7 @@ final class IOSVaultStore {
     diagnostics?.mark("protected-precheck")
     guard isCurrent() else { return failed(.cancelled) }
     switch intent {
-    case .signingRoundReview, .addressVerify:
+    case .signingRoundReview:
       // Review and address facts use the process viewing context and can never
       // fall through to a protected custody read.
       return failed(.native)
@@ -427,9 +294,6 @@ final class IOSVaultStore {
         if case .networkEntry(let owner) = intent {
           guard let data = owner.withValue({ IOSWalletBytes.tokenData($0) }) else { return failed(.cancelled) }
           readIntent = data
-        } else if case .passphrase(let owner) = intent {
-          guard let token = owner.withSubmittedToken({ IOSWalletBytes.tokenData($0) }) else { return failed(.cancelled) }
-          readIntent = token
         } else {
           readIntent = Data()
         }
@@ -486,20 +350,6 @@ final class IOSVaultStore {
         return .success(.viewingPrepared(
           owner, IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
       }
-      if case .passphrase(let owner) = intent {
-        guard admission.isCurrent(admissionTicket), isCurrent() else {
-          return .failure(.cancelled)
-        }
-        let status = owner.prepare {
-          sessions.preparePassphraseContext(
-            $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
-        }
-        guard admission.isCurrent(admissionTicket), isCurrent() else {
-          return .failure(.cancelled)
-        }
-        if let failure = IOSVaultReadStatus.passphrase(status) { return .failure(failure) }
-        return .success(.passphrasePrepared(owner))
-      }
       if case .signingRoundFinish(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else {
           diagnostics?.mark("signing-admission")
@@ -546,6 +396,9 @@ final class IOSVaultStore {
         // Rust reads the borrowed record only during this call, which uses up the
         // grant its read left; the selected payload owner erases it when this
         // closure returns.
+        // The selected read creates the purpose-6 proof. Check it immediately
+        // before the seed consumer takes that one-use proof.
+        if let failure = authorizeQuantumDisplay() { return failed(failure) }
         let display = IOSNativeVaultBuffer(seedDisplay(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
@@ -573,8 +426,8 @@ final class IOSVaultStore {
         guard let revealed else { return failed(.cancelled) }
         if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
         return revealed.map { .phrase($0) }
-      case .addressVerify, .signingRoundReview, .signingRoundFinish,
-           .viewingInstall, .networkEntry, .passphrase, .pqAccountQr:
+      case .signingRoundReview, .signingRoundFinish,
+           .viewingInstall, .networkEntry, .pqAccountQr:
         return .failure(.native)
       }
         }
@@ -597,16 +450,6 @@ final class IOSVaultStore {
       sessions: sessions, token: token, admission: admission, admissionTicket: admissionTicket,
       isCurrent: isCurrent, prepared: prepared
     ).map { .signingRoundReview($0) }
-  }
-
-  func verifyAddress(
-    input: IOSAddressVerificationInput,
-    admission: IOSRustAdmission, admissionTicket: IOSRustAdmission.Ticket,
-    isCurrent: () -> Bool
-  ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    IOSVaultViewingReads.verifyAddress(
-      input: input, admission: admission, admissionTicket: admissionTicket, isCurrent: isCurrent
-    ).map { .address($0) }
   }
 }
 
@@ -631,9 +474,7 @@ final class IOSVaultAnswers {
     lock.lock()
     defer { lock.unlock() }
     let origin: UInt8 = restored ? 2 : 1
-    return (try? IOSWalletAdditionMetadata(
-      origin: origin,
-      setupMonth: IOSVaultSetupMonth.local()).bytes) ?? Data()
+    return Data([origin]) + Data(IOSVaultSetupMonth.local().utf8)
   }
 
   init?(_ source: UnsafeRawBufferPointer) {
@@ -674,7 +515,6 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }

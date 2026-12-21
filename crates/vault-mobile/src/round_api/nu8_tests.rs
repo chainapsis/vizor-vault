@@ -76,8 +76,9 @@ fn sign_and_verify(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     let response = {
@@ -158,7 +159,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
     ));
     assert!(matches!(
         admission.resolve(&unknown),
-        Err(VaultNativeStatus::InvalidInput)
+        Err(VaultNativeStatus::UnsupportedVersion)
     ));
     for raw in [0x42e1_3091, 0x42e1_3093, 0x7719_0ad8] {
         let neighbour = final_one_child_round(child(
@@ -168,7 +169,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
         ));
         assert!(matches!(
             admission.resolve(&neighbour),
-            Err(VaultNativeStatus::InvalidInput)
+            Err(VaultNativeStatus::UnsupportedVersion)
         ));
     }
     let other = match crate::selected_network() {
@@ -440,8 +441,9 @@ fn quantum_safe_round_members_sign_only_after_the_seed_proves_each_claim() {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let finished = finish(
-                approve(begun.review(), binding).unwrap().lease,
+                approve(begun.review(), binding, NOW_MS).unwrap().lease,
                 selection.payload.as_slice(),
+                NOW_MS,
             );
             assert_eq!(
                 finished.as_ref().map(|_| ()).map_err(|status| *status),
@@ -449,7 +451,7 @@ fn quantum_safe_round_members_sign_only_after_the_seed_proves_each_claim() {
                 "{network:?} own {own_key} false {false_claim}"
             );
             if let Ok(finished) = finished {
-                assert!(redisplay(&finished.response).is_ok());
+                assert!(redisplay(&finished.response, NOW_MS).is_ok());
             }
             let _ = terminal_cancel(begun.terminal_cancel());
         }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
+import '../core/design/theme/design_tokens.dart';
 import '../core/design/motion/credential_page_motion.dart';
 
 /// Private input joins the existing global cover without a new rendering ACK.
@@ -22,6 +23,12 @@ class AppPrivacyScope extends InheritedWidget {
 
 /// A single matching opaque app frame can acknowledge OS privacy protection.
 class AppPrivacyHost extends StatefulWidget {
+  static bool effectiveCover({
+    required bool nativeCovered,
+    required bool failure,
+    required bool preparingExplicitLock,
+  }) => nativeCovered || failure || preparingExplicitLock;
+
   const AppPrivacyHost({
     super.key,
     required this.privacy,
@@ -33,8 +40,13 @@ class AppPrivacyHost extends StatefulWidget {
     this.explicitLockFrameKey,
     this.onExplicitLockPresented,
     this.onRetry,
+    this.coverMarkReady,
   });
   final PrivacyCoverController privacy;
+
+  /// Completes once the waiting mark can be painted. A frame without it would
+  /// let the native cover fade to a blank page.
+  final Future<void>? coverMarkReady;
   final bool lockFailure;
   final bool retrying;
   final bool retryFailed;
@@ -90,8 +102,11 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
       final tuple = privacy.current;
       final failure =
           widget.lockFailure || widget.retrying || widget.retryFailed;
-      final covered =
-          privacy.covered || failure || widget.preparingExplicitLock;
+      final covered = AppPrivacyHost.effectiveCover(
+        nativeCovered: privacy.covered,
+        failure: failure,
+        preparingExplicitLock: widget.preparingExplicitLock,
+      );
       final active =
           WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -99,7 +114,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
           active &&
           !privacy.covered &&
           !failure &&
-          !MediaQuery.disableAnimationsOf(context);
+          !VaultMotion.reduced(context);
       if (widget.preparingExplicitLock && !_wasPreparingLock) {
         _lockEntryIdentity = Object();
         _lockEntry.value = animate ? 0 : 1;
@@ -116,6 +131,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
         final generation = privacy.frameGeneration;
         _queuedGeneration = generation;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (widget.coverMarkReady case final ready?) await ready;
           WidgetsBinding.instance.scheduleFrame();
           await WidgetsBinding.instance.endOfFrame;
           if (mounted &&

@@ -6,11 +6,13 @@ use vault_store::multi_wallet::{Attempt, Passcode, PasscodeChange, PendingWrite,
 pub struct PreparedRemoval {
     action: WalletAction,
     write: PendingWrite,
+    last_slot: bool,
 }
 pub struct CommittedRemoval {
     action: WalletAction,
     drain: Option<SwitchTicket>,
     completed: bool,
+    last_slot: bool,
 }
 impl CommittedRemoval {
     pub(crate) fn into_drain(self) -> Option<SwitchTicket> {
@@ -21,6 +23,9 @@ impl CommittedRemoval {
 impl PreparedRemoval {
     pub(crate) fn credential_identity(&self) -> [u8; 17] {
         self.action.credential_identity()
+    }
+    pub(crate) fn wallet_id(&self) -> [u8; 16] {
+        self.action.selection().wallet_id()
     }
     pub fn is_current(&self) -> bool {
         action_is_current(&self.action)
@@ -34,6 +39,7 @@ impl PreparedRemoval {
             action: self.action,
             drain: None,
             completed: false,
+            last_slot: self.last_slot,
         })
     }
 }
@@ -56,6 +62,7 @@ pub fn prepare_remove(
     Ok(PreparedRemoval {
         action,
         write: document.prepare_write(root)?,
+        last_slot: document.occupied() == 0,
     })
 }
 
@@ -75,17 +82,22 @@ pub fn commit_remove(removal: &mut CommittedRemoval) -> VaultNativeStatus {
     if status != VaultNativeStatus::Ok {
         return status;
     }
+    if removal.last_slot {
+        let status = network::complete_wallet_removal(Some(ticket.epoch));
+        removal.completed = status == VaultNativeStatus::Ok;
+        return status;
+    }
     let mut owner = match healthy_lock() {
         Ok(value) => value,
         Err(status) => return status,
     };
-    if owner.session_control.lock_or_fault()
-        || !owner.wallet_transition
-        || owner.wallet_epoch != ticket.epoch
+    if owner.lifecycle.session_control.lock_or_fault()
+        || !owner.selection.wallet_transition
+        || owner.selection.wallet_epoch != ticket.epoch
     {
         return VaultNativeStatus::ViewingStale;
     }
-    owner.wallet_transition = false;
+    owner.selection.wallet_transition = false;
     removal.completed = true;
     VaultNativeStatus::Ok
 }
@@ -107,22 +119,23 @@ pub fn commit_passcode_change(
         Err(status) => return status,
     };
     if selection_mutation_pending(&owner)
-        || owner.wallet_epoch != action.epoch
+        || owner.selection.wallet_epoch != action.epoch
         || crate::selected_network() != action.network
         || network::activation_epoch() != action.activation
         || !owner
+            .selection
             .wallet
             .as_ref()
             .is_some_and(|selected| selected.selection() == action.selection)
     {
         return VaultNativeStatus::ViewingStale;
     }
-    let epoch = match owner.wallet_epoch.checked_add(1) {
+    let epoch = match owner.selection.wallet_epoch.checked_add(1) {
         Some(value) => value,
         None => return VaultNativeStatus::Internal,
     };
-    owner.wallet = Some(Arc::new(replacement));
-    owner.wallet_epoch = epoch;
+    owner.selection.wallet = Some(Arc::new(replacement));
+    owner.selection.wallet_epoch = epoch;
     VaultNativeStatus::Ok
 }
 
@@ -140,16 +153,17 @@ pub fn finish_passcode_change(
     let marker = Arc::new(());
     let session = {
         let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-        if !matches_action(&owner, action) || owner.wallet_worker.strong_count() != 0 {
+        if !matches_action(&owner, action) || owner.selection.wallet_worker.strong_count() != 0 {
             return Err(MultiWalletError::StaleSelection);
         }
         let session = Arc::clone(
             owner
+                .selection
                 .wallet
                 .as_ref()
                 .ok_or(MultiWalletError::StaleSelection)?,
         );
-        owner.wallet_worker = Arc::downgrade(&marker);
+        owner.selection.wallet_worker = Arc::downgrade(&marker);
         session
     };
     let result = document.finish_passcode_change(change, &session, new, attempt);

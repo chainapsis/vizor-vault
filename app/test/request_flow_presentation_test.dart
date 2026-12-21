@@ -1,5 +1,5 @@
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AmountHero, PayeeCard;
+    show AddressBlock, AmountHero, PayeeCard;
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
@@ -15,7 +15,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart'
@@ -257,7 +256,6 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
       expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
       if (_capture) {
         await captureDesignSurface(
@@ -441,7 +439,7 @@ void main() {
               vaultControl(VaultSemanticIds.reviewOutputAddress(index)),
               findsOneWidget,
             );
-            expect(find.byType(VaultChunkedValue), findsOneWidget);
+            expect(find.byType(AddressBlock), findsOneWidget);
             await tester.tap(find.text('Back to summary'));
             await tester.pumpAndSettle();
           }

@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'password_keyboard.dart';
+import 'password_keyboard_presence.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/haptics.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/pressable.dart';
@@ -47,10 +50,14 @@ class CredentialRouteForm extends StatefulWidget {
     this.titleKey,
     this.registerShape,
     this.methodOrigin,
+    this.settlePinKeypad = false,
   });
 
   final CredentialRouteController controller;
   final CredentialFormState frame;
+
+  /// A wrong PIN replaced a visible keypad, so its new order settles into view.
+  final bool settlePinKeypad;
   final CredentialMethodShape? methodOrigin;
   final GlobalKey? markKey, titleKey;
   final VoidCallback Function(CredentialMethodShape Function())? registerShape;
@@ -128,7 +135,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
   final _passwordRules = GlobalKey();
-  final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
@@ -140,6 +146,30 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   CredentialFormState get frame => widget.frame;
   bool? _builtIn;
+  late PasswordKeyboardPresence _keyboard;
+  bool _leavingVaultKeyboard = false;
+  bool _reduced = false;
+  bool get _wantsVaultKeyboard =>
+      _builtIn == true && !_leavingVaultKeyboard && _enabled;
+
+  void _syncKeyboard() {
+    if (!mounted) return;
+    if (_wantsVaultKeyboard) {
+      _keyboard.show(
+        frame.identity,
+        PasswordKeyboardClient(
+          signing: frame.signing != null,
+          onKey: _type,
+          onDelete: () => _type(null),
+          onSystemKeyboard: _useSystemKeyboard,
+        ),
+        move: !_reduced,
+      );
+    } else {
+      _keyboard.hide(frame.identity, move: !_reduced);
+    }
+  }
+
   bool get _awaitingPreference =>
       frame.method == CredentialMethod.password &&
       widget.controller.passwordKeyboard != null &&
@@ -148,7 +178,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       !_retired && !_awaitingPreference && widget.controller.inputEnabled;
 
   void _type(int? code) {
-    if (!mounted || !_enabled || _builtIn != true) return;
+    if (!mounted || !_wantsVaultKeyboard) return;
     final second =
         frame.combinedPassword &&
         (_confirmationFocus.hasFocus ||
@@ -163,13 +193,33 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   /// Leaves the Vault keyboard for this prompt only. Nothing typed on it may
   /// reach the system editor, and the saved preference stays as it is.
   void _useSystemKeyboard() {
-    if (!mounted || !_enabled || _builtIn != true) return;
+    if (!mounted || !_wantsVaultKeyboard) return;
     _password.clear();
     _confirmation.clear();
-    // Reuse the form's post-frame autofocus once the system field is mounted.
     _primaryFocus.unfocus();
     _confirmationFocus.unfocus();
+    // One keyboard leaves before the other arrives, so the form follows each.
+    _keyboard.position.addListener(_vaultKeyboardMoved);
+    setState(() => _leavingVaultKeyboard = true);
+  }
+
+  void _vaultKeyboardMoved() {
+    if (_keyboard.position.value != 0) return;
+    _keyboard.position.removeListener(_vaultKeyboardMoved);
+    if (!mounted) return;
+    // The built-in keyboard has its own viewport. Never reuse its scroll
+    // position as the resting geometry for the system IME.
+    _restOffset = _lastProgress = _anchorProgress = _anchorOffset = 0;
+    _scrollDirection = 0;
+    _pairedSeenKeyboard = false;
+    _pairedLastDestination = null;
+    _pairedScrollMotion.reset();
+    _passwordFitMotion.reset();
+    _passwordScroll.layoutOffset = null;
+    if (_passwordScroll.hasClients) _passwordScroll.jumpTo(0);
+    // Reuse the form's post-frame autofocus once the system field is mounted.
     setState(() {
+      _leavingVaultKeyboard = false;
       _builtIn = false;
       _focusedPasswordField = null;
       _focused = false;
@@ -196,6 +246,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     _primaryFocus.addListener(_passwordFocusChanged);
     _confirmationFocus.addListener(_passwordFocusChanged);
     _scheduleDelayTick();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboard = PasswordKeyboardScope.of(context);
+    _reduced = VaultMotion.reduced(context);
   }
 
   void _scheduleDelayTick() {
@@ -403,6 +460,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   void _digit(int digit) {
     if (!_enabled || _count == 6 || digit < 0 || digit > 9) return;
     _feedbackDismissed = true;
+    Haptics.select();
     _pin![_count++] = 0x30 + digit;
     if (_count == 6) {
       final owned = _pin!;
@@ -772,7 +830,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
       TapRegion(
-        groupId: _passwordInputGroup,
+        groupId: PasswordKeyboardPresence.tapGroup,
         onTapOutside: dismissOutside
             ? (event) {
                 final fieldContext = _primaryField.currentContext;
@@ -848,6 +906,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onDigit: _digit,
           onDelete: _delete,
           enabled: _enabled,
+          settle: widget.settlePinKeypad,
           canDelete: _enabled && _count > 0,
           focusNode: _primaryFocus,
         ),
@@ -1007,7 +1066,17 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         (frame.isSetup ? 8 : 16) + 16 + (frame.combinedPassword ? 24 : 0);
     final missing = math.max(0.0, required - endpoint);
     final compression = (missing / capacity).clamp(0.0, 1.0);
-    final overlap = frame.isSetup ? 0.0 : (missing - capacity).clamp(0.0, 52.0);
+    final clearOfNavigation =
+        (width + 48 - VaultLogoMetal.promptSize) / 2 >= 68;
+    // Keep the editing target below navigation when a large-text heading
+    // still needs to scroll after all available compression.
+    final needsBar =
+        _builtIn == true &&
+        missing > capacity + 52 + 20 &&
+        media.textScaler.scale(16) > 24;
+    final overlap = frame.isSetup || !clearOfNavigation || needsBar
+        ? 0.0
+        : (missing - capacity).clamp(0.0, 52.0);
     final logo = frame.isSetup
         ? 0.0
         : ((missing - capacity - overlap) / 20).clamp(0.0, 1.0);
@@ -1077,7 +1146,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               (_passwordEndpointOverlap - _passwordOverlap);
     var end = field.bottom;
     var bottomClearance = 12.0;
-    final message = frame.signing == null
+    final message = frame.signing == null && _statusText.isNotEmpty
         ? _passwordContentRect(_passwordMessage)
         : null;
     if (message != null &&
@@ -1103,7 +1172,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (progress == 0) {
       // Hardware and floating keyboards have no docked motion. Still reveal
       // the focused group after focus, window or text-scale changes.
-      target = current.clamp(target, math.max(target, field.top));
+      if (inset == 0 && target == 0) {
+        _restOffset = 0;
+      } else {
+        target = current.clamp(target, math.max(target, field.top));
+      }
     } else if (frame.isSetup && !_setupHeadingPinned) {
       final title = _passwordContentRect(_passwordTitle);
       if (title != null && target > title.top && target < title.bottom) {
@@ -1147,6 +1220,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                     fraction.clamp(0.0, 1.0);
     } else {
       _passwordScroll.layoutOffset = null;
+    }
+    // With enlarged text, interpolating only the two endpoints can clip
+    // the focused card while the header is still compressing.
+    final offset = _passwordScroll.layoutOffset;
+    if (offset != null && progress > 0 && progress < 1) {
+      final minimum = field.bottom + 12 - constraints.viewportMainAxisExtent;
+      _passwordScroll.layoutOffset = math.max(
+        offset,
+        math.min(field.top, minimum),
+      );
     }
     final edit = _editOffset(
       field,
@@ -1291,7 +1374,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         restingEnd - constraints.viewportMainAxisExtent + 12,
       );
       _restOffset = clearPartialSetupTitle(
-        current.clamp(minimum, math.max(minimum, field.top)),
+        minimum == 0 ? 0 : current.clamp(minimum, math.max(minimum, field.top)),
         0,
       );
     }
@@ -1323,6 +1406,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       constraints.viewportMainAxisExtent,
     );
     if (edit != null && targetInset == 0) _restOffset = edit;
+    if (inset == 0 &&
+        targetInset == 0 &&
+        rules.bottom + 12 <= constraints.viewportMainAxisExtent &&
+        (message == null ||
+            message.bottom + 12 <= constraints.viewportMainAxisExtent)) {
+      _restOffset = 0;
+    }
     final offset =
         edit ??
         _pairedScrollMotion.resolve(
@@ -1369,23 +1459,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         // A later preference change must not replace a live editor.
         if (!preference.busy) _builtIn ??= preference.useVaultKeyboard;
         if (_builtIn != true) return _systemForm(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
         return PasswordKeyboardLayout(
           signing: frame.signing != null,
+          position: _reduced
+              ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)
+              : _keyboard.position,
           form: KeyboardInsetScope(
             progress: 0,
             shownInset: 0,
             targetInset: 0,
             child: Builder(builder: _buildPage),
           ),
-          keyboard: _enabled
-              ? _passwordRegion(
-                  VaultPasswordKeyboard(
-                    onKey: _type,
-                    onDelete: () => _type(null),
-                    onSystemKeyboard: _useSystemKeyboard,
-                  ),
-                )
-              : const SizedBox.shrink(),
         );
       },
     );
@@ -1469,8 +1554,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _feedbackAnimated = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
-            _visibleFeedback != CredentialFeedback.none &&
-            !MediaQuery.disableAnimationsOf(context)) {
+            _enabled &&
+            _visibleFeedback != CredentialFeedback.none) {
+          Haptics.warning();
           _shake.currentState?.shake();
         }
       });
@@ -1594,7 +1680,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _passwordGaps = fit.gaps;
       _passwordLogo = fit.logo;
       // Never let a scrolled local heading intersect the navigation control.
-      _passwordOverlap = _builtIn == true ? 0 : fit.overlap;
+      _passwordOverlap = fit.overlap;
     }
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
@@ -1880,6 +1966,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   void dispose() {
+    _keyboard.position.removeListener(_vaultKeyboardMoved);
+    _keyboard.hide(frame.identity, move: !_reduced);
     _unregisterShape?.call();
     _primaryFocus.removeListener(_passwordFocusChanged);
     _confirmationFocus.removeListener(_passwordFocusChanged);
@@ -1930,6 +2018,11 @@ class _InsetLayoutValue<T> {
         : ((inset - _anchorInset) / travel).clamp(0.0, 1.0);
     _lastInset = inset;
     return _value = lerp(_from as T, _target as T, t);
+  }
+
+  void reset() {
+    _value = _from = _target = null;
+    _lastInset = _anchorInset = _targetInset = 0;
   }
 
   void retain(T value, double inset) {

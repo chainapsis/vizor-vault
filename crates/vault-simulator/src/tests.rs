@@ -149,7 +149,7 @@ fn public_abi_rounds_and_display() {
 fn closed_commands() {
     for command in [
         json!({"op":"open","account":"real","pq_keys":false}),
-        json!({"op":"open","account":"base","pq_keys":false,"network":"mainnet"}),
+        json!({"op":"open","account":"base","pq_keys":false,"network":"regtest"}),
         json!({"op":"open","account":"base","pq_keys":false,"seed":"forbidden"}),
         json!({"op":"next","render":"png","slot":null}),
         json!({"op":"close","ur":""}),

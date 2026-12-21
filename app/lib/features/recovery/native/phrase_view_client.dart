@@ -55,8 +55,14 @@ class PlatformPhraseViewClient implements PhraseViewClient {
           _child = (parent: id, operation: child);
         },
       );
-      if (receipt.outcome == CredentialOutcome.cancelled &&
-          receipt.value == null) {
+      if (receipt.outcome == CredentialOutcome.cancelled) {
+        if (receipt.value != null) {
+          final value = credentialPurposeValue(receipt);
+          _validate(value, id);
+          if (value!['status'] != 'cancelled') {
+            throw const NativeFailure('invalid_phrase_result');
+          }
+        }
         return PhraseOutcome.cancelled;
       }
       if (receipt.outcome != CredentialOutcome.completed) {

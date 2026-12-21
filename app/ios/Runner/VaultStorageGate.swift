@@ -225,22 +225,22 @@ final class IOSVaultStorageGate {
 protocol IOSPrivateWork: AnyObject {
   /// A nonzero ticket, or nil while a fault is latched or the registry is full.
   func begin() -> UInt64?
-  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool
   func end(_ ticket: UInt64)
   func fault()
   var faulted: Bool { get }
 }
 
-enum IOSPrivateWorkPhase: UInt32 { case privateContent = 1, retained = 2, signingDisplay = 3 }
 enum IOSPrivateWorkRetirement { case live, inactive, background, lock, unknown }
 
 final class IOSRustPrivateWork: IOSPrivateWork {
   private let kind: UInt32
   init(kind: UInt32) { self.kind = kind }
   func begin() -> UInt64? { let ticket = vault_work_begin(kind); return ticket == 0 ? nil : ticket }
-  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
-    vault_work_phase(ticket, phase.rawValue) == 0
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool {
+    vault_work_phase(ticket, phase) == 0
   }
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement {
     switch vault_work_retirement(ticket) {
@@ -251,6 +251,7 @@ final class IOSRustPrivateWork: IOSPrivateWork {
     default: fault(); return .unknown
     }
   }
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool { vault_work_retained(ticket, facts) == 1 }
   func end(_ ticket: UInt64) { if vault_work_end(ticket) != 0 { fault() } }
   func fault() { _ = vault_work_fault(kind) }
   var faulted: Bool { vault_work_faults() != 0 }
@@ -263,7 +264,6 @@ final class IOSPrivateWorkEffects {
   private let makeWork: (UInt32) -> IOSPrivateWork
   private var owners: [ObjectIdentifier: IOSPrivateWorkRegistration] = [:]
   var hasWork: Bool { !owners.isEmpty }
-  var hasLiveWork: Bool { owners.values.contains { $0.live } }
   func ownsRoot(_ root: IOSVaultStorageGate.Owner) -> Bool {
     guard let work = root.privateWork else { return false }
     return owners[ObjectIdentifier(work)] === work
@@ -287,11 +287,12 @@ final class IOSPrivateWorkEffects {
 
   func bind(_ kind: UInt32, root: IOSVaultStorageGate.Owner,
             protect: @escaping () -> Void,
-            retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+            retire: @escaping (IOSPrivateWorkRetirement) -> Void,
+            ended: @escaping () -> Void = {}) -> IOSPrivateWorkRegistration? {
     guard root.privateWork == nil, let registration = begin(kind, retire: retire) else { return nil }
     root.privateWork = registration
     root.whenDrained { clean in
-      let finish = { if !registration.end(confirmed: clean) { protect() } }
+      let finish = { if !registration.end(confirmed: clean) { protect() }; ended() }
       if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     }
     return registration
@@ -300,32 +301,6 @@ final class IOSPrivateWorkEffects {
   func applyRetirements() {
     // Cleanup can detach this or another binding while effects are dispatched.
     for owner in Array(owners.values) { owner.applyRetirement() }
-  }
-
-  /// Every result follows that exact owner's real native/resource cleanup.
-  @discardableResult
-  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) -> () -> Void {
-    let snapshot = Array(owners.values)
-    guard !snapshot.isEmpty else { completion(true); return {} }
-    var remaining = snapshot.count
-    var confirmed = true
-    var replied = false
-    for owner in snapshot {
-      owner.whenEnded { clean in
-        guard !replied else { return }
-        confirmed = confirmed && clean
-        remaining -= 1
-        if remaining == 0 { replied = true; completion(confirmed) }
-      }
-    }
-    snapshot.forEach { $0.applyRetirement() }
-    // Deadline failure never attests cleanup or removes the exact native debt.
-    return {
-      guard !replied else { return }
-      replied = true
-      snapshot.forEach { $0.faultIfPending() }
-      completion(false)
-    }
   }
 }
 
@@ -338,7 +313,6 @@ final class IOSPrivateWorkRegistration {
   private var retirementApplied = false
   private var ended = false
   private var cleanupConfirmed = false
-  private var endWaiters: [(Bool) -> Void] = []
 
   init(kind: UInt32, work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
        detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
@@ -347,13 +321,17 @@ final class IOSPrivateWorkRegistration {
 
   var faulted: Bool { work.faulted }
   var live: Bool { !ended && work.retirement(ticket) == .live }
+  /// Rust decides whether this exact work may keep its display.
+  func retained(closing: Bool, rootLost: Bool) -> Bool {
+    !ended && work.retained(ticket, facts: (closing ? VAULT_RETAIN_CLOSING : 0) | (rootLost ? VAULT_RETAIN_ROOT_LOST : 0))
+  }
   /// Captured on main; workers query only the immutable exact Rust receipt.
   func liveReceipt() -> () -> Bool {
     let work = work, ticket = ticket
     return { work.retirement(ticket) == .live }
   }
 
-  func phase(_ phase: IOSPrivateWorkPhase) -> Bool {
+  func phase(_ phase: UInt32) -> Bool {
     guard !ended, !retirementApplied else { return false }
     if work.phase(ticket, phase) { return true }
     let reason = work.retirement(ticket)
@@ -381,10 +359,6 @@ final class IOSPrivateWorkRegistration {
   }
 
   func fault() { work.fault() }
-  func faultIfPending() { if !ended { work.fault() } }
-  func whenEnded(_ completion: @escaping (Bool) -> Void) {
-    if ended { completion(cleanupConfirmed) } else { endWaiters.append(completion) }
-  }
 
   /// Only the exact payload/authorization/resource cleanup receipt calls this.
   @discardableResult
@@ -396,8 +370,6 @@ final class IOSPrivateWorkRegistration {
     detach(self)
     work.end(ticket)
     cleanupConfirmed = confirmed && !work.faulted
-    let waiters = endWaiters; endWaiters.removeAll()
-    waiters.forEach { $0(cleanupConfirmed) }
     return cleanupConfirmed
   }
 }

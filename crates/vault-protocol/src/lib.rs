@@ -3,6 +3,8 @@
 //! Each message family has a distinct typed UR. Bodies are
 //! deterministic CBOR maps; semantic binding hashes have separate preimages.
 
+#![forbid(unsafe_code)]
+
 use crc::{CRC_32_ISO_HDLC, Crc};
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;

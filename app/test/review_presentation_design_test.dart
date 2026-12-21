@@ -72,7 +72,7 @@ void main() {
       (2100000000000000, '21000000'),
     ]) {
       for (final bold in [false, true]) {
-        for (final inset in [VaultSpacing.pageInset(viewport.size.width)]) {
+        for (final inset in [VaultSpace.page]) {
           testWidgets(
             'exact headline $amount bold=$bold inset=$inset at ${viewport.name}',
             (tester) async {

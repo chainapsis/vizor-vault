@@ -40,13 +40,13 @@ class BatchReviewAdapterContractTest {
         val scheduler = RoundScheduler()
         val events = mutableListOf<Map<String, Any?>>()
         val protected = RoundProtectedFake(native)
-        val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+        val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
         val operation = "ab".repeat(32)
-        val alias = adapter.start(operation).getOrThrow().handle
+        val alias = adapter.startRound(operation).getOrThrow().handle
         assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-        assertTrue(adapter.cameraStopped(alias))
+        native.event64(); assertTrue(adapter.cameraStopped(alias))
         var result: Result<Map<String, Any?>>? = null
-        adapter.acknowledgeHidden(operation, alias) { result = it }
+        adapter.acknowledgeRoundHidden(operation, alias) { result = it }
         scheduler.drain()
         val completed = requireNotNull(result)
         assertEquals(id, accepted, completed.isSuccess)
@@ -55,7 +55,7 @@ class BatchReviewAdapterContractTest {
             assertEquals(bindingHex, shown["binding"])
             // Request digest meaning belongs to Rust; native forwards the exact structurally valid JSON.
             assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
-            adapter.terminate(operation) {}
+            adapter.terminateRound(operation) {}
             scheduler.drain()
             assertEquals(1, native.terminals)
         } else {
@@ -83,13 +83,13 @@ class BatchReviewAdapterContractTest {
         val scheduler = RoundScheduler()
         val events = mutableListOf<Map<String, Any?>>()
         val protected = RoundProtectedFake(native)
-        val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+        val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
         val operation = "ab".repeat(32)
-        val alias = adapter.start(operation).getOrThrow().handle
+        val alias = adapter.startRound(operation).getOrThrow().handle
         assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-        assertTrue(adapter.cameraStopped(alias))
+        native.event64(); assertTrue(adapter.cameraStopped(alias))
         var result: Result<Map<String, Any?>>? = null
-        adapter.acknowledgeHidden(operation, alias) { result = it }
+        adapter.acknowledgeRoundHidden(operation, alias) { result = it }
         scheduler.drain()
         val failure = requireNotNull(result).exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.NATIVE, failure.code)
@@ -108,5 +108,5 @@ class BatchReviewAdapterContractTest {
     @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
     @Test fun requestDigestSemanticsAreLeftWithRust() = runCase("request_digest_mismatch", true)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false, "producer_row_09_payment_fee_warning")
-    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
+    @Test fun responseGeometryBoundsAreLeftWithRust() = runCase("oversized_geometry", true)
 }

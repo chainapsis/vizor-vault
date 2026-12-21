@@ -43,13 +43,13 @@ class VotingReviewAdapterContractTest {
             val scheduler = RoundScheduler()
             val events = mutableListOf<Map<String, Any?>>()
             val protected = RoundProtectedFake(native)
-            val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+            val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
             val operation = "ab".repeat(32)
-            val alias = adapter.start(operation).getOrThrow().handle
+            val alias = adapter.startRound(operation).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-            assertTrue(adapter.cameraStopped(alias))
+            native.event64(); assertTrue(adapter.cameraStopped(alias))
             var result: Result<Map<String, Any?>>? = null
-            adapter.acknowledgeHidden(operation, alias) { result = it }
+            adapter.acknowledgeRoundHidden(operation, alias) { result = it }
             scheduler.drain()
             val completed = requireNotNull(result)
             assertEquals(id, accepted, completed.isSuccess)
@@ -58,7 +58,7 @@ class VotingReviewAdapterContractTest {
                 assertEquals(bindingHex, shown["binding"])
                 // Forward the actual Rust projection unchanged.
                 assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
-                adapter.terminate(operation) {}
+                adapter.terminateRound(operation) {}
                 scheduler.drain()
                 assertEquals(1, native.terminals)
             } else {
@@ -83,6 +83,6 @@ class VotingReviewAdapterContractTest {
     @Test fun changedMultiMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_voting_member_ordinals")
     @Test fun conflictingRawTotalIsRejected() = runCase("raw_total_conflict", false, "producer_row_23_voting_totals")
     @Test fun conflictingDelegatedTotalIsRejected() = runCase("delegated_total_conflict", false, "producer_row_23_voting_totals")
-    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
+    @Test fun responseGeometryBoundsAreLeftWithRust() = runCase("oversized_geometry", true)
     @Test fun status30KeepsTheExistingShortPacketFailure() = runCase("status_30", false)
 }

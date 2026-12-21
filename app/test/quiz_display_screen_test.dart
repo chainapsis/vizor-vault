@@ -141,7 +141,7 @@ void main() {
       for (final word in quizCanaries) {
         expect(find.text(word), findsOneWidget);
       }
-      final next = publicQuizChoices(quizFrame(revision: 11, tries: 2));
+      final next = publicQuizChoices(quizFrame(revision: 12, tries: 2));
       native.heldAdvance!.complete(next);
       await tester.pump();
       expect(first.disposed, isTrue);
@@ -229,7 +229,7 @@ void main() {
       native.heldAdvance = Completer<QuizDisplayReply>();
       await quiz.choose(1);
       await tester.pump(const Duration(milliseconds: 260));
-      final next = publicQuizChoices(quizFrame(revision: 11, round: 2));
+      final next = publicQuizChoices(quizFrame(revision: 12, round: 2));
       native.heldAdvance!.complete(next);
       await tester.pump();
       final word = find.text(quizCanaries.first);
@@ -396,7 +396,7 @@ void main() {
               );
             }
             if (cancelLate) await quiz.close();
-            final next = publicQuizChoices(quizFrame(revision: 11, round: 2));
+            final next = publicQuizChoices(quizFrame(revision: 12, round: 2));
             native.heldAdvance!.complete(next);
             await tester.pumpAndSettle();
             expect(published, cancelLate ? 1 : 2);
@@ -488,12 +488,7 @@ void main() {
               'vault.quizDisplay.option.${i + 1}',
             );
             final data = tester.getSemantics(option).getSemanticsData();
-            expect(
-              data.label,
-              platform == TargetPlatform.iOS
-                  ? quizCanaries[i]
-                  : 'Option ${i + 1}',
-            );
+            expect(data.label, 'Option ${i + 1}');
             expect(data.value, isEmpty);
             expect(data.hint, isEmpty);
             expect(data.tooltip, isEmpty);

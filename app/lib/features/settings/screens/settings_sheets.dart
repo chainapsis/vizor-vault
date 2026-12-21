@@ -1,0 +1,194 @@
+part of 'settings_screen.dart';
+
+extension _SettingsSheets on _SettingsScreenState {
+  Future<void> _openSecurityLog() async {
+    if (!controller.canReadSecurityLog) return;
+    final epoch = controller.walletPresentationEpoch;
+    try {
+      final session = await WalletSelectionController.capture();
+      if (!mounted ||
+          epoch != controller.walletPresentationEpoch ||
+          !controller.canReadSecurityLog) {
+        return;
+      }
+      await _push(
+        SecurityLogScreen(
+          controller: controller,
+          session: session,
+          epoch: epoch,
+          client: controller.securityLog,
+        ),
+      );
+    } catch (_) {
+      if (mounted &&
+          epoch == controller.walletPresentationEpoch &&
+          controller.canReadSecurityLog) {
+        var retry = false;
+        await _push(
+          ListenableBuilder(
+            listenable: controller,
+            builder: (routeContext, _) =>
+                epoch == controller.walletPresentationEpoch &&
+                    controller.canReadSecurityLog
+                ? SecurityLogFailure(
+                    onClose: () => Navigator.of(routeContext).pop(),
+                    onRetry: () {
+                      retry = true;
+                      Navigator.of(routeContext).pop();
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+        );
+        if (retry &&
+            mounted &&
+            epoch == controller.walletPresentationEpoch &&
+            controller.canReadSecurityLog) {
+          await _openSecurityLog();
+        }
+      }
+    }
+  }
+
+  Future<void> _showTheme() async {
+    await showVaultSheet<void>(
+      context,
+      builder: (sheetContext, close) => VaultSheetContents(
+        title: 'Theme',
+        onClose: close,
+        child: _ThemeChoices(
+          preference: controller.appearance,
+          onSelected: () {
+            if (sheetContext.mounted) close?.call();
+          },
+        ),
+      ),
+    );
+    if (mounted) _themeFocus.requestFocus();
+  }
+
+  _ProfileSummary _currentProfile() {
+    if (_retainingNetworkProfile) return _networkProfile!.profile;
+    return controller.displayOwner.settingsProfile;
+  }
+
+  Future<T?> _showBoundSheet<T>({
+    required String title,
+    required WidgetBuilder content,
+  }) async {
+    final token = controller.walletDisplayContextToken;
+    final owner = controller;
+    final navigator = Navigator.of(context);
+    ModalRoute<T>? route;
+    bool current() =>
+        mounted &&
+        identical(controller, owner) &&
+        owner.isActive &&
+        owner.stage == AppStage.shell &&
+        owner.hasViewingContext &&
+        token == owner.walletDisplayContextToken;
+    void retire() {
+      if (current()) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final shown = route;
+        if (navigator.mounted && shown?.isActive == true && !current()) {
+          navigator.removeRoute(shown!);
+        }
+      });
+    }
+
+    owner.addListener(retire);
+    try {
+      return await showVaultDetailsSheet<T>(
+        context,
+        title: title,
+        child: Builder(
+          builder: (sheetContext) {
+            route = ModalRoute.of<T>(sheetContext);
+            if (!current()) retire();
+            return content(sheetContext);
+          },
+        ),
+      );
+    } finally {
+      owner.removeListener(retire);
+    }
+  }
+
+  Future<void> _showUnavailable() => _showBoundSheet<void>(
+    title: 'Not available in this vault',
+    content: (sheetContext) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          "This option can't be used in the current vault.",
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        VaultButton(
+          label: 'Done',
+          onPressed: () => Navigator.of(sheetContext).pop(),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _confirmReturn() async {
+    final token = controller.walletDisplayContextToken;
+    final name = controller.returnVaultName;
+    final baseName = name == null || name.isEmpty ? 'Vault' : name;
+    final confirmed = await _showBoundSheet<bool>(
+      title: 'Return to $baseName?',
+      content: (sheetContext) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'You can open a vault with an extra word again anytime.',
+            style: sheetContext.type.callout.copyWith(
+              color: sheetContext.colors.inkSecondary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          VaultButton(
+            label: 'Return',
+            onPressed: () => Navigator.of(sheetContext).pop(true),
+          ),
+          const SizedBox(height: 8),
+          VaultButton.secondary(
+            label: 'Cancel',
+            onPressed: () => Navigator.of(sheetContext).pop(false),
+          ),
+        ],
+      ),
+    );
+    if (mounted &&
+        confirmed == true &&
+        token == controller.walletDisplayContextToken) {
+      await controller.closePassphraseWallet();
+    }
+  }
+
+  Future<void> _showConnectionWarning() async {
+    if (!mounted ||
+        controller.busy ||
+        !controller.homeConnectionBlocked ||
+        _connectionWarning != null) {
+      return;
+    }
+    final presentation = HomeConnectionWarningPresentation();
+    _connectionWarning = presentation;
+    try {
+      await showHomeConnectionWarning(
+        context,
+        controller,
+        presentation: presentation,
+      );
+    } finally {
+      if (identical(_connectionWarning, presentation)) {
+        _connectionWarning = null;
+      }
+    }
+  }
+}

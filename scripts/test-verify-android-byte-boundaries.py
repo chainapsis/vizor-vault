@@ -35,6 +35,14 @@ def evidence():
 class VerifierTests(unittest.TestCase):
     def reject(self,value):
         with self.assertRaises(RuntimeError):V['verify_evidence'](value,MANIFEST)
+    def test_no_response_or_frame_can_survive_any_case(self):
+        for index in range(len(evidence()["cases"])):
+            for field in ("responseRetained", "frameRetained"):
+                with self.subTest(index=index, field=field):
+                    value = evidence()
+                    value["cases"][index]["runtime"][field] = True
+                    self.reject(value)
+
     def test_accepts_positive_and_three_rejection_recovery_pairs(self):
         self.assertEqual(V['verify_evidence'](evidence(),MANIFEST),evidence())
     def test_rejects_missing_case_or_reused_owner(self):

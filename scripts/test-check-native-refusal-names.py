@@ -36,6 +36,10 @@ def mutated(path=None, old=None, new=''):
 
 
 class RefusalSets(unittest.TestCase):
+    def test_admission_cannot_import_the_scan_refusal_set(self):
+        self.assertTrue(mutated(ADMISSION, "...vaultCredentialAdmissionRefusalCodes,",
+                                "...vaultUnifiedScanRefusalNames,"))
+
     def test_current_contract(self):
         self.assertEqual(mutated(), [])
 

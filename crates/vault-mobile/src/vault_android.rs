@@ -9,10 +9,15 @@ use jni::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
-mod files;
+mod authorized_read;
+mod camera;
+mod credential;
 mod network;
+mod owners;
+mod protected;
 mod qr;
 mod session;
+mod settings;
 mod viewing;
 
 #[unsafe(no_mangle)]
@@ -272,7 +277,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCompleteRest
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| vault_custody_complete_restore(token))
+    crate::ffi_guard(
+        || token_buffer(&env, &token, |token| vault_custody_complete_restore(token)),
+        std::ptr::null_mut,
+    )
 }
 
 fn token_buffer(
@@ -307,7 +315,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultWords<'local
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| vault_custody_words(token))
+    crate::ffi_guard(
+        || token_buffer(&env, &token, |token| vault_custody_words(token)),
+        std::ptr::null_mut,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -316,7 +327,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizBegin<'l
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| vault_custody_quiz_begin(token))
+    crate::ffi_guard(
+        || token_buffer(&env, &token, |token| vault_custody_quiz_begin(token)),
+        std::ptr::null_mut,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -327,13 +341,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizChoose<'
     generation: jlong,
     option: jint,
 ) -> jbyteArray {
-    let (Ok(generation), Ok(option)) = (u64::try_from(generation), u8::try_from(option)) else {
-        return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
-            .unwrap_or(ptr::null_mut());
-    };
-    token_buffer(&env, &token, |token| {
-        vault_custody_quiz_choose(token, generation, option)
-    })
+    crate::ffi_guard(
+        || {
+            let (Ok(generation), Ok(option)) = (u64::try_from(generation), u8::try_from(option))
+            else {
+                return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
+                    .unwrap_or(ptr::null_mut());
+            };
+            token_buffer(&env, &token, |token| {
+                vault_custody_quiz_choose(token, generation, option)
+            })
+        },
+        std::ptr::null_mut,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -343,13 +363,18 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizResume<'
     token: JByteArray<'local>,
     generation: jlong,
 ) -> jbyteArray {
-    let Ok(generation) = u64::try_from(generation) else {
-        return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
-            .unwrap_or(ptr::null_mut());
-    };
-    token_buffer(&env, &token, |token| {
-        vault_custody_quiz_resume(token, generation)
-    })
+    crate::ffi_guard(
+        || {
+            let Ok(generation) = u64::try_from(generation) else {
+                return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
+                    .unwrap_or(ptr::null_mut());
+            };
+            token_buffer(&env, &token, |token| {
+                vault_custody_quiz_resume(token, generation)
+            })
+        },
+        std::ptr::null_mut,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -372,7 +397,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCompleteCrea
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| vault_custody_complete_creation(token))
+    crate::ffi_guard(
+        || token_buffer(&env, &token, |token| vault_custody_complete_creation(token)),
+        std::ptr::null_mut,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -387,4 +415,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultAbort<'local
             .unwrap_or_else(|status| status)
     }))
     .unwrap_or(VaultNativeStatus::Internal) as jint
+}
+
+fn fixed_packet(env: &JNIEnv<'_>, bytes: &[u8]) -> jbyteArray {
+    env.byte_array_from_slice(bytes)
+        .map_or(ptr::null_mut(), |output| output.into_raw())
 }

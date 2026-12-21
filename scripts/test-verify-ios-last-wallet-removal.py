@@ -26,6 +26,13 @@ class LastWalletJourneyTest(unittest.TestCase):
             rows.append(row)
         return rows
 
+    def test_each_process_must_belong_to_the_same_run(self):
+        for index in range(3):
+            rows = self.rows()
+            rows[index]["runId"] = "previous-run"
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                M["validate_journey"](rows, "public-run")
+
     def test_full_journey_with_retained_real_root_is_admitted(self):
         M['validate_journey'](self.rows(), 'public-run')
 

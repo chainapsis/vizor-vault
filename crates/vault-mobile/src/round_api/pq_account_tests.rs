@@ -207,11 +207,11 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
             .unwrap(),
         shielded
     );
-    assert_eq!(bytes.len(), shielded.len() + 10 + 42 * 2 + 68);
+    assert_eq!(bytes.len(), shielded.len() + 10 + 42 + 68);
     let keys = account.pq_keys.as_ref().unwrap();
-    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 1);
     assert!(keys.binding_signature().is_some());
-    assert_eq!(keys.public_keys(), wallet().public_keys(0, 2).unwrap());
+    assert_eq!(keys.public_keys(), wallet().public_keys(0, 1).unwrap());
     // Every call derives again and gives the same QR.
     assert_eq!(account_qr(&selection.payload).unwrap(), shown);
     assert_retired();
@@ -293,7 +293,7 @@ fn selected_account_exports_keys_zero_and_one_on_both_networks() {
                 .unwrap();
             let independent = PqWallet::public_on(network, word.unwrap_or_default())
                 .unwrap()
-                .public_keys(0, 2)
+                .public_keys(0, 1)
                 .unwrap();
             assert_eq!(keys.start_index(), 0);
             assert!(keys.public_keys() == independent.as_slice());
@@ -432,7 +432,7 @@ fn a_hidden_vault_carries_its_own_account_and_keys() {
         hidden,
         vault_test_host::pq_wallet::PqWallet::public(HIDDEN)
             .unwrap()
-            .public_keys(0, 2)
+            .public_keys(0, 1)
             .unwrap()
     );
 }
@@ -499,9 +499,11 @@ fn spend_from_qr_keys(selection: &InstalledSelection, passphrase: &str) {
         )
         .unwrap();
         let binding = super::review(begun.review()).unwrap().review_binding();
-        let lease = super::approve(begun.review(), binding).unwrap().lease;
-        let result = super::finish(lease, selection.payload.as_slice()).unwrap();
-        assert!(super::redisplay(&result.response).is_ok());
+        let lease = super::approve(begun.review(), binding, NOW_MS)
+            .unwrap()
+            .lease;
+        let result = super::finish(lease, selection.payload.as_slice(), NOW_MS).unwrap();
+        assert!(super::redisplay(&result.response, NOW_MS).is_ok());
         super::terminal_cancel(begun.terminal_cancel()).unwrap();
         assert_retired();
     }

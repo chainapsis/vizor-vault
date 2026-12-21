@@ -78,6 +78,56 @@ impl<'a> OwnSeed<'a> {
     }
 }
 
+/// Unpublished receive data. Only the matching completed identity can adopt it.
+pub struct PreparedReceiveAddress {
+    network: vault_protocol::NetworkId,
+    index: VaultAccountIndex,
+    fingerprint: [u8; 32],
+    address: zeroize::Zeroizing<String>,
+}
+
+impl PreparedReceiveAddress {
+    pub fn bind(self, account: &PqAccount) -> Result<zeroize::Zeroizing<String>, PqError> {
+        if self.network != account.network
+            || self.index != account.account_index
+            || self.fingerprint != account.seed_fingerprint
+        {
+            return Err(PqError::KeyOrigin);
+        }
+        Ok(self.address)
+    }
+}
+
+/// Prepare key zero alongside viewing-key derivation. The upstream signer
+/// requires the same single SecretVec owner as the ordinary address path.
+pub fn prepare_receive_address(
+    seed: &[u8],
+    network: vault_protocol::NetworkId,
+    index: VaultAccountIndex,
+) -> Result<PreparedReceiveAddress, PqError> {
+    let fingerprint = SeedFingerprint::from_seed(seed)
+        .ok_or(PqError::Signing)?
+        .to_bytes();
+    let seed = SecretVec::new(seed.to_vec());
+    let params = super::network_parameters(network);
+    let commitment = OwnSeed {
+        seed: &seed,
+        params,
+        account_index: index,
+    }
+    .commitment(PqKeyIndex::ZERO)?;
+    let address = zeroize::Zeroizing::new(pq_lookup::encode(
+        params.network_type(),
+        PqReceiver::new(PqScheme::Bonsai, commitment),
+    ));
+    Ok(PreparedReceiveAddress {
+        network,
+        index,
+        fingerprint,
+        address,
+    })
+}
+
 /// The address of the account's first post-quantum key, the only key that
 /// upstream issues to an account. Signing re-derives the key in the same way, so a
 /// coin paid to this address can be spent.
@@ -90,7 +140,7 @@ pub fn receive_address(seed: &[u8], account: &PqAccount) -> Result<String, PqErr
     ))
 }
 
-/// Keys 0 and 1 of the account, for an account QR to carry.
+/// Key 0 of the account (ZIP 333 initial `[0, 1)` restriction), for an account QR to carry.
 pub fn account_keys(seed: &[u8], account: &PqAccount) -> Result<AccountPqKeys, PqError> {
     let policy = PqKeyPolicy::first_slice();
     if (policy.scheme.code(), policy.profile.code()) != (PQ_SCHEME_BONSAI, PQ_PROFILE_REGULAR) {

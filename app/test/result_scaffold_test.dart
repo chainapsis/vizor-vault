@@ -459,14 +459,13 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'support Close retires only its floating sheet in ${brightness.name}',
+      'support toggles inline without closing the result in ${brightness.name}',
       (tester) async {
         tester.view
           ..physicalSize = const Size(320, 740)
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         var exits = 0;
-        ModalRoute<void>? supportRoute;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -476,10 +475,7 @@ void main() {
               detail: ScreenCopy.prepareNewRequest,
               onClose: () => exits++,
               actions: [
-                VaultSupportDetails(
-                  details: const Text('Code: synthetic'),
-                  onRouteChanged: (route) => supportRoute = route,
-                ),
+                VaultSupportDetails(details: const Text('Code: synthetic')),
                 VaultButton.secondary(
                   label: ScreenCopy.close,
                   onPressed: () => exits++,
@@ -492,25 +488,14 @@ void main() {
         expect(find.text('Code: synthetic'), findsNothing);
         await tester.tap(find.text(ScreenCopy.detailsForSupport));
         await tester.pumpAndSettle();
-        expect(find.byType(VaultFloatingSheet), findsOneWidget);
-        expect(supportRoute?.isCurrent, isTrue);
-        expect(
-          find.byKey(const ValueKey('vault-sheet-close-circle')),
-          findsOneWidget,
-        );
+        expect(find.byType(VaultFloatingSheet), findsNothing);
         expect(find.text('Code: synthetic'), findsOneWidget);
-        final close = find.descendant(
-          of: find.byType(VaultFloatingSheet),
-          matching: find.byKey(const ValueKey('vault-sheet-close-circle')),
-        );
-        expect(close, findsOneWidget);
-        await tester.ensureVisible(close);
-        await tester.tap(close);
+        await tester.tap(find.text(ScreenCopy.detailsForSupport));
         await tester.pumpAndSettle();
+        expect(find.text('Code: synthetic'), findsNothing);
         expect(find.byType(VaultFloatingSheet), findsNothing);
         expect(find.byType(ResultScaffold), findsOneWidget);
         expect(exits, 0);
-        expect(supportRoute, isNull);
         await tester.tap(find.text(ScreenCopy.close));
         expect(exits, 1);
         expect(tester.takeException(), isNull);

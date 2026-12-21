@@ -24,14 +24,6 @@ final class IOSRustAdmission {
     return body()
   }
 
-  /// Serialize an optional policy transaction without cancelling existing work
-  /// when its native idle admission returns busy before any mutation starts.
-  func withPolicyBarrier<T>(_ body: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return body()
-  }
-
   func transition<T>(_ body: () -> T) -> T {
     transitionWithTicket { _ in body() }
   }
@@ -130,14 +122,13 @@ final class IOSVaultLifetime {
     return ticket
   }
 
-  func willResignActive(preserveAdmittedOperation: Bool = false) {
+  func suspend() {
     lock.lock()
     active = false
-    if !preserveAdmittedOperation { invalidateLocked() }
     lock.unlock()
   }
 
-  func didEnterBackground() {
+  func stop() {
     lock.lock()
     active = false
     invalidateLocked()

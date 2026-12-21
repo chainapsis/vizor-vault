@@ -147,9 +147,7 @@ void main() {
                     home: Scaffold(
                       body: SafeArea(
                         child: ListView(
-                          padding: EdgeInsets.all(
-                            VaultSpacing.pageInset(size.width),
-                          ),
+                          padding: EdgeInsets.all(VaultSpace.page),
                           children: [const Text('Review payment')],
                         ),
                       ),

@@ -18,6 +18,15 @@ import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+import 'package:flutter/services.dart';
+import 'package:vizor_vault/core/native/credential_operation_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+
+import 'support/credential_operation_actor.dart';
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -83,6 +92,7 @@ class RetirementRig {
     Future<void> Function()? waitForHiddenFrame,
     Future<bool> Function()? prepareExplicitLock,
     MemoryVaultService? vaultService,
+    RetirementClient? retirementService,
   }) : vault =
            vaultService ??
            MemoryVaultService(
@@ -105,7 +115,8 @@ class RetirementRig {
       oneTimeAddressVerificationService: oneTimeAddressVerificationService,
       phraseService: phrase,
       accountService: account,
-      retirementService: retirement..sessions = vault.sessions,
+      retirementService:
+          retirementService ?? (retirement..sessions = vault.sessions),
       networkService: RemovalNetworkService(),
 
       sharedSpendService: request,
@@ -155,6 +166,23 @@ class RetirementRig {
     await address.privacy.close();
     await request.dispose();
     await walletSelections.close();
+  }
+}
+
+class _ThrowingCredentialRunner implements CredentialOperationRunner {
+  _ThrowingCredentialRunner(this.code);
+  final CredentialFailureCode code;
+  @override
+  Future<void> revoke(String operation) async {}
+  @override
+  Future<CredentialResult> run(
+    String operation,
+    CredentialFlow flow,
+    Future<CredentialStep> Function() start,
+  ) async {
+    final step = await start();
+    if (step is NeedCredential) step.token.dispose();
+    throw CredentialFailure(code);
   }
 }
 
@@ -286,16 +314,18 @@ void main() {
     );
   }
 
-  for (final blocked in [false, true]) {
+  for (final (code, blocked) in [
+    for (final code in ['vault_busy', 'vault_inactive', 'retirement_refused'])
+      for (final blocked in [false, true]) (code, blocked),
+  ]) {
     test(
-      'busy removal launch with no native attempt can close blocked=$blocked',
+      '$code removal launch with no native attempt can close blocked=$blocked',
       () async {
         if (blocked) await rig.fault();
         final origin = rig.app.stage;
         final fault = rig.app.custodyFault;
         final reads = rig.vault.inspections;
-        rig.retirement.onLaunch = (_) =>
-            Future.error(const NativeFailure('vault_busy'));
+        rig.retirement.onLaunch = (_) => Future.error(NativeFailure(code));
         rig.retirement.onCancel = (_) async => RetirementStatus.absent;
         rig.app.openRetirement();
         await rig.app.launchRetirement();
@@ -311,6 +341,159 @@ void main() {
       },
     );
   }
+
+  test(
+    'plain unavailable launch with absent query keeps removal unconfirmed',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_unavailable'));
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      expect(rig.app.canCheckRetirement, isTrue);
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+    },
+  );
+
+  final unconfirmedCases =
+      <
+        (
+          String,
+          (CredentialOperationRunner, Future<void> Function()) Function(),
+        )
+      >[
+        (
+          'completed removal rejected by route accept() = false',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) =>
+                  CredentialContext(flow, accept: (_) => false),
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
+          },
+        ),
+        (
+          'completed removal with accept() throwing',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) => CredentialContext(
+                flow,
+                accept: (_) => throw StateError('synthetic context failure'),
+              ),
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
+          },
+        ),
+        for (final code in [
+          CredentialFailureCode.staleOperation,
+          CredentialFailureCode.invalidRequest,
+          CredentialFailureCode.transport,
+        ])
+          (
+            'real credential runner ${code.name}',
+            () => (_ThrowingCredentialRunner(code), () async {}),
+          ),
+      ];
+  for (final (name, build) in unconfirmedCases) {
+    test('$name with native absent query stays unconfirmed', () async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      final (runner, cleanup) = build();
+      addTearDown(cleanup);
+      String? launchedId, cancelledId;
+      await rig.dispose();
+      rig = RetirementRig(
+        retirementService: PlatformRetirementClient(
+          credentialOperations: runner,
+        ),
+      );
+      await rig.app.refreshInventory();
+      mockCredentialMethods(messenger, channel, (call) async {
+        final arguments = call.arguments as Map;
+        final id = arguments['id'];
+        if (call.method == 'launchVaultRetirement') {
+          launchedId = id as String;
+          return {'version': 1, 'id': id, 'status': 'removed'};
+        }
+        if (call.method == 'cancelVaultRetirement') {
+          cancelledId = id as String;
+          return {'version': 1, 'id': id, 'status': 'absent'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(rig.app.retirementBusy, isFalse);
+      expect(launchedId, isNotNull);
+      expect(cancelledId, launchedId);
+      // Keep the attempted Close path unconfirmed as well.
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(cancelledId, launchedId);
+    });
+  }
+
+  test(
+    'native refused launch status with absent query closes as cancelled',
+    () async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      await rig.dispose();
+      rig = RetirementRig(
+        retirementService: PlatformRetirementClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ),
+      );
+      await rig.app.refreshInventory();
+      final origin = rig.app.stage;
+      mockCredentialMethods(messenger, channel, (call) async {
+        final arguments = call.arguments as Map;
+        final id = arguments['id'];
+        if (call.method == 'launchVaultRetirement') {
+          return {'version': 1, 'id': id, 'status': 'refused'};
+        }
+        if (call.method == 'cancelVaultRetirement') {
+          return {'version': 1, 'id': id, 'status': 'absent'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      expect(rig.app.canCheckRetirement, isFalse);
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, origin);
+    },
+  );
 
   test(
     'Close consumes a later absent query after a refused launch query failed',

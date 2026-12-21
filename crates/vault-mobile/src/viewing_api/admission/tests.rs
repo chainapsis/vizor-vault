@@ -1,6 +1,8 @@
-use super::super::auto_lock::{AUTO_LOCK_ACTIVE, AUTO_LOCK_BACKGROUND, AUTO_LOCK_LOCK_NOW};
+use super::super::lifecycle::{LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW};
 use super::super::private_work::*;
-use super::super::session::{SESSION_CLOSE_REQUEST, SESSION_LOCK_CLAIM, SESSION_LOCK_STEP};
+use super::super::session::test_commands::{
+    SESSION_CLOSE_REQUEST, SESSION_LOCK_CLAIM, SESSION_LOCK_STEP,
+};
 use super::*;
 use crate::native_api::VaultNativeStatus;
 
@@ -18,8 +20,8 @@ const FACTS: [(&str, u32); 6] = [
     ("cleanupFault", VAULT_FACT_CLEANUP_FAULT),
     ("root", VAULT_FACT_ROOT),
     ("operation", VAULT_FACT_OPERATION),
-    ("cameraOwner", VAULT_FACT_CAMERA_OWNER),
     ("presentation", VAULT_FACT_PRESENTATION),
+    ("stale", VAULT_FACT_STALE),
 ];
 const DECISIONS: [(&str, u32); 4] = [
     ("ok", VAULT_ADMISSION_OK),
@@ -73,6 +75,10 @@ fn fixture() -> String {
         }
         case(purpose, VAULT_FACT_CLEANUP_FAULT | VAULT_FACT_ROOT, None);
         case(purpose, VAULT_FACT_ROOT | VAULT_FACT_OPERATION, None);
+        // An interrupted read stays interrupted, but a cleanup fault still wins.
+        let stale = VAULT_FACT_FOREGROUND | VAULT_FACT_STALE;
+        case(purpose, stale | VAULT_FACT_OPERATION, None);
+        case(purpose, stale | VAULT_FACT_CLEANUP_FAULT, None);
     }
     format!(
         "{{\n  \"version\": 1,\n  \"purposes\": {},\n  \"facts\": {},\n  \"decisions\": {},\n  \"workKinds\": {},\n  \"cases\": [\n{}\n  ]\n}}\n",
@@ -85,7 +91,7 @@ fn fixture() -> String {
 }
 
 fn foreground() {
-    crate::vault_auto_lock_event(AUTO_LOCK_ACTIVE, 0, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
 }
 
 #[test]
@@ -127,6 +133,11 @@ fn a_live_round_or_scan_refuses_every_user_wallet_change() {
     ] {
         let ticket = vault_work_begin(kind);
         assert_ne!(ticket, 0);
+        assert_ne!(vault_activity_flags() & SNAPSHOT_PRIVATE_PRESENTATION, 0);
+        assert_eq!(
+            crate::vault_session_snapshot(0).flags & SNAPSHOT_PRIVATE_PRESENTATION,
+            SNAPSHOT_PRIVATE_PRESENTATION
+        );
         for ((purpose, code), refused) in PURPOSES.into_iter().zip(refused) {
             let expected = if refused {
                 VAULT_ADMISSION_BUSY
@@ -174,21 +185,28 @@ fn session_state_refuses_every_purpose_in_one_order() {
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
 
     // Background closes admission even when a native foreground fact is stale.
-    crate::vault_auto_lock_event(AUTO_LOCK_BACKGROUND, 1, 1, 30, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_BACKGROUND, 1, 1, 30);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_INACTIVE);
     foreground();
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
 
     // A user Lock pends as busy. An Auto-lock fence also closes the foreground.
-    let claim = crate::vault_session_transition(SESSION_LOCK_CLAIM, 2, 0);
+    let claim =
+        crate::viewing_api::session::test_commands::session_command(SESSION_LOCK_CLAIM, 2, 0);
     assert_eq!(claim.status, VaultNativeStatus::Ok);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_BUSY);
     each(0, VAULT_ADMISSION_INACTIVE);
-    while crate::vault_session_transition(SESSION_LOCK_STEP, 3, claim.ticket).status
+    while crate::viewing_api::session::test_commands::session_command(
+        SESSION_LOCK_STEP,
+        3,
+        claim.ticket,
+    )
+    .status
         == VaultNativeStatus::Pending
     {}
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
-    let request = crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 4, 1, 0, 0);
+    let request =
+        crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_LOCK_NOW, 4, 1, 0);
     assert_eq!(request.lock, 1);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_INACTIVE);
 
@@ -212,9 +230,46 @@ fn a_background_close_request_does_not_ask_for_admission() {
     );
     // Retirement must still close the hidden context beneath that round.
     assert_eq!(
-        crate::vault_session_transition(SESSION_CLOSE_REQUEST, 0, 0).status,
+        crate::viewing_api::session::test_commands::session_command(SESSION_CLOSE_REQUEST, 0, 0)
+            .status,
         VaultNativeStatus::Ok
     );
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_retained_display_needs_live_work_and_no_fact_against_it() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_eq!(vault_work_retained(round, 0), 1);
+    for facts in [VAULT_RETAIN_CLOSING, VAULT_RETAIN_ROOT_LOST, 3, 4, u32::MAX] {
+        assert_eq!(vault_work_retained(round, facts), 0);
+    }
+    for unknown in [0, round + 1] {
+        assert_eq!(vault_work_retained(unknown, 0), 0);
+    }
+    // Temporary inactivity keeps the display; a Lock request ends it.
+    crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_INACTIVE,
+        1,
+        1,
+        0,
+    );
+    assert_eq!(vault_work_retained(round, 0), 1);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_LOCK_NOW, 2, 1, 0);
+    assert_eq!(vault_work_retained(round, 0), 0);
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_cleanup_fault_ends_a_retained_display() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    vault_work_fault(VAULT_WORK_CREDENTIAL);
+    assert_eq!(vault_work_retirement(round), 0);
+    assert_eq!(vault_work_retained(round, 0), 0);
     assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
 }
 
@@ -229,4 +284,42 @@ fn unknown_input_fails_closed() {
     ] {
         assert_eq!(vault_admission(purpose, facts), VAULT_ADMISSION_STORAGE);
     }
+}
+
+#[test]
+fn only_a_current_id_shows_a_qr_and_only_a_response_brightens_it() {
+    use {VAULT_QR_ACCOUNT as ACCOUNT, VAULT_QR_BOOST as BOOST, VAULT_QR_RESPONSE as RESPONSE};
+    let bright = VAULT_QR_SHOW | VAULT_QR_BRIGHT;
+    for (facts, answer) in [
+        (0, 0),
+        (ACCOUNT, VAULT_QR_SHOW),
+        (RESPONSE, VAULT_QR_SHOW),
+        (ACCOUNT | RESPONSE, VAULT_QR_SHOW),
+        (BOOST, 0),
+        (ACCOUNT | BOOST, VAULT_QR_SHOW),
+        (RESPONSE | BOOST, bright),
+        (ACCOUNT | RESPONSE | BOOST, VAULT_QR_SHOW),
+    ] {
+        assert_eq!(vault_qr_display(facts), answer, "{facts}");
+        assert_eq!(vault_qr_display(facts | VAULT_QR_HELD), 0, "{facts} held");
+        assert_eq!(vault_qr_display(facts | 16), 0, "{facts} unknown");
+    }
+}
+
+#[test]
+fn activity_flags_deny_on_fault_and_follow_the_selected_transition() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    assert_eq!(vault_activity_flags(), 0);
+    owner().lock().unwrap().selection.wallet_transition = true;
+    let both = SNAPSHOT_PRIVATE_PRESENTATION | SNAPSHOT_RUST_OPERATION_ACTIVE;
+    assert_eq!(vault_activity_flags(), both);
+    assert_eq!(
+        vault_admission(VAULT_ADMIT_START, VAULT_FACT_FOREGROUND),
+        VAULT_ADMISSION_BUSY
+    );
+    owner().lock().unwrap().selection.wallet_transition = false;
+    assert_eq!(vault_activity_flags(), 0);
+    vault_work_fault(VAULT_WORK_CREDENTIAL);
+    assert_eq!(vault_activity_flags(), both);
 }

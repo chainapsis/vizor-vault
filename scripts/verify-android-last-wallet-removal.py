@@ -71,7 +71,14 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--setup-retirement", action="store_true",
                         help="Run cancel and OS background separately for each native setup stage.")
+    parser.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
+    lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+    with lock("android", args.serial, "removal-android"):
+        run(args)
+
+
+def run(args):
     _, resource_sha = ANDROID["load_resources"](
         args.resource_manifest, args.resource_owner, args.serial, args.avd)
     source = ANDROID["source_identity"]()
@@ -82,11 +89,23 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     command = [str(ANDROID["gradle_wrapper"]()), "-PvaultNativeE2e=true",
                "-PvaultMultiWalletE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest"]
-    with (args.output / "build.log").open("xb") as log:
-        result = subprocess.run(command, cwd=ROOT / "app/android", stdout=log,
-                                stderr=subprocess.STDOUT, timeout=900)
-    if result.returncode:
-        raise RuntimeError("Last-removal test build failed")
+    if args.prebuilt:
+        record, _, _ = ANDROID["load_prebuilt"](args.prebuilt, source)
+        if record["command"] != command:
+            raise RuntimeError("Last removal requires the multi-wallet instrumentation runner")
+    else:
+        with (args.output / "build.log").open("xb") as log:
+            result = subprocess.run(command, cwd=ROOT / "app/android", stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=900)
+        if result.returncode:
+            raise RuntimeError("Last-removal test build failed")
+        ANDROID["command"](["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+                            "--bin", ANDROID["VERIFIER"].name], timeout=1800)
+        app, test = ANDROID["built_apks"]()
+        ANDROID["atomic_json"](args.output / "build-receipt.json", {"source": source, "build": {
+            "command": command, "exitCode": 0, "appSha256": ANDROID["digest"](app),
+            "testArtifactSha256": ANDROID["digest"](test),
+            "verifierSha256": ANDROID["digest"](ANDROID["VERIFIER"])}})
     build = ROOT / "app/build/app/outputs/apk"
     apks, installed = ANDROID["install_build"](
         target, aapt, build / "e2e/app-e2e.apk",
@@ -117,33 +136,45 @@ def main() -> None:
 
     if args.setup_retirement:
         rows = []
+        failures = []
         for stage in RETIREMENT_STAGES:
             for event in ("cancel", "background"):
-                # Each canceled PIN was a real, durable guess. Give each case
-                # its own root and checkpoint so prior cases cannot arm a wait.
-                command_output(target + ["shell", "pm", "clear", PACKAGE])
-                namespace = "h1-" + secrets.token_hex(16)
                 name = f"{stage}-{event}"
-                value = run_phase("setup-retirement", namespace, name,
-                                  ["-e", "stage", stage, "-e", "retire", event])
-                expected = {
-                    "phase": "setup-retirement", "namespace": namespace, "stage": stage,
-                    "background": event == "background", "emptyAfterRetirement": True,
-                    "privateViewsAbsent": True, "generatedWordsExported": False,
-                }
-                pid = value.get("pid")
-                if type(pid) is not int or pid <= 0 or \
-                        json.dumps(value, sort_keys=True) != json.dumps(dict(expected, pid=pid), sort_keys=True):
-                    raise RuntimeError(f"Unexpected retirement evidence for {name}")
-                rows.append(value)
-                (args.output / f"{name}.json").write_text(json.dumps(value, indent=2) + "\n")
+                try:
+                    # Each canceled PIN was a real, durable guess. Give each case
+                    # its own root and checkpoint so prior cases cannot arm a wait.
+                    command_output(target + ["shell", "pm", "clear", PACKAGE])
+                    namespace = "h1-" + secrets.token_hex(16)
+                    value = run_phase("setup-retirement", namespace, name,
+                                      ["-e", "stage", stage, "-e", "retire", event])
+                    expected = {
+                        "phase": "setup-retirement", "namespace": namespace, "stage": stage,
+                        "background": event == "background", "emptyAfterRetirement": True,
+                        "privateViewsAbsent": True, "generatedWordsExported": False,
+                    }
+                    pid = value.get("pid")
+                    if type(pid) is not int or pid <= 0 or \
+                            json.dumps(value, sort_keys=True) != json.dumps(dict(expected, pid=pid), sort_keys=True):
+                        raise RuntimeError(f"Unexpected retirement evidence for {name}")
+                    rows.append(value)
+                    (args.output / f"{name}.json").write_text(json.dumps(value, indent=2) + "\n")
+                except Exception as error:
+                    failures.append({"name": name, "error": f"{type(error).__name__}: {error}"})
+                    (args.output / f"{name}.failure.json").write_text(
+                        json.dumps(failures[-1], indent=2) + "\n")
+                    continue
         if ANDROID["source_identity"]() != source:
             raise RuntimeError("Source changed during the setup-retirement matrix")
-        receipt = {"schema": "vault.android.actual-keystore.setup-retirement.v1", "status": "PASS",
+        receipt = {"schema": "vault.android.actual-keystore.setup-retirement.v1",
+                   "status": "FAIL" if failures else "PASS",
                    "source": source, "resourcesSha256": resource_sha, "device": device,
                    "artifacts": apks, "installed": installed, "cases": rows,
-                   "physicalDevicesUsed": False}
+                   "failures": failures, "physicalDevicesUsed": False}
         (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        if failures:
+            raise RuntimeError(
+                f"{len(failures)} native setup case(s) failed after running all cases: "
+                + ", ".join(item["name"] for item in failures))
         print(f"PASS: {len(rows)} native setup cancellation/background cases")
         return
 

@@ -59,6 +59,23 @@ fn call(stage: u32, input: &serde_json::Value) -> VaultWalletContextCheckResult 
 }
 
 #[test]
+fn handle_must_be_exact_lowercase_hex() {
+    assert!(id(Some(&"0a".repeat(32))).is_ok());
+    assert_eq!(
+        id(Some(&"0A".repeat(32))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+    assert_eq!(
+        id(Some(&"0a".repeat(31))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+    assert_eq!(
+        id(Some(&"z".repeat(64))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+}
+
+#[test]
 fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     let _serial = crate::global_c_abi_test_guard();
     let initial = vault_session_snapshot(0);
@@ -83,7 +100,11 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     assert!(hidden.revision > base.revision && hidden.generation > base.generation);
     let stale_read = metadata("revealAccount", &hidden, 1);
     assert_eq!(call(1, &stale_read).status, VaultNativeStatus::Ok);
-    let close = vault_session_transition(session::SESSION_CLOSE_REQUEST, 100, 0);
+    let close = crate::viewing_api::session::test_commands::session_command(
+        session::test_commands::SESSION_CLOSE_REQUEST,
+        100,
+        0,
+    );
     assert_eq!(close.status, VaultNativeStatus::Ok);
     let closing = vault_session_snapshot(0);
     assert_eq!(
@@ -93,7 +114,11 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     assert!(closing.revision > hidden.revision);
     assert_eq!(call(2, &stale_read).status, VaultNativeStatus::ViewingStale);
     for _ in 0..4 {
-        let step = vault_session_transition(session::SESSION_CLOSE_STEP, 101, close.ticket);
+        let step = crate::viewing_api::session::test_commands::session_command(
+            session::test_commands::SESSION_CLOSE_STEP,
+            101,
+            close.ticket,
+        );
         if step.status == VaultNativeStatus::Ok {
             break;
         }
@@ -102,7 +127,12 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     let returned = vault_session_snapshot(0);
     assert_eq!((returned.hidden, returned.kind), (0, 1));
     assert!(returned.revision > closing.revision && returned.generation > hidden.generation);
-    let fence = crate::vault_auto_lock_event(auto_lock::AUTO_LOCK_LOCK_NOW, 102, 1, 0, 0);
+    let fence = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        lifecycle::LIFECYCLE_LOCK_NOW,
+        102,
+        1,
+        0,
+    );
     assert_eq!(fence.lock, 1);
     let locking = vault_session_snapshot(0);
     assert_eq!((locking.selection, locking.kind), (4, 0));
@@ -149,7 +179,6 @@ fn all_contextual_method_variants_share_the_same_owner_policy() {
     for start in [
         "revealAccount",
         "revealReceiveAddress",
-        "revealQuantumSafeAddress",
         "revealQuantumSafeAccount",
         "startUnifiedScan",
         "startSigningScan",
@@ -266,11 +295,18 @@ fn bounds_and_revision_exhaustion_never_publish_a_reset_revision() {
     assert_eq!(vault_session_snapshot(0).revision, prior);
     {
         let mut owner = owner().lock().unwrap();
-        owner.presentation.revision = i64::MAX as u64;
-        owner.presentation.previous = None;
+        owner.lifecycle.presentation.revision = i64::MAX as u64;
+        owner.lifecycle.presentation.previous = None;
     }
     let exhausted = vault_session_snapshot(0);
     assert_eq!(exhausted.status, VaultNativeStatus::Internal);
     assert_eq!(exhausted.revision, 0);
-    assert!(owner().lock().unwrap().session_control.cleanup_faulted());
+    assert!(
+        owner()
+            .lock()
+            .unwrap()
+            .lifecycle
+            .session_control
+            .cleanup_faulted()
+    );
 }

@@ -3,25 +3,26 @@
 
 use super::*;
 
+mod attempt;
 mod close;
 mod lock;
 
-use close::{close_step, request_close};
-pub(super) use lock::lock_once;
+#[cfg(test)]
+pub(super) use attempt::user_lock;
+pub(super) use attempt::{drain, settle, user_lock_locked};
+pub(super) fn retire_failed_user_lock() {
+    retire_failed_lock(None);
+}
+use close::close_step;
+pub(super) use close::{request_close, request_close_locked};
 pub(crate) use lock::pay_retirement_owed;
+pub(super) use lock::{lock_once, lock_once_preserving_setup};
 use lock::{lock_step, retire_failed_lock};
 
-pub const SESSION_LOCK_CLAIM: u32 = 2;
-pub const SESSION_LOCK_STEP: u32 = 3;
-pub const SESSION_LOCK_ABANDON: u32 = 4;
-pub const SESSION_LOCK_FAILED: u32 = 5;
-pub const SESSION_CLOSE_REQUEST: u32 = 6;
-pub const SESSION_CLOSE_STEP: u32 = 7;
 pub const SESSION_STATE: u32 = 8;
 pub const SESSION_ADMISSION_BEGIN: u32 = 9;
 pub const SESSION_ADMISSION_END: u32 = 10;
 pub const SESSION_CLEANUP_FAILED: u32 = 11;
-pub const SESSION_LOCK_RECEIPT: u32 = 12;
 
 pub const SESSION_LOCK_PENDING: u32 = 1;
 pub const SESSION_LOCK_IN_FLIGHT: u32 = 2;
@@ -29,7 +30,7 @@ pub const SESSION_LOCK_FAILURE: u32 = 4;
 pub const SESSION_CLOSE_PENDING: u32 = 8;
 pub const SESSION_SWITCH_PENDING: u32 = 16;
 pub const SESSION_CLEANUP_FAULT: u32 = 32;
-const DRAIN_BUDGET_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
+const DRAIN_BUDGET_MS: u64 = crate::CLEANUP_TIMEOUT_MS;
 const MAX_ADMISSIONS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,14 +47,11 @@ struct RetirementDebt {
 pub struct VaultSessionTransitionResult {
     pub status: VaultNativeStatus,
     pub flags: u32,
-    /// Exact executor/close id. Zero means no executor was granted.
+    /// Exact admission id. Zero means none was granted.
     pub ticket: u64,
     pub revision: u64,
     pub generation: u64,
     pub wallet_epoch: u64,
-    /// A close request owned a pending or open hidden context.
-    pub changed: u32,
-    pub reserved: u32,
 }
 
 impl VaultSessionTransitionResult {
@@ -65,8 +63,6 @@ impl VaultSessionTransitionResult {
             revision: 0,
             generation: 0,
             wallet_epoch: 0,
-            changed: 0,
-            reserved: 0,
         }
     }
 }
@@ -107,6 +103,7 @@ pub(super) struct SessionControl {
     cleanup_faults: u32,
     admissions: Vec<u64>,
     retirement_owed: Option<RetirementDebt>,
+    policy: attempt::LockPolicy,
 }
 
 impl SessionControl {
@@ -312,9 +309,8 @@ fn result(
     owner: &ViewingOwner,
     status: VaultNativeStatus,
     ticket: u64,
-    changed: bool,
 ) -> VaultSessionTransitionResult {
-    let control = &owner.session_control;
+    let control = &owner.lifecycle.session_control;
     let mut flags = 0;
     if control.lock_pending {
         flags |= SESSION_LOCK_PENDING;
@@ -328,7 +324,7 @@ fn result(
     if control.close.is_some() {
         flags |= SESSION_CLOSE_PENDING;
     }
-    if owner.wallet_transition {
+    if owner.selection.wallet_transition {
         flags |= SESSION_SWITCH_PENDING;
     }
     if control.cleanup_faulted() {
@@ -339,189 +335,96 @@ fn result(
         flags,
         ticket,
         revision: control.revision,
-        generation: owner.generation,
-        wallet_epoch: owner.wallet_epoch,
-        changed: changed.into(),
-        reserved: 0,
+        generation: owner.selection.generation,
+        wallet_epoch: owner.selection.wallet_epoch,
     }
 }
 
-fn snapshot(status: VaultNativeStatus, ticket: u64, changed: bool) -> VaultSessionTransitionResult {
+fn snapshot(status: VaultNativeStatus, ticket: u64) -> VaultSessionTransitionResult {
     healthy_lock().map_or_else(VaultSessionTransitionResult::failure, |owner| {
-        let changed = owner
-            .session_control
-            .close_receipt
-            .as_ref()
-            .filter(|receipt| receipt.id == ticket && ticket != 0)
-            .map_or(changed, |receipt| receipt.changed);
-        result(&owner, status, ticket, changed)
+        result(&owner, status, ticket)
     })
 }
 
+/// Session state, the short admission permit and the native fault report. Lock
+/// and hidden close belong to [`vault_lifecycle_event`](super::lifecycle).
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_session_transition(
     event: u32,
-    now_ms: u64,
     ticket: u64,
 ) -> VaultSessionTransitionResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
-        let needs_ticket = matches!(
-            event,
-            SESSION_LOCK_STEP
-                | SESSION_LOCK_ABANDON
-                | SESSION_LOCK_FAILED
-                | SESSION_CLOSE_STEP
-                | SESSION_ADMISSION_END
-                | SESSION_LOCK_RECEIPT
-        );
-        if !(SESSION_LOCK_CLAIM..=SESSION_LOCK_RECEIPT).contains(&event)
-            || (needs_ticket && (ticket == 0 || ticket > i64::MAX as u64))
-            || ticket > i64::MAX as u64
-            || (!needs_ticket && event != SESSION_CLEANUP_FAILED && ticket != 0)
-        {
+        let valid = match event {
+            SESSION_STATE | SESSION_ADMISSION_BEGIN => ticket == 0,
+            SESSION_ADMISSION_END => ticket != 0 && ticket <= i64::MAX as u64,
+            SESSION_CLEANUP_FAILED => ticket <= i64::MAX as u64,
+            _ => false,
+        };
+        if !valid {
             return VaultSessionTransitionResult::failure(VaultNativeStatus::InvalidInput);
         }
-        if matches!(
-            event,
-            SESSION_LOCK_CLAIM
-                | SESSION_LOCK_STEP
-                | SESSION_LOCK_ABANDON
-                | SESSION_LOCK_FAILED
-                | SESSION_CLOSE_REQUEST
-                | SESSION_CLOSE_STEP
-        ) && cleanup_if_poisoned()
-        {
-            if matches!(event, SESSION_LOCK_CLAIM | SESSION_LOCK_STEP) {
-                crate::wallet_api::invalidate_pending();
-            }
-            return VaultSessionTransitionResult::failure(VaultNativeStatus::Internal);
+        if event == SESSION_STATE {
+            return snapshot(VaultNativeStatus::Ok, 0);
         }
-        let action = match event {
-            SESSION_STATE => return snapshot(VaultNativeStatus::Ok, 0, false),
-            SESSION_LOCK_RECEIPT => {
-                return healthy_lock().map_or_else(
-                    VaultSessionTransitionResult::failure,
-                    |owner| {
-                        let status = if owner.session_control.lock_receipt
-                            == Some((ticket, owner.generation, owner.wallet_epoch))
-                        {
-                            VaultNativeStatus::Ok
-                        } else {
-                            VaultNativeStatus::ViewingStale
-                        };
-                        result(&owner, status, ticket, false)
-                    },
-                );
-            }
-            SESSION_LOCK_STEP => return snapshot(lock_step(ticket, Some(now_ms)), ticket, false),
-            SESSION_CLOSE_STEP => return snapshot(close_step(ticket, now_ms), ticket, false),
-            SESSION_CLOSE_REQUEST => request_close(now_ms),
-            SESSION_LOCK_CLAIM
-            | SESSION_LOCK_ABANDON
-            | SESSION_LOCK_FAILED
-            | SESSION_ADMISSION_BEGIN
-            | SESSION_ADMISSION_END
-            | SESSION_CLEANUP_FAILED => (|| {
-                let _gate = crate::wallet_api::transition_gate()?;
-                let mut owner = healthy_lock()?;
-                let switching = owner.wallet_transition;
-                let generation = owner.generation;
-                let wallet_epoch = owner.wallet_epoch;
-                if event == SESSION_LOCK_CLAIM {
-                    owner
-                        .private_work
-                        .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+        let action = (|| {
+            let _gate = crate::wallet_api::transition_gate()?;
+            let mut owner = healthy_lock()?;
+            let switching = owner.selection.wallet_transition;
+            let generation = owner.selection.generation;
+            let control = &mut owner.lifecycle.session_control;
+            match event {
+                SESSION_ADMISSION_BEGIN => {
+                    if control.cleanup_faulted() {
+                        return Err(VaultNativeStatus::Internal);
+                    }
+                    if switching
+                        || control.admission_blocked()
+                        || control.admissions.len() >= MAX_ADMISSIONS
+                    {
+                        return Err(VaultNativeStatus::Pending);
+                    }
+                    let id = control.next_id()?;
+                    control.admissions.push(id);
+                    Ok(id)
                 }
-                let control = &mut owner.session_control;
-                match event {
-                    SESSION_LOCK_CLAIM => control.claim(Some(now_ms)).map(|id| (id, false)),
-                    SESSION_ADMISSION_BEGIN => {
-                        if control.cleanup_faulted() {
-                            return Err(VaultNativeStatus::Internal);
-                        }
-                        if switching
-                            || control.admission_blocked()
-                            || control.admissions.len() >= MAX_ADMISSIONS
-                        {
-                            return Err(VaultNativeStatus::Pending);
-                        }
-                        let id = control.next_id()?;
-                        control.admissions.push(id);
-                        Ok((id, false))
-                    }
-                    SESSION_ADMISSION_END => {
-                        if let Some(index) = control
-                            .admissions
-                            .iter()
-                            .position(|id| *id == ticket && ticket != 0)
-                        {
-                            control.admissions.swap_remove(index);
-                            Ok((0, false))
-                        } else {
-                            control.report_cleanup_fault();
-                            Err(VaultNativeStatus::InvalidHandle)
-                        }
-                    }
-                    SESSION_LOCK_ABANDON | SESSION_LOCK_FAILED => {
-                        if control.release_executor(ticket, event == SESSION_LOCK_FAILED) {
-                            if event == SESSION_LOCK_FAILED {
-                                control.retirement_owed = Some(RetirementDebt {
-                                    executor: ticket,
-                                    generation: control.lock_bumped_epoch.then_some(generation),
-                                    wallet_epoch,
-                                    draining: false,
-                                });
-                            }
-                            Ok((0, false))
-                        } else {
-                            Err(VaultNativeStatus::ViewingStale)
-                        }
-                    }
-                    SESSION_CLEANUP_FAILED => {
-                        control.fail_close(generation);
+                SESSION_ADMISSION_END => {
+                    if let Some(index) = control.admissions.iter().position(|id| *id == ticket) {
+                        control.admissions.swap_remove(index);
+                        Ok(0)
+                    } else {
                         control.report_cleanup_fault();
-                        Err(VaultNativeStatus::Internal)
+                        Err(VaultNativeStatus::InvalidHandle)
                     }
-                    _ => unreachable!("validated session command"),
                 }
-            })(),
-            _ => return VaultSessionTransitionResult::failure(VaultNativeStatus::InvalidInput),
-        };
-        if matches!(
-            event,
-            SESSION_ADMISSION_END | SESSION_LOCK_FAILED | SESSION_LOCK_ABANDON
-        ) && action.is_ok()
-        {
+                _ => {
+                    control.fail_close(generation);
+                    control.report_cleanup_fault();
+                    Err(VaultNativeStatus::Internal)
+                }
+            }
+        })();
+        if event == SESSION_ADMISSION_END && action.is_ok() {
             pay_retirement_owed();
         }
         match action {
-            Ok((ticket, changed)) => snapshot(VaultNativeStatus::Ok, ticket, changed),
-            Err(status) => {
-                if event == SESSION_LOCK_CLAIM && status != VaultNativeStatus::Pending {
-                    retire_failed_lock(None);
-                }
-                snapshot(status, 0, false)
-            }
+            Ok(ticket) => snapshot(VaultNativeStatus::Ok, ticket),
+            Err(status) => snapshot(status, 0),
         }
     })
     .unwrap_or_else(|_| VaultSessionTransitionResult::failure(VaultNativeStatus::Internal))
 }
 
-/// A JNI destination failure cannot strand an executor or a short admission
-/// whose id never reached its native owner. Release only the exact new grant.
+/// A JNI destination failure cannot strand a short admission whose id never
+/// reached its native owner. Release only the exact new grant.
 #[cfg(any(test, target_os = "android"))]
-pub(crate) fn session_delivery_failed(event: u32, now: u64, value: &VaultSessionTransitionResult) {
-    if value.status != VaultNativeStatus::Ok || value.ticket == 0 {
-        return;
+pub(crate) fn session_delivery_failed(event: u32, value: &VaultSessionTransitionResult) {
+    if event == SESSION_ADMISSION_BEGIN && value.status == VaultNativeStatus::Ok {
+        let _ = vault_session_transition(SESSION_ADMISSION_END, value.ticket);
     }
-    let rollback = match event {
-        SESSION_LOCK_CLAIM => SESSION_LOCK_ABANDON,
-        SESSION_ADMISSION_BEGIN => SESSION_ADMISSION_END,
-        _ => return,
-    };
-    let _ = vault_session_transition(rollback, now, value.ticket);
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod test_commands;
+#[cfg(test)]
+pub(in crate::viewing_api) mod tests;

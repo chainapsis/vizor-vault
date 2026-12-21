@@ -16,6 +16,9 @@ performed. Fix the reported environment failure before starting a new run.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import shutil
+import tempfile
 import json
 import math
 import platform
@@ -118,9 +121,20 @@ def keyboard_probe(device, output):
     architecture = platform.machine()
     if architecture not in {"arm64", "x86_64"}:
         raise PreflightError("unsupported Simulator host architecture")
-    command(["xcrun", "swiftc", "-parse-as-library", "-sdk", sdk,
-             "-target", f"{architecture}-apple-ios{IOS_MINIMUM_VERSION}-simulator",
-             SCRIPT / "capture-keyboard-probe.swift", "-o", bundle / "KeyboardProbe"], timeout=180)
+    source = SCRIPT / "capture-keyboard-probe.swift"
+    target = f"{architecture}-apple-ios{IOS_MINIMUM_VERSION}-simulator"
+    sdk_build = command(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-build-version"])
+    key = hashlib.sha256(source.read_bytes() + repr((sdk, sdk_build, target)).encode()).hexdigest()
+    cache = SCRIPT.parent / "artifacts/capture-preflight-cache" / key
+    cache.mkdir(parents=True, exist_ok=True)
+    binary = cache / "KeyboardProbe"
+    if not binary.is_file():
+        with tempfile.TemporaryDirectory(dir=cache) as temporary:
+            compiled = Path(temporary) / "KeyboardProbe"
+            command(["xcrun", "swiftc", "-parse-as-library", "-sdk", sdk,
+                     "-target", target, source, "-o", compiled], timeout=180)
+            compiled.replace(binary)
+    shutil.copy2(binary, bundle / "KeyboardProbe")
     info = {"CFBundleIdentifier": bundle_id, "CFBundleExecutable": "KeyboardProbe",
             "CFBundleName": "Capture keyboard probe", "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
@@ -157,7 +171,7 @@ def keyboard_probe(device, output):
             command(["xcrun", "simctl", "uninstall", device, bundle_id], timeout=120)
 
 
-def ios_checks(device, appearance, resources, owner, output, app=None):
+def ios_checks(device, appearance, resources, owner, output, app=None, *, skip_app_container=False):
     target = owned_device("ios", device, resources, owner)
     inventory = json.loads(command(["xcrun", "simctl", "list", "devices", "available", "--json"]))
     matches = [item for group in inventory["devices"].values() for item in group
@@ -173,7 +187,7 @@ def ios_checks(device, appearance, resources, owner, output, app=None):
         if info.get("CFBundleIdentifier") != PACKAGE:
             raise PreflightError("app is not the isolated public E2E bundle")
         command(["xcrun", "simctl", "install", device, app], timeout=180)
-    containers = {kind: str(ios_app_container(device, container=kind)) for kind in ("app", "data")}
+    containers = {} if skip_app_container else {kind: str(ios_app_container(device, container=kind)) for kind in ("app", "data")}
     return {"appearance": appearance, "containersAfterInstall": containers,
             "keyboard": keyboard_probe(device, output)}
 
@@ -212,7 +226,7 @@ def android_checks(device, appearance, resources, owner, output, adb):
             "keyguardShowing": False, "screenOn": True}
 
 
-def preflight(kind, *, device, appearance, resources, owner, output, app=None, adb="adb"):
+def preflight(kind, *, device, appearance, resources, owner, output, app=None, adb="adb", skip_app_container=False):
     if kind not in {"ios", "android"}:
         raise PreflightError("unsupported platform")
     if appearance not in {"light", "dark"}:
@@ -223,7 +237,7 @@ def preflight(kind, *, device, appearance, resources, owner, output, app=None, a
                "device": device, "owner": owner, "status": "FAIL",
                "inputValuesCaptured": False, "screenshotsCaptured": False}
     try:
-        receipt["checks"] = (ios_checks(device, appearance, resources, owner, output, app)
+        receipt["checks"] = (ios_checks(device, appearance, resources, owner, output, app, skip_app_container=skip_app_container)
                              if kind == "ios" else android_checks(device, appearance, resources, owner, output, adb))
         receipt["status"] = "PASS"
         return receipt

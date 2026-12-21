@@ -25,8 +25,6 @@ import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
-import 'package:vizor_vault/features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -48,8 +46,8 @@ import 'support/passphrase_fakes.dart';
 
 const _externalTitle = 'This address belongs to Vault 1';
 
-Finder _chunkedAddress(String address) => find.byWidgetPredicate(
-  (widget) => widget is VaultChunkedValue && widget.value == address,
+Finder _fullAddress(String address) => find.byWidgetPredicate(
+  (widget) => widget is AddressBlock && widget.address == address,
 );
 
 AddressVerification _verification(
@@ -187,8 +185,6 @@ void main() {
         ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf')),
       FontLoader('Young Serif')
         ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf')),
-      FontLoader('MaterialIcons')
-        ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')),
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
   });
@@ -287,7 +283,7 @@ void main() {
         result: (id, handle) => addressResult(id, handle, name: name),
       );
       final result = controller.verification!;
-      final address = _chunkedAddress(result.address);
+      final address = _fullAddress(result.address);
       final done = vaultControl(VaultSemanticIds.responseHideHome);
       for (final (x, left, right) in [
         (420.0, 0.0, 420.0),
@@ -452,7 +448,7 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          final fullAddress = _chunkedAddress(
+          final fullAddress = _fullAddress(
             addressFields(name)['address'] as String,
           );
           await tester.scrollUntilVisible(
@@ -515,13 +511,7 @@ void main() {
             24,
           );
           final address = find.byType(AddressBlock);
-          expect(
-            find.descendant(
-              of: address,
-              matching: find.byType(VaultChunkedValue),
-            ),
-            findsOneWidget,
-          );
+          expect(address, findsOneWidget);
           final titleParagraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: title, matching: find.byType(RichText)),
           );
@@ -596,7 +586,7 @@ void main() {
       );
       expect(find.text(_externalTitle), findsOneWidget);
       expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
-      expect(_chunkedAddress(address), findsOneWidget);
+      expect(_fullAddress(address), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
       await captureDesignSurface(
         tester,
@@ -820,7 +810,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final semantics = tester.ensureSemantics();
-      final fullAddress = _chunkedAddress(address);
+      final fullAddress = _fullAddress(address);
       expect(fullAddress, findsOneWidget);
       await tester.scrollUntilVisible(
         fullAddress,
@@ -829,11 +819,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fullAddress.hitTestable(), findsOneWidget);
-      expectAddressLayout(
-        tester,
-        fullAddress,
-        groups: reviewAddressGroups(address),
-      );
+      expectAddressLayout(tester, fullAddress);
 
       await tester.longPress(fullAddress);
       await tester.pumpAndSettle();
@@ -848,9 +834,9 @@ void main() {
       expect(
         spoken,
         ScreenCopy.fullAddress(address),
-        reason: 'Spoken grouping follows the complete visible address.',
+        reason: 'The spoken address is the complete visible address.',
       );
-      expect(spoken, contains(reviewAddressGroups(address).take(2).join(' ')));
+      expect(spoken, endsWith(address));
       final verification = controller.verification;
       expect(find.text('What this check confirms'), findsNothing);
       expect(find.textContaining('Checked the first 256'), findsNothing);

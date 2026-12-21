@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,10 +75,12 @@ void main() {
       try {
         await t.pumpWidget(
           host(
-            VaultStatusPanel(
+            VaultResult.embedded(
               icon: VaultGlyph.info,
               title: 'Viewing stopped',
-              primary: TextButton(onPressed: () {}, child: const Text('Close')),
+              actions: [
+                TextButton(onPressed: () {}, child: const Text('Close')),
+              ],
               supportDetails: const Text('Code: IOS-K03'),
             ),
           ),
@@ -92,11 +95,7 @@ void main() {
           find.ancestor(of: row, matching: find.byType(VaultSupportActions)),
           findsOneWidget,
         );
-        final button = find.descendant(
-          of: row,
-          matching: find.byType(TextButton),
-        );
-        final data = t.getSemantics(button).getSemanticsData();
+        final data = t.getSemantics(row).getSemanticsData();
         expect(data.label, 'Details for support');
         expect(data.flagsCollection.isButton, isTrue);
         expect(data.hasAction(SemanticsAction.tap), isTrue);
@@ -104,7 +103,7 @@ void main() {
         expect(find.text('Code: IOS-K03'), findsNothing);
         await t.tap(row);
         await t.pumpAndSettle();
-        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
         expect(find.text('Code: IOS-K03'), findsOneWidget);
         expect(t.takeException(), isNull);
       } finally {

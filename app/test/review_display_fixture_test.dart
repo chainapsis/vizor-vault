@@ -173,6 +173,14 @@ void main() {
         expectedBinding: source['review_binding'] as String,
       );
       expect(_presented(review), file['display']);
+      if (review.members.length == 1) {
+        final display = file['display'] as Map<String, dynamic>;
+        final spend = review.members.single.review.review;
+        expect(
+          spend.shieldedValueIncreaseZat,
+          display['shielded_value_increase_zat'],
+        );
+      }
     });
   }
 

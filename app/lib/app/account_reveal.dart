@@ -21,6 +21,7 @@ final class _AccountReveal {
   bool _showReceiveAddress = false;
   bool _receiveAddressOpening = false;
   bool _receiveQuantumSafe = false;
+  bool _leavingForScan = false;
 
   _PrivateRead? get read => _read;
   int get epoch => _epoch;
@@ -35,8 +36,8 @@ final class _AccountReveal {
       _app._privateOwner.isKind(PrivateOperationKind.account) &&
       _app._privateOwner.current!.phase == PrivateOperationPhase.closing;
   AppMessage get _expiredMessage => accountQuantumStorageAvailable
-      ? AppMessage.accountQrChoiceExpired
-      : AppMessage.accountQrExpired;
+      ? AppMessage.accountDisplayChoiceExpired
+      : AppMessage.accountDisplayExpired;
 
   String? get displayId {
     final display = this.display;
@@ -67,12 +68,18 @@ final class _AccountReveal {
   /// My address shows the Quantum-Safe address instead of the shielded one.
   bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
 
-  /// Quantum-Safe receive is available for the selected viewing context.
-  bool get quantumSafeReceiveAvailable => _showReceiveAddress;
-
   /// Connect Vizor Wallet offers the account QR with Quantum-Safe keys
   /// beside the shielded-only one, under the same conditions.
   bool get accountQuantumStorageAvailable => !_showReceiveAddress;
+
+  /// Done, Back or a revocation left the page. Its private pixels are already
+  /// gone and only native cleanup remains, so the shell shows the page it
+  /// opened from at once. Leaving for the scanner keeps the concealed page.
+  bool get leaving =>
+      _app.stage == AppStage.accountReveal &&
+      closing &&
+      _returnHomeAfterCleanup &&
+      !_leavingForScan;
 
   bool get waitingForReceiveAddress =>
       _app.stage == AppStage.accountReveal &&
@@ -109,22 +116,17 @@ final class _AccountReveal {
     if (receiveAddress) unawaited(reveal());
   }
 
-  /// Switches My address between the shielded and Quantum-Safe addresses. Only
-  /// one private display may exist, so the current one closes before the
-  /// chosen address is revealed.
-  Future<void> selectReceiveAddress({required bool quantumSafe}) async {
+  /// One display carries both addresses, so a switch only changes which one is
+  /// painted. The shielded address stays the same until Rotate.
+  void selectReceiveAddress({required bool quantumSafe}) {
     if (!_showReceiveAddress ||
         _receiveQuantumSafe == quantumSafe ||
-        (quantumSafe && !quantumSafeReceiveAvailable) ||
         _app.busy ||
         _app.homeConnectionBlocked) {
       return;
     }
-    final route = _app._state.stamp;
     _receiveQuantumSafe = quantumSafe;
     _notify();
-    if (display != null) await _app.closeAccountReveal(returnHome: false);
-    if (_app._state.stamp == route) await reveal();
   }
 
   Future<void> rotateReceiveAddress() async {
@@ -147,7 +149,12 @@ final class _AccountReveal {
       return;
     }
     final wallet = _app._sessionRevision;
-    await _app.closeAccountReveal();
+    _leavingForScan = true;
+    try {
+      await _app.closeAccountReveal();
+    } finally {
+      _leavingForScan = false;
+    }
     if (wallet == _app._sessionRevision &&
         _app._active &&
         _app.stage == AppStage.shell) {
@@ -189,16 +196,12 @@ final class _AccountReveal {
     final read = _PrivateRead(id, lease);
     _read = read;
     _id = id;
-    final quantumSafeReveal =
-        quantumStorage || (_showReceiveAddress && _receiveQuantumSafe);
-
     message = null;
     _app._consumeSetupCompletedMessage();
     _notify();
     try {
       if (_app._disposed || epoch != _epoch || !_app._active) return;
       final account = _client;
-      final quantumSafe = _showReceiveAddress && _receiveQuantumSafe;
       final result = await NativeOutcome.capture(() {
         if (quantumStorage) {
           if (account is QuantumStorageAccountClient) {
@@ -207,12 +210,6 @@ final class _AccountReveal {
           throw const NativeFailure('account_unavailable');
         }
         if (!_showReceiveAddress) return account.reveal(id);
-        if (quantumSafe) {
-          if (account is QuantumSafeAddressAccountClient) {
-            return account.revealQuantumSafeAddress(id);
-          }
-          throw const NativeFailure('account_unavailable');
-        }
         if (account is ReceiveAddressAccountClient) {
           return account.revealReceiveAddress(id);
         }
@@ -220,9 +217,7 @@ final class _AccountReveal {
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
       if (_showReceiveAddress != (display.receiveAddress != null) ||
-          display.quantumSafe != quantumSafe ||
-          display.carriesQuantumStorage != quantumStorage ||
-          quantumSafe != (_showReceiveAddress && _receiveQuantumSafe)) {
+          display.carriesQuantumStorage != quantumStorage) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }
@@ -277,14 +272,18 @@ final class _AccountReveal {
                 'vault_expired' => _expiredMessage,
                 // A Quantum-Safe reveal refused for its viewing context or
                 // selection is unavailable now, not a sign of damaged custody.
-                'vault_unavailable' || 'vault_denied' when quantumSafeReveal =>
+                'vault_unavailable' || 'vault_denied'
+                    when quantumStorage || _showReceiveAddress =>
                   AppMessage.accountRevealActive,
                 'vault_denied' || 'vault_cancelled' =>
                   failure.diagnostic == null
                       ? null
-                      : AppMessage.accountRevealStorage,
+                      : AppMessage.accountRevealActive,
                 'vault_storage' => AppMessage.custodyCleanupUncertain,
-                _ => AppMessage.accountRevealStorage,
+                _ =>
+                  failure is CustodyFault
+                      ? AppMessage.accountRevealStorage
+                      : AppMessage.accountRevealActive,
               };
       } else if (failure is CustodyFault) {
         await _app._latePrivateFault(read, failure, phrase: false);
@@ -323,7 +322,7 @@ final class _AccountReveal {
       _app.connectionIntroductionPending = false;
       changed = true;
     }
-    if (_app.recoveryMessage == AppMessage.accountQrPresentationFailed) {
+    if (_app.recoveryMessage == AppMessage.accountDisplayFailed) {
       _app.recoveryMessage = null;
       changed = true;
     }
@@ -430,7 +429,7 @@ final class _AccountReveal {
       _app._settleOperation(lease, PrivateCloseOutcome.released);
       if (!_app._disposed && epoch == this.epoch) {
         if (returnHomeAfterCleanup) {
-          if (this.message == AppMessage.accountQrPresentationFailed) {
+          if (this.message == AppMessage.accountDisplayFailed) {
             _app.recoveryMessage = this.message;
           }
           _app._dispatch(AppEvent.closeAccount, from: route);

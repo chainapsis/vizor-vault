@@ -20,159 +20,159 @@ internal sealed class AndroidCameraSession(
 
     @Volatile var currentCapture: ScanCaptureRecord? = null
         private set
+    private var permissionResult: MethodChannel.Result? = null
 
     fun handlePermission(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "permission") {
             result.notImplemented()
-        } else if (call.arguments != null) {
+            return
+        }
+        if (call.arguments != null) {
             result.error("invalid_argument", "permission takes no arguments.", null)
-        } else if (!host.isForeground) {
-            result.error("camera_inactive", "Camera request is not active.", null)
-        } else if (
+            return
+        }
+        val pending = permissionResult != null
+        if (!pending) {
+            permissionResult = result
+        }
+        val status = if (
             ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        ) {
-            result.success(true)
-        } else if (activity.admissionRefusal(Admit.START) != null) {
-            result.error("camera_resource_limit", "Camera request is busy.", null)
-        } else {
-            val ticket = try { host.cameraPermission.reserve { outcome ->
-                outcome.fold({ result.success(it) }, { error ->
-                    val code = if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE)
-                        "camera_inactive" else "camera_unavailable"
-                    result.error(code, "Camera request did not complete.", null)
-                })
-            } } catch (error: Exception) {
-                val code = if ((error as? VaultFailure)?.code == VaultFailureCode.BUSY)
-                    "camera_resource_limit" else "camera_unavailable"
-                result.error(code, "Camera request could not start.", null)
-                return
-            }
-            try {
-                if (!host.cameraPermission.arm(ticket.requestCode)) {
-                    host.cameraPermission.fail(ticket.requestCode)
-                    return
-                }
-                host.accountHandler.postDelayed(
-                    { host.cameraPermission.expire(ticket.requestCode) },
-                    AndroidCameraPermissionGate.ARM_WINDOW_MS,
-                )
-                val reply = object : MethodChannel.Result {
-                    override fun success(value: Any?) {
-                        val accepted = value as? Map<*, *>
-                        if (accepted?.keys != setOf("version", "accepted") ||
-                            accepted["version"] !is Int || accepted["version"] != 1 ||
-                            accepted["accepted"] != true ||
-                            !host.cameraPermission.markLaunched(ticket.requestCode)) {
-                            host.cameraPermission.fail(ticket.requestCode)
-                            return
-                        }
-                        try {
-                            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode)
-                        } catch (_: Exception) {
-                            host.cameraPermission.fail(ticket.requestCode)
-                        }
-                    }
-
-                    override fun error(code: String, message: String?, details: Any?) {
-                        host.cameraPermission.fail(ticket.requestCode)
-                    }
-
-                    override fun notImplemented() {
-                        host.cameraPermission.fail(ticket.requestCode)
-                    }
-                }
-                val channel = host.accountChannel
-                if (channel == null) host.cameraPermission.fail(ticket.requestCode)
-                else channel.invokeMethod(
-                    "cameraPermissionTicketArmed",
-                    mapOf("version" to 1),
-                    reply,
-                )
-            }
-            catch (_: Exception) {
-                host.cameraPermission.fail(ticket.requestCode)
-            }
+        ) CameraOsStatus.AUTHORIZED else CameraOsStatus.NOT_DETERMINED
+        val outcome = activity.lifecycleDriver.permissionEvent(
+            LifecycleEvent.PERMISSION_REQUEST,
+            status.toLong(),
+            activity.admissionFacts(),
+        )
+        val code = cameraPermissionReply(outcome)
+        if (code != 0) {
+            if (pending) deliverPermissionCode(code, result) else completePermissionReply(code)
         }
     }
 
+    private fun sendPermission(event: Int, ticket: Long) {
+        val result = activity.lifecycleDriver.permissionEvent(event, ticket)
+        if (!cameraStatusOK(result.status)) completePermissionReply(LifecycleReply.PERMISSION_UNAVAILABLE)
+    }
+
     fun completePermission(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        val snapshot = activity.lifecycleDriver.permissionSnapshot(0)
+        if (snapshot.ticket == 0L || snapshot.requestCode != requestCode) return
         val cameraIndex = permissions.indexOf(Manifest.permission.CAMERA)
         val granted =
             cameraIndex >= 0 &&
                 grantResults.getOrNull(cameraIndex) == PackageManager.PERMISSION_GRANTED
-        host.cameraPermission.complete(requestCode, granted)
+        sendPermission(
+            if (granted) LifecycleEvent.PERMISSION_GRANTED else LifecycleEvent.PERMISSION_DENIED,
+            snapshot.ticket,
+        )
+    }
+
+    fun permissionChanged() {
+        val snapshot = activity.lifecycleDriver.permissionSnapshot(0)
+        if (snapshot.ticket == 0L) return
+        when (snapshot.phase) {
+            PermissionPhase.ARM -> sendPermissionArmed(snapshot.ticket)
+            PermissionPhase.PROMPT -> launchPermission(snapshot.ticket, snapshot.requestCode)
+            PermissionPhase.COMPLETE, PermissionPhase.REVOKED ->
+                if (snapshot.outcome != 0) completePermissionReply(snapshot.outcome)
+        }
+        // High-bit marker plus phase in bits 60..62: Rust verifies this ack.
+        val ack = snapshot.ticket or (1L shl 63) or
+            ((snapshot.phase.toLong() and 0x7L) shl 60)
+        sendPermission(LifecycleEvent.EFFECTS_DONE, ack)
+    }
+
+    private fun sendPermissionArmed(ticket: Long) {
+        val fail = { sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket) }
+        val channel = host.accountChannel
+        if (channel == null) { fail(); return }
+        try {
+            channel.invokeMethod("cameraPermissionTicketArmed", mapOf("version" to 1),
+                object : MethodChannel.Result {
+                    override fun success(value: Any?) {
+                        val accepted = value as? Map<*, *>
+                        val ok = accepted?.keys == setOf("version", "accepted") &&
+                            accepted["version"] is Int && accepted["version"] == 1 &&
+                            accepted["accepted"] == true
+                        sendPermission(
+                            if (ok) LifecycleEvent.PERMISSION_ARMED else LifecycleEvent.PERMISSION_FAILED,
+                            ticket,
+                        )
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { fail() }
+                    override fun notImplemented() { fail() }
+                }
+            )
+        } catch (_: Exception) { fail() }
+    }
+
+    private fun launchPermission(ticket: Long, requestCode: Int) {
+        if (requestCode !in 0x5e00..0xffff) {
+            sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket)
+            return
+        }
+        try {
+            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCode)
+        } catch (_: Exception) {
+            sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket)
+        }
+    }
+
+    private fun completePermissionReply(code: Int) {
+        val result = permissionResult ?: return
+        permissionResult = null
+        deliverPermissionCode(code, result)
+    }
+
+    private fun deliverPermissionCode(code: Int, result: MethodChannel.Result) {
+        runCatching {
+            when (code) {
+                LifecycleReply.PERMISSION_GRANTED -> result.success(true)
+                LifecycleReply.PERMISSION_DENIED -> result.success(false)
+                LifecycleReply.BUSY ->
+                    result.error("camera_resource_limit", "Camera request is busy.", null)
+                LifecycleReply.INTERRUPTED ->
+                    result.error("camera_inactive", "Camera request is not active.", null)
+                else -> result.error("camera_unavailable", "Camera request did not complete.", null)
+            }
+        }
     }
 
     internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources): ScanCaptureRecord? {
         val scope = host.nativeScope ?: return null
-        if (!scope.owner.isCurrent || !activity.isCameraActive(admission) || currentCapture?.presentationReleased == false) return null
+        if (!scope.owner.isCurrent || currentCapture?.presentationReleased == false) return null
         val sourceGeneration = if (admission.purpose == CameraPurpose.UNIFIED)
-            activity.unifiedScans.captureSourceGeneration(admission.handle) ?: return null else admission.generation
+            activity.unifiedScans.captureSourceGeneration(admission.handle) ?: admission.generation else admission.generation
         val record = ScanCaptureRecord(ScanCaptureSource(scope.captureRootGeneration, scope.id, admission.handle,
             sourceGeneration, admission), resources)
-        if (!activity.cameraAdmissions.associateRecord(admission, record)) return null
         currentCapture = record
-        if (admission.purpose == CameraPurpose.SHARED_SPEND && !activity.sharedSpends.attachCapture(scope.id, admission.handle, record)) {
+        if (admission.purpose == CameraPurpose.REQUEST_REVIEW && !activity.sharedSpends.attachCapture(scope.id, admission.handle, record)) {
             record.failCleanup()
         }
         return record
     }
 
-    internal fun acquireCaptureUse(record: ScanCaptureRecord): AndroidVaultStorageGate.Use? {
-        val scope = host.nativeScope ?: return null
-        if (currentCapture !== record || scope.captureRootGeneration != record.source.rootGeneration || !scope.owner.isCurrent) return null
-        return scope.owner.acquireUse()
-    }
-
-    /** firstVideoFrame metadata only. Do not reuse this read-only check for scan/start/ACK admission. */
-    internal fun cameraPreviewPresentation(record: ScanCaptureRecord, physical: CameraAdmission,
-        viewId: Int): CapturePreviewPresentation? {
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
-        val scope = host.nativeScope ?: return null
-        if (currentCapture !== record || record.source.admission !== physical || physical.viewId != viewId ||
-            scope.captureRootGeneration != record.source.rootGeneration || scope.id != record.source.id || !scope.owner.isCurrent ||
-            activity.cameraAdmissions.recordFor(physical) !== record || activity.admissionRefusal(Admit.CAMERA) != null ||
-            unifiedPrivacyPending || addressPrivacyPending ||
-            host.appPrivacyCover.held) return null
-        val consumer = activity.cameraAdmissions.currentConsumer(physical) ?: return null
-        if (consumer.token != physical.token || consumer.viewId != viewId || consumer.generation != physical.generation) return null
-        return record.previewPresentation
-    }
-
     internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) {
-        if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration ||
-            activity.cameraAdmissions.recordFor(admission) !== record) return
+        if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration) return
         when (admission.purpose) {
             CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(admission.handle, reason)
-            CameraPurpose.SHARED_SPEND -> activity.sharedSpends.cancelHandle(admission.handle)
+            CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(admission.handle)
             CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(admission.handle)
-        }
-    }
-
-    internal fun captureCleanupFailed(record: ScanCaptureRecord) {
-        if (currentCapture !== record) return
-        host.nativeScope?.takeIf { it.captureRootGeneration == record.source.rootGeneration }?.owner?.block()
-        val recipient = WeakReference(activity)
-        val exactRecord = WeakReference(record)
-        activity.runOnUiThread {
-            val owner = recipient.get()
-            val capture = exactRecord.get()
-            if (owner != null && capture != null) owner.scanSession.deliverCaptureFault(capture)
         }
     }
 
     protected fun deliverCaptureFault(record: ScanCaptureRecord) {
         if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration) return
-        if (record.source.admission.purpose == CameraPurpose.UNIFIED)
-            activity.unifiedScans.cameraFailure(record.source.handle, VaultFailureCode.STORAGE)
+        if (record.purpose == CameraPurpose.UNIFIED)
+            activity.unifiedScans.cameraFailure(record.currentHandle, VaultFailureCode.STORAGE)
     }
 
     protected fun <T> joinCaptureCancellation(id: String, handle: String?,
         nativeCleanup: (ScanCaptureRecord?, (Result<T>) -> Unit) -> Unit, completion: (Result<T>) -> Unit) {
         val scope = host.nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
-            (handle == null || it.selectedBinding?.handle == handle || it.source.admission.purpose == CameraPurpose.SHARED_SPEND && it.source.handle == handle) }
+            (handle == null || it.currentHandle == handle) }
         if (record == null) { nativeCleanup(null, completion); return }
         var captureResult: Result<Unit>? = null
         var nativeResult: Result<T>? = null
@@ -184,13 +184,7 @@ internal sealed class AndroidCameraSession(
             completion(if (capture.isFailure) Result.failure(capture.exceptionOrNull()!!) else nativeResult!!)
         }
         val closed: (Result<Unit>) -> Unit = { outcome -> activity.runOnUiThread { captureResult = outcome; deliverIfJoined() } }
-        val binding = record.selectedBinding
-        val address = record.selectedAddressHandle
-        try {
-            if (binding != null) record.cancelSelected(binding, closed)
-            else if (address != null) record.cancelSelectedAddress(record.source, address, closed)
-            else record.close(closed)
-        }
+        try { record.close(closed) }
         catch (failure: Exception) { captureResult = Result.failure(failure) }
         nativeCleanup(record) { outcome -> activity.runOnUiThread { nativeResult = outcome; deliverIfJoined() } }
     }
@@ -199,16 +193,13 @@ internal sealed class AndroidCameraSession(
         val record = currentCapture?.takeIf { it.source.id == id } ?: return true
         val scope = host.nativeScope ?: return false
         if (scope.captureRootGeneration != record.source.rootGeneration) return false
-        if (handle != null && handle != (record.selectedBinding?.handle ?: record.source.handle)) return false
-        if (record.source.admission.purpose == CameraPurpose.UNIFIED) return record.closedAndDrained
+        if (handle != null && handle != record.currentHandle) return false
+        if (record.purpose == CameraPurpose.UNIFIED) return record.closedAndDrained
         return record.acknowledgeDirectHidden(record.source) && releaseCaptureSlot(record)
     }
 
     protected fun releaseCaptureSlot(record: ScanCaptureRecord): Boolean {
         if (currentCapture !== record || !record.presentationReleased) return false
-        val current = activity.cameraAdmissions.recordFor(record.source.admission)
-        if (current === record) { if (!activity.cameraAdmissions.complete(record.source.admission)) return false }
-        else if (activity.cameraAdmissions.hasOwner) return false
         val scope = host.nativeScope?.takeIf { it.captureRootGeneration == record.source.rootGeneration }
         val terminal = scope?.pendingFinish
         if (scope != null && terminal != null) { scope.pendingFinish = null; host.finishScope(scope, terminal) }
@@ -217,10 +208,4 @@ internal sealed class AndroidCameraSession(
 
     internal fun canDeliverCameraPreflight(): Boolean = host.screenIsInteractive() &&
         activity.admissionRefusal(Admit.CAMERA, AdmissionFact.FOREGROUND) == null
-
-    internal fun cameraAllowed(handle: String): Boolean =
-        activity.admissionRefusal(Admit.CAMERA) == null && !unifiedPrivacyPending && (!activity.unifiedScans.hasOwner || activity.unifiedScans.allowsCamera(handle)) &&
-            !addressPrivacyPending &&
-            (!activity.sharedSpends.hasOwner || activity.sharedSpends.allowsCamera(handle)) &&
-            (!activity.addressScans.hasOwner || activity.addressScans.allowsCamera(handle))
 }

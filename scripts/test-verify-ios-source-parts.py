@@ -210,6 +210,10 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 destination.mkdir(parents=True)
                 if create_request_frames:
                     (destination / "frames.json").write_text("public request frames")
+            elif "preseeded-e2e-wallet-fixture" in arguments:
+                destination = Path(arguments[-1])
+                destination.mkdir(parents=True)
+                (destination / "manifest.json").write_text("public wallet fixture")
             elif "package_signing_round_app_e2e" in arguments:
                 if create_signing_round:
                     destination = Path(arguments[-1])
@@ -287,7 +291,10 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             self.assertEqual(
                 (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
                 b"request")
-            self.assertEqual(commands, [])
+            self.assertEqual(commands, [[
+                "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                "preseeded-e2e-wallet-fixture", str(packaged / "preseeded-wallet"),
+            ]])
 
     def test_retired_sign_and_batch_types_are_rejected_before_packaging(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -342,6 +349,8 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             )
             self.assertFalse((packaged / "passphrase-hidden").exists())
             self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
+            self.assertEqual((packaged / "preseeded-wallet/manifest.json").read_text(),
+                             "public wallet fixture")
             signing_commands = [
                 command for command in commands
                 if "package_signing_round_app_e2e" in command
@@ -511,7 +520,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
         self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
-        handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
+        handler = bridge.split("func handleSigningRoundEvent", 1)[1].split(
             "private func completeUnifiedSelectedCleanup", 1,
         )[0]
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
@@ -584,8 +593,8 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         main = block.split("DispatchQueue.main.async {", 1)[1]
         guard = "#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)"
         self.assertIn(guard, main)
-        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)"),
-                        main.index("completion(value ?? nil)"))
+        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(ticket: ticket, result: value)"),
+                        main.index("completion(value)"))
         event = bridge.split('event: { [unowned self] value in', 1)[1].split('})', 1)[0]
         self.assertIn(guard, event)
         self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('sendScanEvent(.unifiedScanEvent, arguments: value)'))
@@ -594,7 +603,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn('"status": Int(result.status)', source)
         self.assertIn("guard let sourcePartBoundary else { return }", source)
         self.assertIn("frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)", source)
-        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)", source)
+        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: self.admission)", source)
         self.assertNotIn("let sourcePartInput = admission.purpose", source)
         self.assertIn("recordSourcePartNeutralCompletion(response)", source)
 

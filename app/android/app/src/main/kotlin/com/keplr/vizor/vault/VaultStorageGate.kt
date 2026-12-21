@@ -129,14 +129,9 @@ internal class AndroidVaultStorageGate {
         private var running = false
         private var consumed = false
         private var closeRequested = false
-        fun belongsTo(gate: AndroidVaultStorageGate): Boolean = this@AndroidVaultStorageGate === gate
         fun requireCurrent() = synchronized(lock) {
             requireAvailable()
             if (removal !== this) throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        fun requireUncommitted() = synchronized(lock) {
-            requireCurrent()
-            if (consumed || closeRequested) throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         fun <T> commit(body: () -> T): T {
             synchronized(lock) {
@@ -171,12 +166,16 @@ internal interface PrivateWork {
     fun begin(): Long?
     fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean
     fun retirement(ticket: Long): PrivateWorkRetirement
+    fun retained(ticket: Long, facts: Int): Boolean
     fun end(ticket: Long)
     fun fault()
     val faulted: Boolean
 }
 
-internal enum class PrivateWorkPhase(val raw: Int) { PRIVATE(1), RETAINED(2), SIGNING_DISPLAY(3) }
+internal enum class PrivateWorkPhase(val raw: Int) {
+    PRIVATE(PrivateWorkCode.PHASE_PRIVATE), RETAINED(PrivateWorkCode.PHASE_RETAINED),
+    SIGNING_DISPLAY(PrivateWorkCode.PHASE_SIGNING_DISPLAY),
+}
 internal enum class PrivateWorkRetirement { LIVE, INACTIVE, BACKGROUND, LOCK, UNKNOWN }
 
 /// A bridge failure reads as faulted; the same library serves every call.
@@ -187,25 +186,17 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
     override fun retirement(ticket: Long): PrivateWorkRetirement =
         when (runCatching { NativeBridge.workRetirement(ticket) }.getOrDefault(-1)) {
             0 -> PrivateWorkRetirement.LIVE
-            1 -> PrivateWorkRetirement.INACTIVE
-            2 -> PrivateWorkRetirement.BACKGROUND
-            3 -> PrivateWorkRetirement.LOCK
+            PrivateWorkCode.RETIRE_INACTIVE -> PrivateWorkRetirement.INACTIVE
+            PrivateWorkCode.RETIRE_BACKGROUND -> PrivateWorkRetirement.BACKGROUND
+            PrivateWorkCode.RETIRE_LOCK -> PrivateWorkRetirement.LOCK
             else -> PrivateWorkRetirement.UNKNOWN.also { fault() }
         }
+    override fun retained(ticket: Long, facts: Int) = runCatching { NativeBridge.workRetained(ticket, facts) == 1 }.getOrDefault(false)
     override fun end(ticket: Long) {
         if (runCatching { NativeBridge.workEnd(ticket) }.getOrNull() != 0) fault()
     }
     override fun fault() { runCatching { NativeBridge.workFault(kind) } }
     override val faulted get() = runCatching { NativeBridge.workFaults() != 0 }.getOrDefault(true)
-
-    companion object {
-        const val ADDRESS_SCAN = 1
-        const val SECRET_REVEAL = 2
-        const val SIGNING_ROUND = 3
-        const val UNIFIED_SCAN = 4
-        const val CREDENTIAL = 5
-        const val SETUP = 6
-    }
 }
 
 /**
@@ -216,7 +207,6 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
 internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
     private val owners = linkedSetOf<PrivateWorkRegistration>()
     val hasWork: Boolean get() = owners.isNotEmpty()
-    val hasLiveWork: Boolean get() = owners.any { it.live }
     fun ownsRoot(root: AndroidVaultStorageGate.Owner): Boolean = root.privateWork in owners
 
     fun begin(kind: Int, retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {
@@ -224,6 +214,16 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
         val ticket = work.begin() ?: return null
         return PrivateWorkRegistration(kind, work, ticket, retire) { owners.remove(it) }
             .also { owners.add(it) }
+    }
+
+    fun adopt(registration: PrivateWorkRegistration, root: AndroidVaultStorageGate.Owner,
+        dispatch: (() -> Unit) -> Unit, protect: () -> Unit): Boolean {
+        if (root.privateWork != null || registration !in owners) return false
+        root.privateWork = registration
+        root.whenDrained { clean -> dispatch {
+            if (!registration.end(confirmed = clean)) protect()
+        } }
+        return true
     }
 
     fun bind(kind: Int, root: AndroidVaultStorageGate.Owner,
@@ -242,30 +242,6 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
         // The callback can end itself or another exact owner.
         owners.toList().forEach { it.applyRetirement() }
     }
-
-    /** Joins exact owner receipts; membership or a Rust pending mask is no drain receipt. */
-    fun applyRetirementsAndJoin(completion: (Boolean) -> Unit): () -> Unit {
-        val snapshot = owners.toList()
-        if (snapshot.isEmpty()) { completion(true); return {} }
-        var remaining = snapshot.size
-        var confirmed = true
-        var replied = false
-        snapshot.forEach { owner -> owner.whenEnded { clean ->
-            if (replied) return@whenEnded
-            confirmed = confirmed && clean
-            remaining--
-            if (remaining == 0) { replied = true; completion(confirmed) }
-        } }
-        snapshot.forEach { it.applyRetirement() }
-        // Deadline failure is not a cleanup receipt: retain each exact debt.
-        return {
-            if (!replied) {
-                replied = true
-                snapshot.forEach { it.faultIfPending() }
-                completion(false)
-            }
-        }
-    }
 }
 
 internal class PrivateWorkRegistration(
@@ -276,12 +252,16 @@ internal class PrivateWorkRegistration(
     private val detach: (PrivateWorkRegistration) -> Unit,
 ) {
     private var retire: ((PrivateWorkRetirement) -> Unit)? = retire
+    var protectedDeadline = false
     private var retirementApplied = false
     private var ended = false
     private var cleanupConfirmed = false
     private val endWaiters = mutableListOf<(Boolean) -> Unit>()
     val faulted: Boolean get() = work.faulted
     val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
+    /** Rust decides whether this exact work may keep its display. */
+    fun retained(closing: Boolean, rootLost: Boolean): Boolean =
+        !ended && work.retained(ticket, (if (closing) RetainFact.CLOSING else 0) or (if (rootLost) RetainFact.ROOT_LOST else 0))
 
     fun phase(phase: PrivateWorkPhase): Boolean {
         if (ended || retirementApplied) return false
@@ -312,7 +292,6 @@ internal class PrivateWorkRegistration(
     }
 
     fun fault() = work.fault()
-    fun faultIfPending() { if (!ended) work.fault() }
     fun whenEnded(completion: (Boolean) -> Unit) {
         if (ended) completion(cleanupConfirmed) else endWaiters.add(completion)
     }

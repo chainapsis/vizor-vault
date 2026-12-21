@@ -115,19 +115,29 @@ pub(super) fn assert_review_authority_faults(
         ),
     ] {
         // SAFETY: Each exact 32-byte public binding remains immutable through the call.
-        let rejected =
-            unsafe { crate::vault_round_approve(handle, observed.as_ptr(), observed.len()) };
+        let rejected = unsafe {
+            crate::vault_round_approve(
+                handle,
+                observed.as_ptr(),
+                observed.len(),
+                crate::round_api::NOW_MS,
+            )
+        };
         assert_eq!(rejected.status, status);
         assert_eq!(rejected.lease.bytes, [0; 32]);
-        assert_eq!(rejected.action_remaining_ms, 0);
     }
     // A refused foreign capability/binding must not consume the current review.
     // SAFETY: The original exact binding remains readable and immutable for the call.
-    let approved =
-        unsafe { crate::vault_round_approve(review.clone(), binding.as_ptr(), binding.len()) };
+    let approved = unsafe {
+        crate::vault_round_approve(
+            review.clone(),
+            binding.as_ptr(),
+            binding.len(),
+            crate::round_api::NOW_MS,
+        )
+    };
     assert_eq!(approved.status, VaultNativeStatus::Ok);
     assert_ne!(approved.lease.bytes, [0; 32]);
-    assert!(approved.action_remaining_ms > 0);
     assert_eq!(
         crate::vault_round_rollback(approved.lease),
         VaultNativeStatus::Ok
@@ -650,24 +660,31 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         .account_export_with_passphrase(&passphrase)
         .unwrap();
     assert_eq!(account.account_commitment, selection.account_commitment);
-    let seed = hex::decode(concat!(
-        "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
-        "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
-    ))
-    .unwrap();
-    let fixture = vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
-        &seed,
-        0,
-        true,
-        crate::selected_network(),
-    )
-    .unwrap();
-    assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
-    SigningRequest::new(
-        RequestId::new([0xc8; 32]),
-        crate::selected_network(),
-        account.account_commitment,
-        fixture.signer_pczt,
-    )
-    .unwrap()
+    static REQUESTS: [std::sync::OnceLock<SigningRequest>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    REQUESTS[crate::selected_network() as usize - 1]
+        .get_or_init(|| {
+            let seed = hex::decode(concat!(
+                "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+                "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+            ))
+            .unwrap();
+            let fixture =
+                vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+                    &seed,
+                    0,
+                    true,
+                    crate::selected_network(),
+                )
+                .unwrap();
+            assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+            SigningRequest::new(
+                RequestId::new([0xc8; 32]),
+                crate::selected_network(),
+                account.account_commitment,
+                fixture.signer_pczt,
+            )
+            .unwrap()
+        })
+        .clone()
 }

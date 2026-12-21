@@ -116,6 +116,20 @@ void main() {
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
   }
 
+  testWidgets('Next reveals the confirmation above Open', (tester) async {
+    await mountInput(tester);
+    tester.view.physicalSize = const Size(360, 667);
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(find.bySemanticsLabel('Confirm extra word'));
+    expect(rect.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
+    expect(
+      rect.top,
+      greaterThanOrEqualTo(tester.getRect(find.byType(Scrollable).first).top),
+    );
+  });
+
   testWidgets('screenshot sheet over extra-word entry keeps typed input', (
     tester,
   ) async {
@@ -195,17 +209,18 @@ void main() {
       for (final element in reveals) {
         expect(
           tester
-              .widget<Opacity>(
+              .widget<FadeTransition>(
                 find
                     .descendant(
                       of: find.byElementPredicate(
                         (candidate) => identical(candidate, element),
                       ),
-                      matching: find.byType(Opacity),
+                      matching: find.byType(FadeTransition),
                     )
                     .first,
               )
-              .opacity,
+              .opacity
+              .value,
           1,
         );
       }

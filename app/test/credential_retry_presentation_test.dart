@@ -42,6 +42,14 @@ Future<void> _paint(WidgetTester tester) async {
   }
 }
 
+/// Lets the Vault keyboard finish entering or leaving. The first frame after
+/// an ask starts its clock.
+Future<void> _keyboardTravel(WidgetTester tester) async {
+  await _paint(tester);
+  await tester.pump(const Duration(milliseconds: 300));
+  await _paint(tester);
+}
+
 Finder get _primary => find.byType(VaultSecretTextField).first;
 Finder get _confirmation => find.byType(VaultSecretTextField).last;
 
@@ -156,6 +164,7 @@ void main() {
       ),
     );
     await _paint(tester);
+    if (keyboard != null) await _keyboardTravel(tester);
     return (native, controller);
   }
 
@@ -851,6 +860,7 @@ void main() {
           isTrue,
         );
         expect(tester.testTextInput.hasAnyClients, isFalse);
+        await _keyboardTravel(tester);
         await key('key.97');
         controller.clearForPrivacy();
         await _paint(tester);
@@ -923,6 +933,7 @@ void main() {
       await _paint(tester);
       expect(native.comparisons, 1);
       expect(calls, ['passwordKeyboardRead', 'passwordKeyboardRead']);
+      await _keyboardTravel(tester);
       expect(find.byType(VaultPasswordKeyboard), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isTrue);
       expect(
@@ -959,7 +970,7 @@ void main() {
       await tester.tap(
         vaultControl('${VaultSemanticIds.passwordKeyboard}.system'),
       );
-      await _paint(tester);
+      await _keyboardTravel(tester);
       expect(find.byType(VaultPasswordKeyboard), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isTrue);
       // The switch is for this prompt; it neither saves nor re-reads.
@@ -1123,7 +1134,7 @@ void main() {
         '${VaultSemanticIds.passwordKeyboard}.system',
       );
       await tester.tap(system);
-      await _paint(tester);
+      await _keyboardTravel(tester);
       expect(find.byType(VaultPasswordKeyboard), findsNothing);
       for (final field in fields) {
         expect(field.controller.isEmpty, isTrue);

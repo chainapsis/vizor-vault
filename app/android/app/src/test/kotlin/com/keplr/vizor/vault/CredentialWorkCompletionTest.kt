@@ -87,12 +87,12 @@ class CredentialWorkCompletionTest {
         }
     }
 
-    @Test fun quantumSafeAddressReachesTheAccountRevealStartOnlyAsACredentialOperation() {
+    @Test fun receiveAddressesReachTheAccountRevealStartOnlyAsACredentialOperation() {
         // Routed to the account reveal parser: a malformed id is refused before admission.
-        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+        assertEquals(listOf("invalid_argument"), send("revealReceiveAddress",
             mapOf("operation" to operation, "version" to 1, "id" to "zz")))
         // Without its credential operation it is never admitted.
-        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+        assertEquals(listOf("invalid_argument"), send("revealReceiveAddress",
             mapOf("version" to 1, "id" to "a".repeat(64))))
         assertTrue(WorkLogObserver.observed.isEmpty())
     }
@@ -116,26 +116,6 @@ class CredentialWorkCompletionTest {
         assertEquals("done", (replies.single() as Map<*, *>)["next"])
     }
 
-    @Test fun credentialChallengeDoesNotConsumeThePurposeCompletionObserver() {
-        val replies = start()
-        val result = checkNotNull(WorkActivity.pending) { "Native admission refused: $replies" }
-        val owner = result.admit({ true }, {})
-        var worker: ((Result<ByteArray?>) -> Unit)? = null
-        val purpose = mapOf("version" to 1, "status" to "configured")
-        owner.credential(CredentialSecurityRequest(operation, WalletPasscodePurpose.REAUTHORIZE,
-            WalletCredentialMethod.PIN, { true }, { null }, { _, completed -> worker = completed },
-            { it(Result.success(Unit)) }, completed = { result.success(purpose) }))
-        assertEquals("needCredential", (replies.single() as Map<*, *>)["next"])
-        assertTrue("A challenge is not a native purpose completion", WorkLogObserver.observed.isEmpty())
-        val need = replies.single() as Map<*, *>
-        val resumed = mutableListOf<CredentialOperationStep>()
-        owner.submit(CredentialOperationCommand.Submit(operation, (need["token"] as ByteArray).copyOf(),
-            WalletCredentialMethod.PIN, byteArrayOf(49, 50, 51, 52, 53, 54), null, false), resumed::add)
-        checkNotNull(worker)(Result.success(null))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(purpose), WorkLogObserver.observed)
-        assertEquals("done", resumed.single().fields()["next"])
-    }
 }
 
 internal fun <T> uninitialized(type: Class<T>): T {
@@ -191,7 +171,45 @@ class WorkLogObserver {
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class WorkNativeBridge {
     @Implementation fun call(payload: ByteArray): ByteArray = LifecycleResetTestBridge().call(payload)
-    @Implementation fun oneTimeAddressVerificationPolicySet(enabled: Int): Int = 0
+    @Implementation fun storageInstall(area: Int, path: ByteArray): Int = VaultStatusCode.OK
+    @Implementation fun policySettingLogged(setting: Int, op: Int, value: Int, facts: Int, localDay: Int): ByteArray {
+        val packet = ByteBuffer.allocate(12)
+        if (setting == PolicySetting.AUTO_LOCK) {
+            var flags = 0
+            if (op == PolicyOp.SET) {
+                val changed = autoLockDelay != value
+                autoLockDelay = value
+                if (changed && context in 1..2 && (facts and AdmissionFact.FOREGROUND) != 0 &&
+                    (facts and AdmissionFact.CLEANUP_FAULT) == 0 && localDay in 0..VaultLimits.SECURITY_LOG_MAX_DAY) {
+                    recordedEvents += SecurityEventKind.SETTINGS
+                    flags = SecurityFlag.LOG_FLUSH
+                }
+            }
+            return packet.putInt(VaultStatusCode.OK).putInt(autoLockDelay).putInt(flags).array()
+        }
+        if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION) {
+            var flags = 0
+            if (op == PolicyOp.SET) {
+                val next = if (value != 0) 1 else 0
+                val changed = oneTimeEnabled != next
+                oneTimeEnabled = next
+                if (changed && context in 1..2 && (facts and AdmissionFact.FOREGROUND) != 0 &&
+                    (facts and AdmissionFact.CLEANUP_FAULT) == 0 && localDay in 0..VaultLimits.SECURITY_LOG_MAX_DAY) {
+                    recordedEvents += SecurityEventKind.SETTINGS
+                    flags = SecurityFlag.LOG_FLUSH
+                }
+            }
+            return packet.putInt(VaultStatusCode.OK).putInt(oneTimeEnabled).putInt(flags).array()
+        }
+        return packet.putInt(VaultStatusCode.INVALID_INPUT).putInt(0).putInt(0).array()
+    }
+    @Implementation fun securityEvent(event: Int, facts: Int, arg: Long, localDay: Int): ByteArray =
+        securityLogState.event(event, facts, arg, localDay, context, session.toLong())
+    @Implementation fun securitySignal(source: Int, sessionBytes: ByteArray, localDay: Int, facts: Int): ByteArray =
+        securityLogState.signal(source, sessionBytes, localDay, facts, context, session.toLong())
+    @Implementation fun securityLogFlush(): Int = securityLogState.flush()
+    @Implementation fun securityLogRead(sessionBytes: ByteArray, localDay: Int, facts: Int): ByteArray =
+        securityLogState.read(sessionBytes, localDay, facts, context, session.toLong())
     @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(context).putLong(1).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
@@ -222,6 +240,10 @@ class WorkNativeBridge {
         internal var context = 1
         internal var session: Byte = 1
         internal var wallet: Byte = 11
+        internal var autoLockDelay = 30
+        internal var oneTimeEnabled = 0
+        internal val recordedEvents = mutableListOf<SecurityEventKind>()
+        internal var securityLogState = StrictFakeSecurityLogOwner()
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
             ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())

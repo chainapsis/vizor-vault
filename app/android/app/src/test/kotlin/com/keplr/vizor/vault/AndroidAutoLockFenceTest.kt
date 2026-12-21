@@ -5,8 +5,6 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,70 +30,12 @@ class AndroidAutoLockFenceTest {
         fun runMain() { while (main.isNotEmpty()) main.remove().invoke() }
     }
 
-    @Test fun lifecycleLockReturnsWhileAnotherRustStepOwnsTheSessionMonitor() {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val returned = CountDownLatch(1)
-        val driver = TestSessionDriver().apply {
-            lockStep = {
-                entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS)) { "Held Rust step was not released" }
-                true
-            }
-        }
-        val selection = driver.selection()
-        val lease = checkNotNull(selection.begin())
-        val queue = Queue()
-        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, selection::lifecycleLockRequested) {
-            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW, false)
-        }
-        val activity = Any()
-        owner.attach(activity) { }
-        owner.start(activity)
-        val worker = Thread({ selection.step(lease) }, "held-rust-step")
-        val lifecycle = Thread({ owner.lockImmediately(); returned.countDown() }, "lifecycle-lock")
-        try {
-            worker.start()
-            assertTrue("Rust step did not reach its deterministic hold", entered.await(2, TimeUnit.SECONDS))
-            lifecycle.start()
-            val returnedDuringHold = returned.await(250, TimeUnit.MILLISECONDS)
-            assertTrue("Lifecycle Lock waited on the held Rust step's monitor: ${lifecycle.state}", returnedDuringHold)
-            assertEquals("Lifecycle returned only after the held step was released", 1L, release.count)
-        } finally {
-            release.countDown()
-            worker.join(2_000)
-            lifecycle.join(2_000)
-            assertFalse("Rust worker did not settle", worker.isAlive)
-            assertFalse("Lifecycle caller did not settle", lifecycle.isAlive)
-        }
+    private class Host(val effects: MutableList<Int> = mutableListOf()) : AndroidLifecycleDriver.Host {
+        override fun lifecycleFacts() = AdmissionFact.FOREGROUND
+        override fun lifecycleEffect(effect: Int) { effects += effect }
     }
 
-    @Test fun aRefusedExplicitClaimLeavesNoRetryIntentBehind() {
-        val selection = SessionSelection(scriptedSessionDriver { command, _, _ ->
-            SessionTransitionResult(if (command == SessionCommand.LOCK_CLAIM) 4 else 0,
-                SessionCommand.LOCK_PENDING or SessionCommand.LOCK_IN_FLIGHT)
-        }, { 0L }, {}, { true })
-        assertNull(selection.beginExplicit())
-        assertFalse("A refused explicit Lock must not acquire retry policy",
-            selection.requiresExplicitLockRetry())
-    }
-
-    @Test fun aUserLockClaimedOnANewFenceKeepsItsRetryPolicyFromTheOlderLifecycleRequest() {
-        val driver = TestSessionDriver()
-        val selection = driver.selection()
-        // Rust fenced for lifecycle. The user claims it before that request settles.
-        driver.call(SCRIPTED_FENCE, 0, 0)
-        val explicit = checkNotNull(selection.beginExplicit())
-        selection.lifecycleLockRequested()
-        assertTrue(selection.requiresExplicitLockRetry())
-        driver.clock = { 120_000 }
-        assertEquals(5, selection.step(explicit).status)
-        selection.lifecycleLockRequested()
-        assertTrue("An older lifecycle request cleared a failed user Lock's deliberate retry",
-            selection.requiresExplicitLockRetry())
-    }
-
-    @Test fun anUndeliveredLockKeepsTheRealPrivacyPlateAndNativeAdmissionClosed() {
+    @Test fun anUndrainedLockKeepsTheRealPrivacyPlateAndNativeAdmissionClosed() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         activity.setContentView(View(activity))
@@ -109,18 +49,22 @@ class AndroidAutoLockFenceTest {
         assertFalse(privacy.held)
         val previous = events.last()
         val queue = Queue()
-        lateinit var owner: AndroidAutoLockOwner
-        val selection = SessionSelection(TestSessionDriver(), { 0L }, {}, { owner.checkBeforeAdmission() })
-        owner = testAutoLockOwner(queue, selection) { it == AutoLockEvent.BACKGROUND }
-        owner.attach(activity) { fail("The Lock is still queued") }
-        owner.start(activity)
+        val driver = TestSessionDriver().apply { expires = { it == LifecycleEvent.BACKGROUND } }
+        val owner = testLifecycleDriver(queue) { driver }
+        val selection = SessionSelection(driver) { owner.checkBeforeAdmission() }
+        val host = Host()
+        owner.attach(host)
+        owner.start(host)
         try {
             // This is the production onStop ordering: protect first, then report stop.
             privacy.protectForOsTransition()
-            owner.stop(activity)
-            assertEquals(1, queue.main.size)
+            host.effects.clear()
+            owner.stop(host)
+            assertEquals(1, queue.workers.size)
+            assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.STOP,
+                LifecycleEffect.PUBLISH), host.effects)
             assertTrue(selection.isDraining())
-            owner.start(activity)
+            owner.start(host)
             assertFalse("Returning foreground must not admit work before the queued Lock runs",
                 owner.checkBeforeAdmission())
             val touched = AtomicBoolean(false)
@@ -139,40 +83,20 @@ class AndroidAutoLockFenceTest {
         }
     }
 
-    @Test fun theLastHostCannotLeaveAQueuedFenceWithoutADrainExecutor() {
-        val queue = Queue()
-        val selection = TestSessionDriver().selection()
-        val owner = testAutoLockOwner(queue, selection, selection::drainWithoutHost) { it == AutoLockEvent.LOCK_NOW }
-        val host = Any()
-        owner.attach(host) { fail("Destroyed Activity received a Lock") }
-        owner.start(host)
-        owner.lockImmediately()
-        assertTrue(owner.detach(host))
-        assertTrue(queue.workers.isEmpty())
-        assertTrue(selection.isDraining())
-        queue.runMain()
-        while (queue.workers.isNotEmpty()) queue.workers.remove().invoke()
-        assertFalse(selection.isDraining())
-        assertFalse(owner.checkBeforeAdmission())
-    }
-
-    @Test fun lastHostCleanupPreservesAFailedExplicitLocksDeliberateRetry() {
+    @Test fun aLockDrainsAfterItsLastHostIsGone() {
         val queue = Queue()
         val driver = TestSessionDriver()
-        val selection = driver.selection()
-        val explicit = checkNotNull(selection.beginExplicit())
-        driver.clock = { 120_000 }
-        assertEquals(5, selection.step(explicit).status)
-        val owner = testAutoLockOwner(queue, selection, selection::drainWithoutHost) { it == AutoLockEvent.LOCK_NOW }
-        val host = Any()
-        owner.attach(host) { fail("Destroyed Activity received a Lock") }
+        val owner = testLifecycleDriver(queue) { driver }
+        val host = Host()
+        owner.attach(host)
         owner.start(host)
         owner.detach(host)
+        host.effects.clear()
+        assertTrue(driver.selection().isDraining())
+        while (queue.workers.isNotEmpty()) queue.workers.remove().invoke()
         queue.runMain()
-        assertEquals(1, queue.workers.size)
-        queue.workers.remove().invoke()
-        assertTrue(selection.isDraining())
-        assertTrue(selection.requiresExplicitLockRetry())
-        assertEquals(0, selection.state().flags and SessionCommand.LOCK_IN_FLIGHT)
+        assertFalse(driver.selection().isDraining())
+        assertFalse(owner.checkBeforeAdmission())
+        assertTrue("A destroyed host runs no effect", host.effects.isEmpty())
     }
 }

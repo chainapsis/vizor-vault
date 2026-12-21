@@ -111,10 +111,7 @@ class _PermissionCard extends StatelessWidget {
                             Text(
                               ScreenCopy.cameraAccessNeeded,
                               textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 24,
-                                height: 32 / 24,
-                                fontWeight: FontWeight.w600,
+                              style: VaultType.permissionTitle.copyWith(
                                 color: colors.onSurface,
                               ),
                             ),
@@ -124,10 +121,8 @@ class _PermissionCard extends StatelessWidget {
                               child: Text(
                                 message,
                                 textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  height: 24 / 16,
-                                  color: context.secondaryText,
+                                style: VaultType.permissionMessage.copyWith(
+                                  color: context.colors.inkSecondary,
                                 ),
                               ),
                             ),

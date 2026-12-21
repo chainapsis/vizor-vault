@@ -73,9 +73,7 @@ void main() {
     });
   }
 
-  testWidgets('page support keeps a route action without expanded state', (
-    t,
-  ) async {
+  testWidgets('page support toggles inline with expanded semantics', (t) async {
     final handle = t.ensureSemantics();
     try {
       await t.pumpWidget(
@@ -90,11 +88,23 @@ void main() {
           .getSemantics(find.text(ScreenCopy.detailsForSupport))
           .getSemanticsData();
       expect(data.flagsCollection.isButton, isTrue);
-      expect(data.flagsCollection.isExpanded.toBoolOrNull(), isNull);
+      expect(data.flagsCollection.isExpanded.toBoolOrNull(), isFalse);
       await t.tap(find.text(ScreenCopy.detailsForSupport));
       await t.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
       expect(find.text('Public diagnostic'), findsOneWidget);
+      expect(
+        t
+            .getSemantics(find.text(ScreenCopy.detailsForSupport))
+            .getSemanticsData()
+            .flagsCollection
+            .isExpanded
+            .toBoolOrNull(),
+        isTrue,
+      );
+      await t.tap(find.text(ScreenCopy.detailsForSupport));
+      await t.pumpAndSettle();
+      expect(find.text('Public diagnostic'), findsNothing);
     } finally {
       handle.dispose();
     }

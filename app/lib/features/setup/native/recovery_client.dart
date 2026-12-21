@@ -136,7 +136,12 @@ final class SetupFlowSnapshot {
     final keys = <String>{'version', 'id', 'generation', 'phase'};
     if (phase != SetupFlowPhase.absent) {
       keys.add('revision');
-      if (!_positiveInteger(value['revision'])) invalid();
+      if (!_positiveInteger(value['revision']) &&
+          !(phase == SetupFlowPhase.failed &&
+              value['revision'] is int &&
+              value['revision'] == 0)) {
+        invalid();
+      }
     }
     SetupCredentialMethod? method;
     SetupBiometricAvailability? availability;
@@ -436,9 +441,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     final minimumRevision = frame.revision! + 1;
     if (!validPhase ||
         result.revision == null ||
-        result.revision! < minimumRevision ||
-        (result.phase == SetupFlowPhase.saving &&
-            result.revision != frame.revision! + 1)) {
+        result.revision! < minimumRevision) {
       throw const NativeFailure('invalid_recovery_result');
     }
     return result;
@@ -505,7 +508,9 @@ class PlatformRecoveryClient implements RecoveryClient {
       owner.id,
       generation: owner.generation,
     );
-    if (!result.phase.terminal || result.revision! <= owner.revision!) {
+    if (!result.phase.terminal ||
+        result.revision! < owner.revision! ||
+        (result.revision == owner.revision && owner.phase != result.phase)) {
       throw const NativeFailure('invalid_recovery_result');
     }
     await _joinChild(result);

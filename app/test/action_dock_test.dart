@@ -13,7 +13,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
 import 'package:vizor_vault/app/app_controller.dart';
@@ -176,9 +175,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = usesFoundationDock
-            ? find.byType(foundation.Dock)
-            : find.byType(VaultActionDock);
+        final dock = find.byType(foundation.Dock);
         expect(
           find.ancestor(of: primary, matching: dock),
           scenario == 'request' ? findsNothing : findsOneWidget,
@@ -381,7 +378,6 @@ void main() {
         expect(phrase.launches, hasLength(1));
         expect(find.byType(SlideToApprove), findsNothing);
         expect(find.byType(foundation.Dock), findsNothing);
-        expect(find.byType(VaultActionDock), findsNothing);
         final close = vaultControl(VaultSemanticIds.phraseClose);
         expect(close.hitTestable(), findsOneWidget);
         final before = tester.getRect(close);

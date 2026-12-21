@@ -21,7 +21,7 @@ internal data class AppPrivacyTuple(val coverEpoch: Long, val selectionEpoch: Lo
 internal sealed interface CredentialOperationCommand {
     data object PrivacyAttach : CredentialOperationCommand
     class PrivacyReady(val tuple: AppPrivacyTuple) : CredentialOperationCommand
-    class Revoke(val operation: String) : CredentialOperationCommand
+    class Revoke(val operation: String, val changeBack: Boolean = false) : CredentialOperationCommand
     /** The channel wipes decoded buffers after synchronous adoption by the owner. */
     class Submit(val operation: String, val token: ByteArray, val method: WalletCredentialMethod,
         val primary: ByteArray, val confirmation: ByteArray?, val commit: Boolean) : CredentialOperationCommand
@@ -89,7 +89,7 @@ internal object CredentialOperationProtocol {
     val purposes = setOf("unlock", "current", "set", "confirm", "delete", "authorize")
     val feedback = setOf("none", "mismatch", "confirmationMismatch", "duplicate", "biometricCancelled",
         "biometricsUnavailable", "biometricsLockedOut")
-    val revocationReasons = setOf("background", "capture", "lock", "expired", "selectionReplaced", "detached")
+    val revocationReasons = setOf("user", "background", "capture", "lock", "expired", "selectionReplaced", "detached")
     private val operationPattern = Regex("[0-9a-f]{64}")
     private val submissionKeys = setOf("version", "operation", "token", "method", "primary", "confirmation")
     private val privacyKeys = setOf("version", "coverEpoch", "selectionEpoch", "state")
@@ -117,7 +117,7 @@ internal object CredentialOperationProtocol {
         if (method == "privacyReady") return privacy(fields)?.let { CredentialOperationCommand.PrivacyReady(it) }
         if (!operation(fields["operation"])) return null
         val operation = fields["operation"] as String
-        if (method == "revoke") return if (fields.keys == setOf("version", "operation")) CredentialOperationCommand.Revoke(operation) else null
+        if (method == "revoke" || method == "changeBack") return if (fields.keys == setOf("version", "operation")) CredentialOperationCommand.Revoke(operation, method == "changeBack") else null
         if (method !in setOf("verify", "commit") || fields.keys != submissionKeys || !token(fields["token"])) return null
         val credentialMethod = when (fields["method"]) {
             "pin" -> WalletCredentialMethod.PIN
@@ -129,7 +129,7 @@ internal object CredentialOperationProtocol {
         val confirmation = fields["confirmation"]
         val combinedPassword = method == "commit" && credentialMethod == WalletCredentialMethod.PASSWORD
         if (combinedPassword) {
-            if (confirmation !is ByteArray || walletCredentialMethod(confirmation) != WalletCredentialMethod.PASSWORD) return null
+            if (confirmation !is ByteArray) return null
         } else if (confirmation != null) return null
         return CredentialOperationCommand.Submit(operation, fields["token"] as ByteArray, credentialMethod,
             primary, confirmation as ByteArray?, method == "commit")
@@ -142,5 +142,48 @@ internal object CredentialOperationProtocol {
             is Map<*, *> -> value.forEach { (key, item) -> erase(key); erase(item) }
             is List<*> -> value.forEach(::erase)
         }
+    }
+}
+
+internal fun copyCredentialValue(value: Map<String, Any?>): Map<String, Any?> =
+    value.mapValues { (_, item) -> copyCredentialItem(item) }
+
+private fun copyCredentialItem(item: Any?): Any? = when (item) {
+    is ByteArray -> item.copyOf()
+    is Map<*, *> -> item.entries.associate { (key, value) -> checkNotNull(key as? String) to copyCredentialItem(value) }
+    is List<*> -> item.map(::copyCredentialItem)
+    else -> item
+}
+
+/** Fixed mapping from Rust private-work retirement to the one credential revocation reason. */
+internal fun credentialRevocation(reason: PrivateWorkRetirement): String = when (reason) {
+    PrivateWorkRetirement.LOCK -> "lock"
+    PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
+    else -> "selectionReplaced"
+}
+
+internal class OwnedCredentialStep(
+    val owned: Map<String, Any?>?,
+    val step: CredentialOperationStep,
+) : AutoCloseable {
+    override fun close() = CredentialOperationProtocol.erase(owned)
+}
+
+/** One owned terminal receipt for the Rust relay and the legacy passcode-change owner. */
+internal fun ownedCredentialDone(
+    operation: String,
+    outcome: String,
+    selectionSession: String?,
+    biometricEnrollmentRetired: Boolean,
+    value: Map<String, Any?>?,
+): OwnedCredentialStep {
+    val owned = value?.let(::copyCredentialValue)
+    return try {
+        OwnedCredentialStep(owned, CredentialOperationStep.Done(
+            operation, outcome, selectionSession, biometricEnrollmentRetired, owned,
+        ))
+    } catch (error: Exception) {
+        CredentialOperationProtocol.erase(owned)
+        throw error
     }
 }

@@ -5,6 +5,7 @@ unset PYTHONOPTIMIZE
 
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
+task_target_dir="${CARGO_TARGET_DIR:-$task_root/target}"
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 # A successful lane still requires a complete report for the selected scope.
@@ -38,6 +39,10 @@ finish_checks() {
 trap finish_checks EXIT
 
 if [[ "$lane" == android || "$lane" == android-e2e || "$lane" == all ]]; then
+  task_gradle_daemon=--no-daemon
+  if [[ "${VAULT_GRADLE_DAEMON:-0}" == 1 ]]; then
+    task_gradle_daemon=--daemon
+  fi
   task_java=java
   if [[ -n "${JAVA_HOME:-}" ]]; then
     task_java="$JAVA_HOME/bin/java"
@@ -74,59 +79,71 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.registry-selftest python3 -I -B scripts/test-required-checks.py
+  run_check host.test-optimized-verifiers python3 -I -B scripts/test-optimized-verifiers.py -v
   run_check host.test-check-doc-links python3 -I -B scripts/check-doc-links.py --self-test
   run_check host.check-doc-links python3 -I -B scripts/check-doc-links.py
+  run_check host.test-check-doc-claims python3 -I -B scripts/test-check-doc-claims.py -v
+  run_check host.check-doc-claims python3 -I -B scripts/check-doc-claims.py
+  run_check host.test-check-dependency-pins python3 -I -B scripts/test-check-dependency-pins.py -v
+  run_check host.check-dependency-pins python3 -I -B scripts/check-dependency-pins.py
+  run_check host.test-check-prose-invariants python3 -I -B scripts/test-check-prose-invariants.py -v
+  run_check host.check-prose-invariants python3 -I -B scripts/check-prose-invariants.py
   run_check host.test-check-wallet-parity python3 -I -B scripts/check-wallet-parity.py --self-test
   run_check host.check-wallet-parity python3 -I -B scripts/check-wallet-parity.py
   run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
   run_check host.wire-protocol cargo test --locked -p vault-protocol
-  run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py
+  run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py -v
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check
-  run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py
+  run_check host.subset-material-symbols python3 -I -B scripts/subset-material-symbols.py --check
+  run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py -v
   run_check host.test-crate-boundaries python3 scripts/test-crate-boundaries.py
-  run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py
+  run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py -v
   run_check host.test-mobile-abi-harness python3 scripts/test-mobile-abi-harness.py
   run_check host.test-account-export-evidence python3 scripts/test-account-export-evidence.py
   run_check host.test-check-native-status-table python3 scripts/test-check-native-status-table.py
   run_check host.check-native-status-table python3 scripts/check-native-status-table.py --check
-  run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
+  run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py -v
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
-  run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py
+  run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py -v
   run_check host.check-zakura-dependencies python3 scripts/check-zakura-dependencies.py
   run_check host.test-check-hash-domains python3 scripts/test-check-hash-domains.py
   run_check host.check-hash-domains python3 scripts/check-hash-domains.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
+  run_check host.test-device-lock python3 scripts/test-device-lock.py -v
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py
-  run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py
+  run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py -v
   run_check host.test-verify-android-recovery python3 scripts/test-verify-android-recovery.py
-  run_check host.test-verify-android-last-wallet-removal python3 scripts/test-verify-android-last-wallet-removal.py
-  run_check host.test-verify-ios-last-wallet-removal python3 scripts/test-verify-ios-last-wallet-removal.py
+  run_check host.test-verify-android-last-wallet-removal python3 scripts/test-verify-android-last-wallet-removal.py -v
+  run_check host.test-verify-ios-last-wallet-removal python3 scripts/test-verify-ios-last-wallet-removal.py -v
   run_check host.test-verify-ios-app python3 scripts/test-verify-ios-app.py
-  run_check host.test-verify-ios-creation-mode python3 scripts/test-verify-ios-creation-mode.py
-  run_check host.test-verify-android-source-parts python3 scripts/test-verify-android-source-parts.py
+  run_check host.test-verify-ios-creation-mode python3 scripts/test-verify-ios-creation-mode.py -v
+  run_check host.test-verify-android-source-parts python3 scripts/test-verify-android-source-parts.py -v
   run_check host.test-verify-ios-source-parts python3 scripts/test-verify-ios-source-parts.py
-  run_check host.test-verify-android-intake-budgets python3 scripts/test-verify-android-intake-budgets.py
+  run_check host.test-verify-android-intake-budgets python3 scripts/test-verify-android-intake-budgets.py -v
   run_check host.test-verify-ios-intake-budgets python3 scripts/test-verify-ios-intake-budgets.py
-  run_check host.test-verify-android-byte-boundaries python3 scripts/test-verify-android-byte-boundaries.py
+  run_check host.test-verify-android-byte-boundaries python3 scripts/test-verify-android-byte-boundaries.py -v
   run_check host.test-verify-ios-byte-boundaries python3 scripts/test-verify-ios-byte-boundaries.py
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS
-  run_check host.test-vault-mobile cargo test --locked -p vault-mobile
+  run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.doc-vault-mobile cargo test --locked -p vault-mobile --doc
   run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
-  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
+  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_target_dir"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
   run_check host.abi-fixtures cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
-  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_root/target" --round-fixtures "$abi_fixture_run/fixtures"
-  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_root/target"
-  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_root/target"
+  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_target_dir" --round-fixtures "$abi_fixture_run/fixtures"
+  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
+  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
   run_check host.check-mobile-boundary python3 scripts/check-mobile-boundary.py
+  run_check host.test-channel-contracts python3 -I -B scripts/test-channel-contracts.py -v
+  run_check host.check-channel-contracts python3 -I -B scripts/check-channel-contracts.py
   run_check host.check-signer-boundary python3 scripts/check-signer-boundary.py
   # The flat response owner is retired. Preserve original-PCZT verification of
   # the frozen canonical round response, alongside the live round C ABI above
@@ -141,17 +158,17 @@ if [[ "$lane" == host || "$lane" == all ]]; then
     run_check host.pub fvm flutter pub get --enforce-lockfile
     run_check host.format fvm dart format --output=none --set-exit-if-changed lib test
     run_check host.analyze fvm flutter analyze --no-pub
-    run_check host.flutter fvm flutter test --no-pub --file-reporter "json:$task_check_run/flutter-events.jsonl"
+    run_check host.flutter fvm flutter test --no-pub --concurrency="${VAULT_FLUTTER_CONCURRENCY:-6}" --file-reporter "json:$task_check_run/flutter-events.jsonl"
   )
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   (cd app && run_check android.pub fvm flutter pub get --enforce-lockfile)
   run_check android.native-preflight bash scripts/build-mobile-native.sh android clippy
-  (cd app/android && run_check android.jvm.debug ./gradlew --no-daemon --max-workers=4 :app:assembleInspection testDebugUnitTest)
+  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=8 :app:assembleInspection testDebugUnitTest)
   run_check android.inspection python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == android-e2e || "$lane" == all ]]; then
-  (cd app/android && run_check android.jvm.e2e ./gradlew --no-daemon --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
+  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=8 -PvaultNativeE2e=true :app:testE2eUnitTest)
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && run_check ios.simulator-build fvm flutter build ios --simulator --debug)
@@ -170,7 +187,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   task_test_result="$task_test_directory/RunnerTests.xcresult"
   run_check ios.runner-tests xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
     -configuration Debug -sdk iphonesimulator -destination "$VAULT_IOS_TEST_DESTINATION" \
-    -derivedDataPath "$task_check_run/DerivedData" -jobs 4 \
+    -derivedDataPath "${VAULT_IOS_DERIVED_DATA:-$task_root/artifacts/DerivedData-ios}" -jobs 12 \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test

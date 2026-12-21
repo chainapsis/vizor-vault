@@ -7,6 +7,14 @@ extension NativeBridge {
   struct PurposeAccess { fileprivate init() {} }
   private var routing: PurposeContext { purposeContext(PurposeAccess()) }
 
+  #if DEBUG
+  /// Exercises the purpose switch without the outer engine-context wrapper.
+  func testDispatchPurpose(_ method: String, arguments: Any?, result: @escaping FlutterResult) {
+    precondition(Thread.isMainThread)
+    handlePurpose(FlutterMethodCall(methodName: method, arguments: arguments), result: result)
+  }
+  #endif
+
   func cancelDisplayedAccount(_: PurposeCall, id: String) {
     handlePurpose(FlutterMethodCall(methodName: "cancelAccountReveal", arguments: ["version": 1, "id": id])) { _ in }
   }
@@ -14,13 +22,13 @@ extension NativeBridge {
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
-    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount",
     "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
-  /// Account QR with or without Quantum-Safe keys, My address and its
-  /// Quantum-Safe view share one private display owner.
+  /// Account QR with or without Quantum-Safe keys and My address share one
+  /// private display owner.
   private static let accountRevealMethods: Set<String> = [
-    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount",
   ]
 
   func handle(_: PurposeCall, _ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -91,10 +99,74 @@ extension NativeBridge {
       return ObjectIdentifier(messenger as AnyObject) == engine &&
         self.routing.recoveryPresentationSource() === root && root.viewIfLoaded?.window === window
     }
-    guard routing.credentialOperations.operationID == nil else {
+    guard !routing.rustCredentialRelay.isBusy,
+          !routing.rustSettingsRelay.isBusy else {
       if method == "finishSharedSpend", let parentID {
-        result(Self.sharedSpendError(id: parentID, failure: .busy))
+        observeContext(result)(Self.sharedSpendError(id: parentID, failure: .busy))
       } else { result(Self.flutterError(code: "vault_busy", message: "Credential work is already active.")) }
+      return
+    }
+    if method == "vaultInspect" {
+      handleVaultInspect(operation: operation, arguments: arguments, result: observeContext(result))
+      return
+    }
+    if method == "launchVaultRetirement" {
+      handleVaultRetirement(operation: operation, arguments: arguments, result: observeContext(result))
+      return
+    }
+    if method == "launchVaultPasscodeChange" {
+      guard let id = IOSAccountReveal.parse(arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passcode change request.")); return
+      }
+      guard !refuses(VAULT_ADMIT_START, result, "Passcode change is unavailable now.") else { return }
+      guard let credMethod = try? routing.multiWallet.selectedCredentialIdentity().method else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Passcode change is unavailable now.")); return
+      }
+      let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+      routing.rustCredentialRelay.beginPasscodeChange(
+        id: operation, requestId: id, method: credMethod, facts: facts,
+        observe: { self.routing.securityLogObserver.credentialCompletion(call) }, reply: observeContext(result))
+      return
+    }
+    if method == "configureVaultBiometrics" || method == "configureVaultSigningSettings" {
+      let isSigning = method == "configureVaultSigningSettings"
+      let settingsOp: UInt32
+      let target: UInt32
+      if isSigning {
+        guard let policy = IOSSigningAuthorizationPolicy.request(arguments) else {
+          result(Self.flutterError(code: "invalid_argument", message: "Invalid signing setting.")); return
+        }
+        settingsOp = VAULT_SETTINGS_OPERATION_POLICY
+        target = policy == .credentialThenBiometrics
+          ? VAULT_SETTINGS_POLICY_THEN_BIOMETRICS : VAULT_SETTINGS_POLICY_CREDENTIAL
+      } else {
+        guard arguments == nil else {
+          result(Self.flutterError(code: "invalid_argument", message: "Biometric settings take no arguments.")); return
+        }
+        guard let identity = try? routing.multiWallet.selectedCredentialIdentity(),
+              let enabled = try? IOSVaultBiometrics.shared.isEnabled(identity) else {
+          result(Self.flutterError(code: "vault_storage", message: "Biometric settings are unavailable now.")); return
+        }
+        settingsOp = enabled ? VAULT_SETTINGS_OPERATION_DISABLE : VAULT_SETTINGS_OPERATION_ENABLE
+        target = 0
+      }
+      guard !refuses(VAULT_ADMIT_START, result, "Biometric settings are unavailable now.") else { return }
+      guard let session = try? routing.multiWallet.selectionSession() else {
+        result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
+      }
+      let sessionData = session.bytes
+      let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+      routing.rustSettingsRelay.begin(
+        id: operation, operation: settingsOp, target: target,
+        session: sessionData, facts: facts,
+        observe: { self.routing.securityLogObserver.credentialCompletion(call) }, reply: observeContext(result)
+      ) { [weak self] _ in
+        guard let self else { return }
+        if self.requiresPrivacyCover {
+          NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+        }
+        self.notifyPrivacyCoverMayBeRemovedIfSafe()
+      }
       return
     }
     // Rust refuses new credential tickets under cover. Preserve the exact
@@ -112,33 +184,41 @@ extension NativeBridge {
       result(IOSCredentialOperationOwner.failure(operation, "inactive"))
       return
     }
-    guard routing.credentialOperations.begin(id: operation, current: current, cancel: { [weak self] allowRewind, reason in
-      guard let self, self.routing.credentialOperations.operationID == operation else { return false }
+    let cancelParent: (Bool, String?) -> Bool = { [weak self] allowRewind, reason in
+      guard let self, self.routing.rustCredentialRelay.pendingParentID == operation else { return false }
       return self.cancelCredentialOperation(method: method, parentID: parentID, allowRewind: allowRewind, reason: reason)
-    }, reply: result) else { return }
+    }
+    guard routing.rustCredentialRelay.beginParent(id: operation, method: method, parentID: parentID,
+                                                  current: current, cancel: cancelParent, reply: result) else { return }
+    let completeOp: (Any?, Bool) -> Void = { [weak self] value, cancelledChild in
+      self?.routing.rustCredentialRelay.completeParent(id: operation, value: value, cancelledChild: cancelledChild)
+    }
+    let isOpRevoked: () -> Bool = { [weak self] in
+      self?.routing.rustCredentialRelay.isParentRevoked(id: operation) ?? true
+    }
     let purposeResult: FlutterResult = { [weak self] value in
       guard let self else { return }
       if Self.accountRevealMethods.contains(method),
          let payload = value as? [String: Any], let id = payload["id"] as? String {
-        guard current(), !self.routing.credentialOperations.isRevoked, let session = try? self.routing.multiWallet.selectionSession(),
+        guard let display = payload["display"] as? IOSWalletBytes, current(), !isOpRevoked(), let session = try? self.routing.multiWallet.selectionSession(),
               self.routing.accountDisplayId == id else {
           self.handlePurpose(FlutterMethodCall(methodName: "cancelAccountReveal", arguments: ["version": 1, "id": id])) { closed in
             let failure = closed is FlutterError ? closed : Self.flutterError(
               code: "vault_cancelled", message: "Account reveal was interrupted.")
-            self.routing.credentialOperations.complete(id: operation, value: failure)
+            completeOp(failure, false)
             self.routing.privacyCover.observeOperationSettlement()
           }
           return
         }
-        self.routing.accountRevealObservation = (id, payload, { [weak self] in
+        self.routing.accountRevealObservation = (id, display, { [weak self] in
           current() && (try? self?.routing.multiWallet.selectionSession()) == session
         })
-        self.routing.credentialOperations.complete(id: operation, value: nil)
+        completeOp(nil, false)
       } else {
         let payload = value as? [String: Any]
-        let rewound = method == "continueSetupFlow" && self.routing.credentialOperations.isRevoked &&
+        let rewound = method == "continueSetupFlow" && isOpRevoked() &&
           (payload?["status"] as? String == "rewound" || payload?["phase"] as? String == "lockChoice")
-        self.routing.credentialOperations.complete(id: operation, value: value, cancelledChild: rewound)
+        completeOp(value, rewound)
       }
       self.routing.privacyCover.observeOperationSettlement()
     }
@@ -147,38 +227,31 @@ extension NativeBridge {
 
   private func cancelCredentialOperation(method: String, parentID: String?, allowRewind: Bool, reason: String?) -> Bool {
     if allowRewind, reason == nil {
-      if method == "launchVaultPasscodeChange", routing.walletPasscodeChangeRequestId == parentID,
-         routing.walletPasscodeChange?.rewindConfirmation() == true,
-         let operation = routing.credentialOperations.operationID, let parentID {
-        routing.walletPasscodeChangeReply = nil
-        routing.credentialOperations.complete(id: operation,
-          value: ["version": 1, "id": parentID, "status": "rewound"], cancelledChild: true)
-        return true
-      }
       if method == "continueSetupFlow", let flow = routing.setupFlow, flow.id == parentID,
          flow.canRewindCredentialChild, let recovery = routing.recoveryPresenter {
-        if routing.credentialPrompt?.purpose == .confirm, recovery.rewindCredentialConfirmation() {
-          flow.completeCredentialRewind()
-          return true
+        if routing.rustCredentialRelay.ownsPendingParent(method: "continueSetupFlow") {
+          let promptPurpose = routing.rustCredentialRelay.currentPromptPurpose
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM,
+             recovery.rewindCredentialConfirmation() {
+            flow.completeCredentialRewind()
+            return true
+          }
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_SET,
+             recovery.returnCredentialChildToChoice() {
+            return true
+          }
         }
-        if routing.credentialPrompt?.purpose == .set, recovery.returnCredentialChildToChoice() { return true }
       }
     }
     switch method {
-    case "vaultInspect": routing.walletAttempt?.cancel()
+    case "vaultInspect":
+      routing.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_USER)
     case "launchVaultPasscodeChange":
-      if routing.walletPasscodeChangeRequestId == parentID {
-        if reason == "expired", routing.walletPasscodeChange?.grantExpired == true {
-          routing.walletPasscodeChange?.expireAtDeadline()
-        }
-        else { routing.walletPasscodeChange?.cancel() }
-      }
-    case "launchVaultRetirement":
-      if routing.walletAttemptRequestId == parentID { routing.walletAttempt?.cancel() }
+      routing.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_USER)
     case "configureVaultBiometrics", "configureVaultSigningSettings":
-      routing.walletAttempt?.cancel(); routing.biometricSettings?.revoke()
+      routing.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_USER)
     case "networkSwitch":
-      routing.selectedAuthorizationPresenter.cancel()
+      routing.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_USER)
     case "continueSetupFlow":
       let failure: IOSVaultFailure
       switch reason {
@@ -204,7 +277,7 @@ extension NativeBridge {
       // The credential result rolls back its exact signing lease before the
       // review resumes. Terminal exits keep the parent until that callback drains.
       if reason != "expired" && (!allowRewind || reason != nil) { signingRounds.interrupt() }
-    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount":
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount":
       guard let parentID else { return false }
       handlePurpose(FlutterMethodCall(
         methodName: "cancelAccountReveal",
@@ -230,16 +303,21 @@ extension NativeBridge {
     if routing.securityLogObserver.handle(call, result: result) { return }
 
     if call.method == "autoLockRead" || call.method == "autoLockSet" {
-      let requested = call.method == "autoLockSet" ? IOSPresentationRequest.autoLockSet(call.arguments) : nil
-      guard call.method == "autoLockRead" ? IOSPresentationRequest.read(call.arguments) : requested != nil else {
+      let set = call.method == "autoLockSet"
+      let requested = set ? IOSPresentationRequest.autoLockSet(call.arguments) : nil
+      guard set ? requested != nil : IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid auto-lock request.")); return
       }
-      do {
-        if let requested { try routing.writeAutoLockDelay(requested) }
-        result(["version": 1, "delaySeconds": try routing.readAutoLockDelay()])
-      } catch {
-        routing.autoLock.lockImmediately()
-        result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
+      routing.policySetting(
+        VAULT_POLICY_SETTING_AUTO_LOCK, set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
+        UInt32(requested ?? 0), facts: set ? routing.policyFacts() : 0
+      ) { status, delay in
+        if status == VAULT_STATUS_OK {
+          result(["version": 1, "delaySeconds": Int(delay)])
+        } else {
+          self.routing.lifecycle.lockImmediately()
+          result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
+        }
       }
       return
     }
@@ -272,21 +350,20 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid connection settings request.")); return
       }
       result(IOSScreenLockAdvice.read())
-    case "oneTimeAddressVerificationRead":
-      guard let setting = routing.experimentalSetting(call.method), IOSPresentationRequest.read(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
+    case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet":
+      let set = call.method == "oneTimeAddressVerificationSet"
+      let enabled = set ? IOSPresentationRequest.experimentalSet(call.arguments) : nil
+      guard set ? enabled != nil : IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting request.")); return
       }
-      result(Self.experimentalResponse(rustAdmission.withPolicyBarrier { setting.read() }, setting.preference))
-    case "oneTimeAddressVerificationSet":
-      guard let setting = routing.experimentalSetting(call.method),
-            let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return
+      routing.policySetting(
+        VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+        set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
+        set ? (enabled == true ? 1 : 0) : 0,
+        facts: set ? routing.policyFacts() : 0
+      ) { status, value in
+        result(Self.experimentalResponse(status, value))
       }
-      guard !refuses(VAULT_ADMIT_START, result, "Finish the current task before changing this setting.") else { return }
-      // Main-thread owners cannot enter while this synchronous transaction holds
-      // the same Rust admission barrier used by disclosure and signing work.
-      let observation = rustAdmission.withPolicyBarrier { setting.set(enabled) }
-      result(Self.experimentalResponse(observation, setting.preference))
     case "appVersion":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return
@@ -301,201 +378,21 @@ extension NativeBridge {
         available: { self.admissionFailure(VAULT_ADMIT_READ) == nil },
         result: result)
     case "configureVaultBiometrics", "configureVaultSigningSettings":
-      guard let change = IOSWalletSettingsChange(call, result: result) else { return }
-      let requestedPolicy = change.policy
-      guard !refuses(VAULT_ADMIT_START, result, "Biometric settings are unavailable now.") else { return }
-      guard let presenter = routing.recoveryPresentationSource(),
-            presenter.viewIfLoaded?.window != nil,
-            presenter.presentedViewController == nil else {
-        result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
-      }
-      guard let admission = change.prepare(
-        gate: storageGate, selection: routing.multiWallet, bind: { self.bindWalletWork(self.routing.sessionCall, $0) },
-        admitted: { self.routing.credentialOperations.didAdmitSecurityOwner() }, result: result
-      ) else { return }
-      let identity = admission.identity
-      let selectedSession = admission.session
-      let authorizationLifetime = admission.lifetime
-      let mutation = selectedAuthorizationMutationTicket()
-      let backgroundEpoch = routing.credentialBackgroundEpoch
-      let provider = routing.biometricSettingsProvider
-      let startSettings: (IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use, Data?, TimeInterval) -> Void = {
-        settingsOwner, settingsUse, authorization, deadline in
-        let policyUpdate: ((@escaping () -> Bool) throws -> Void)?
-        if let requestedPolicy {
-          policyUpdate = { current in
-            try IOSVaultBiometrics.shared.setSigningPolicy(
-              requestedPolicy, identity: identity, current: current)
-          }
-        } else { policyUpdate = nil }
-        let operation = IOSBiometricSettingsOperation(
-          owner: settingsOwner, use: settingsUse, identity: identity,
-          lifetime: authorizationLifetime, deadline: deadline,
-          presenter: presenter, worker: self.rustQueue, provider: provider,
-          selectionIsCurrent: { [weak self] in
-            guard let self else { return false }
-            self.routing.multiWalletMutationLock.lock()
-            let sameEpoch = self.routing.credentialBackgroundEpoch == backgroundEpoch
-            self.routing.multiWalletMutationLock.unlock()
-            return sameEpoch && self.selectedAuthorizationIsCurrent(mutation, selectedSession: selectedSession) &&
-              (try? self.routing.multiWallet.selectedCredentialIdentity()) == identity
-          },
-          foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
-          signingPolicyUpdate: policyUpdate,
-          authorization: authorization,
-          releaseAuthorization: { [multiWallet = self.routing.multiWallet] in try multiWallet.releasePending($0) },
-          presentCredential: { [weak self, weak presenter] prompt, current in
-            guard let self, let presenter else { throw IOSVaultFailure.cancelled }
-            try self.requestCredential(prompt, from: presenter, current: current)
-          },
-          fallbackAttempt: requestedPolicy == nil ? { [multiWallet = self.routing.multiWallet] pin, current in
-            try multiWallet.authorizeBiometricRemoval(pin: pin, identity: identity,
-              selectedSession: selectedSession, current: { settingsUse.isCurrent && current() })
-          } : nil)
-        self.routing.biometricSettings = operation
-        operation.start { [weak self, weak operation] configured in
-          guard let self else {
-            result(Self.biometricSettingsResponse(.failure(.storage))); return
-          }
-          if self.routing.biometricSettings === operation { self.routing.biometricSettings = nil }
-          result(Self.biometricSettingsResponse(configured))
-          if self.requiresPrivacyCover {
-            NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-          }
-          self.notifyPrivacyCoverMayBeRemovedIfSafe()
-        }
-      }
-      if requestedPolicy == nil {
-        guard let direct = admission.direct,
-              let deadline = authorizationLifetime.successfulAttemptDeadline else {
-          admission.direct?.use.block(); admission.direct?.use.close(); admission.direct?.owner.close()
-          result(Self.biometricSettingsResponse(.failure(.storage))); return
-        }
-        startSettings(direct.owner, direct.use, nil, deadline)
-      } else {
-        // Signing-policy changes retain fresh credential + enrolled factor.
-        beginWalletAttempt(
-          routing.sessionCall,
-          kind: .oldPasscode, purpose: .authorize, from: presenter,
-          credentialAttemptStarted: authorizationLifetime.beginCredentialAttempt,
-          retainOwnershipWhen: { $0.outcome == .ok && $0.continuation.count == 32 }
-        ) { outcome, settingsOwner, settingsUse in
-          guard case .success(let attempt) = outcome, attempt.outcome == .ok,
-                attempt.continuation.count == 32,
-                let settingsOwner, let settingsUse else {
-            authorizationLifetime.close()
-            switch outcome {
-            case .failure(let failure): result(Self.biometricSettingsResponse(.failure(failure)))
-            default: result(["version": 1, "status": "cancelled"])
-            }
-            return
-          }
-          guard let deadline = authorizationLifetime.successfulAttemptDeadline else {
-            authorizationLifetime.close(); settingsUse.close(); settingsOwner.close()
-            result(["version": 1, "status": "cancelled"]); return
-          }
-          // Even a revoked token must drain through the settings owner.
-          // Closing the lifetime prevents preparation from publishing policy.
-          if self.routing.credentialOperations.isRevoked || self.routing.credentialBackgroundEpoch != backgroundEpoch {
-            authorizationLifetime.close()
-          }
-          startSettings(settingsOwner, settingsUse, attempt.continuation, deadline)
-        }
-      }
-    case "launchVaultRetirement", "cancelVaultRetirement":
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid settings request."))
+    case "cancelVaultRetirement":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
       }
-      if call.method == "cancelVaultRetirement" {
-        guard let flow = routing.walletAttempt, case .delete? = routing.walletAttemptKind,
-              routing.walletAttemptRequestId == id else {
-          result(["version": 1, "id": id, "status": "absent"])
-          return
-        }
-        flow.cancelReporting { outcome in
-          switch outcome {
-          case .success(let attempt) where attempt.outcome == .ok:
-            self.routing.qrPresentation?.revokeAll()
-            self.routing.responseDisplayId = nil
-            self.routing.accountDisplayId = nil
-          self.routing.accountRevealObservation = nil
-            result(["version": 1, "id": id, "status": "removed"])
-          case .success(let attempt):
-            let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-            result(Self.flutterError(failure: failure,
-              message: "The selected wallet was not removed."))
-          case .failure(.cancelled):
-            result(["version": 1, "id": id, "status": "cancelled"])
-          case .failure(let failure):
-            result(Self.flutterError(failure: failure,
-              message: "The selected wallet was not removed."))
-          }
-        }
-        return
-      }
-      if let refusal = admissionFailure(VAULT_ADMIT_START) {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Wallet removal is unavailable now.")); return
-      }
-      guard let presenter = routing.recoveryPresentationSource() else {
-        result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
-      }
-      beginWalletAttempt(
-        routing.sessionCall,
-        kind: .delete, purpose: .delete, requestId: id,
-        from: presenter
-      ) { outcome, _, _ in
-        switch outcome {
-        case .success(let attempt) where attempt.outcome == .ok:
-          self.routing.qrPresentation?.revokeAll()
-          self.routing.responseDisplayId = nil
-          self.routing.accountDisplayId = nil
-          self.routing.accountRevealObservation = nil
-          result(["version": 1, "id": id, "status": "removed"])
-        case .success(let attempt):
-          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-          result(Self.flutterError(failure: failure,
-            message: "The selected wallet was not removed."))
-        case .failure(.cancelled):
-          result(["version": 1, "id": id, "status": "cancelled"])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure,
-            message: "The selected wallet was not removed."))
-        }
-      }
-    case "launchVaultPasscodeChange", "cancelVaultPasscodeChange":
+      routing.rustCredentialRelay.cancelDelete(requestId: id, reply: result)
+    case "launchVaultRetirement":
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request."))
+    case "cancelVaultPasscodeChange":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid passcode change request.")); return
       }
-      if call.method == "cancelVaultPasscodeChange" {
-        guard let flow = routing.walletPasscodeChange,
-              routing.walletPasscodeChangeRequestId == id else {
-          result(["version": 1, "id": id, "status": "cancelled"]); return
-        }
-        flow.cancelReporting { outcome in
-          switch outcome {
-          case .success:
-            result(["version": 1, "id": id, "status": "changed"])
-          case .failure(.cancelled):
-            result(["version": 1, "id": id, "status": "cancelled"])
-          case .failure(let failure):
-            result(Self.flutterError(failure: failure,
-              message: "Passcode change did not complete."))
-          }
-        }
-        return
-      }
-      guard !refuses(VAULT_ADMIT_START, result, "Passcode change is unavailable now.") else { return }
-      guard let presenter = routing.recoveryPresentationSource() else {
-        result(Self.flutterError(code: "vault_busy", message: "Passcode change is unavailable now.")); return
-      }
-      beginWalletPasscodeChange(routing.sessionCall, requestId: id, from: presenter) { outcome in
-        switch outcome {
-        case .success:
-          result(["version": 1, "id": id, "status": "changed"])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure, message: "Passcode change did not complete."))
-        }
-      }
+      routing.rustCredentialRelay.cancelPasscodeChange(requestId: id, reply: result)
+    case "launchVaultPasscodeChange":
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid passcode change request."))
     case "lockVaultWallet":
       guard let painted = IOSPresentationRequest.lockWallet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
@@ -508,8 +405,11 @@ extension NativeBridge {
             lifecycleGate.ticketIfActive() != nil else {
         result(Self.flutterError(code: "vault_cancelled", message: "Account reveal is no longer current.")); return
       }
-      result(observation.value)
-    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount":
+      routing.accountRevealObservation = nil
+      let copy = observation.value.transportCopy()
+      observation.value.erase()
+      result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: copy)])
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
       }
@@ -529,6 +429,8 @@ extension NativeBridge {
         routing.accountRevealObservation = nil
         NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
+        let settled = root?.privateWork?.end(confirmed: true) ?? true
+        if !settled { root?.block() }
         root?.close()
         result(["version": 1, "status": "closed"])
         return
@@ -549,31 +451,35 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault closure.")); return
       }
-      // Closing replaces the selected wallet, so like every other selection
-      // change it needs the single storage root and Rust's admission. An
-      // extra-word open whose input already left still owns that root; the
-      // close retires that exact operation.
-      var root: IOSVaultStorageGate.Owner?
-      if routing.extraWordInput?.hasWork == true || !vault.passphraseOpenInProgress {
-        guard !refuses(VAULT_ADMIT_CLOSE, result, "Vault did not close.") else { return }
-        let reserved: IOSVaultStorageGate.Owner
-        do { reserved = try storageGate.reserveOwner() }
-        catch {
-          result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
+      if let owner = routing.extraWordInput, owner.hasWork {
+        owner.closeContext { reply in
+          if reply["status"] as? String == "failed" {
+            let code = (reply["code"] as? String) ?? "vault_storage"
+            result(Self.flutterError(code: code, message: "Vault did not close."))
+          } else {
+            result(reply)
+          }
         }
-        guard bindWalletWork(routing.sessionCall, reserved) else {
-          reserved.close()
-          result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
-        }
-        root = reserved
+        return
       }
-      vault.closePassphraseContext { completion in
-        root?.close()
-        switch completion {
-        case .success(let closed):
-          result(["version": 1, "id": id, "status": closed ? "closed" : "absent"])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure, message: "Vault did not close."))
+      guard !refuses(VAULT_ADMIT_CLOSE, result, "Vault did not close.") else { return }
+      let reserved: IOSVaultStorageGate.Owner
+      do { reserved = try storageGate.reserveOwner() }
+      catch {
+        result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
+      }
+      guard bindWalletWork(routing.sessionCall, reserved) else {
+        reserved.close()
+        result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
+      }
+      let closeRes = vault.lifecycleDriver.send(VAULT_LIFECYCLE_CLOSE_HIDDEN)
+      vault.lifecycleDriver.answer(closeRes) { reply in
+        reserved.close()
+        switch reply {
+        case VAULT_LIFECYCLE_REPLY_CLOSED: result(["version": 1, "id": id, "status": "closed"])
+        case VAULT_LIFECYCLE_REPLY_NOT_OPEN: result(["version": 1, "id": id, "status": "absent"])
+        case VAULT_LIFECYCLE_REPLY_INTERRUPTED: result(Self.flutterError(code: "vault_cancelled", message: "Vault did not close."))
+        default: result(Self.flutterError(code: "vault_storage", message: "Vault did not close."))
         }
       }
     case "launchPhraseView":
@@ -596,21 +502,25 @@ extension NativeBridge {
         root.close()
         result(Self.flutterError(failure: failure, message: "Phrase viewing is unavailable now.")); return
       }
-      routing.credentialOperations.didAdmitSecurityOwner()
-      guard routing.credentialMessenger != nil, let credentialID = routing.credentialOperations.operationID else {
+      guard routing.credentialMessenger != nil,
+            let credentialID = routing.rustCredentialRelay.pendingParentID else {
         root.close(); routing.phraseAdmission.finish(.failure(.cancelled))
         result(Self.flutterError(code: "vault_cancelled", message: "Phrase authorization is no longer current.")); return
       }
       var authenticated = false
+      var phrasePublished = false
       var presented: IOSPhraseDisplayOwner!
-      let securityLogTicket = captureSecurityLogTicket()
+      let securityLogTicket = routing.securityLogObserver.beginPhraseView()
       let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
-        guard let self, let ticket = securityLogTicket else { return }
-        IOSWalletSecurityLog.shared.record(ticket, kind: .phraseViewed) { [weak self] in
-          self?.securityLogWorkerCurrent(ticket) == true
-        }
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if CoverageDevice.enabled { CoverageDevice.post("phrase-published") }
+        #endif
+        guard let self, !phrasePublished, securityLogTicket != 0 else { return }
+        phrasePublished = true
+        self.routing.securityLogObserver.endPhraseView(securityLogTicket)
       }) { [weak self] completion in
         guard let self else { return }
+        if !phrasePublished { self.routing.securityLogObserver.cancelPhraseView(securityLogTicket) }
         if self.routing.phrasePresenter === presented { self.routing.phrasePresenter = nil; self.routing.phraseAuthorizationReady = nil }
         self.routing.phraseAdmission.finish(completion)
         if self.routing.wordDisplayBorrow?.request.id == id {
@@ -638,20 +548,23 @@ extension NativeBridge {
       }
       owner.prepare { [weak self, weak owner] in
         guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-              self.routing.credentialOperations.operationID == credentialID,
-              !self.routing.credentialOperations.isRevoked else { owner?.close(); return }
+              self.routing.rustCredentialRelay.pendingParentID == credentialID,
+              !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID) else { owner?.close(); return }
         // Keep the original bounded grant while the existing global public
         // frame becomes safe. No W borrow or new acknowledgement is introduced.
         self.routing.phraseAuthorizationReady = { [weak self, weak owner] in
           guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-                self.routing.credentialOperations.operationID == credentialID,
-                !self.routing.credentialOperations.isRevoked,
+                self.routing.rustCredentialRelay.pendingParentID == credentialID,
+                !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID),
                 self.vault.phrasePresentationIsCurrent(id: id),
                 self.lifecycleGate.ticketIfActive() != nil,
                 !self.routing.privacyCover.requiresCover else { return }
           self.routing.phraseAuthorizationReady = nil
-          guard root.privateWork?.phase(.privateContent) == true else { return }
+          guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
           authenticated = true
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          if CoverageDevice.enabled { CoverageDevice.post("phrase-authorized") }
+          #endif
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
         self.routing.phraseAuthorizationReady?()
@@ -682,8 +595,9 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
       }
       do {
-        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1 && request.0 == self.routing.responseDisplayId && request.0 != self.routing.accountDisplayId,
-          authorized: { $0 == self.routing.accountDisplayId || $0 == self.routing.responseDisplayId }) else {
+        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, facts: Self.facts([
+          (VAULT_QR_ACCOUNT, request.0 == routing.accountDisplayId), (VAULT_QR_RESPONSE, request.0 == routing.responseDisplayId),
+          (VAULT_QR_BOOST, request.1)])) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }
         result(["version": 1, "id": request.0, "status": "active"])
@@ -700,11 +614,7 @@ extension NativeBridge {
       }
       result(networkStateResponse())
     case "networkSwitch":
-      guard let args = call.arguments as? [String: Any], args.count == 3,
-            args["version"] as? Int == 2, let value = args["target"] as? UInt32,
-            let expectedSession = (args["session"] as? String)
-              .flatMap(IOSWalletSelectionSession.init(wire:)),
-            let target = IOSVaultNetwork(rawValue: value), target != .selected else {
+      guard let (target, expectedSession) = IOSPresentationRequest.networkSwitch(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid network selection.")); return
       }
       guard !refuses(VAULT_ADMIT_START, result, "Finish the current step before switching networks.") else { return }
@@ -712,10 +622,12 @@ extension NativeBridge {
       let mutation: UInt64
       routing.multiWalletMutationLock.lock(); mutation = routing.multiWalletMutationEpoch
       routing.multiWalletMutationLock.unlock()
+      let networkCredentialID = routing.rustCredentialRelay.pendingParentID
       let current = { [weak self] in
         // An admitted Face ID / Touch ID check may make the scene inactive.
         // Actual background, Lock and capture still revoke the credential owner.
-        guard let self, !self.routing.credentialOperations.isRevoked else { return false }
+        guard let self, let networkCredentialID,
+              !self.routing.rustCredentialRelay.isParentRevoked(id: networkCredentialID) else { return false }
         self.routing.multiWalletMutationLock.lock(); defer { self.routing.multiWalletMutationLock.unlock() }
         return self.routing.multiWalletMutationEpoch == mutation && self.routing.credentialBackgroundEpoch == backgroundEpoch
       }
@@ -729,8 +641,11 @@ extension NativeBridge {
       let diagnostics = IOSPhraseDiagnosticTrace()
       vault.switchNetwork(
         target, expectedSelectionSession: expectedSession, current: current,
-        diagnostics: diagnostics
+        diagnostics: diagnostics, workEffects: routing.privateWorkEffects,
+        facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+        shareWork: routing.rustCredentialRelay.setActiveSlotWork
       ) { outcome in
+        self.routing.rustCredentialRelay.setActiveSlotWork(nil)
         switch outcome {
         case .success:
           result(self.networkStateResponse())
@@ -739,106 +654,30 @@ extension NativeBridge {
         }
       }
     case "vaultInspect":
-      let diagnostics = IOSPhraseDiagnosticTrace()
-      diagnostics.mark("inventory")
-      guard let arguments = call.arguments as? [String: Any], arguments.count == 1,
-            let version = arguments["version"] as? NSNumber,
-            CFGetTypeID(version) != CFBooleanGetTypeID(),
-            !CFNumberIsFloatType(version), version.int64Value == 2 else {
-        diagnostics.fail(IOSVaultFailure.invalidInput.diagnosticReason)
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
-          diagnostic: diagnostics.wire)); return
-      }
-      if let refusal = admissionFailure(VAULT_ADMIT_START) {
-        diagnostics.fail(refusal.diagnosticReason)
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Vault inspection is unavailable now.",
-          diagnostic: diagnostics.wire)); return
-      }
-      let storageObservation: IOSVaultStorageGate.Observation
-      do { storageObservation = try storageGate.acquireObservation() }
-      catch {
-        let failure = (error as? IOSVaultFailure) ?? .storage
-        result(Self.flutterError(failure: failure,
-          message: "Vault inspection is unavailable now.", diagnostic: diagnostics.wire)); return
-      }
-      let observation = routing.inspectVaultObservation()
-      if observation.state != .locked {
-        storageObservation.close()
-        result(["version": 2, "status": "observed", "inventory": observation.wire])
-        return
-      }
-      let selectedReadiness = routing.selectedWalletReadiness()
-      if case .ready = selectedReadiness {
-        storageObservation.close()
-        result(["version": 2, "status": "opened", "inventory": observation.wire])
-        return
-      }
-      storageObservation.close()
-      if case .selectedWithoutViewing = selectedReadiness {
-        do { try routing.lockMultiWalletForRecoveryEntry() }
-        catch {
-          let failure = (error as? IOSVaultFailure) ?? .storage
-          diagnostics.fail(failure.diagnosticReason)
-          result(Self.flutterError(failure: failure,
-            message: "Vault selection cleanup did not complete.", diagnostic: diagnostics.wire))
-          return
-        }
-      }
-      guard let presenter = routing.recoveryPresentationSource() else {
-        result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable.")); return
-      }
-      beginWalletAttempt(routing.sessionCall, kind: .unlock, purpose: .unlock, from: presenter) { outcome, _, _ in
-        switch outcome {
-        case .success(let attempt) where attempt.outcome == .ok:
-          let opened = self.routing.inspectVaultObservation()
-          guard opened.state == .locked,
-                case .ready = self.routing.selectedWalletReadiness() else {
-            result(Self.flutterError(code: "vault_storage",
-              message: "Vault unlock did not produce a selected wallet.",
-              diagnostic: diagnostics.wire)); return
-          }
-          result(["version": 2, "status": "opened", "inventory": opened.wire])
-        case .success(let attempt):
-          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-          diagnostics.fail(failure.diagnosticReason)
-          result(Self.flutterError(code: Self.multiWalletChannelCode(failure), message: "Vault unlock did not complete.",
-            diagnostic: diagnostics.wire))
-        case .failure(.cancelled):
-          result(["version": 2, "status": "cancelled"])
-        case .failure(let failure):
-          if failure == .inactive { diagnostics.fail(failure.diagnosticReason) }
-          result(Self.flutterError(failure: failure,
-            message: "Vault inspection did not complete.", diagnostic: diagnostics.wire))
-        }
-      }
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request."))
     case "vaultInventory":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
-          message: "Vault inventory is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault inventory is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault inventory is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
       catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
         message: "Vault inventory is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
+      let engine = routing.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
       rustQueue.async {
         let inventory = observation.isCurrent
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
-          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
-          if case .storage? = refusal {
-            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
-          }
-          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket),
-                refusal == nil else {
-            result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
-          }
+          let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+            self.rustAdmission.isCurrent(ownerTicket) &&
+            self.routing.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           result(inventory.wire)
         }
       }
@@ -846,10 +685,9 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault capacity takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
-          message: "Vault capacity is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault capacity is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault capacity is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -860,14 +698,9 @@ extension NativeBridge {
         let capacity = Result { try self.routing.multiWallet.capacityReached() }
         DispatchQueue.main.async {
           defer { observation.close() }
-          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
-          if case .storage? = refusal {
-            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
-          }
-          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket), refusal == nil else {
-            result(Self.flutterError(code: "vault_inactive", message: "Vault capacity was interrupted.")); return
-          }
+          let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+            self.rustAdmission.isCurrent(ownerTicket)
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           switch capacity {
           case .success(let full): result(full)
           case .failure(let error):
@@ -876,39 +709,6 @@ extension NativeBridge {
           }
         }
       }
-    case "nativeCall":
-      guard let payload = call.arguments as? FlutterStandardTypedData,
-            payload.data.count <= Self.maximumPayloadBytes,
-            let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any],
-            Set(command.keys) == ["op"], command["op"] as? String == "reset" else {
-        result(FlutterStandardTypedData(bytes: Data(#"{"ok":false,"error":"invalid_json"}"#.utf8)))
-        return
-      }
-      guard let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.inactiveFlutterError()); return
-      }
-      guard !storageGate.hasCleanupFault else {
-        result(Self.flutterError(code: "native_failure", message: "Native work is unavailable now.")); return
-      }
-      guard !routing.nativeReset.hasOwner, !hasPrivatePresentation, !cameraAdmissions.hasOwner,
-            !cameraPermission.isPending, !storageGate.removalPending else {
-        result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending.")); return
-      }
-      if admissionFailure(VAULT_ADMIT_READ) != nil {
-        routing.recoveryPresenter?.close()
-        vault.cancel { cleanup in
-          guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
-          guard case .success = cleanup, !self.routing.recoveryAdmission.hasFault,
-                !self.routing.phraseAdmission.hasFault, !self.routing.passphraseAdmission.hasFault else {
-            result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
-            return
-          }
-          result(FlutterStandardTypedData(bytes: Data(#"{"ok":true}"#.utf8)))
-        }
-        return
-      }
-      routing.dispatchNativeReset(payload.data, ticket: ticket, result: result)
-
     case "probeCapabilities":
       guard call.arguments == nil || call.arguments is NSNull else {
         result(Self.flutterError(
@@ -935,38 +735,84 @@ extension NativeBridge {
   }
 
   private func revealAccount(id: String, method: String, result: @escaping FlutterResult) {
+    let revealIntent: UInt32
+    switch method {
+    case "revealQuantumSafeAccount": revealIntent = VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL
+    case "revealAccount": revealIntent = VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
+    default: revealIntent = VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL
+    }
+    let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+    var createdRoot: IOSVaultStorageGate.Owner?
+    let work = routing.privateWorkEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] _ in
+      guard let self else { return }
+      if let expected = createdRoot, self.routing.accountStorageOwner !== expected { return }
+      if self.routing.accountRevealId == id {
+        self.handlePurpose(FlutterMethodCall(
+          methodName: "cancelAccountReveal",
+          arguments: ["version": 1, "id": id])) { _ in }
+      } else {
+        self.revokeAccountDisplay(cancelPending: true)
+      }
+    })
+    guard let work else {
+      result(Self.flutterError(failure: .busy, message: "Account reveal is unavailable now.")); return
+    }
+    let slotTicket = work.ticket
+    // S6d rule (a): begin the Rust protected slot BEFORE acquiring VAULT_FACT_ROOT.
+    let relay = routing.rustProtectedRelay
+    let plain = revealIntent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
+    let slotStart = relay.beginReveal(ticket: slotTicket, intent: revealIntent, facts: facts) { _ in }
+    func cancelSlot() {
+      _ = relay.cancelReveal(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
+    }
+    guard slotStart.status == 0, slotStart.ticket == slotTicket, slotStart.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+      let fault = IOSRustProtectedRelay.revealFailure(status: slotStart.status, outcome: slotStart.reply) == .storage
+      let failure: IOSVaultFailure = fault ? .storage : (slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable)
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final,
+        message: "Account reveal is unavailable now.")); return
+    }
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
-    catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
-      message: "Account reveal is unavailable now.")); return }
-    routing.credentialOperations.didAdmitSecurityOwner()
+    catch {
+      cancelSlot()
+      let final = IOSRustProtectedRelay.endFailedReveal((error as? IOSVaultFailure) ?? .storage, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final,
+        message: "Account reveal is unavailable now.")); return
+    }
+    createdRoot = root
+    root.privateWork = work
+    routing.rustCredentialRelay.setActiveSlotWork(work)
     routing.accountStorageOwner = root
     routing.accountRevealId = id
-    func failed(_ failure: IOSVaultFailure) {
+    func failed(_ original: IOSVaultFailure) {
+      let failure: IOSVaultFailure = storageGate.hasCleanupFault ? .storage : original
+      routing.rustCredentialRelay.setActiveSlotWork(nil)
       if routing.accountRevealId == id { routing.accountRevealId = nil }
-      if failure == .storage { root.block() }
-      result(Self.flutterError(failure: failure, message: "Account reveal did not complete."))
+      if failure == .storage { storageGate.block(); root.block() }
+      let snap = vault_protected_reveal_snapshot(slotTicket)
+      // A held authorization has no render worker to finish. Cancel the slot directly.
+      if snap.ticket == slotTicket, snap.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING != 0,
+         snap.phase == VAULT_REVEAL_PHASE_RENDERING || snap.phase == VAULT_REVEAL_PHASE_CANCELLING {
+        _ = relay.revealStep(ticket: slotTicket, step: failure == .storage
+          ? VAULT_REVEAL_STEP_RENDER_UNCERTAIN : VAULT_REVEAL_STEP_RENDER_FAILED)
+      }
+      cancelSlot()
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final, message: "Account reveal did not complete."))
       if !hasAccountReveal {
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
         root.close()
       }
     }
-    guard routing.privateWorkEffects.bind(VAULT_WORK_CREDENTIAL, root: root,
-      protect: { [weak self] in self?.routing.recoveryAdmission.latchFault(); self?.routing.privacyCover.require() },
-      retire: { [weak self, weak root] _ in
-        guard let self, self.routing.accountStorageOwner === root else { return }
-        self.revokeAccountDisplay(cancelPending: true)
-      }) != nil else { failed(.busy); return }
-    cameraAdmissions.invalidate()?()
+    let workIsLive = work.liveReceipt()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
-      return root.isCurrent
+      return root.isCurrent && workIsLive()
     }
     guard cleared else { routing.recoveryAdmission.latchFault(); failed(.storage); return }
     let reveal: (@escaping IOSVaultCoordinator.AccountExportCompletion) -> Void
     switch method {
-    case "revealQuantumSafeAddress":
-      reveal = { self.vault.revealQuantumSafeAddress(id: id, completion: $0) }
     case "revealQuantumSafeAccount":
       reveal = { self.vault.revealQuantumSafeAccount(id: id, completion: $0) }
     case "revealAccount": reveal = { self.vault.exportAccount(id: id, kind: .account, completion: $0) }
@@ -978,27 +824,138 @@ extension NativeBridge {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value
       }
-      guard self.routing.accountRevealId == id, root.privateWork?.phase(.privateContent) == true else { failed(.cancelled); return }
-      var conversionFailure: IOSVaultFailure = .native
-      let display = buffer?.withBytes { bytes -> Data? in
-        guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
-        guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
-        guard !bytes.isEmpty, bytes.count <= 96 * 1024 else { return nil }
-        return Data(buffer: bytes)
-      } ?? nil
-      guard var display else { self.vault.cancel { cleanup in
-        if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
-      }; return }
-      self.vault.discardResponse { cleanup in
-        defer { display.resetBytes(in: display.startIndex..<display.endIndex) }
-        if case .failure = cleanup { failed(.storage); return }
-        guard self.routing.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
-        guard self.accountDisplayIsSafe else { failed(.unavailable); return }
-        self.routing.accountRevealId = nil
-        self.routing.accountDisplayId = id
-        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
+      self.awaitAccountActivation { active in
+        guard active, self.routing.accountRevealId == id, root.isCurrent, workIsLive(),
+              self.accountDisplayIsSafe, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else {
+          self.vault.cancel { cleanup in
+            if case .failure = cleanup { failed(.storage) } else { failed(.cancelled) }
+          }
+          return
+        }
+        var conversionFailure: IOSVaultFailure = .native
+        let display = buffer?.withBytes { bytes -> IOSWalletBytes? in
+          guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
+          guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
+          guard !bytes.isEmpty, bytes.count <= IOSRustProtectedRelay.largeRevealMaxBytes else { return nil }
+          if !plain {
+            let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
+            guard stored.status == 0, stored.ticket == slotTicket, stored.reply == VAULT_PROTECTED_OUTCOME_NONE
+            else {
+              conversionFailure = IOSRustProtectedRelay.revealFailure(status: stored.status, outcome: stored.reply)
+              return nil
+            }
+            let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: IOSRustProtectedRelay.largeRevealMaxBytes)
+            guard let payload = read.payload else {
+              conversionFailure = IOSRustProtectedRelay.revealFailure(status: read.status, outcome: read.outcome)
+              return nil
+            }
+            return payload
+          }
+          let rendered = IOSWalletBytes(count: bytes.count)
+          rendered.pointer.update(from: bytes.baseAddress!, count: bytes.count)
+          return rendered
+        } ?? nil
+        guard let display else { self.vault.cancel { cleanup in
+          if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
+        }; return }
+        self.vault.discardResponse { cleanup in
+          if case .failure = cleanup { failed(.storage); return }
+          guard self.routing.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
+          guard self.accountDisplayIsSafe else { failed(.unavailable); return }
+          relay.sync()
+          let snap = vault_protected_reveal_snapshot(slotTicket)
+          guard snap.ticket == slotTicket, snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
+                !self.storageGate.hasCleanupFault else { failed(.storage); return }
+          self.routing.rustCredentialRelay.setActiveSlotWork(nil)
+          self.routing.accountRevealId = nil
+          self.routing.accountDisplayId = id
+          result(["version": 1, "id": id, "display": display])
+        }
       }
     } }
+  }
+
+  private func handleVaultRetirement(operation: String, arguments: Any?, result: @escaping FlutterResult) {
+    guard let id = IOSAccountReveal.parse(arguments) else {
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
+    }
+    guard !refuses(VAULT_ADMIT_START, result, "Wallet removal is unavailable now.") else { return }
+    guard routing.recoveryPresentationSource() != nil else {
+      result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
+    }
+    let method: IOSWalletCredentialMethod
+    do { method = try routing.multiWallet.selectedCredentialIdentity().method }
+    catch {
+      result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
+        message: "The selected wallet was not removed.")); return
+    }
+    routing.rustCredentialRelay.beginDelete(
+      id: operation, requestId: id, method: method,
+      facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+      reply: result)
+  }
+
+  private func handleVaultInspect(operation: String, arguments: Any?, result: @escaping FlutterResult) {
+    let diagnostics = IOSPhraseDiagnosticTrace()
+    diagnostics.mark("inventory")
+    guard let arguments = arguments as? [String: Any], arguments.count == 1,
+          let version = arguments["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(version), version.int64Value == 2 else {
+      diagnostics.fail(IOSVaultFailure.invalidInput.diagnosticReason)
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
+        diagnostic: diagnostics.wire))
+      return
+    }
+    // No diagnostic: Dart reads its absence as an inspection that never began.
+    guard !refuses(VAULT_ADMIT_START, result, "Vault inspection is unavailable now.") else { return }
+    let storageObservation: IOSVaultStorageGate.Observation
+    do { storageObservation = try storageGate.acquireObservation() }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      result(Self.flutterError(failure: failure,
+        message: "Vault inspection is unavailable now.", diagnostic: diagnostics.wire))
+      return
+    }
+    let observation = routing.inspectVaultObservation()
+    func wrapDone(_ value: [String: Any]) -> [String: Any] {
+      ["version": 1, "operation": operation, "next": "done", "result": [
+        "outcome": "completed",
+        "selectionSession": (try? routing.multiWallet.selectionSession().wire) as Any? ?? NSNull(),
+        "biometricEnrollmentRetired": false,
+        "value": value,
+      ]]
+    }
+    if observation.state != .locked {
+      storageObservation.close()
+      result(wrapDone(["version": 2, "status": "observed", "inventory": observation.wire]))
+      return
+    }
+    let selectedReadiness = routing.selectedWalletReadiness()
+    if case .ready = selectedReadiness {
+      storageObservation.close()
+      result(wrapDone(["version": 2, "status": "opened", "inventory": observation.wire]))
+      return
+    }
+    storageObservation.close()
+    if case .selectedWithoutViewing = selectedReadiness {
+      do { try routing.lockMultiWalletForRecoveryEntry() }
+      catch {
+        let failure = (error as? IOSVaultFailure) ?? .storage
+        diagnostics.fail(failure.diagnosticReason)
+        result(Self.flutterError(failure: failure,
+          message: "Vault selection cleanup did not complete.", diagnostic: diagnostics.wire))
+        return
+      }
+    }
+    guard routing.recoveryPresentationSource() != nil else {
+      result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable."))
+      return
+    }
+    routing.rustCredentialRelay.beginUnlock(
+      id: operation,
+      facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+      reply: result)
   }
 
   private func networkStateResponse() -> [String: Any] {

@@ -11,6 +11,7 @@ import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../haptics.dart';
 import '../motion/swap.dart';
+import '../motion/vault_motion.dart';
 import '../theme/theme.dart';
 import 'metal_knob.dart';
 import 'step_scaffold.dart' show Dock;

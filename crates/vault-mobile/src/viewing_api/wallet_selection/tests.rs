@@ -94,12 +94,12 @@ fn selected_wallet_summary_is_bound_to_the_selected_wallet_across_lock() {
     };
     let first = select(b"123456", 2);
     assert_eq!(selected_wallet_summary(&first), Ok([1, 2]));
-    let first_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let first_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     let first_display = selected_display_identity(&first, &first_generation).unwrap();
     assert_eq!(lock(), VaultNativeStatus::Ok);
     assert!(selected_display_identity(&first, &first_generation).is_err());
     let other = select(b"234567", 3);
-    let other_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let other_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     assert_eq!(selected_wallet_summary(&other), Ok([2, 2]));
     // Both fixture slots restore the same public words: identity follows
     // the key, not a slot, credential or selection generation. The name
@@ -112,7 +112,7 @@ fn selected_wallet_summary_is_bound_to_the_selected_wallet_across_lock() {
     assert!(selected_wallet_summary(&first).is_err());
     assert_eq!(lock(), VaultNativeStatus::Ok);
     let reopened = select(b"123456", 4);
-    let reopened_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let reopened_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     assert_ne!(first, reopened);
     assert_eq!(selected_wallet_summary(&reopened), Ok([1, 2]));
     assert_eq!(
@@ -181,6 +181,7 @@ fn wallet_selection_delete_commit_revokes_owner_before_reporting_drain_complete(
         commit_switch(ticket, opened, &receipt(&doc, &root)),
         VaultNativeStatus::Ok
     );
+    let activation = network::activation_epoch();
     let action = begin_action().unwrap();
     let read = read_selected(&doc).unwrap();
     let mut attempt = reserve(&mut budget, &root, AttemptKind::Delete, 3);
@@ -195,6 +196,7 @@ fn wallet_selection_delete_commit_revokes_owner_before_reporting_drain_complete(
     drop(read);
     assert_eq!(commit_remove(&mut removal), VaultNativeStatus::Ok);
     assert!(begin_action().is_err());
+    assert_eq!(network::activation_epoch(), activation);
     assert_eq!(doc.occupied(), 1);
     assert_eq!(
         commit_remove(&mut removal),

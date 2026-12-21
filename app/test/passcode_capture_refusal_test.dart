@@ -184,6 +184,27 @@ void main() {
     },
   );
 
+  for (final code in [
+    'vault_screen_capture_active',
+    'vault_screenshot_taken',
+    'vault_invalid_input',
+  ]) {
+    test(
+      'settings preserves $code without admitting it for passive inventory',
+      () {
+        final failure = NativeFailureInfo.fromPlatform(
+          PlatformException(code: code),
+          NativeOperation.passphrase,
+        );
+        expect(failure.code, code);
+        expect(
+          NativeFailureInfo(failure).terminalFor(NativeOperation.inventory),
+          isFalse,
+        );
+      },
+    );
+  }
+
   test(
     'capture is not a new generic terminal or passive inventory outcome',
     () async {

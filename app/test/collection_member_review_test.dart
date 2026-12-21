@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/signing/review/payment_details_screen.dart'
 
 import 'support/independent_adapter_fixtures.dart';
 import 'support/design_capture.dart';
+import 'support/product_review_harness.dart';
 import 'support/sapling_payment_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -462,4 +463,58 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'forty-member summary precedes all transaction rows and keeps every row',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(390, 5000)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fixture = RecordingSharedSpendService(canonicalRound: true);
+      addTearDown(fixture.dispose);
+      final source = repeatIndependentRoundMembers(
+        fixture.defaultRoundReview('ab' * 32),
+        count: 40,
+      );
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        source,
+      );
+      expect(round.memberCount, 40);
+      expect(round.members, hasLength(40));
+      expect(
+        find.byKey(const ValueKey('review-action-amount')),
+        findsOneWidget,
+      );
+      final caption = find.text('in 40 separate transactions');
+      expect(caption, findsOneWidget);
+      final summaryBottom = tester.getRect(caption).bottom;
+      final rows = find.byType(NavRow);
+      expect(rows, findsNWidgets(40));
+      expect(summaryBottom, lessThanOrEqualTo(tester.getRect(rows.first).top));
+      double? previousTop;
+      for (var index = 0; index < 40; index++) {
+        final control = vaultControl(
+          VaultSemanticIds.reviewOutputSummary(index),
+        );
+        expect(control, findsOneWidget, reason: 'row $index');
+        final row = find.ancestor(of: control, matching: find.byType(NavRow));
+        expect(row, findsOneWidget, reason: 'row $index');
+        final nav = tester.widget<NavRow>(row);
+        expect(nav.title, 'Transaction ${index + 1}');
+        expect(
+          nav.trailing,
+          formatZat(round.members[index].amounts.destinationZat),
+        );
+        final top = tester.getTopLeft(row).dy;
+        expect(top, greaterThan(summaryBottom));
+        if (previousTop != null) {
+          expect(top, greaterThan(previousTop));
+        }
+        previousTop = top;
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

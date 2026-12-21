@@ -121,6 +121,10 @@ void main() {
             tester.element(back).visitAncestorElements((element) {
               if (element.widget case Opacity(opacity: final value)) {
                 opacity *= value;
+              } else if (element.widget case FadeTransition(
+                opacity: final fade,
+              )) {
+                opacity *= fade.value;
               }
               return true;
             });
@@ -132,6 +136,10 @@ void main() {
                   .visitAncestorElements((element) {
                     if (element.widget case Opacity(opacity: final value)) {
                       contentOpacity = contentOpacity! * value;
+                    } else if (element.widget case FadeTransition(
+                      opacity: final fade,
+                    )) {
+                      contentOpacity = contentOpacity! * fade.value;
                     }
                     return true;
                   });

@@ -7,6 +7,7 @@ internal class AppPrivacyCoverGate(
     private val protect: () -> Unit,
     private val release: () -> Unit,
     private val publish: (AppPrivacyTuple) -> Unit,
+    private val coverReleased: () -> Unit = {},
 ) {
     private var context = 0L
     val current: AppPrivacyTuple? get() = snapshot()?.tuple
@@ -88,22 +89,23 @@ internal class AppPrivacyCoverGate(
         val begun = call(PrivacyCommand.READY, eligibility(), tuple)
         apply(begun)
         if (captured != context || !engineCurrent()) return unsafe()
-        if (begun?.reply != 1) return reply(begun)
+        if (begun?.reply != PrivacyCommand.REPLY_REMOVE) return reply(begun)
         val removed = runCatching { release(); true }.getOrDefault(false)
+        if (removed) runCatching(coverReleased)
         if (captured != context || !engineCurrent()) return unsafe()
         val finished = call(PrivacyCommand.REMOVED, eligibility(removed), tuple)
-        val released = removed && finished?.reply == 2 && finished.tuple == tuple &&
-            finished.owner == captured && finished.flags and 17 == 16
+        val released = removed && finished?.reply == PrivacyCommand.REPLY_RELEASED && finished.tuple == tuple &&
+            finished.owner == captured && finished.flags and (PrivacyCommand.FLAG_HELD or PrivacyCommand.FLAG_ATTACHED) == PrivacyCommand.FLAG_ATTACHED
         if (!released) {
             reprotect()
         } else apply(finished)
-        if (finished?.reply == 2 && !released) return unsafe()
+        if (finished?.reply == PrivacyCommand.REPLY_RELEASED && !released) return unsafe()
         return reply(finished)
     }
     private fun unsafe() = CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE)
     private fun reply(result: PrivacyTransitionResult?) = when (result?.reply) {
-        2 -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED)
-        4 -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.STALE, snapshot()?.tuple ?: result.tuple)
+        PrivacyCommand.REPLY_RELEASED -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED)
+        PrivacyCommand.REPLY_STALE -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.STALE, snapshot()?.tuple ?: result.tuple)
         else -> unsafe()
     }
 }

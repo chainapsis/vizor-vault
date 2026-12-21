@@ -3,7 +3,7 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case rustStatus(UInt32)
-  case inactive, busy, cancelled, expired, denied, unavailable
+  case inactive, busy, cancelled, expired, denied, unavailable, retirementRefused
   case biometricPolicyChangedFaceID, biometricPolicyChangedTouchID
   case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
@@ -13,7 +13,7 @@ enum IOSVaultFailure: Error, Equatable {
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
   case pqTransparentNotOwned, multipleExternalRecipients
-  case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
+  case unsupportedRequest, unsupportedVersion, retiredRequest, roundContinuationUnavailable
   case bindingMismatch, mixedPurpose, signingFailed
   case backupMismatch, backupExhausted
   case custodyMissing, custodyCorrupt

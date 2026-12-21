@@ -1,79 +1,31 @@
 import Foundation
 
-/// Stateless native scheduling adapter. All selection fences, attempt budgets
-/// and completion receipts belong to the Rust viewing owner.
+/// Reads the session state Rust owns. An unknown result fails closed.
 struct IOSSessionTransitions {
-  enum Command: UInt32 {
-    case claim = 2, step = 3, abandon = 4, failed = 5
-    case closeRequest = 6, closeStep = 7, state = 8
-    case admissionBegin = 9, admissionEnd = 10, cleanupFailed = 11, receipt = 12
-  }
-  enum Flag {
-    static let lockPending: UInt32 = 1
-    static let inFlight: UInt32 = 2
-    static let lockFailed: UInt32 = 4
-    static let closePending: UInt32 = 8
-    static let switching: UInt32 = 16
-    static let cleanupFault: UInt32 = 32
-  }
-  typealias Report = (UInt32, UInt64, UInt64) -> VaultSessionTransitionResult
+  typealias Report = (UInt32, UInt64) -> VaultSessionTransitionResult
   private let report: Report
-  private let milliseconds: () -> UInt64?
 
-  init(report: @escaping Report = { vault_session_transition($0, $1, $2) },
-       now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
-    self.report = report
-    milliseconds = {
-      let value = now() * 1_000
-      guard value.isFinite, value >= 0, value < Double(UInt64.max) else { return nil }
-      return UInt64(value)
-    }
-  }
+  init(report: @escaping Report = { vault_session_transition($0, $1) }) { self.report = report }
 
   static func unavailable() -> VaultSessionTransitionResult {
-    VaultSessionTransitionResult(status: 9, flags: Flag.lockPending | Flag.cleanupFault,
-      ticket: 0, revision: 0, generation: 0, wallet_epoch: 0, changed: 0, reserved: 0)
+    VaultSessionTransitionResult(status: 9, flags: VAULT_SESSION_LOCK_PENDING | VAULT_SESSION_CLEANUP_FAULT,
+      ticket: 0, revision: 0, generation: 0, wallet_epoch: 0)
   }
 
-  func call(_ command: Command, ticket: UInt64 = 0) -> VaultSessionTransitionResult {
-    guard let now = milliseconds() else { return Self.unavailable() }
-    let result = report(command.rawValue, now, ticket)
-    let validTicket: Bool
-    if result.status == 0 {
-      switch command {
-      case .claim, .closeRequest, .admissionBegin: validTicket = result.ticket != 0
-      case .step, .closeStep, .receipt: validTicket = ticket != 0 && result.ticket == ticket
-      default: validTicket = true
-      }
-    } else { validTicket = true }
+  func state() -> VaultSessionTransitionResult {
+    let result = report(VAULT_SESSION_STATE, 0)
     guard VaultNativeStatusTable.sessionTransitionStatuses.contains(result.status),
-          result.flags & ~UInt32(63) == 0, result.reserved == 0,
-          result.changed <= 1, result.ticket <= UInt64(Int64.max), validTicket else {
-      // An unknown transport result is not an exact cleanup acknowledgement.
-      _ = report(Command.cleanupFailed.rawValue, now, 0)
+          result.flags & ~UInt32(63) == 0, result.ticket == 0 else {
+      _ = report(VAULT_SESSION_CLEANUP_FAILED, 0)
       return Self.unavailable()
     }
     return result
   }
-
-  func state() -> VaultSessionTransitionResult { call(.state) }
-  func claim() throws -> UInt64? {
-    let result = call(.claim)
-    if result.status == VaultStatusCode.pending, result.ticket == 0 { return nil }
-    guard result.status == 0, result.ticket != 0 else {
-      if result.status == 0 || result.status == VaultStatusCode.pending { _ = call(.cleanupFailed) }
-      throw IOSVaultFailure.storage
-    }
-    return result.ticket
-  }
-  func isCurrent(_ ticket: UInt64) -> Bool {
-    let receipt = call(.receipt, ticket: ticket)
-    return receipt.status == 0 && receipt.ticket == ticket
-  }
 }
 
 protocol IOSVaultNativeSessions {
-  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult
+  func sessionTransition(_ command: UInt32, ticket: UInt64) -> VaultSessionTransitionResult
+  func lifecycleEvent(_ event: UInt32, nowMs: UInt64, facts: UInt32, arg: UInt64) -> VaultLifecycleResult
   func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32
   func beginPhrase() -> VaultPhraseBeginResult
   func viewingInstallBegin() -> VaultViewingInstallResult
@@ -84,7 +36,6 @@ protocol IOSVaultNativeSessions {
   func networkWalletRemoved() -> UInt32
   func viewingStatus() -> UInt32
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
-  func abortDraft(_ token: VaultNativeToken) -> UInt32
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32
   func reset() -> Bool
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult
@@ -104,7 +55,6 @@ protocol IOSVaultNativeSessions {
   func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult
   func pqAccountQr(_ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
@@ -112,10 +62,12 @@ protocol IOSVaultNativeSessions {
 
 /// Direct native custody ABI for sessions that do not substitute it.
 extension IOSVaultNativeSessions {
-  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult {
-    vault_session_transition(command, nowMs, ticket)
+  func sessionTransition(_ command: UInt32, ticket: UInt64) -> VaultSessionTransitionResult {
+    vault_session_transition(command, ticket)
   }
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32 { vault_round_rollback(lease) }
+  func lifecycleEvent(_ event: UInt32, nowMs: UInt64, facts: UInt32, arg: UInt64) -> VaultLifecycleResult {
+    vault_lifecycle_event(event, nowMs, facts, arg)
+  }
   func viewingInstallBegin() -> VaultViewingInstallResult { vault_viewing_install_begin() }
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     vault_custody_viewing_install_prepare(install, protected.baseAddress, protected.count)
@@ -135,13 +87,13 @@ extension IOSVaultNativeSessions {
     vault_round_prepared_review(candidate)
   }
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
-    vault_round_approve(review, binding.baseAddress, binding.count)
+    vault_round_approve(review, binding.baseAddress, binding.count, IOSMonotonicClock.milliseconds())
   }
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult {
-    vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    vault_custody_round_finish(lease, protected.baseAddress, protected.count, IOSMonotonicClock.milliseconds())
   }
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
-    vault_round_redisplay(response)
+    vault_round_redisplay(response, IOSMonotonicClock.milliseconds())
   }
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult {
     vault_round_response_frame(response, index)

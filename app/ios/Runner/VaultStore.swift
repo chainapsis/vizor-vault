@@ -19,7 +19,6 @@ final class IOSVaultCoordinator {
   ) -> Void
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
-  typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void
   typealias SigningRoundFinishCompletion = (IOSSigningRoundFinishOutcome) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void
@@ -35,7 +34,25 @@ final class IOSVaultCoordinator {
   private let worker = DispatchQueue(label: "com.keplr.vizor.vault.protected-vault")
   private let lifecycle = OperationLifecycle()
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
+  private(set) lazy var protectedRelay = IOSRustProtectedRelay(
+    effects: .init(
+      applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
+      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) },
+      blockStorage: { [weak self] in self?.storageGate.block() },
+      observeOutcome: { [weak self] ticket, outcome in
+        let fault = RustOwnerRelay.Outcomes.protected.failed(outcome)
+        guard fault || outcome == VAULT_PROTECTED_OUTCOME_EXPIRED else { return }
+        if fault { self?.storageGate.block() }
+        DispatchQueue.main.async { self?.protectedFailed(ticket, fault ? .storage : .expired) }
+      }
+    ))
   private var networkActivation: NetworkActivation?
+
+  func resumeNetworkActivation(active: Bool) {
+    let pending = networkActivation?.resume
+    networkActivation?.resume = nil
+    pending?(active)
+  }
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var selectedVerification: SelectedVerificationHandler?
 
@@ -62,16 +79,6 @@ final class IOSVaultCoordinator {
     }
 
     #if DEBUG
-    var viewingBootstrap: ViewingBootstrapState {
-      get { owner.viewingBootstrap }
-      nonmutating set { owner.viewingBootstrap = newValue }
-    }
-    var creationReconciled: Bool {
-      get { owner.creationReconciled }
-      nonmutating set { owner.creationReconciled = newValue }
-    }
-    var beforeCreateCommit: (() -> Void)? { owner.beforeCreateCommit }
-    var beforeAddressDelivery: (() -> Void)? { owner.beforeAddressDelivery }
     var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? {
       owner.capturePassphraseAttemptDelivery
     }
@@ -97,68 +104,49 @@ final class IOSVaultCoordinator {
   }
 
   #if DEBUG
-  private var creationReconciled = true
-  private var beforeCreateCommit: (() -> Void)?
-  private var beforeReviewScanAdoption: (() -> Void)?
-  private var beforeAddressDelivery: (() -> Void)?
+  var testAfterNetworkCommit: (() -> Void)?
   private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
 
-  init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
-       admission: IOSRustAdmission = IOSRustAdmission(),
+  init(admission: IOSRustAdmission = IOSRustAdmission(),
        storageGate: IOSVaultStorageGate = IOSVaultStorageGate(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-       sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
-       beforeReviewScanAdoption: (() -> Void)? = nil,
-       beforeAddressDelivery: (() -> Void)? = nil,
+       sessions: IOSVaultNativeSessions? = nil,
        capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
-       testMultiWallet: IOSMultiWalletStore? = nil) {
+       testMultiWallet: IOSMultiWalletStore) {
     self.admission = admission
     self.storageGate = storageGate
     self.now = now
     lifetime = IOSVaultLifetime(now: now)
     let nativeSessions = sessions ?? IOSVaultStore.directSessions(StoreAccess())
     self.sessions = nativeSessions
-    self.beforeCreateCommit = beforeCreateCommit
-    self.beforeReviewScanAdoption = beforeReviewScanAdoption
-    self.beforeAddressDelivery = beforeAddressDelivery
     self.capturePassphraseAttemptDelivery = capturePassphraseAttemptDelivery
     store = IOSVaultStore(
       StoreAccess(),
-      testKeychain: testKeychain, sessions: nativeSessions,
-      expectations: testExpectations, testMultiWallet: testMultiWallet)
-    creationReconciled = reconcileFixtureCreationAtStartup()
-  }
-
-  @discardableResult
-  private func reconcileFixtureCreationAtStartup() -> Bool {
-    let owner: IOSVaultStorageGate.Owner
-    do { owner = try storageGate.reserveOwner() }
-    catch { return false }
-    do {
-      let use = try owner.acquireUse()
-      defer { use.close(); owner.close() }
-      do { try store.reconcilePendingCreation(); return true }
-      catch { use.block(); return false }
-    } catch {
-      owner.block(); owner.close()
-      return false
-    }
+      sessions: nativeSessions, testMultiWallet: testMultiWallet)
   }
 
   #endif
 
   var sessionTransitions: IOSSessionTransitions {
-    IOSSessionTransitions(report: { self.sessions.sessionTransition($0, nowMs: $1, ticket: $2) }, now: now)
+    IOSSessionTransitions(report: { self.sessions.sessionTransition($0, ticket: $1) })
   }
+  /// One per coordinator; the bridge supplies its facts and effects.
+  private(set) lazy var lifecycleDriver: IOSLifecycleDriver = {
+    let driver = IOSLifecycleDriver(
+      worker: worker, now: { [now] in UInt64(now() * 1_000) },
+      report: { [sessions] in sessions.lifecycleEvent($0, nowMs: $1, facts: $2, arg: $3) })
+    driver.drainApplied = { [weak self] in self?.lifecycleDrainApplied() }
+    return driver
+  }()
   var isBusy: Bool {
-    lifetime.isBusy || lifecycle.hasCloseCallbackWork ||
-      sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending != 0 ||
+    lifetime.isBusy || lifecycle.closeReplies != 0 ||
+      sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING != 0 ||
       networkActivation != nil
   }
   var hasCleanupFault: Bool {
     let state = sessionTransitions.state()
     return lifetime.hasCleanupFault || storageGate.hasCleanupFault || state.status != 0 ||
-      state.flags & IOSSessionTransitions.Flag.cleanupFault != 0
+      state.flags & VAULT_SESSION_CLEANUP_FAULT != 0
   }
 
   func installSelectedReauthorization(_ handler: @escaping SelectedReauthorizationHandler) {
@@ -192,16 +180,6 @@ final class IOSVaultCoordinator {
       do { custody = Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: true) }
       catch { owner.close(); throw error }
     }
-    #if DEBUG
-    guard !creationReconciled else { return custody }
-    do {
-      try store.reconcilePendingCreation()
-      creationReconciled = true
-    } catch {
-      custody.close(released: false)
-      throw IOSVaultFailure.storage
-    }
-    #endif
     return custody
   }
 
@@ -221,6 +199,9 @@ final class IOSVaultCoordinator {
     expectedSelectionSession: IOSWalletSelectionSession,
     current: @escaping () -> Bool,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
+    workEffects: IOSPrivateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+    facts: UInt32? = nil,
+    shareWork: @escaping (IOSPrivateWorkRegistration) -> Void = { _ in },
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -236,10 +217,14 @@ final class IOSVaultCoordinator {
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .busy)); return }
+    let admissionFacts = facts ?? (lifetime.admissionFailure == nil ? VAULT_FACT_FOREGROUND : 0)
     diagnostics?.mark("inventory")
+    guard let deadline = IOSProtectedAction.deadline(now: now()) else {
+      root.close(); completion(.failure(.expired)); return
+    }
     let scope = NetworkActivation(
       target: target, owner: root, epoch: vault_network_state().epoch,
-      selectionSession: expectedSelectionSession, current: current, deadline: now() + 120)
+      selectionSession: expectedSelectionSession, current: current, deadline: deadline)
     networkActivation = scope
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }
@@ -282,13 +267,36 @@ final class IOSVaultCoordinator {
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
         guard let generation = scope.generation else { finish(.failure(.storage)); return }
+        // Bind the source above before Rust captures its generation. Only
+        // this exact work ticket may authorize, prepare or commit the target.
+        guard let work = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self, weak scope] _ in
+          guard let self, let scope, self.networkActivation === scope,
+                let ticket = scope.owner.privateWork?.ticket else { return }
+          _ = self.protectedRelay.cancelSwitch(ticket: ticket, reason: VAULT_PROTECTED_REASON_BACKGROUND)
+        }) else { finish(.failure(.busy)); return }
+        let begun = self.protectedRelay.beginSwitch(ticket: work.ticket, target: target.rawValue, facts: admissionFacts) {
+          [weak self, weak scope] snap in
+          if snap.phase == VAULT_SWITCH_PHASE_TERMINAL, let scope, self?.networkActivation === scope {
+            self?.resumeNetworkActivation(active: false)
+          }
+        }
+        guard begun.status == 0, begun.ticket == work.ticket, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+          let fault = RustOwnerRelay.Outcomes.protected.failed(begun.ownerReply(storage: VAULT_PROTECTED_OUTCOME_STORAGE))
+          if fault { root.block() }
+          if !work.end(confirmed: !fault) { root.block() }
+          finish(.failure(fault ? .storage : .busy)); return
+        }
+        root.privateWork = work
+        shareWork(work)
         func beginTarget() {
           guard self.networkActivation === scope, scope.current(), scope.owner.isCurrent,
                 self.now() < scope.deadline else { finish(.failure(.cancelled)); return }
           // LocalAuthentication may finish before the scene's active callback.
           // Keep the original owner/deadline; target custody starts on return.
           if self.lifetime.admissionFailure == .inactive {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: beginTarget)
+            scope.resume = { active in
+              if active { beginTarget() } else { finish(.failure(.cancelled)) }
+            }
             return
           }
           var authorization = scope.token.map { token in withUnsafeBytes(of: token) { Data($0) } } ?? Data()
@@ -303,6 +311,8 @@ final class IOSVaultCoordinator {
           guard begun.status == 0 else { finish(.failure(begun.status == VaultStatusCode.pending ? .busy : .native)); return }
           scope.clearToken()
           scope.token = begun.token
+          let stage = begun.requires_read == 0 ? VAULT_SWITCH_STEP_STAGED_CACHED : VAULT_SWITCH_STEP_STAGED_READ
+          guard self.advanceSwitch(scope, stage) else { finish(.failure(.cancelled)); return }
           if begun.requires_read == 0 { finish(.success(())); return }
           guard observation.state == .locked, let ticket = self.lifetime.reserve(deadline: scope.deadline) else {
             finish(.failure(.busy)); return
@@ -336,7 +346,11 @@ final class IOSVaultCoordinator {
         authorize(request) { outcome in
           guard self.networkActivation === scope else { return }
           switch outcome {
-          case .success: beginTarget()
+          case .success:
+            guard self.advanceSwitch(scope, VAULT_SWITCH_STEP_AUTHORIZED) else {
+              finish(.failure(.native)); return
+            }
+            beginTarget()
           case .failure(let failure): finish(.failure(failure))
           }
         }
@@ -344,11 +358,32 @@ final class IOSVaultCoordinator {
     }
   }
 
+  private func advanceSwitch(_ scope: NetworkActivation, _ step: UInt32,
+                             status: UInt32 = VAULT_SWITCH_STEP_STATUS_OK) -> Bool {
+    guard let ticket = scope.owner.privateWork?.ticket else { return false }
+    let result = protectedRelay.switchStep(ticket: ticket, step: step, status: status)
+    return result.status == 0 && result.ticket == ticket &&
+      (result.reply == VAULT_PROTECTED_OUTCOME_NONE || result.reply == VAULT_PROTECTED_OUTCOME_COMPLETED)
+  }
+
   private func finishNetworkActivation(_ scope: NetworkActivation, outcome: Result<Void, IOSVaultFailure>,
                                        diagnostics: IOSPhraseDiagnosticTrace?, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard networkActivation === scope else { return }
+    scope.resume = nil
     var outcome = outcome
+    let work = scope.owner.privateWork
+    if let work {
+      let snap = vault_protected_switch_snapshot(work.ticket)
+      if snap.phase == VAULT_SWITCH_PHASE_PREPARING || snap.phase == VAULT_SWITCH_PHASE_CANCELLING {
+        let ok: Bool
+        if case .success = outcome { ok = true } else { ok = false }
+        if !advanceSwitch(scope, VAULT_SWITCH_STEP_PREPARED,
+                          status: ok ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED), ok {
+          outcome = .failure(.cancelled)
+        }
+      }
+    }
     if case .success = outcome {
       do {
         guard scope.owner.isCurrent, scope.current(), lifetime.admissionFailure == nil,
@@ -365,7 +400,14 @@ final class IOSVaultCoordinator {
         guard binding.withBytes({ proposed in
           generation.withBytes { $0.elementsEqual(proposed) }
         }) else { throw IOSVaultFailure.custodyCorrupt }
+        guard advanceSwitch(scope, VAULT_SWITCH_STEP_COMMIT_BEGIN) else { throw IOSVaultFailure.cancelled }
         let status = admission.transition { vault_network_switch_commit(token) }
+        #if DEBUG
+        if status == 0 { testAfterNetworkCommit?() }
+        #endif
+        let reported = advanceSwitch(scope, VAULT_SWITCH_STEP_COMMITTED,
+          status: status == 0 ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED)
+        if status == 0 && !reported { scope.owner.block(); throw IOSVaultFailure.storage }
         guard status == 0 else { throw status == VaultStatusCode.pending ? IOSVaultFailure.busy : IOSVaultFailure.native }
         scope.clearToken()
         viewingBootstrap = .ready
@@ -384,9 +426,31 @@ final class IOSVaultCoordinator {
       if sessions.viewingInvalidate() != 0 { scope.owner.block(); outcome = .failure(.storage) }
     }
     if case .failure(let failure) = outcome, diagnostics?.wire == nil { diagnostics?.fail(failure.diagnosticReason) }
+    if let work, case .failure = outcome {
+      _ = protectedRelay.cancelSwitch(ticket: work.ticket, reason: VAULT_PROTECTED_REASON_USER)
+    }
     networkActivation = nil
     scope.owner.close()
-    completion(outcome)
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { reply in
+      guard let work else {
+        if reply != VAULT_LIFECYCLE_REPLY_SETTLED { self.storageGate.block(); completion(.failure(.storage)) }
+        else { completion(outcome) }
+        return
+      }
+      self.protectedRelay.settleSwitch(ticket: work.ticket, lifecycleReply: reply) { settled in
+        if !settled { self.storageGate.block(); outcome = .failure(.storage) }
+        let final = vault_protected_switch_snapshot(work.ticket)
+        let clean = final.ticket == work.ticket && final.phase == VAULT_SWITCH_PHASE_TERMINAL &&
+          final.outcome != VAULT_PROTECTED_OUTCOME_STORAGE && final.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        if !work.end(confirmed: clean && !self.storageGate.hasCleanupFault) {
+          self.storageGate.block(); completion(.failure(.storage)); return
+        }
+        if case .success = outcome, final.outcome != VAULT_PROTECTED_OUTCOME_COMPLETED {
+          completion(.failure(.cancelled)); return
+        }
+        completion(outcome)
+      }
+    }
   }
 
   /// Metadata inventory never prompts. A supported stored vault is published

@@ -33,7 +33,7 @@ struct IOSSessionSnapshot {
   static func decode(_ result: VaultSessionSnapshotResult) -> [String: Any]? {
     guard result.status == 0, result.revision > 0, result.revision <= UInt64(Int64.max),
           (1...4).contains(result.selection), result.hidden <= 3, result.fault <= 1,
-          result.flags & ~UInt32(3) == 0,
+          result.flags & ~(3 | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE | VAULT_SNAPSHOT_PRIVATE_PRESENTATION) == 0,
           result.kind == 0 || (result.selection == 2 && result.fault == 0),
           result.kind != 1 || result.hidden == 0,
           result.kind != 2 || result.hidden == 2,
@@ -43,7 +43,8 @@ struct IOSSessionSnapshot {
     return ["version": 1, "revision": String(result.revision), "selection": selection,
       "hidden": hidden, "context": context.fields,
       "fault": result.fault == 0 ? "none" : "storage",
-      "lockFailed": result.flags & 1 != 0, "addition": result.flags & 2 != 0]
+      "lockFailed": result.flags & VAULT_SNAPSHOT_LOCK_FAILED != 0,
+      "addition": result.flags & VAULT_SNAPSHOT_ADDITION != 0]
   }
 
   func fields(nativeFault: Bool) -> [String: Any]? { Self.decode(read(nativeFault ? 1 : 0)) }

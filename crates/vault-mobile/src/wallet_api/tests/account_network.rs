@@ -382,7 +382,7 @@ fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
             // its native name, and the host's two independently derived keys.
             let keys = PqWallet::public_on(network, word)
                 .unwrap()
-                .public_keys(0, 2)
+                .public_keys(0, 1)
                 .unwrap();
             let phrase = (!word.is_empty()).then(|| {
                 NativePassphrase::from_utf8(Zeroizing::new(word.as_bytes().to_vec())).unwrap()
@@ -615,21 +615,20 @@ fn cancelling_a_read_withdraws_its_quantum_safe_reveal() {
     let (root, mut current) = open_quantum_safe_wallet();
     let (record, token) = account_qr_read(&root, &mut current);
     // Native code releases the read's token after command 5, as on cancel before
-    // the reveal derives. That withdraws the reveal the read allowed.
-    assert_eq!(
-        call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
-        OK
-    );
+    // the reveal derives. That withdraws the reveal the read allowed, while an
+    // already-consumed read handle never reports an unchanged custody proof.
+    let released = call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+    assert_eq!(released.code, OK);
+    assert_eq!(released.extra.as_slice(), &[UNKNOWN_HANDLE]);
     assert_eq!(
         reveal_account_qr(&record),
         VaultNativeStatus::BindingMismatch
     );
     // Another read's token leaves the grant alone.
     let (record, _) = account_qr_read(&root, &mut current);
-    assert_eq!(
-        call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]).code,
-        OK
-    );
+    let unknown = call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]);
+    assert_eq!(unknown.code, OK);
+    assert_eq!(unknown.extra.as_slice(), &[UNKNOWN_HANDLE]);
     assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }

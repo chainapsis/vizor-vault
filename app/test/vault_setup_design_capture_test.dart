@@ -163,7 +163,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(support);
           await tester.pumpAndSettle();
-          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(find.byType(BottomSheet), findsNothing);
         }
         if (scene.startsWith('phrase-')) {
           expect(app.stage, AppStage.phraseView);

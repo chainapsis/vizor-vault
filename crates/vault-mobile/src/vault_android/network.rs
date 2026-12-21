@@ -9,10 +9,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkState(
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let value = vault_network_state();
-        let mut bytes = [0u8; 12];
-        bytes[..4].copy_from_slice(&value.network.to_be_bytes());
-        bytes[4..].copy_from_slice(&value.epoch.to_be_bytes());
-        native_packet(&env, value.status, &bytes).unwrap_or(ptr::null_mut())
+        native_packet(&env, value.status, &value.android_packet()[4..]).unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -95,19 +92,20 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchBegi
             }
             Ok(result)
         })();
-        let (status, token, requires_read) = match result {
-            Ok(value) => (value.status, value.token, value.requires_read),
-            Err(status) => (status, VaultNativeToken { bytes: [0; 32] }, 0),
-        };
-        let mut bytes = Zeroizing::new([0u8; 36]);
-        bytes[..32].copy_from_slice(&token.bytes);
-        bytes[32..].copy_from_slice(&requires_read.to_be_bytes());
-        native_packet(&env, status, bytes.as_slice()).unwrap_or_else(|_| {
-            if status == VaultNativeStatus::Ok {
-                let _ = vault_network_switch_cancel(token);
-            }
-            ptr::null_mut()
-        })
+        let result = result.unwrap_or_else(|status| VaultNetworkSwitchResult {
+            status,
+            token: VaultNativeToken::default(),
+            requires_read: 0,
+        });
+        let bytes = result.android_packet();
+        env.byte_array_from_slice(bytes.as_slice())
+            .map(|array| array.into_raw())
+            .unwrap_or_else(|_| {
+                if result.status == VaultNativeStatus::Ok {
+                    let _ = vault_network_switch_cancel(result.token);
+                }
+                ptr::null_mut()
+            })
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -166,5 +164,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkWalletRemo
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_network_wallet_removed() as jint
+    crate::ffi_guard(
+        || vault_network_wallet_removed() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }

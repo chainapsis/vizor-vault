@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/account_display_native_fake.dart';
 
@@ -433,7 +434,7 @@ Future<Object?> _sharedReply(
       'index': arguments['index'],
       'count': service.reviewedFrameCount(id),
       'size': 21,
-      'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
+      'modules': packedQr('1${'0' * 440}'),
     },
     'beginQrPresentation' => {'version': 1, 'id': id, 'status': 'active'},
     'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},

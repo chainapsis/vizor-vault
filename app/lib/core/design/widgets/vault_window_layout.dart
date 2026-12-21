@@ -120,7 +120,7 @@ class VaultWindowLayout {
         width: LogoSize.xl.points,
         height: LogoSize.xl.points,
       );
-      if (other.shortestSide >= mark.width + 2 * VaultSpacing.md &&
+      if (other.shortestSide >= mark.width + 2 * VaultSpace.md &&
           !cutouts.any(mark.overlaps)) {
         unused = other;
       }
@@ -161,7 +161,7 @@ class VaultWindowLayout {
   );
 
   static bool _fits(Rect frame, Size minimum, {bool split = true}) {
-    final width = frame.width - 2 * VaultSpacing.pageInset(frame.width);
+    final width = frame.width - 2 * VaultSpace.page;
     return minimum.width.isFinite &&
         minimum.width > 0 &&
         minimum.height.isFinite &&
@@ -174,7 +174,7 @@ class VaultWindowLayout {
   static (Rect, Rect) _pair(Rect a, Rect b, bool stacked) {
     // Count an existing physical gap toward the 24-point gutter.
     if (stacked) {
-      final pad = math.max(0.0, VaultSpacing.lg - (b.top - a.bottom)) / 2;
+      final pad = math.max(0.0, VaultSpace.lg - (b.top - a.bottom)) / 2;
       return (
         _center(Rect.fromLTRB(a.left, a.top, a.right, a.bottom - pad)),
         _center(Rect.fromLTRB(b.left, b.top + pad, b.right, b.bottom)),
@@ -182,7 +182,7 @@ class VaultWindowLayout {
     }
     final edge = a == b ? a.center.dx : a.right;
     final start = a == b ? edge : b.left;
-    final pad = math.max(0.0, VaultSpacing.lg - (start - edge)) / 2;
+    final pad = math.max(0.0, VaultSpace.lg - (start - edge)) / 2;
     return (
       _center(Rect.fromLTRB(a.left, a.top, edge - pad, a.bottom)),
       _center(Rect.fromLTRB(start + pad, b.top, b.right, b.bottom)),
@@ -253,8 +253,8 @@ abstract final class VaultTaskMinimum {
   static const dock = 74.0;
   static const barAndDock = bar + dock;
   static const barAndTwoActions =
-      barAndDock + VaultSizing.primaryAction + VaultSpacing.sm;
-  static const extraAction = VaultSizing.primaryAction + VaultSpacing.sm;
+      barAndDock + VaultSizing.primaryAction + VaultSpace.sm;
+  static const extraAction = VaultSizing.primaryAction + VaultSpace.sm;
 
   static Size withoutDock(BuildContext context, double contentHeight) =>
       withContent(context, contentHeight, fixedHeight: bar);

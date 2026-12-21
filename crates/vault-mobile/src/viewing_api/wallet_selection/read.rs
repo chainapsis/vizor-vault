@@ -73,16 +73,17 @@ fn read_selected_scoped(
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if !action_scope_is_current(&owner, &scope)
         || expected.is_some_and(|action| !matches_action(&owner, action))
-        || owner.wallet_worker.strong_count() != 0
+        || owner.selection.wallet_worker.strong_count() != 0
     {
         return Err(MultiWalletError::StaleSelection);
     }
     let selected = owner
+        .selection
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
     let action = WalletAction {
-        epoch: owner.wallet_epoch,
+        epoch: owner.selection.wallet_epoch,
         selection: selected.selection(),
         read_scope: scope,
         network: crate::selected_network(),
@@ -93,7 +94,7 @@ fn read_selected_scoped(
     REOPEN_ATTEMPTS.set(REOPEN_ATTEMPTS.get() + 1);
     let plaintext = document.reopen(selected)?;
     let marker = Arc::new(());
-    owner.wallet_worker = Arc::downgrade(&marker);
+    owner.selection.wallet_worker = Arc::downgrade(&marker);
     Ok(WalletRead {
         plaintext,
         action,

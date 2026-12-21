@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise native-only recovery viewing using the public confirmed vault."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import ctypes
 import hashlib
@@ -12,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
+AddressFlow = TYPES["AddressFlow"]
 Token, Buffer, FinishResult, LeaseResult, PhraseBeginResult, RoundScanResult, ViewingInstallResult = (
     TYPES[name] for name in ("Token", "Buffer", "FinishResult", "LeaseResult",
                              "PhraseBeginResult", "RoundScanResult", "ViewingInstallResult"))
@@ -38,9 +42,8 @@ def main():
         "vault_phrase_reveal_begin": ([], PhraseBeginResult),
         "vault_custody_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], TYPES["RoundLeaseResult"]),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t, ctypes.c_uint64], TYPES["RoundLeaseResult"]),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
-        "vault_address_scan_begin": ([], LeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -124,9 +127,9 @@ def main():
         pending()
         assert library.vault_custody_create().status == 4
         assert library.vault_custody_restore(words, len(words)).status == 4
-        assert library.vault_address_scan_begin().status == 4
+        assert AddressFlow(library).start() == 4
         observed = array(bytes(32))
-        denied = library.vault_round_approve(handle, observed, len(observed))
+        denied = library.vault_round_approve(handle, observed, len(observed), 0)
         assert denied.status == 2 and not any(denied.lease.bytes)
         account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
         request = library.vault_custody_round_scan_begin()
@@ -172,10 +175,10 @@ def main():
         assert library.vault_native_cancel_handle(stale) == 2
         reveal(current, payload, 0)
         assert library.vault_native_cancel_handle(current) == 0
-        address = library.vault_address_scan_begin()
-        assert address.status == 0
+        address = AddressFlow(library)
+        assert address.start() == 0
         pending()
-        assert library.vault_native_cancel_handle(address.lease) == 0
+        address.close()
         request = library.vault_custody_round_scan_begin()
         assert request.status == 0 and any(request.scan.bytes)
         pending()

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 
@@ -50,11 +51,11 @@ void main() {
             final warningContext = tester.element(find.text(copy));
             expect(
               tester.widget<Text>(find.text(copy)).style?.color,
-              warningContext.secondaryText,
+              warningContext.colors.inkSecondary,
             );
             expect(
               tester.widget<VaultIcon>(find.byType(VaultIcon)).color,
-              warningContext.warningMark,
+              warningContext.colors.warnInk,
             );
             final paragraph = tester.renderObject<RenderParagraph>(
               find.descendant(

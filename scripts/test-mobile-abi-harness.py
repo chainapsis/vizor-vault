@@ -15,6 +15,51 @@ QR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(QR)
 
 
+class ExportContractTests(unittest.TestCase):
+    def test_qr_review_requires_current_bound_member_and_ordinal(self):
+        member = {"ordinal": 0, "review": {"review_hash": QR.APP_MEMBER_HASH}}
+        value = {"review_binding": QR.APP_BINDING, "content": {"members": [member]}}
+        QR.check_app_binding(value, QR.APP_BINDING)
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, "00" * 32)
+        member["ordinal"] = 1
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, QR.APP_BINDING)
+        member["ordinal"] = 0
+        member["review"]["review_hash"] = "00" * 32
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, QR.APP_BINDING)
+
+    def test_unguarded_c_and_jni_bodies_cannot_borrow_a_neighboring_guard(self):
+        for abi in ("C", "system"):
+            source = f'pub extern "{abi}" fn example() {{\n    // catch_unwind()\n}}\n'
+            guarded = 'pub extern "C" fn other() {\n    crate::ffi_guard(|| 1, || 0)\n}\n'
+            with self.assertRaisesRegex(AssertionError, "example"):
+                QR.mobile_abi.checked_exports(source + guarded)
+
+    def test_only_ordered_switch_token_bytes_can_use_single_byte_fields(self):
+        fields = [{"name": "status", "width": 4, "offset": 0, "value": 1}]
+        fields.extend({"name": f"token[{i}]", "width": 1, "offset": 4 + i, "value": i + 128}
+                      for i in range(32))
+        fields.append({"name": "requires_read", "width": 4, "offset": 36, "value": 2})
+        packet = {"name": "NetworkSwitchResult", "hex": "00000001" + bytes(range(128, 160)).hex() + "00000002",
+                  "c_size": 40, "fields": fields}
+        checks = QR.mobile_abi.packet_assertions(packet)
+        self.assertTrue(any("token.bytes[31]" in check for check in checks))
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(dict(packet, name="Example"))
+        fields[1]["name"] = "token[1]"
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(packet)
+
+    def test_equal_width_field_swap_is_rejected(self):
+        packet = {"name": "Example", "hex": "0000000200000001", "c_size": 8,
+                  "fields": [{"name": "first", "width": 4, "offset": 0, "value": 1},
+                             {"name": "second", "width": 4, "offset": 4, "value": 2}]}
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(packet)
+
+
 class ResponseScheduleTests(unittest.TestCase):
     def test_round_slots_allow_single_dense_cycle_and_bound_pairs(self):
         def slots(count, cycles, repair=0):

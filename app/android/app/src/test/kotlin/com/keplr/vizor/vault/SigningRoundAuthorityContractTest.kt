@@ -41,13 +41,13 @@ class SigningRoundAuthorityContractTest {
             val scheduler = RoundScheduler()
             val protected = RoundProtectedFake(native)
             val events = mutableListOf<Map<String, Any?>>()
-            val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+            val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
             val id = "ab".repeat(32)
-            val alias = adapter.start(id).getOrThrow().handle
+            val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-            assertTrue(adapter.cameraStopped(alias))
+            native.event64(); assertTrue(adapter.cameraStopped(alias))
             var result: Result<Map<String, Any?>>? = null
-            adapter.acknowledgeHidden(id, alias) { result = it }
+            adapter.acknowledgeRoundHidden(id, alias) { result = it }
             scheduler.drain()
             assertEquals("${family.name}:$fault", VaultFailureCode.NATIVE, (result!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(0, native.approvals + protected.reads + native.displays)
@@ -70,13 +70,13 @@ class SigningRoundAuthorityContractTest {
                 .putInt(0).put(native.review).put(family.binding).put(body).array()
             val scheduler = RoundScheduler()
             val protected = RoundProtectedFake(native)
-            val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, {})
+            val adapter = roundCoordinator(scheduler, native, protected, event = {})
             val id = "ab".repeat(32)
-            val alias = adapter.start(id).getOrThrow().handle
+            val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-            assertTrue(adapter.cameraStopped(alias))
+            native.event64(); assertTrue(adapter.cameraStopped(alias))
             var ready: Result<Map<String, Any?>>? = null
-            adapter.acknowledgeHidden(id, alias) { ready = it }
+            adapter.acknowledgeRoundHidden(id, alias) { ready = it }
             scheduler.drain()
             val reviewed = ready!!.getOrThrow()
             assertEquals(family.review.toString(), JSONObject(reviewed["review"] as Map<*, *>).toString())
@@ -88,7 +88,7 @@ class SigningRoundAuthorityContractTest {
                 Triple(id, reviewId, (if (binding[0] == '0') "1" else "0") + binding.substring(1)),
             )) {
                 var rejected: Result<Map<String, Any?>>? = null
-                adapter.finish(owner, review, observed) { rejected = it }
+                adapter.finishRound(owner, review, observed) { rejected = it }
                 assertEquals(family.name, VaultFailureCode.CANCELLED, (rejected!!.exceptionOrNull() as VaultFailure).code)
                 assertTrue(adapter.hasOwner)
                 assertEquals(0, native.approvals + protected.reads + native.displays)
@@ -96,7 +96,7 @@ class SigningRoundAuthorityContractTest {
                 assertTrue(native.cancelledRounds.isEmpty())
             }
             var closed = false
-            adapter.terminate(id) { closed = it.isSuccess }
+            adapter.terminateRound(id) { closed = it.isSuccess }
             scheduler.drain()
             assertTrue(closed)
             assertTrue(native.cancelledScans.isEmpty())

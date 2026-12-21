@@ -1,4 +1,3 @@
-import CryptoKit
 import Flutter
 import XCTest
 import Darwin
@@ -46,26 +45,12 @@ private struct PresentationPreferencesEmptyKeychain: IOSVaultKeychain {
   func delete(_ query: CFDictionary) -> OSStatus { errSecItemNotFound }
 }
 
-private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
-  func read() throws -> Bool { false }
-  func commitNew() throws { throw IOSVaultFailure.storage }
-  func removeVerified() throws { throw IOSVaultFailure.missing }
-  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
-    throw IOSVaultFailure.missing
-  }
-  func readPendingCreation() throws -> IOSVaultPendingCreation? { nil }
-  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
-    throw IOSVaultFailure.storage
-  }
-  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
-    throw IOSVaultFailure.storage
-  }
-  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
-    throw IOSVaultFailure.storage
-  }
-}
-
 final class PresentationPreferencesTests: XCTestCase {
+  func testBrightnessRoundingAllowsRestorationButManualChangeWins() {
+    XCTAssertTrue(IOSSceneQrPresentationEffects.shouldRestoreBrightness(current: 0.999, applied: 1))
+    XCTAssertFalse(IOSSceneQrPresentationEffects.shouldRestoreBrightness(current: 0.95, applied: 1))
+  }
+
   func testDisplayProjectionRequiresExactSessionAndCanonicalViewingGeneration() {
     let source: [String: Any] = ["version": 2, "session": "0100000000000000", "viewingGeneration": "18446744073709551615"]
     XCTAssertEqual(IOSPresentationRequest.selectedDisplayIdentity(source)?.1, UInt64.max)
@@ -104,11 +89,13 @@ final class PresentationPreferencesTests: XCTestCase {
     let expected = keys.map { defaults.object(forKey: $0) as? String }
 
     let admission = IOSRustAdmission()
-    let vault = IOSVaultCoordinator(
-      testKeychain: PresentationPreferencesEmptyKeychain(),
-      testExpectations: PresentationPreferencesEmptyExpectations(),
-      admission: admission
-    )
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("vault-presentation-prefs-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = IOSMultiWalletStore(
+      files: TestWalletFiles(directory: directory),
+      roots: IOSWalletRootStore(keychain: PresentationPreferencesEmptyKeychain()))
+    let vault = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
     let messenger = PresentationPreferencesTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
@@ -161,13 +148,10 @@ final class PresentationPreferencesTests: XCTestCase {
     }
   }
 
-  func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() {
+  func testSetupMonthIsLocal() {
     let timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
     let date = Date(timeIntervalSince1970: 1_767_197_400)
     XCTAssertEqual(IOSVaultSetupMonth.local(date: date, timeZone: timeZone), "2026-01")
-    XCTAssertTrue(IOSVaultSetupMonth.isCanonical("2026-01"))
-    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("2026-13"))
-    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("＋026-01"))
   }
 
   func testCombinedProfileWriteKeepsExactSessionAndRejectsMalformedFields() {
@@ -178,7 +162,7 @@ final class PresentationPreferencesTests: XCTestCase {
     let parsed = IOSPresentationRequest.selectedWrite(codec.decode(codec.encode(request)))
     XCTAssertEqual(parsed?.0, "Local")
     XCTAssertEqual(parsed?.1.wire, "0807060504030201")
-    XCTAssertEqual(parsed?.2?.rawValue, "02")
+    XCTAssertEqual(parsed?.2, 2)
     let invalidAvatars: [Any] = [NSNull(), 2, "2", "00", "16"]
     for avatar in invalidAvatars {
       var invalid = request; invalid["avatar"] = avatar
@@ -248,13 +232,13 @@ final class PresentationPreferencesTests: XCTestCase {
     let effects = FakeEffects()
     let controller = IOSQrPresentationController(effects: effects)
     let first = String(repeating: "a", count: 64), second = String(repeating: "b", count: 64)
-    XCTAssertTrue(try controller.begin(id: first, boostBrightness: true) { $0 == first })
-    XCTAssertTrue(try controller.begin(id: first, boostBrightness: false) { $0 == first })
+    XCTAssertTrue(try controller.begin(id: first, facts: VAULT_QR_RESPONSE | VAULT_QR_BOOST))
+    XCTAssertTrue(try controller.begin(id: first, facts: VAULT_QR_RESPONSE))
     XCTAssertEqual(effects.begins, 1)
-    XCTAssertFalse(try controller.begin(id: second, boostBrightness: true) { _ in true })
+    XCTAssertFalse(try controller.begin(id: second, facts: VAULT_QR_RESPONSE))
     XCTAssertFalse(controller.end(id: second)); XCTAssertEqual(effects.ends, 0)
     XCTAssertTrue(controller.end(id: first)); XCTAssertEqual(effects.ends, 1)
-    XCTAssertTrue(try controller.begin(id: second, boostBrightness: false) { _ in true })
+    XCTAssertTrue(try controller.begin(id: second, facts: VAULT_QR_ACCOUNT))
     XCTAssertFalse(controller.end(id: first)); XCTAssertEqual(effects.ends, 1)
     controller.revokeAll(); XCTAssertEqual(effects.ends, 2)
   }
@@ -282,228 +266,8 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertTrue(request.begin(id: "request")); XCTAssertTrue(request.end(id: "request"))
     XCTAssertTrue(disabled)
   }
-}
 
-/// Drives the shared Rust owner. Each test starts and ends in the foreground,
-/// because every bridge in this process reports to the same owner.
-private final class AutoLockHarness {
-  var clock: UInt64 = 100_000
-  var protectedData = true
-  var locks = 0
-  var retirements = 0
-  var callbacks: [() -> Void] = []
-  lazy var owner = IOSAutoLockController(now: { [unowned self] in clock },
-    protectedDataAvailable: { [unowned self] in protectedData },
-    schedule: { [unowned self] _, callback in callbacks.append(callback); return {} },
-    requestLock: { [unowned self] in locks += 1 })
-  @discardableResult func background(_ seconds: Int?) -> Bool {
-    owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
-  }
-  static func foreground() {
-    drain()
-    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
-  }
-  static var fenced: Bool {
-    vault_session_transition(UInt32(VAULT_SESSION_STATE), 0, 0).flags & UInt32(VAULT_SESSION_LOCK_PENDING) != 0
-  }
-  /// Completes the requested Lock in Rust, joining an attempt a bridge already owns.
-  static func drain() {
-    let limit = Date().addingTimeInterval(5)
-    while fenced, Date() < limit {
-      let claim = vault_session_transition(UInt32(VAULT_SESSION_LOCK_CLAIM), 0, 0)
-      guard claim.status == 0 else { RunLoop.current.run(until: Date().addingTimeInterval(0.01)); continue }
-      while vault_session_transition(UInt32(VAULT_SESSION_LOCK_STEP), 0, claim.ticket).status == VaultStatusCode.pending,
-            Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-    }
-    XCTAssertFalse(fenced, "The Rust Lock did not drain")
-  }
-}
-
-final class AutoLockTests: XCTestCase {
-  override func setUp() { super.setUp(); AutoLockHarness.foreground() }
-  override func tearDown() { AutoLockHarness.foreground(); super.tearDown() }
-
-  func testCapturedPoliciesBoundaryAndDuplicateCallbacks() {
-    for delay in [0, 30, 60] {
-      AutoLockHarness.foreground()
-      let h = AutoLockHarness()
-      XCTAssertTrue(h.background(delay))
-      XCTAssertFalse(h.background(60))
-      XCTAssertEqual(h.retirements, 1)
-      if delay > 0 {
-        h.clock = 100_000 + UInt64(delay) * 1_000 - 1
-        h.callbacks.last?()
-        XCTAssertEqual(h.locks, 0)
-        h.clock = 100_000 + UInt64(delay) * 1_000
-        XCTAssertFalse(h.owner.admitsProtectedWork())
-      }
-      XCTAssertEqual(h.locks, 1)
-      XCTAssertTrue(AutoLockHarness.fenced, "Rust fences before native starts its Lock")
-      h.callbacks.forEach { $0() }
-      XCTAssertEqual(h.locks, 1)
-      AutoLockHarness.drain()
-      h.owner.didBecomeActive()
-      XCTAssertTrue(h.owner.admitsProtectedWork())
-    }
-  }
-
-  func testQuickReturnCancelsOnlyDeadlineAndKeepsInputRetired() {
-    let h = AutoLockHarness()
-    h.background(30)
-    let stale = h.callbacks[0]
-    h.clock = 129_999
-    h.owner.didBecomeActive()
-    XCTAssertTrue(h.owner.admitsProtectedWork())
-    XCTAssertEqual(h.retirements, 1)
-    h.clock = 1_000_000
-    stale()
-    XCTAssertEqual(h.locks, 0)
-    XCTAssertTrue(h.owner.admitsProtectedWork())
-  }
-
-  func testSleepJumpOnResumeFencesRealLifecycleAdmissionUntilDrain() throws {
-    let h = AutoLockHarness()
-    let gate = IOSLifecycleGate(admission: { h.owner.admitsProtectedWork() })
-    gate.didBecomeActive()
-    let old = try XCTUnwrap(gate.ticketIfActive())
-    gate.didBecomeInactive()
-    h.owner.didResignActive()
-    h.background(60)
-    h.clock = 10_000_000
-    h.owner.didBecomeActive()
-    gate.didBecomeActive()
-    XCTAssertNil(gate.ticketIfActive())
-    XCTAssertTrue(gate.foregroundActive, "Public cleanup keeps OS truth while protected work is fenced")
-    XCTAssertFalse(gate.isCurrent(old))
-    XCTAssertEqual(h.locks, 1)
-    AutoLockHarness.drain()
-    XCTAssertNotNil(gate.ticketIfActive())
-    XCTAssertFalse(gate.isCurrent(old))
-  }
-
-  func testTemporaryInactiveDoesNotStartGrace() throws {
-    let h = AutoLockHarness()
-    let gate = IOSLifecycleGate(admission: { h.owner.admitsProtectedWork() })
-    gate.didBecomeActive()
-    let old = try XCTUnwrap(gate.ticketIfActive())
-    gate.didBecomeInactive()
-    h.owner.didResignActive()
-    h.clock += 3_600_000
-    h.owner.didBecomeActive()
-    gate.didBecomeActive()
-    XCTAssertNotNil(gate.ticketIfActive())
-    XCTAssertFalse(gate.isCurrent(old))
-    XCTAssertEqual(h.locks, 0)
-    XCTAssertTrue(h.callbacks.isEmpty)
-  }
-
-  func testDeviceLockOverridesGraceAndCannotReleaseAdmissionBeforeDrain() {
-    let h = AutoLockHarness()
-    h.background(60)
-    h.clock += 1_000
-    h.protectedData = false
-    XCTAssertFalse(h.owner.admitsProtectedWork())
-    XCTAssertEqual(h.locks, 1)
-    h.owner.lockImmediately()
-    XCTAssertEqual(h.locks, 1)
-    h.protectedData = true
-    h.owner.didBecomeActive()
-    XCTAssertFalse(h.owner.admitsProtectedWork())
-    AutoLockHarness.drain()
-    XCTAssertTrue(h.owner.admitsProtectedWork())
-  }
-
-  func testProtectedDataRemainsClosedAfterLockCompletesUntilAvailable() {
-    let h = AutoLockHarness()
-    h.owner.lockImmediately()
-    h.protectedData = false
-    AutoLockHarness.drain()
-    XCTAssertFalse(h.owner.admitsProtectedWork())
-    XCTAssertEqual(h.locks, 1)
-    h.protectedData = true
-    XCTAssertTrue(h.owner.admitsProtectedWork())
-    h.owner.lockImmediately()
-    XCTAssertEqual(h.locks, 2)
-  }
-
-  func testStaleTimerCannotLockReplacementForegroundOrBackgroundEpoch() {
-    let h = AutoLockHarness()
-    h.background(30)
-    let old = h.callbacks[0]
-    h.clock = 110_000; h.owner.didBecomeActive()
-    h.clock = 120_000; h.background(60)
-    h.clock = 130_000; old()
-    XCTAssertEqual(h.locks, 0)
-    XCTAssertEqual(h.callbacks.count, 2, "A stale callback cannot schedule another timer")
-    h.clock = 180_000; h.callbacks.last?()
-    XCTAssertEqual(h.locks, 1)
-  }
-
-  func testImmediateLockInvalidatesGraceAndUnreadableOrOverflowingInputFailsClosed() {
-    let h = AutoLockHarness()
-    h.background(60)
-    let old = h.callbacks[0]
-    h.owner.lockImmediately()
-    h.clock = 1_000_000; old()
-    XCTAssertEqual(h.locks, 1)
-    XCTAssertTrue(AutoLockHarness.fenced)
-    let failClosed: [(UInt64, Int?)] = [(100_000, nil), (.max - 1, 30)]
-    for (clock, delay) in failClosed {
-      AutoLockHarness.foreground()
-      let invalid = AutoLockHarness()
-      invalid.clock = clock
-      XCTAssertTrue(invalid.background(delay))
-      XCTAssertEqual(invalid.locks, 1)
-      XCTAssertEqual(invalid.retirements, 1)
-      XCTAssertTrue(invalid.callbacks.isEmpty)
-    }
-  }
-
-  func testFreshProcessDoesNotRestoreAnyDeadlineOrUnlockedSession() {
-    let fresh = AutoLockHarness()
-    fresh.clock = 1_000_000
-    fresh.owner.didBecomeActive()
-    XCTAssertEqual(fresh.locks, 0)
-    XCTAssertTrue(fresh.callbacks.isEmpty)
-    XCTAssertTrue(fresh.owner.admitsProtectedWork())
-    // The owner never contains a selected session; Rust still starts locked.
-  }
-
-  func testStoreDefaultsAndExactPolicyReadbackWithoutBackups() throws {
-    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: path) }
-    let store = IOSVaultPresentationStore(directory: path)
-    XCTAssertEqual(try store.readAutoLockDelay(), 30)
-    for value in [0, 30, 60] {
-      try store.writeAutoLockDelay(value)
-      XCTAssertEqual(try IOSVaultPresentationStore(directory: path).readAutoLockDelay(), value)
-    }
-    XCTAssertTrue(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-    let file = path.appendingPathComponent("auto-lock.v1")
-    XCTAssertTrue(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-    XCTAssertThrowsError(try store.writeAutoLockDelay(45))
-    XCTAssertEqual(try store.readAutoLockDelay(), 60)
-    for bad in [Data(), Data([1]), Data([2, 30]), Data([1, 45]), Data([1, 30, 0])] {
-      try bad.write(to: file)
-      XCTAssertThrowsError(try store.readAutoLockDelay())
-    }
-  }
-
-  func testStoreRejectsSymlinkAndUnavailableDirectory() throws {
-    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: path) }
-    let store = IOSVaultPresentationStore(directory: path)
-    try store.writeAutoLockDelay(30)
-    let file = path.appendingPathComponent("auto-lock.v1")
-    try FileManager.default.moveItem(at: file, to: path.appendingPathComponent("target"))
-    try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: path.appendingPathComponent("target").path)
-    XCTAssertThrowsError(try store.readAutoLockDelay())
-    let invalid = IOSVaultPresentationStore(directory: file)
-    XCTAssertThrowsError(try invalid.readAutoLockDelay())
-    XCTAssertThrowsError(try invalid.writeAutoLockDelay(60))
-  }
-
-  func testStrictSchemaRejectsBooleanFloatExtraAndUnsupportedValues() {
+  func testStrictAutoLockWireRejectsNonIntegerFloatAndExpandedValues() {
     let codec = FlutterStandardMessageCodec.sharedInstance()
     func parsed(_ arguments: [String: Any]) -> Int? {
       IOSPresentationRequest.autoLockSet(codec.decode(codec.encode(arguments)))
@@ -518,473 +282,7 @@ final class AutoLockTests: XCTestCase {
     XCTAssertNil(parsed(["version": 1]))
   }
 
-  func testNativeChannelPersistsReadbackAndRejectsExpandedPackets() throws {
-    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: path) }
-    try onMain {
-      let admission = IOSRustAdmission()
-      let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
-        testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
-      bridge.testAutoLockStore = IOSVaultPresentationStore(directory: path)
-      bridge.testProtectedDataAvailable = { true }
-      bridge.testMultiWalletBackgroundLock = {}
-      let messenger = PresentationPreferencesTestMessenger()
-      bridge.configure(messenger: messenger, presenter: { nil })
-      bridge.didBecomeActive()
-      let codec = FlutterStandardMethodCodec.sharedInstance()
-      func call(_ method: String, _ arguments: [String: Any]) throws -> Any? {
-        codec.decodeEnvelope(try XCTUnwrap(messenger.call(method, arguments: arguments)))
-      }
-      let initial = try XCTUnwrap(try call("autoLockRead", ["version": 1]) as? [String: Any])
-      XCTAssertEqual(Set(initial.keys), ["version", "delaySeconds"])
-      XCTAssertEqual(initial["delaySeconds"] as? Int, 30)
-      XCTAssertEqual(bridge.securityLogAutoLockDelay(), 30)
-      for value in [0, 30, 60] {
-        let result = try XCTUnwrap(try call("autoLockSet", ["version": 1, "delaySeconds": value]) as? [String: Any])
-        XCTAssertEqual(Set(result.keys), ["version", "delaySeconds"])
-        XCTAssertEqual(result["delaySeconds"] as? Int, value)
-        XCTAssertEqual(try bridge.testAutoLockStore?.readAutoLockDelay(), value)
-        XCTAssertEqual(bridge.securityLogAutoLockDelay(), value)
-      }
-      for arguments: [String: Any] in [
-        ["version": 1, "delaySeconds": true], ["version": 1, "delaySeconds": 30.0],
-        ["version": 1, "delaySeconds": 30, "extra": 0], ["version": 1, "delaySeconds": 45],
-      ] {
-        XCTAssertEqual((try call("autoLockSet", arguments) as? FlutterError)?.code, "invalid_argument")
-      }
-      XCTAssertEqual((try call("autoLockRead", ["version": 1, "extra": 0]) as? FlutterError)?.code, "invalid_argument")
-      XCTAssertEqual(try bridge.testAutoLockStore?.readAutoLockDelay(), 60)
-      try Data([1, 45]).write(to: path.appendingPathComponent("auto-lock.v1"))
-      XCTAssertEqual((try call("autoLockRead", ["version": 1]) as? FlutterError)?.code, "auto_lock_unavailable")
-      XCTAssertTrue(bridge.requiresPrivacyCover, "Read failure fences admission before replying")
-    }
-  }
-
-  func testNativeChannelWriteFailureEnforcesImmediateLock() throws {
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try Data([1]).write(to: file)
-    defer { try? FileManager.default.removeItem(at: file) }
-    try onMain {
-      let admission = IOSRustAdmission()
-      let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
-        testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
-      bridge.testAutoLockStore = IOSVaultPresentationStore(directory: file)
-      bridge.testProtectedDataAvailable = { true }
-      bridge.testMultiWalletBackgroundLock = {}
-      let messenger = PresentationPreferencesTestMessenger()
-      bridge.configure(messenger: messenger, presenter: { nil })
-      bridge.didBecomeActive()
-      let bytes = try XCTUnwrap(messenger.call("autoLockSet", arguments: ["version": 1, "delaySeconds": 60]))
-      let error = FlutterStandardMethodCodec.sharedInstance().decodeEnvelope(bytes) as? FlutterError
-      XCTAssertEqual(error?.code, "auto_lock_unavailable")
-      XCTAssertTrue(bridge.requiresPrivacyCover)
-    }
-  }
-
-  func testNativeBackgroundRetiresCredentialWorkDuringGraceWithoutSelectionLock() throws {
-    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: path) }
-    let cancelled = expectation(description: "Unfinished credential operation retired immediately")
-    let selectionLock = expectation(description: "Grace must retain selected session")
-    selectionLock.isInverted = true
-    let admission = IOSRustAdmission()
-    let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
-      testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-    let effects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
-    let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: vault, admission: admission)
-    try onMain {
-      let store = IOSVaultPresentationStore(directory: path)
-      try store.writeAutoLockDelay(30)
-      bridge.testAutoLockStore = store
-      bridge.testProtectedDataAvailable = { true }
-      bridge.testAllScenesBackground = { true }
-      bridge.testMultiWalletBackgroundLock = { selectionLock.fulfill() }
-      bridge.didBecomeActive()
-      let flow = IOSWalletPasscodeChangeFlow(worker: DispatchQueue(label: "auto-lock-test"),
-        presenter: { _ in },
-        oldAttempt: { _, _, _ in XCTFail("Background cannot verify a credential"); throw IOSVaultFailure.storage },
-        newAttempt: { _, _, _ in XCTFail("Background cannot commit a credential"); throw IOSVaultFailure.storage },
-        release: { _ in })
-      let root = try vault.storageGate.reserveOwner()
-      XCTAssertNotNil(effects.bind(VAULT_WORK_CREDENTIAL, root: root,
-        protect: { XCTFail("Exact cancellation must drain cleanly") }, retire: { _ in flow.cancel() }))
-      flow.start { result in
-        root.close()
-        if case .failure(.cancelled) = result { cancelled.fulfill() }
-        else { XCTFail("Expected exact credential cancellation") }
-      }
-      bridge.testInstallWalletPasscodeChange(flow, requestId: "public-auto-lock-test")
-      bridge.didEnterBackground()
-      bridge.didEnterBackground()
-    }
-    wait(for: [cancelled], timeout: 2)
-    wait(for: [selectionLock], timeout: 0.05)
-    onMain { bridge.didBecomeActive() }
-  }
-
-  private func onMain<T>(_ body: () throws -> T) rethrows -> T {
-    if Thread.isMainThread { return try body() }
-    return try DispatchQueue.main.sync(execute: body)
-  }
-}
-
-private final class FakeEffects: IOSQrPresentationEffects {
-  struct Snapshot {}
-  var begins = 0, ends = 0
-  func begin(id: String, boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
-  func end(_ snapshot: Snapshot) { ends += 1 }
-}
-
-private final class OneTimeAddressVerificationTestStore: IOSExperimentalPreferenceStoring {
-  var enabled = false
-  var readFails = false
-  var failingWrites = 0
-  var pending = false
-  var writes: [Bool] = []
-  func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool {
-    if readFails || pending { throw IOSPresentationFailure.storage }
-    return enabled
-  }
-  func beginExperimentalMutation(_ preference: IOSExperimentalPreference) throws { pending = true }
-  func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability {
-    pending = false; return .confirmed
-  }
-  func writeExperimental(_ preference: IOSExperimentalPreference, enabled value: Bool) throws {
-    guard pending else { throw IOSPresentationFailure.storage }
-    writes.append(value)
-    enabled = value
-    if failingWrites > 0 {
-      failingWrites -= 1
-      throw IOSPresentationFailure.storage
-    }
-    readFails = false
-  }
-}
-
-final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
-  private func persist(_ enabled: Bool, in store: IOSVaultPresentationStore) throws {
-    try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    try store.writeExperimental(.oneTimeAddressVerification, enabled: enabled)
-    _ = try store.commitExperimentalMutation(.oneTimeAddressVerification)
-  }
-
-  func testMissingIsOffAndExplicitOnPersistsAcrossColdBootstrap() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    XCTAssertFalse(try store.readExperimental(.oneTimeAddressVerification))
-    var policy = false
-    var publications: [Bool] = []
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-      publications.append($0); policy = $0; return 0
-    }
-    XCTAssertEqual(try settings.read().get(), false)
-    XCTAssertEqual(try settings.read().get(), false)
-    XCTAssertEqual(publications, [false], "A cached read must not mutate an admitted operation")
-    XCTAssertEqual(try settings.set(true).get(), true)
-    XCTAssertTrue(policy)
-    XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readExperimental(.oneTimeAddressVerification))
-    policy = false
-    let cold = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-    XCTAssertTrue(try cold.read().get())
-    XCTAssertTrue(policy)
-    XCTAssertFalse(try cold.set(false).get())
-    XCTAssertFalse(policy)
-    XCTAssertFalse(try IOSVaultPresentationStore(directory: root).readExperimental(.oneTimeAddressVerification))
-  }
-
-  func testMalformedRecordsAreOffWithSettingFaultAndExplicitSaveCanRepair() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    try persist(false, in: store)
-    let path = root.appendingPathComponent("one-time-address-verification.v1")
-    for bytes in [Data(), Data([1]), Data([1, 2]), Data([2, 1]), Data([1, 1, 0])] {
-      try bytes.write(to: path)
-      var policy = false
-      let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-      XCTAssertThrowsError(try settings.read().get())
-      XCTAssertFalse(policy)
-      XCTAssertTrue(try settings.set(true).get())
-      XCTAssertTrue(policy)
-    }
-  }
-
-  func testPreferenceRejectsSymlinksNonRegularAndRelaxedPermissions() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    try persist(true, in: store)
-    let path = root.appendingPathComponent("one-time-address-verification.v1")
-    XCTAssertEqual(chmod(path.path, 0o644), 0)
-    XCTAssertThrowsError(try store.readExperimental(.oneTimeAddressVerification))
-    try FileManager.default.removeItem(at: path)
-    try FileManager.default.createSymbolicLink(at: path, withDestinationURL: root.appendingPathComponent("absent"))
-    XCTAssertThrowsError(try store.readExperimental(.oneTimeAddressVerification))
-    try FileManager.default.removeItem(at: path)
-    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
-    XCTAssertThrowsError(try store.readExperimental(.oneTimeAddressVerification))
-    let link = root.appendingPathExtension("link")
-    defer { try? FileManager.default.removeItem(at: link) }
-    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
-    XCTAssertThrowsError(try IOSVaultPresentationStore(directory: link).readExperimental(.oneTimeAddressVerification))
-  }
-
-  func testRejectedBusyMutationPreservesAcknowledgedOnAndDoesNotWrite() throws {
-    let store = OneTimeAddressVerificationTestStore()
-    store.enabled = true
-    var busy = false
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-      if busy { return 4 }
-      policy = $0; return 0
-    }
-    XCTAssertTrue(try settings.read().get())
-    busy = true
-    XCTAssertEqual(settings.set(false), .failure(.busy))
-    XCTAssertTrue(try settings.read().get())
-    XCTAssertTrue(policy)
-    XCTAssertTrue(store.writes.isEmpty)
-  }
-
-  func testAdmittedOffSaveFailureStaysOffAndDoesNotReactivateFromCachedRead() throws {
-    let store = OneTimeAddressVerificationTestStore()
-    store.enabled = true
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-    XCTAssertTrue(try settings.read().get())
-    store.failingWrites = 1
-    XCTAssertEqual(settings.set(false), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertEqual(store.writes, [false])
-    XCTAssertTrue(store.pending, "A failed value write must keep durable mutation evidence")
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertTrue(try settings.set(true).get(), "A deliberate successful setting write clears the scoped fault")
-  }
-
-  func testFailedOnPublicationKeepsPendingAndNativeOff() throws {
-    let store = OneTimeAddressVerificationTestStore()
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-      if $0 { return 9 }
-      policy = false; return 0
-    }
-    XCTAssertFalse(try settings.read().get())
-    XCTAssertEqual(settings.set(true), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertTrue(store.enabled, "The renamed ON value is not authority while PENDING exists")
-    XCTAssertTrue(store.pending)
-    XCTAssertThrowsError(try store.readExperimental(.oneTimeAddressVerification))
-    XCTAssertEqual(store.writes, [true])
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-  }
-
-  func testUnreadableBootstrapAndUncertainWriteAreSettingFaultsWithNativeOff() throws {
-    let store = OneTimeAddressVerificationTestStore()
-    store.readFails = true
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    store.failingWrites = 2
-    XCTAssertEqual(settings.set(true), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-  }
-
-  func testBusyPolicyAdmissionDoesNotInvalidateExistingWorkTicket() throws {
-    let admission = IOSRustAdmission()
-    let ticket = admission.ticket()
-    let store = OneTimeAddressVerificationTestStore()
-    store.enabled = true
-    var busy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { _ in busy ? 4 : 0 }
-    XCTAssertTrue(try admission.withPolicyBarrier { settings.read() }.get())
-    busy = true
-    XCTAssertEqual(admission.withPolicyBarrier { settings.set(false) }, .failure(.busy))
-    XCTAssertTrue(admission.isCurrent(ticket))
-    XCTAssertTrue(store.writes.isEmpty)
-  }
-
-  func testRefusedBootstrapPublicationIsRetriedOnTheNextCall() throws {
-    for stored in [false, true] {
-      let store = OneTimeAddressVerificationTestStore()
-      store.enabled = stored
-      var policy: Bool?
-      var refusals = 1
-      let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-        if refusals > 0 { refusals -= 1; return 4 }
-        policy = $0; return 0
-      }
-      XCTAssertEqual(settings.read(), .failure(.busy))
-      XCTAssertFalse(settings.isInitialized, "The bridge bootstraps again on its next call")
-      XCTAssertNil(policy)
-      XCTAssertEqual(try settings.read().get(), stored)
-      XCTAssertTrue(settings.isInitialized)
-      XCTAssertEqual(policy, stored)
-    }
-  }
-
-  func testWriteDuringARefusedBootstrapIsBusyAndWritesNothing() throws {
-    let store = OneTimeAddressVerificationTestStore()
-    var policy: Bool?
-    var refusals = 1
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-      if refusals > 0 { refusals -= 1; return 4 }
-      policy = $0; return 0
-    }
-    XCTAssertEqual(settings.set(true), .failure(.busy))
-    XCTAssertTrue(store.writes.isEmpty)
-    XCTAssertFalse(store.pending)
-    XCTAssertNil(policy)
-    XCTAssertFalse(settings.isInitialized)
-    XCTAssertTrue(try settings.set(true).get())
-    XCTAssertEqual(policy, true)
-    XCTAssertEqual(store.writes, [true])
-  }
-
-  func testRefusedRevokeAfterPublishedOnIsRepublishedOffBeforeTheNextRead() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
-      if $0 == .beforeCommitUnlink { throw IOSPresentationFailure.storage }
-    })
-    var policy = false
-    var publications: [Bool] = []
-    var refuseNextOff = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
-      publications.append($0)
-      if !$0 && refuseNextOff { refuseNextOff = false; return 4 }
-      if $0 { refuseNextOff = true }
-      policy = $0; return 0
-    }
-    XCTAssertFalse(try settings.read().get())
-    XCTAssertEqual(settings.set(true), .failure(.unavailable))
-    XCTAssertTrue(policy, "Commit failed after ON was published and the revoke was refused")
-    XCTAssertFalse(settings.isInitialized, "The refused revoke is recorded for the next bootstrap")
-    publications.removeAll()
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertEqual(publications, [false], "Only OFF is retried; the store is not read again")
-    XCTAssertTrue(settings.isInitialized)
-  }
-
-  func testPendingAndRenamedOnStayOffAtColdStartUntilExplicitRepair() throws {
-    let cuts: [IOSExperimentalStoreFaultPoint] = [
-      .afterPendingRename, .afterValueRename, .beforeCommitUnlink,
-    ]
-    for cut in cuts {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      var armed = true
-      let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
-        if armed && $0 == cut { throw IOSPresentationFailure.storage }
-      })
-      var policy = false
-      let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-      XCTAssertEqual(settings.set(true), .failure(.unavailable))
-      XCTAssertFalse(policy)
-      var coldPublications: [Bool] = []
-      let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
-        coldPublications.append($0); return 0
-      }
-      XCTAssertEqual(cold.read(), .failure(.unavailable))
-      XCTAssertFalse(coldPublications.contains(true))
-      XCTAssertTrue(FileManager.default.fileExists(atPath:
-        root.appendingPathComponent("one-time-address-verification.pending").path))
-      armed = false
-      XCTAssertTrue(try settings.set(true).get())
-      XCTAssertTrue(policy)
-      XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readExperimental(.oneTimeAddressVerification))
-    }
-  }
-
-  func testFailedNativeOnPublicationKeepsRenamedOnBehindPendingAtColdStart() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { $0 ? 9 : 0 }
-    XCTAssertEqual(settings.set(true), .failure(.unavailable))
-    XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("one-time-address-verification.v1")), Data([1, 1]))
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
-      XCTAssertFalse($0); return 0
-    }
-    XCTAssertEqual(cold.read(), .failure(.unavailable))
-  }
-
-  func testSuccessfulUnlinkWithFailedDirectorySyncReportsActualCommittedOn() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
-      if $0 == .beforeCommitDirectorySync { throw IOSPresentationFailure.storage }
-    })
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-    XCTAssertTrue(try settings.set(true).get())
-    XCTAssertTrue(policy)
-    XCTAssertTrue(try settings.read().get())
-    XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readExperimental(.oneTimeAddressVerification))
-    try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    try store.writeExperimental(.oneTimeAddressVerification, enabled: true)
-    XCTAssertEqual(try store.commitExperimentalMutation(.oneTimeAddressVerification), .uncertain)
-    // A reboot that restores the unlinked marker may only reduce capability.
-    try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
-      XCTAssertFalse($0); return 0
-    }
-    XCTAssertEqual(cold.read(), .failure(.unavailable))
-  }
-
-  func testValueWriteRequiresPendingAndFailedPendingWriteCannotCreateOn() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
-      if $0 == .beforePendingWrite { throw IOSPresentationFailure.storage }
-    })
-    XCTAssertThrowsError(try store.writeExperimental(.oneTimeAddressVerification, enabled: true))
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { enabled in
-      XCTAssertFalse(enabled); return 0
-    }
-    XCTAssertEqual(settings.set(true), .failure(.unavailable))
-    XCTAssertFalse(try IOSVaultPresentationStore(directory: root).readExperimental(.oneTimeAddressVerification))
-    XCTAssertFalse(FileManager.default.fileExists(atPath:
-      root.appendingPathComponent("one-time-address-verification.v1").path))
-  }
-
-  func testPreDurableFailureKeepsCurrentProcessOffAndPreviousAcknowledgedOnForNextBoot() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    try persist(true, in: IOSVaultPresentationStore(directory: root))
-    let path = root.appendingPathComponent("one-time-address-verification.v1")
-    let acknowledged = try Data(contentsOf: path)
-    var armed = true
-    var valueWrites = 0
-    let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
-      if $0 == .afterValueRename { valueWrites += 1 }
-      if armed && $0 == .beforePendingWrite { throw IOSPresentationFailure.storage }
-    })
-    var policy = false
-    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { policy = $0; return 0 }
-    XCTAssertTrue(try settings.read().get())
-    XCTAssertEqual(settings.set(false), .failure(.unavailable))
-    XCTAssertFalse(policy)
-    XCTAssertEqual(valueWrites, 0, "No durable mutation or new enabled value was written")
-    XCTAssertEqual(try Data(contentsOf: path), acknowledged)
-    XCTAssertFalse(FileManager.default.fileExists(atPath:
-      root.appendingPathComponent("one-time-address-verification.pending").path))
-    XCTAssertEqual(settings.read(), .failure(.unavailable))
-    XCTAssertFalse(policy, "A routine read must not republish the previous acknowledged ON")
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) { _ in 0 }
-    XCTAssertTrue(try cold.read().get(), "Pre-durable failure preserves the previously acknowledged preference")
-    armed = false
-    XCTAssertFalse(try settings.set(false).get(), "Only explicit retry clears this process's setting fault")
-    XCTAssertFalse(policy)
-  }
-
-  func testSettingWireRequiresExactVersionIntegerAndBoolean() {
+  func testExperimentalSettingWireRequiresExactVersionIntegerAndBoolean() {
     XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": true]), true)
     XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": false]), false)
     for value: [String: Any] in [
@@ -995,6 +293,113 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.oneTimeAddressVerificationDisabled.channelCode,
                    "one_time_address_verification_disabled")
   }
+}
+/// The driver only relays. A scripted Rust owner decides every step here.
+final class LifecycleDriverTests: XCTestCase {
+  private var script: [UInt32: VaultLifecycleResult] = [:]
+  private var sent: [(event: UInt32, facts: UInt32, arg: UInt64)] = []
+  private var timers: [(TimeInterval, () -> Void)] = []
+  private var cancelled = 0
+
+  private func driver() -> IOSLifecycleDriver {
+    let driver = IOSLifecycleDriver(worker: .main, now: { 7 }, schedule: { [unowned self] delay, callback in
+      timers.append((delay, callback)); return { self.cancelled += 1 }
+    }, report: { [unowned self] event, now, facts, arg in
+      XCTAssertEqual(now, 7)
+      sent.append((event, facts, arg))
+      return script[event] ?? VaultLifecycleResult()
+    })
+    driver.deviceSafe = { true }
+    driver.facts = { VAULT_FACT_FOREGROUND }
+    return driver
+  }
+
+  func testEffectsRunFromTheLowestBitAndOneTimerIsReplaced() {
+    let owner = driver()
+    var effects: [UInt32] = []
+    owner.effect = { effects.append($0) }
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 8191, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
+    owner.lockImmediately(); owner.lockImmediately()
+    let order = (0..<13).map { UInt32(1) << $0 }
+    XCTAssertEqual(effects, order + order)
+    XCTAssertEqual(timers.map(\.0), [1.5, 1.5])
+    XCTAssertEqual(cancelled, 1)
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult()
+    owner.lockImmediately()
+    XCTAssertEqual(cancelled, 1, "Zero leaves the timer alone")
+  }
+
+  func testOnlyDirtyOwnersRunAfterEffectsAndAfterSchedulingWake() {
+    let owner = driver()
+    var events: [UInt32] = []
+    owner.effect = { events.append($0) }
+    owner.dirtyOwner = { bit in
+      XCTAssertEqual(self.timers.last?.0, 0.017)
+      events.append(bit)
+    }
+    var result = VaultLifecycleResult()
+    result.wake_ms = 17
+    result.effects = VAULT_LIFECYCLE_EFFECT_COVER
+    result.dirty_owners = VAULT_DIRTY_SETTINGS
+    owner.apply(result)
+    XCTAssertEqual(events, [VAULT_LIFECYCLE_EFFECT_COVER, VAULT_DIRTY_SETTINGS])
+    events.removeAll()
+    result.effects = 0
+    result.dirty_owners = VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL
+    owner.apply(result)
+    XCTAssertEqual(events, [VAULT_DIRTY_REVEAL, VAULT_DIRTY_SWITCH])
+  }
+
+  func testEveryWaitingCallerGetsTheOneAnswerForItsTicket() {
+    let owner = driver()
+    var replies: [String] = []
+    let waiting = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 9, wake_ms: 10)
+    owner.answer(waiting) { replies.append("a\($0)") }
+    owner.answer(waiting) { replies.append("b\($0)") }
+    owner.answer(VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 2, flags: 0, ticket: 0, wake_ms: 0)) { replies.append("c\($0)") }
+    XCTAssertEqual(replies, ["c2"], "A refusal answers at once")
+    // A reply on another event is never for a ticket, even if its argument matches.
+    script[VAULT_LIFECYCLE_BACKGROUND] = VaultLifecycleResult(status: 9, effects: 0, dirty_owners: 0, reply: 3, flags: 0, ticket: 0, wake_ms: 10)
+    owner.didEnterBackground()
+    XCTAssertEqual(replies, ["c2"])
+    script[VAULT_LIFECYCLE_WAKE] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 1, flags: 0, ticket: 0, wake_ms: 0)
+    timers.last?.1(); timers.last?.1()
+    XCTAssertEqual(replies, ["c2", "a1", "b1"])
+    XCTAssertEqual(sent.filter { $0.event == VAULT_LIFECYCLE_WAKE }.map(\.arg), [9, 0])
+  }
+
+  func testTheWorkerStepRunsOnceAndItsResultSchedulesTheNextWake() {
+    let owner = driver()
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0,
+      flags: VAULT_LIFECYCLE_FLAG_DRAIN, ticket: 0, wake_ms: 0)
+    script[VAULT_LIFECYCLE_DRAIN] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1)
+    owner.lockImmediately()
+    XCTAssertTrue(owner.draining)
+    let stepped = expectation(for: NSPredicate { _, _ in self.timers.count == 1 }, evaluatedWith: nil)
+    wait(for: [stepped], timeout: 2)
+    XCTAssertEqual(sent.map(\.event), [VAULT_LIFECYCLE_LOCK_NOW, VAULT_LIFECYCLE_DRAIN])
+    XCTAssertTrue(owner.draining, "The wake that settles the step is still due")
+    timers[0].1()
+    XCTAssertFalse(owner.draining)
+  }
+
+  func testAnAdmissionCheckOffTheMainThreadReturnsAtOnceAndAppliesItsEffectsOnMain() {
+    let owner = driver()
+    let applied = expectation(description: "effect ran on main")
+    owner.effect = { _ in XCTAssertTrue(Thread.isMainThread); applied.fulfill() }
+    script[VAULT_LIFECYCLE_ADMISSION] = VaultLifecycleResult(status: 0, effects: 1, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 0)
+    let checked = expectation(description: "worker got its answer")
+    DispatchQueue.global().async { XCTAssertFalse(owner.admitsProtectedWork()); checked.fulfill() }
+    wait(for: [checked, applied], timeout: 2)
+    XCTAssertEqual(sent.first?.facts, VAULT_FACT_DEVICE_SAFE, "Only the device fact is read off main")
+  }
+}
+
+private final class FakeEffects: IOSQrPresentationEffects {
+  struct Snapshot {}
+  var begins = 0, ends = 0
+  func begin(id: String, boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
+  func end(_ snapshot: Snapshot) { ends += 1 }
 }
 
 extension PresentationPreferencesTests {
@@ -1054,165 +459,268 @@ extension PresentationPreferencesTests {
   }
 }
 
-/// Stands in for the Rust commands. Rust owns merge, eviction and expiry (covered by its own tests);
-/// this fake only prepends rows so the Swift file and session handling can be checked.
-private final class FakeSecurityLogRust {
-  var commands: [UInt32] = []
-  var hidden: [Data] = []
-  func call(_ command: UInt32, _ stored: Data, _ value: Data, _ session: String, _ walletID: Data) throws -> Data {
-    commands.append(command)
-    switch command {
-    case 28: return try seal(walletID, rows: Array(([value] + rows(walletID, stored)).prefix(20)))
-    case 29: return plain(try rows(walletID, stored))
-    case 30:
-      guard stored.isEmpty, walletID.count == 8 else { throw IOSVaultFailure.invalidInput }
-      hidden.insert(value, at: 0); return Data()
-    case 31:
-      guard stored.isEmpty, walletID.count == 8 else { throw IOSVaultFailure.invalidInput }
-      return plain(hidden)
-    default: throw IOSVaultFailure.invalidInput
+final class ProtectionCallbackTests: XCTestCase {
+  private func directory() throws -> URL {
+    let value = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: value, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    addTeardownBlock { try? FileManager.default.removeItem(at: value) }
+    return value
+  }
+
+  func testVerifyUsesTwoForConfirmedMismatchAndOneForUnreadable() throws {
+    let dir = try directory()
+    let file = dir.appendingPathComponent("item")
+    try Data([1]).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    var target = file
+    var values = URLResourceValues(); values.isExcludedFromBackup = true
+    try target.setResourceValues(values)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 0)
+    XCTAssertEqual(iosPolicyProtectionVerify(nil, nil, 0), 1)
+    XCTAssertEqual(dir.appendingPathComponent("missing").path.withCString {
+      iosPolicyProtectionVerify(nil, $0, 0)
+    }, 1)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 2,
+      "a read attribute mismatch is confirmed")
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionApply(nil, $0, 0) }, 0)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 0)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dir.path)
+    XCTAssertEqual(dir.path.withCString { iosPolicyProtectionVerify(nil, $0, 1) }, 2,
+      "directory permissions use the same confirmed mismatch code")
+  }
+
+  func testWalletStorageInstallsOnceOnWorkerAndTreatsPendingAsInstalled() throws {
+    let directory = try directory().appendingPathComponent("vault-root-v1", isDirectory: true)
+    _ = vault_test_reset_vault_storage()
+    IOSWalletStorage.shared.testResetInstalled(path: directory)
+    defer {
+      // Leave the shared installer latched for later test classes; the next
+      // TestWalletFiles fixture resets and installs its own area.
+      IOSWalletStorage.shared.testMarkInstalled()
+    }
+    // Main-thread queries fail closed and never install storage there.
+    XCTAssertFalse(IOSWalletStorage.shared.ensureInstalled())
+    let worker = DispatchQueue(label: "wallet-storage-test-worker")
+    let installed = expectation(description: "worker install")
+    worker.async {
+      XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled())
+      installed.fulfill()
+    }
+    wait(for: [installed], timeout: 5)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path))
+    XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled(),
+      "installed state is readable from main without file I/O")
+    let reply = try IOSWalletNative.lockReply()
+    defer { reply.close() }
+    XCTAssertEqual(reply.outcome, IOSWalletOutcome.ok.rawValue)
+
+    // Forget only the Swift latch while Rust still owns the area: the second
+    // install reports Pending and must count as installed.
+    IOSWalletStorage.shared.testResetInstalled(path: directory)
+    let pending = expectation(description: "pending install")
+    worker.async {
+      XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled())
+      pending.fulfill()
+    }
+    wait(for: [pending], timeout: 5)
+    let replyAfterPending = try IOSWalletNative.lockReply()
+    defer { replyAfterPending.close() }
+    XCTAssertEqual(replyAfterPending.outcome, IOSWalletOutcome.ok.rawValue)
+  }
+}
+
+private func securityLifecycle(_ status: UInt32 = 0, flags: UInt32 = 0,
+                               ticket: UInt64 = 0) -> VaultLifecycleResult {
+  VaultLifecycleResult(status: status, effects: 0, dirty_owners: 0, reply: 0, flags: flags,
+                       ticket: ticket, wake_ms: 0)
+}
+
+private final class TestSecurityLogHost: IOSWalletSecurityLogHost {
+  var facts: UInt32 = VAULT_FACT_FOREGROUND
+  var canDeliver = true
+  var postImmediately = true
+  var deliveries: [() -> Void] = []
+  func securityLogFacts() -> UInt32 { facts }
+  func securityLogCanDeliver() -> Bool { canDeliver }
+  func postSecurityLogDelivery(_ delivery: @escaping () -> Void) {
+    if postImmediately { delivery() } else { deliveries.append(delivery) }
+  }
+}
+
+private final class StrictSecurityLogFake {
+  struct Row: Equatable { let kind: Int; let day: Int; let count: Int }
+  private struct Capture { let source: UInt32; let hidden: Bool; let session: UInt64 }
+  var context: Int // 1 base, 2 hidden, 3 locked
+  var deleted = false
+  var currentSession: UInt64 = 1
+  private var nextTicket: UInt64 = 0
+  private var captures: [UInt64: Capture] = [:]
+  private var queue: [(hidden: Bool, kind: Int, day: Int, count: Int)] = []
+  var baseRows: [Row] = []
+  var hiddenRows: [Row] = []
+  var flushCalls = 0
+  var waitingFailures = 0
+
+  init(context: Int) { self.context = context }
+  private var knownFacts: UInt32 { VAULT_FACT_FOREGROUND | VAULT_FACT_CLEANUP_FAULT }
+  private func validFacts(_ facts: UInt32) -> Bool { facts & ~knownFacts == 0 }
+  private func admitted(_ facts: UInt32) -> Bool {
+    facts & VAULT_FACT_FOREGROUND != 0 && facts & VAULT_FACT_CLEANUP_FAULT == 0
+  }
+  private func validDay(_ day: UInt32) -> Bool { day <= UInt32(VAULT_LIMIT_SECURITY_LOG_MAX_DAY) }
+  private func kind(_ source: UInt32) -> Int? {
+    switch source {
+    case VAULT_SECURITY_SOURCE_SETUP_CREATED: return Int(IOSSecurityEventKind.created.rawValue)
+    case VAULT_SECURITY_SOURCE_SETUP_RESTORED: return Int(IOSSecurityEventKind.restored.rawValue)
+    case VAULT_SECURITY_SOURCE_ROUND_RESPONSE: return Int(IOSSecurityEventKind.signed.rawValue)
+    case VAULT_SECURITY_SOURCE_PASSCODE_CHANGED, VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED,
+         VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED:
+      return Int(IOSSecurityEventKind.settings.rawValue)
+    case VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED: return Int(IOSSecurityEventKind.phraseViewed.rawValue)
+    case VAULT_SECURITY_SOURCE_NETWORK: return Int(IOSSecurityEventKind.network.rawValue)
+    case VAULT_SECURITY_SOURCE_IGNORED: return Int(IOSSecurityEventKind.ignored.rawValue)
+    default: return nil
     }
   }
-  private func plain(_ rows: [Data]) -> Data { rows.reduce(Data([1, UInt8(rows.count)])) { $0 + $1 } }
-  private func seal(_ walletID: Data, rows: [Data]) throws -> Data {
-    var padded = plain(rows); padded.append(Data(repeating: 0, count: 182 - padded.count))
-    return Data([1]) + (try ChaChaPoly.seal(padded, using: SymmetricKey(data: SHA256.hash(data: walletID)))).combined
+  private func allowsBegin(_ source: UInt32) -> Bool {
+    [VAULT_SECURITY_SOURCE_ROUND_RESPONSE, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
+     VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED,
+     VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED].contains(source)
   }
-  private func rows(_ walletID: Data, _ stored: Data) throws -> [Data] {
-    guard !stored.isEmpty else { return [] }
-    guard stored.count == 211, stored.first == 1 else { throw IOSVaultFailure.storage }
-    let plain = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: stored.dropFirst()),
-      using: SymmetricKey(data: SHA256.hash(data: walletID)))
-    return (0..<Int(plain[1])).map { Data(plain[(2 + $0 * 6)..<(8 + $0 * 6)]) }
+  private func allowsRecord(_ source: UInt32) -> Bool {
+    source == VAULT_SECURITY_SOURCE_SETUP_CREATED || source == VAULT_SECURITY_SOURCE_SETUP_RESTORED
+  }
+  private func allowsSignal(_ source: UInt32) -> Bool {
+    source == VAULT_SECURITY_SOURCE_NETWORK || source == VAULT_SECURITY_SOURCE_IGNORED
+  }
+  private func allowsHidden(_ source: UInt32) -> Bool {
+    [VAULT_SECURITY_SOURCE_ROUND_RESPONSE, VAULT_SECURITY_SOURCE_NETWORK,
+     VAULT_SECURITY_SOURCE_IGNORED].contains(source)
+  }
+  private func enqueue(hidden: Bool, kind: Int, day: UInt32, count: Int = 1) -> Bool {
+    guard queue.count < 64 else { return false }
+    queue.append((hidden, kind, Int(day), count))
+    return true
+  }
+  func event(_ event: UInt32, _ facts: UInt32, _ arg: UInt64, _ day: UInt32) -> VaultLifecycleResult {
+    if !validFacts(facts) { return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT)) }
+    let hidden = context == 2
+    switch event {
+    case VAULT_SECURITY_EVENT_BEGIN:
+      guard let code = UInt32(exactly: arg), allowsBegin(code) else {
+        return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT))
+      }
+      if !admitted(facts) || context == 3 || (hidden && !allowsHidden(code)) {
+        return securityLifecycle()
+      }
+      nextTicket += 1
+      captures[nextTicket] = Capture(source: code, hidden: hidden, session: currentSession)
+      return securityLifecycle(ticket: nextTicket)
+    case VAULT_SECURITY_EVENT_END:
+      let capture = captures.removeValue(forKey: arg)
+      if !validDay(day) { return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT)) }
+      guard let capture, admitted(facts), context != 3 else { return securityLifecycle() }
+      let expected = capture.source == VAULT_SECURITY_SOURCE_PASSCODE_CHANGED ? capture.session + 1 : capture.session
+      if capture.hidden != hidden || currentSession != expected {
+        return securityLifecycle()
+      }
+      guard let kind = kind(capture.source) else { return securityLifecycle() }
+      _ = enqueue(hidden: hidden, kind: kind, day: day)
+      return securityLifecycle(flags: queue.isEmpty ? 0 : VAULT_SECURITY_FLAG_LOG_FLUSH)
+    case VAULT_SECURITY_EVENT_CANCEL:
+      captures.removeValue(forKey: arg)
+      return securityLifecycle()
+    case VAULT_SECURITY_EVENT_RECORD:
+      guard let code = UInt32(exactly: arg), allowsRecord(code), validDay(day) else {
+        return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT))
+      }
+      if !admitted(facts) || context != 1 { return securityLifecycle() }
+      guard let kind = kind(code) else { return securityLifecycle() }
+      _ = enqueue(hidden: false, kind: kind, day: day)
+      return securityLifecycle(flags: queue.isEmpty ? 0 : VAULT_SECURITY_FLAG_LOG_FLUSH)
+    case VAULT_SECURITY_EVENT_FLUSH_PENDING:
+      if arg != 0 || !validDay(day) { return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT)) }
+      if admitted(facts), context == 1, waitingFailures > 0, queue.count < 64 {
+        _ = enqueue(hidden: false, kind: Int(IOSSecurityEventKind.failedUnlock.rawValue), day: day, count: waitingFailures)
+        waitingFailures = 0
+      }
+      return securityLifecycle(flags: queue.isEmpty ? 0 : VAULT_SECURITY_FLAG_LOG_FLUSH)
+    default:
+      return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT))
+    }
+  }
+  func signal(_ source: UInt32, _ session: Data, _ day: UInt32, _ facts: UInt32) -> VaultLifecycleResult {
+    if !allowsSignal(source) || !validFacts(facts) || !validDay(day) || session.count != 8 {
+      return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT))
+    }
+    let expected = session.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << UInt64($1.offset * 8) }
+    if expected == 0 { return securityLifecycle(UInt32(VAULT_STATUS_INVALID_INPUT)) }
+    if !admitted(facts) || context == 3 || expected != currentSession {
+      return securityLifecycle(UInt32(VAULT_STATUS_UNAVAILABLE))
+    }
+    let hidden = context == 2
+    if !hidden, waitingFailures > 0, queue.count < 64 {
+      _ = enqueue(hidden: false, kind: Int(IOSSecurityEventKind.failedUnlock.rawValue), day: day, count: waitingFailures)
+      waitingFailures = 0
+    }
+    guard let kind = kind(source) else { return securityLifecycle() }
+    _ = enqueue(hidden: hidden, kind: kind, day: day)
+    return securityLifecycle(flags: queue.isEmpty ? 0 : VAULT_SECURITY_FLAG_LOG_FLUSH)
+  }
+  func flush() {
+    flushCalls += 1
+    guard context == 1 || context == 2, !deleted else { queue.removeAll(); return }
+    while !queue.isEmpty {
+      let job = queue.removeFirst()
+      if job.hidden != (context == 2) { continue }
+      var rows = job.hidden ? hiddenRows : baseRows
+      if let first = rows.first, first.kind == job.kind && first.day == job.day {
+        rows[0] = Row(kind: first.kind, day: first.day, count: min(255, first.count + job.count))
+      } else {
+        rows.insert(Row(kind: job.kind, day: job.day, count: job.count), at: 0)
+      }
+      if job.hidden { hiddenRows = rows } else { baseRows = rows }
+    }
   }
 }
 
 final class SecurityLogTests: XCTestCase {
   private let session = "0100000000000000"
-  private lazy var a = IOSSecurityLogTicket(walletID: Data(repeating: 1, count: 16), session: session)
-  private lazy var b = IOSSecurityLogTicket(walletID: Data(repeating: 2, count: 16), session: session)
-  private lazy var extraWord = IOSSecurityLogTicket(walletID: Data(repeating: 7, count: 8), session: session, hidden: true)
-  private func store(directory: URL, rust: FakeSecurityLogRust = FakeSecurityLogRust(), today: @escaping () -> Int = { 20_000 },
-                     schedule: @escaping (@escaping () -> Void) throws -> Void = { $0() },
-                     verifyFault: @escaping (URL, Bool) throws -> Void = { _, _ in }) -> IOSWalletSecurityLog {
-    IOSWalletSecurityLog(directory: directory, today: today, schedule: schedule, verify: { path, isDirectory in
-      try verifyFault(path, isDirectory)
-      let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-      guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
-            try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
-        throw IOSVaultFailure.storage
-      }
-    }, native: rust.call)
+  private var sessionBytes: Data { Data([1, 0, 0, 0, 0, 0, 0, 0]) }
+  private let worker = DispatchQueue(label: "security-log-tests-worker")
+  private func onWorker<T>(_ body: @escaping () -> T) throws -> T {
+    let done = DispatchSemaphore(value: 0)
+    var result: T?
+    worker.async {
+      result = body()
+      done.signal()
+    }
+    done.wait()
+    return try XCTUnwrap(result)
   }
-  private func directory() throws -> URL {
-    let value = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(at: value, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: value) }
-    return value
+  private func scheduleOnWorker(_ work: @escaping () -> Void) throws {
+    let done = DispatchSemaphore(value: 0)
+    worker.async {
+      work()
+      done.signal()
+    }
+    done.wait()
   }
-  private func read(_ store: IOSWalletSecurityLog, _ ticket: IOSSecurityLogTicket) -> Result<[IOSSecurityLogEvent], Error>? {
-    var result: Result<[IOSSecurityLogEvent], Error>?
-    store.read(ticket) { result = $0 }
-    return result
+  private func testLog(install: @escaping (URL) -> UInt32 = { _ in UInt32(VAULT_STATUS_OK) },
+                       flush: @escaping () -> UInt32 = { UInt32(VAULT_STATUS_OK) },
+                       read: @escaping IOSWalletSecurityLog.Read = { _, _, _ in (0, Data([1, 0])) })
+    -> IOSWalletSecurityLog {
+    IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
+      today: { 20_000 }, schedule: { [weak self] work in
+        guard let self else { throw IOSVaultFailure.unavailable }
+        try self.scheduleOnWorker(work)
+      }, installStorage: install,
+      flushNative: flush, readNative: read)
   }
-  func testStandardLogKeepsOnlySealedBytesInOneProtectedFile() throws {
-    let path = try directory(), rust = FakeSecurityLogRust()
-    let store = store(directory: path, rust: rust)
-    store.record(a, kind: .signed, current: { true })
-    store.record(a, kind: .failedUnlock, count: 7, current: { true })
-    let events = try XCTUnwrap(read(store, a)).get()
-    XCTAssertEqual(events, [IOSSecurityLogEvent(kind: .failedUnlock, day: 20_000, count: 7),
-                            IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 1)])
-    XCTAssertEqual(Set(try XCTUnwrap(events.first).channelValue.keys), ["kind", "day", "count"])
-    XCTAssertEqual(rust.commands, [28, 28, 29])
-    let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    XCTAssertEqual(try Data(contentsOf: file).count, 211)
-    XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-  }
-  func testExtraWordEventsGoToRustMemoryAndNeverTouchStorage() throws {
-    let path = try directory().appendingPathComponent("security-log"), rust = FakeSecurityLogRust()
-    let store = store(directory: path, rust: rust)
-    store.record(extraWord, kind: .signed, current: { true })
-    store.record(extraWord, kind: .network, current: { true })
-    XCTAssertEqual(try XCTUnwrap(read(store, extraWord)).get().map(\.kind), [.network, .signed])
-    XCTAssertEqual(rust.commands, [30, 30, 31])
-    XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
-    store.record(extraWord, kind: .signed, current: { false })
-    XCTAssertEqual(rust.hidden.count, 2)
-  }
-  func testEventsOutsideTheDayOrCountRangeAreDropped() throws {
-    let path = try directory(), rust = FakeSecurityLogRust()
-    store(directory: path, rust: rust, today: { -1 }).record(a, kind: .signed, current: { true })
-    store(directory: path, rust: rust, today: { IOSWalletSecurityLog.maximumDay + 1 }).record(a, kind: .signed, current: { true })
-    for count in [0, 256] { store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: count, current: { true }) }
-    XCTAssertEqual(rust.commands, [])
-    store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: 255, current: { true })
-    XCTAssertEqual(rust.commands, [28])
-  }
-  func testVaultIsolationAndRetirementRejectQueuedWrites() throws {
-    var jobs: [() -> Void] = []
-    let store = store(directory: try directory(), schedule: { jobs.append($0) })
-    store.record(a, kind: .created, current: { true }); jobs.removeFirst()()
-    store.record(b, kind: .restored, current: { true }); jobs.removeFirst()()
-    store.record(a, kind: .signed, current: { true })
-    try store.retire(walletID: a.walletID); jobs.removeFirst()()
-    store.record(a, kind: .settings, current: { true }); jobs.removeFirst()()
-    store.read(a) { if case .success = $0 { XCTFail("Retired logs cannot be read") } }; jobs.removeFirst()()
-    store.read(b) { XCTAssertEqual(try? $0.get().map(\.kind), [.restored]) }; jobs.removeFirst()()
-  }
-  func testRetirementClearsFinalAndTemporaryUntilExactCancellationReleasesIt() throws {
-    let path = try directory(); let store = store(directory: path)
-    store.record(a, kind: .created, current: { true })
-    let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    let temporary = path.appendingPathComponent(".\(file.lastPathComponent).tmp")
-    try FileManager.default.copyItem(at: file, to: temporary)
-    try store.retire(walletID: a.walletID)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-    XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-    store.record(a, kind: .settings, current: { true })
-    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-    store.releaseRetirement(walletID: a.walletID)
-    store.record(a, kind: .settings, current: { true })
-    XCTAssertEqual(try XCTUnwrap(read(store, a)).get().map(\.kind), [.settings])
-  }
-  func testStaleAndFailedWritesDoNotAffectTheSource() throws {
-    var jobs: [() -> Void] = []
-    let path = try directory().appendingPathComponent("not-a-directory")
-    try Data([1]).write(to: path)
-    let failing = store(directory: path, schedule: { jobs.append($0) })
-    failing.record(a, kind: .signed, current: { true })
-    XCTAssertEqual(jobs.count, 1) // The caller returns before any disk access.
-    jobs.removeFirst()()
-    let safe = store(directory: try directory())
-    for kind in IOSSecurityEventKind.allCases { safe.record(a, kind: kind, current: { false }) }
-    XCTAssertEqual(try XCTUnwrap(read(safe, a)).get(), [])
-  }
-  func testCiphertextHidesTheDayAndTamperingFailsTheRead() throws {
-    let path = try directory(); let store = store(directory: path)
-    store.record(a, kind: .signed, current: { true })
-    let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    var bytes = try Data(contentsOf: file)
-    XCTAssertEqual(bytes.count, 211)
-    XCTAssertNil(bytes.range(of: Data([0, 0, 0x4e, 0x20])))
-    bytes[20] ^= 1; try bytes.write(to: file)
-    if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Tampered events must not read") }
-  }
-  func testSimulatorProtectionMetadataMeasurement() throws {
-    let path = try directory().appendingPathComponent("protection-measurement")
-    try Data([1]).write(to: path, options: [.completeFileProtection])
-    let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-    print("SECURITY_LOG_PROTECTION_MEASUREMENT protection=\(String(describing: attributes[.protectionKey]))")
-  }
-  func testCorruptDataIsNotReportedAsAnEmptyLog() throws {
-    let path = try directory()
-    let store = store(directory: path)
-    store.record(a, kind: .created, current: { true })
-    let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    try Data([1, 1, 1]).write(to: file)
-    if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Corrupt local events must not appear empty") }
-    XCTAssertEqual(try XCTUnwrap(read(store, b)).get(), [])
-  }
-  func testDecodeAcceptsOnlyCurrentFormatRowsWithinRange() throws {
+
+  func testDecodeAcceptsOnlyWholeRowsAndWipesPlaintext() throws {
     func row(_ kind: UInt8, _ day: Int, _ count: UInt8) -> Data {
       var bytes = Data([1, 1, kind])
       for shift in [24, 16, 8, 0] { bytes.append(UInt8(truncatingIfNeeded: day >> shift)) }
@@ -1222,39 +730,19 @@ final class SecurityLogTests: XCTestCase {
     let expected = [IOSSecurityLogEvent(kind: .failedUnlock, day: 2_932_896, count: 255)]
     var full = row(8, 2_932_896, 255)
     XCTAssertEqual(try IOSWalletSecurityLog.decode(&full), expected)
+    XCTAssertTrue(full.allSatisfy { $0 == 0 })
     var empty = Data([1, 0])
     XCTAssertEqual(try IOSWalletSecurityLog.decode(&empty), [])
-    var trailing = row(3, 1, 1)
-    trailing.append(0)
-    // The earlier 9-byte rows (kind and millisecond time) are not read.
+    var trailing = row(3, 1, 1); trailing.append(0)
     let earlier = Data([1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 100])
-    let invalid: [Data] = [Data([2, 0]), row(9, 1, 1), row(0, 1, 1), row(3, 1, 0),
-                           row(3, 2_932_897, 1), trailing, Data([1, 21]), Data([1]), earlier]
-    for bytes in invalid {
+    for bytes in [row(9, 1, 1), row(0, 1, 1), trailing, Data([2, 0]), Data([1, 21]), Data([1]), earlier] {
       var copy = bytes
       XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&copy))
+      XCTAssertTrue(copy.allSatisfy { $0 == 0 })
     }
   }
-  func testTheEarlierLogDirectoryIsDeletedWithoutBlocking() throws {
-    let base = try directory()
-    let earlier = base.appendingPathComponent("security-log-v1", isDirectory: true)
-    try FileManager.default.createDirectory(at: earlier, withIntermediateDirectories: true)
-    try Data(count: 211).write(to: earlier.appendingPathComponent(String(repeating: "a", count: 64)))
-    var jobs: [() -> Void] = []
-    let store = store(directory: base.appendingPathComponent("security-log"), schedule: { jobs.append($0) })
-    store.discard(earlier)
-    XCTAssertTrue(FileManager.default.fileExists(atPath: earlier.path)) // Queued, not done on the caller.
-    jobs.removeFirst()()
-    XCTAssertFalse(FileManager.default.fileExists(atPath: earlier.path))
-    store.discard(earlier); jobs.removeFirst()()
-    let file = base.appendingPathComponent("not-a-directory")
-    try Data([1]).write(to: file)
-    store.discard(file); jobs.removeFirst()()
-    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-    self.store(directory: base, schedule: { _ in throw IOSVaultFailure.busy }).discard(earlier)
-  }
-  func testLocalEpochDayIsTheDeviceCalendarDateAcrossTimeZones() throws {
-    // 2024-10-04T23:30 and 2024-10-05T00:30 local time in UTC-8 (PDT here) and UTC+9.
+
+  func testLocalEpochDayIsTheDeviceCalendarDateAcrossTimeZonesAndClamps() throws {
     for zone in ["America/Los_Angeles", "Asia/Seoul"] {
       var calendar = Calendar(identifier: .gregorian)
       calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
@@ -1262,7 +750,7 @@ final class SecurityLogTests: XCTestCase {
       let after = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 10, day: 5, hour: 0, minute: 30)))
       XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: before, calendar: calendar), 20_000, zone)
       XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: after, calendar: calendar), 20_001, zone)
-      // A non-Gregorian preferred calendar only lends its time zone.
+      XCTAssertEqual(IOSWalletSecurityLog.localEpochDayU32(at: before, calendar: calendar), 20_000)
       for identifier in [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura] {
         var preferred = Calendar(identifier: identifier)
         preferred.timeZone = calendar.timeZone
@@ -1270,232 +758,12 @@ final class SecurityLogTests: XCTestCase {
         XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: after, calendar: preferred), 20_001, "\(zone) \(identifier)")
       }
     }
+    let before1970 = Date(timeIntervalSince1970: -86_400)
+    XCTAssertEqual(IOSWalletSecurityLog.localEpochDayU32(at: before1970), UInt32.max)
+    let afterMax = Date(timeIntervalSince1970: Double(VAULT_LIMIT_SECURITY_LOG_MAX_DAY + 2) * 86_400)
+    XCTAssertEqual(IOSWalletSecurityLog.localEpochDayU32(at: afterMax), UInt32.max)
   }
-  func testWaitingWrongEntriesAccumulateUntilTakenOnce() {
-    var notified = 0
-    IOSClearedFailureReports.install { notified += 1 }
-    defer { IOSClearedFailureReports.install(nil); _ = IOSClearedFailureReports.take() }
-    _ = IOSClearedFailureReports.take()
-    IOSClearedFailureReports.publish(200)
-    IOSClearedFailureReports.publish(100)
-    XCTAssertEqual(notified, 2)
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 255)
-    XCTAssertEqual(IOSClearedFailureReports.take(), 255)
-    XCTAssertEqual(IOSClearedFailureReports.take(), 0)
-  }
-  func testAWaitingCountWaitsThroughTheExtraWordVaultAndReturnsOnFailure() {
-    _ = IOSClearedFailureReports.take()
-    defer { _ = IOSClearedFailureReports.take() }
-    IOSClearedFailureReports.publish(4)
-    var recorded: [(IOSSecurityLogTicket, Int)] = []
-    var failWrite = false
-    func step(_ ticket: IOSSecurityLogTicket?) -> Bool {
-      IOSWalletSecurityLogObserver.flushStep(capture: { ticket }) { ticket, count, failed in
-        recorded.append((ticket, count))
-        if failWrite { failed() }
-      }
-    }
-    // While the extra-word vault is open, or nothing is reachable, the count waits.
-    XCTAssertTrue(step(extraWord))
-    XCTAssertTrue(step(nil))
-    XCTAssertTrue(recorded.isEmpty)
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
-    // Back in the standard vault: a failed write puts the count back.
-    failWrite = true
-    XCTAssertFalse(step(a))
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
-    failWrite = false
-    XCTAssertFalse(step(a))
-    XCTAssertEqual(recorded.map(\.1), [4, 4])
-    XCTAssertFalse(recorded.contains { $0.0.hidden })
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 0)
-    XCTAssertFalse(step(a))
-    XCTAssertEqual(recorded.count, 2)
-  }
-  func testAnEventThatIsNotWrittenReportsItOnce() throws {
-    let path = try directory()
-    var failures = 0
-    store(directory: path).record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
-    XCTAssertEqual(failures, 0)
-    store(directory: path).record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { false })
-    XCTAssertEqual(failures, 1)
-    store(directory: path).record(extraWord, kind: .signed, failed: { failures += 1 }, current: { false })
-    XCTAssertEqual(failures, 2)
-    store(directory: path, schedule: { _ in throw IOSVaultFailure.busy })
-      .record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
-    XCTAssertEqual(failures, 3)
-    let retiring = store(directory: path)
-    try retiring.retire(walletID: a.walletID)
-    retiring.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
-    XCTAssertEqual(failures, 4)
-  }
-  func testAReplaceThatLandsBeforeItsFinalCheckFailsCountsAsWritten() throws {
-    var faults = 1, failures = 0
-    let store = store(directory: try directory(), verifyFault: { path, isDirectory in
-      // Only the final file, once: by then the rename has already happened.
-      guard !isDirectory, !path.lastPathComponent.hasPrefix("."), faults > 0 else { return }
-      faults -= 1; throw IOSVaultFailure.storage
-    })
-    store.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
-    // The row is already in the file, so putting the count back would record it twice.
-    XCTAssertEqual(failures, 0)
-    XCTAssertEqual(try XCTUnwrap(read(store, a)).get(), [IOSSecurityLogEvent(kind: .failedUnlock, day: 20_000, count: 3)])
-  }
-  private final class Host: IOSSecurityLogHost {
-    let ticket: IOSSecurityLogTicket
-    init(_ ticket: IOSSecurityLogTicket) { self.ticket = ticket }
-    func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket? { ticket }
-    func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
-    func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
-    func securityLogExperimentalSetting(_ method: String) -> Bool? { nil }
-    func securityLogAutoLockDelay() -> Int? { nil }
-  }
-  func testPhraseAuthorizationWithoutWordPublicationDoesNotRecordAView() throws {
-    let log = store(directory: try directory())
-    let host = Host(a)
-    let observer = IOSWalletSecurityLogObserver(bridge: host, log: log)
-    let authorize = observer.wrap(FlutterMethodCall(methodName: "launchPhraseView", arguments: nil)) { _ in }
-    authorize(["version": 1, "status": "readAuthorized"])
-    // A later cancellation/read failure has no word packet to publish.
-    XCTAssertTrue(try XCTUnwrap(read(log, a)).get().isEmpty)
-  }
-  func testAFailedObserverWriteOfTheWaitingCountPutsItBack() throws {
-    _ = IOSClearedFailureReports.take()
-    defer { _ = IOSClearedFailureReports.take() }
-    IOSClearedFailureReports.publish(4)
-    let blocked = try directory().appendingPathComponent("not-a-directory")
-    try Data([1]).write(to: blocked)
-    var jobs: [() -> Void] = []
-    let host = Host(a)
-    let observer = IOSWalletSecurityLogObserver(bridge: host, log: store(directory: blocked, schedule: { jobs.append($0) }))
-    XCTAssertTrue(observer.handle(
-      FlutterMethodCall(methodName: "securityLogRead", arguments: ["version": 1, "session": session])) { _ in })
-    // Taken for the queued write, then put back when that write fails.
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 0)
-    while !jobs.isEmpty { jobs.removeFirst()() }
-    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
-  }
-  func testOpeningTheLogWritesAWaitingCountBeforeReadingIt() throws {
-    _ = IOSClearedFailureReports.take()
-    defer { _ = IOSClearedFailureReports.take() }
-    // A count left waiting while the extra-word vault was open.
-    IOSClearedFailureReports.publish(4)
-    var jobs: [() -> Void] = []
-    let rust = FakeSecurityLogRust()
-    let host = Host(a)
-    let observer = IOSWalletSecurityLogObserver(
-      bridge: host, log: store(directory: try directory(), rust: rust, schedule: { jobs.append($0) }))
-    let replied = expectation(description: "read reply")
-    var events: [[String: Any]] = []
-    XCTAssertTrue(observer.handle(
-      FlutterMethodCall(methodName: "securityLogRead", arguments: ["version": 1, "session": session])
-    ) { value in
-      events = ((value as? [String: Any])?["events"] as? [[String: Any]]) ?? []
-      replied.fulfill()
-    })
-    // The write is queued before the read on the serial log worker.
-    while !jobs.isEmpty { jobs.removeFirst()() }
-    wait(for: [replied], timeout: 2)
-    XCTAssertEqual(rust.commands, [28, 29])
-    XCTAssertEqual(events.first?["kind"] as? Int, 8)
-    XCTAssertEqual(events.first?["count"] as? Int, 4)
-  }
-  func testDecodeErasesTheCallersPlaintext() throws {
-    var plain = Data([1, 1, 3, 0, 0, 0x4e, 0x20, 2])
-    XCTAssertEqual(try IOSWalletSecurityLog.decode(&plain), [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 2)])
-    XCTAssertTrue(plain.allSatisfy { $0 == 0 })
-    var invalid = Data([1, 1, 9, 0, 0, 0, 1, 1])
-    XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&invalid))
-    XCTAssertTrue(invalid.allSatisfy { $0 == 0 })
-  }
-  func testSourcesRecordOnlyAuthoritativeCompletionAndNeverRedisplayOrHiddenEvents() {
-    func event(_ method: String, _ status: String) -> IOSSecurityEventKind? {
-      IOSSecurityLogSource.event(method: method, arguments: ["mode": "create"], response: ["status": status])
-    }
-    XCTAssertNil(event("launchRecovery", "completed"))
-    XCTAssertNil(event("launchRecovery", "cancelled"))
-    for method in ["beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow"] {
-      XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
-    }
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)
-    for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
-      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))
-    }
-    for method in ["configureVaultBiometrics", "configureVaultSigningSettings"] {
-      XCTAssertEqual(event(method, "configured"), .settings)
-      XCTAssertNil(event(method, "cancelled"))
-    }
-    XCTAssertEqual(event("launchVaultPasscodeChange", "changed"), .settings)
-    XCTAssertNil(event("launchVaultPasscodeChange", "cancelled"))
-    XCTAssertNil(event("launchPhraseView", "readAuthorized"))
-    for status in ["cancelled", "closed", "completed"] { XCTAssertNil(event("launchPhraseView", status)) }
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
-    XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
-    for method in IOSSecurityLogSource.methods {
-      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: ["enabled": true],
-        response: ["phase": "response", "status": "configured", "enabled": true], previousEnabled: false, eligibleAtStart: false))
-    }
-  }
-  func testNameAndPictureChangesAreNotSecuritySettings() {
-    for method in ["vaultPresentationWrite", "vaultAvatarWrite"] {
-      XCTAssertFalse(IOSSecurityLogSource.methods.contains(method))
-      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["version": 2, "session": session]))
-    }
-    XCTAssertTrue(IOSSecurityLogSource.methods.contains("configureVaultSigningSettings"))
-  }
-  func testKindTagsMatchTheRustFormat() {
-    XCTAssertEqual(IOSSecurityEventKind.allCases.map(\.rawValue), [1, 2, 3, 4, 5, 6, 7, 8])
-    XCTAssertEqual(IOSSecurityEventKind.allCases, [.created, .restored, .signed, .network, .ignored, .settings, .phraseViewed, .failedUnlock])
-  }
-  func testAutoLockRecordsOnlyAChangedExactNativeReadback() {
-    XCTAssertTrue(IOSSecurityLogSource.methods.contains("autoLockSet"))
-    XCTAssertFalse(IOSSecurityLogSource.methods.contains("autoLockRead"))
-    let codec = FlutterStandardMessageCodec.sharedInstance()
-    func event(_ arguments: Any?, _ response: Any?, previous: Int? = 30,
-               eligible: Bool = true) -> IOSSecurityEventKind? {
-      IOSSecurityLogSource.event(method: "autoLockSet",
-        arguments: codec.decode(codec.encode(arguments)), response: codec.decode(codec.encode(response)),
-        eligibleAtStart: eligible, previousDelaySeconds: previous)
-    }
-    for previous in [0, 30, 60] { for next in [0, 30, 60] {
-      let packet: [String: Any] = ["version": 1, "delaySeconds": next]
-      XCTAssertEqual(event(packet, packet, previous: previous), previous == next ? nil : .settings)
-      XCTAssertNil(event(packet, packet, previous: previous, eligible: false))
-    } }
-    let packet: [String: Any] = ["version": 1, "delaySeconds": 60]
-    XCTAssertNil(event(packet, packet, previous: nil))
-    XCTAssertNil(event(packet, packet, previous: 45))
-    let invalid: [Any?] = [nil, [:] as [String: Any],
-      ["version": 1, "delaySeconds": 60, "extra": 0],
-      ["version": 2, "delaySeconds": 60], ["version": true, "delaySeconds": 60],
-      ["version": 1.0, "delaySeconds": 60], ["version": 1, "delaySeconds": true],
-      ["version": 1, "delaySeconds": 60.0], ["version": 1, "delaySeconds": 45],
-      ["code": "auto_lock_unavailable"]]
-    for value in invalid {
-      XCTAssertNil(event(value, packet)); XCTAssertNil(event(packet, value))
-    }
-    XCTAssertNil(event(packet, ["version": 1, "delaySeconds": 0]))
-    XCTAssertEqual(IOSSecurityLogSource.completionSession(
-      method: "autoLockSet", initial: session, response: packet), session)
-    XCTAssertNil(IOSSecurityLogSource.completionSession(
-      method: "autoLockSet", initial: nil, response: packet))
-  }
-  func testPasscodeChangeAcceptsOnlyItsExactSuccessor() {
-    let first = "0100000000000000", next = "0200000000000000"
-    XCTAssertEqual(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: first, response: nil), next)
-    XCTAssertEqual(IOSSecurityLogSource.completionSession(method: "finishSharedSpend", initial: first, response: nil), first)
-    XCTAssertNil(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: "ffffffffffffffff", response: nil))
-    XCTAssertNil(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: nil, response: nil))
-  }
-  func testWorkerAdmissionUsesNativeSelectionWithoutMainThreadCoordinatorAccess() {
-    let done = expectation(description: "native-only worker admission")
-    DispatchQueue(label: "security-log-test").async {
-      XCTAssertFalse(Thread.isMainThread)
-      XCTAssertFalse(IOSWalletSecurityLog.isCurrent(session: self.session, walletID: Data(repeating: 0, count: 16)))
-      done.fulfill()
-    }
-    wait(for: [done], timeout: 2)
-  }
+
   func testSignalChannelAcceptsOnlyNetworkAndIgnoredWarnings() {
     let read: [String: Any] = ["version": 1, "session": "0100000000000000"]
     XCTAssertNotNil(IOSSecurityLogSource.request(read, signal: false))
@@ -1506,8 +774,369 @@ final class SecurityLogTests: XCTestCase {
         signal[extra] = 1; XCTAssertNil(IOSSecurityLogSource.request(signal, signal: true)); signal.removeValue(forKey: extra)
       }
     }
-    var invalid = read; invalid["version"] = true
-    XCTAssertNil(IOSSecurityLogSource.request(invalid, signal: false))
+    for invalid in [["version": true, "session": "0100000000000000"], ["version": 1, "session": "0000000000000000"],
+                    ["version": 1, "session": "010000000000000G"], ["version": 1, "session": "01"]] as [[String: Any]] {
+      XCTAssertNil(IOSSecurityLogSource.request(invalid, signal: false))
+    }
+  }
+
+  func testRelayObservesOnlyTheFourCompletionMethods() {
+    XCTAssertTrue(IOSWalletSecurityLogObserver.observes("finishSharedSpend"))
+    XCTAssertTrue(IOSWalletSecurityLogObserver.observes("launchVaultPasscodeChange"))
+    XCTAssertTrue(IOSWalletSecurityLogObserver.observes("configureVaultBiometrics"))
+    XCTAssertTrue(IOSWalletSecurityLogObserver.observes("configureVaultSigningSettings"))
+    for method in ["autoLockSet", "oneTimeAddressVerificationSet", "revealReceiveAddress",
+                   "revealQuantumSafeAccount", "vaultPresentationWrite",
+                   "redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet",
+                   "closePassphraseWallet", "launchPhraseView"] {
+      XCTAssertFalse(IOSWalletSecurityLogObserver.observes(method))
+    }
+  }
+
+  func testRelayWrapCapturesBeginAndEndsOrCancelsExactlyOnce() {
+    var calls: [(UInt32, UInt32, UInt64, UInt32)] = []
+    var ticket: UInt64 = 0
+    let host = TestSecurityLogHost()
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: testLog(),
+      event: { event, facts, arg, day in
+        calls.append((event, facts, arg, day))
+        if event == VAULT_SECURITY_EVENT_BEGIN { ticket += 1; return securityLifecycle(ticket: ticket) }
+        return securityLifecycle(flags: event == VAULT_SECURITY_EVENT_END ? VAULT_SECURITY_FLAG_LOG_FLUSH : 0)
+      }, signal: { _, _, _, _ in securityLifecycle() })
+    var originals: [Any?] = []
+    for (method, source, status) in [
+      ("launchVaultPasscodeChange", VAULT_SECURITY_SOURCE_PASSCODE_CHANGED, "changed"),
+      ("configureVaultBiometrics", VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, "configured"),
+      ("configureVaultSigningSettings", VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, "configured"),
+    ] {
+      let finish = observer.credentialCompletion(FlutterMethodCall(methodName: method, arguments: nil))
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN])
+      XCTAssertEqual(calls.first?.2, UInt64(source))
+      let value = IOSCredentialOperationOwner.donePayload("fixture", outcome: "completed", selectionSession: nil,
+        value: ["status": status], retired: false)
+      finish(value); finish(value)
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END])
+      calls.removeAll()
+      observer.credentialCompletion(FlutterMethodCall(methodName: method, arguments: nil))(
+        IOSCredentialOperationOwner.failure("fixture", "cleanupUncertain"))
+      XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+      calls.removeAll()
+    }
+    ticket = 0
+    let result = observer.wrap(FlutterMethodCall(methodName: "finishSharedSpend", arguments: nil)) {
+      originals.append($0)
+    }
+    result(["phase": "response"]); result(["phase": "response"])
+    XCTAssertEqual(originals.count, 2)
+    XCTAssertEqual(calls.count, 2)
+    guard calls.count == 2 else { return }
+    XCTAssertEqual(calls[0].0, VAULT_SECURITY_EVENT_BEGIN)
+    XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_ROUND_RESPONSE))
+    XCTAssertEqual(calls[1].0, VAULT_SECURITY_EVENT_END)
+    XCTAssertEqual(calls[1].2, 1)
+    XCTAssertEqual(calls[1].3, 20_000)
+
+    calls.removeAll()
+    let cancelled = observer.wrap(FlutterMethodCall(methodName: "launchVaultPasscodeChange", arguments: nil)) { _ in }
+    cancelled(["status": "cancelled"])
+    XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+    guard calls.count == 2 else { return }
+    XCTAssertEqual(calls[1].1, 0)
+
+    calls.removeAll()
+    let configured = observer.wrap(FlutterMethodCall(methodName: "configureVaultBiometrics", arguments: nil)) { _ in }
+    configured(["status": "configured"])
+    XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END])
+    guard calls.count == 2 else { return }
+    XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED))
+    XCTAssertEqual(calls[1].2, 3)
+  }
+
+  func testRelaySetupFlushAndPhraseHooksUseFactsAndLocalDay() {
+    var calls: [(UInt32, UInt32, UInt64, UInt32)] = []
+    let host = TestSecurityLogHost()
+    host.facts = VAULT_FACT_FOREGROUND
+    var ticket: UInt64 = 0
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: testLog(),
+      event: { event, facts, arg, day in
+        calls.append((event, facts, arg, day))
+        if event == VAULT_SECURITY_EVENT_BEGIN { ticket += 1; return securityLifecycle(ticket: ticket) }
+        return securityLifecycle(flags: event == VAULT_SECURITY_EVENT_RECORD ? VAULT_SECURITY_FLAG_LOG_FLUSH : 0)
+      }, signal: { _, _, _, _ in securityLifecycle() })
+    observer.recordCompletedSetup(mode: .create)
+    observer.recordCompletedSetup(mode: .restore)
+    observer.flushPending()
+    let started = observer.beginPhraseView()
+    observer.endPhraseView(started)
+    let other = observer.beginPhraseView()
+    observer.cancelPhraseView(other)
+    XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_EVENT_RECORD,
+      VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END,
+      VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+    guard calls.count == 7 else { return }
+    XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_CREATED))
+    XCTAssertEqual(calls[1].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_RESTORED))
+    XCTAssertEqual(calls[0].3, 20_000)
+    XCTAssertEqual(calls[2].2, 0)
+    XCTAssertEqual(calls[2].3, 20_000)
+    XCTAssertEqual(calls[4].2, started)
+    XCTAssertEqual(calls[4].3, 20_000)
+    XCTAssertEqual(calls[6].2, other)
+    XCTAssertEqual(calls[6].1, 0)
+    XCTAssertEqual(calls[6].3, 0)
+  }
+
+  func testRelaySignalMapsKindsSchedulesFlushAndRejectsBadArguments() {
+    var signals: [(UInt32, Data, UInt32, UInt32)] = []
+    var answer = securityLifecycle(flags: VAULT_SECURITY_FLAG_LOG_FLUSH)
+    var flushes = 0
+    let host = TestSecurityLogHost()
+    let log = testLog(flush: { flushes += 1; return UInt32(VAULT_STATUS_OK) })
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: log,
+      event: { _, _, _, _ in securityLifecycle() },
+      signal: { source, session, day, facts in
+        signals.append((source, session, day, facts)); return answer
+      })
+    func send(_ args: Any?) -> (String?, Any?) {
+      var code: String?; var value: Any?
+      XCTAssertTrue(observer.handle(FlutterMethodCall(methodName: "securityLogRecordSignal", arguments: args)) {
+        if let error = $0 as? FlutterError { code = error.code } else { value = $0 }
+      })
+      return (code, value)
+    }
+    XCTAssertEqual(send(["version": 1, "session": "0000000000000000", "kind": 4]).0, "invalid_argument")
+    XCTAssertEqual(send(["version": 1, "session": "0100000000000000", "kind": 3]).0, "invalid_argument")
+    XCTAssertTrue(signals.isEmpty)
+    XCTAssertNil(send(["version": 1, "session": session, "kind": 4]).0)
+    XCTAssertEqual(signals.last?.0, VAULT_SECURITY_SOURCE_NETWORK)
+    XCTAssertEqual(signals.last?.1, sessionBytes)
+    XCTAssertEqual(signals.last?.2, 20_000)
+    XCTAssertEqual(flushes, 1)
+    answer = securityLifecycle(UInt32(VAULT_STATUS_UNAVAILABLE))
+    XCTAssertEqual(send(["version": 1, "session": session, "kind": 5]).0, "vault_unavailable")
+    XCTAssertEqual(signals.last?.0, VAULT_SECURITY_SOURCE_IGNORED)
+  }
+
+  func testRelayReadMapsResultsAndCancellation() {
+    final class Reply {
+      var code: String?; var value: Any?
+      func result(_ value: Any?) {
+        if let error = value as? FlutterError { code = error.code } else { self.value = value }
+      }
+    }
+    let host = TestSecurityLogHost()
+    var readStatus: UInt32 = 0
+    var readPlain = Data([1, 1, 8, 0, 0, 0x4e, 0x20, 4])
+    var flushes = 0
+    let log = testLog(flush: { flushes += 1; return UInt32(VAULT_STATUS_OK) },
+      read: { session, day, facts in
+        XCTAssertEqual(session, self.sessionBytes); XCTAssertEqual(day, 20_000)
+        XCTAssertEqual(facts, host.facts); return (readStatus, readPlain)
+      })
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: log,
+      event: { _, _, _, _ in securityLifecycle() },
+      signal: { _, _, _, _ in securityLifecycle() })
+    let reply = Reply()
+    XCTAssertTrue(observer.handle(FlutterMethodCall(methodName: "securityLogRead",
+      arguments: ["version": 1, "session": session]), result: reply.result))
+    let success = reply.value as? [String: Any]
+    XCTAssertEqual(success?["version"] as? Int, 1)
+    XCTAssertEqual(success?["session"] as? String, session)
+    let events = success?["events"] as? [[String: Any]]
+    XCTAssertEqual(events?.first?["kind"] as? Int, 8)
+    XCTAssertEqual(events?.first?["count"] as? Int, 4)
+    XCTAssertEqual(flushes, 0)
+
+    readStatus = UInt32(VAULT_STATUS_VIEWING_STALE)
+    let stale = Reply()
+    _ = observer.handle(FlutterMethodCall(methodName: "securityLogRead",
+      arguments: ["version": 1, "session": session]), result: stale.result)
+    XCTAssertEqual(stale.code, "vault_cancelled")
+
+    readStatus = UInt32(VAULT_STATUS_UNAVAILABLE)
+    let unavailable = Reply()
+    _ = observer.handle(FlutterMethodCall(methodName: "securityLogRead",
+      arguments: ["version": 1, "session": session]), result: unavailable.result)
+    XCTAssertEqual(unavailable.code, "vault_unavailable")
+
+    host.canDeliver = false
+    readStatus = 0
+    let cancelled = Reply()
+    _ = observer.handle(FlutterMethodCall(methodName: "securityLogRead",
+      arguments: ["version": 1, "session": session]), result: cancelled.result)
+    XCTAssertEqual(cancelled.code, "vault_cancelled")
+  }
+
+  func testReaderInstallsOnceRetriesFailureFlushesAndMapsReads() throws {
+    var installCalls = 0
+    var installStatus = UInt32(VAULT_STATUS_UNAVAILABLE)
+    var flushes = 0
+    var readStatus: UInt32 = 0
+    var readPlain = Data([1, 2, 3, 0, 0, 0x4e, 0x20, 1, 6, 0, 0, 0x4e, 0x20, 2])
+    var seen: [(Data, UInt32, UInt32)] = []
+    let log = IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
+      today: { 20_000 }, schedule: { [weak self] work in
+        guard let self else { throw IOSVaultFailure.unavailable }
+        try self.scheduleOnWorker(work)
+      },
+      installStorage: { _ in installCalls += 1; return installStatus },
+      flushNative: { flushes += 1; return UInt32(VAULT_STATUS_OK) },
+      readNative: { session, day, facts in
+        seen.append((session, day, facts)); return (readStatus, readPlain)
+      })
+    log.scheduleFlush()
+    XCTAssertEqual(installCalls, 1); XCTAssertEqual(flushes, 0)
+    XCTAssertFalse(try onWorker { log.ensureInstalled() })
+    XCTAssertEqual(installCalls, 2)
+    installStatus = UInt32(VAULT_STATUS_OK)
+    log.scheduleFlush()
+    XCTAssertEqual(installCalls, 3); XCTAssertEqual(flushes, 1)
+    XCTAssertTrue(try onWorker { log.ensureInstalled() })
+    XCTAssertEqual(installCalls, 3)
+    log.scheduleFlush()
+    XCTAssertEqual(installCalls, 3); XCTAssertEqual(flushes, 2)
+
+    func read(_ session: Data = Data([1, 0, 0, 0, 0, 0, 0, 0])) throws -> Result<[IOSSecurityLogEvent], Error> {
+      var value: Result<[IOSSecurityLogEvent], Error>?
+      log.read(session: session, facts: VAULT_FACT_FOREGROUND) { value = $0 }
+      return try XCTUnwrap(value)
+    }
+    let events = try read().get()
+    XCTAssertEqual(events, [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 1),
+                            IOSSecurityLogEvent(kind: .settings, day: 20_000, count: 2)])
+    XCTAssertEqual(seen.first?.1, 20_000)
+    XCTAssertEqual(seen.first?.2, VAULT_FACT_FOREGROUND)
+    // Invalid session length is refused before touching Rust.
+    let short = try read(Data([1]))
+    if case .failure(let error) = short {
+      XCTAssertEqual(error as? IOSVaultFailure, .invalidInput)
+    } else { XCTFail("Short session must fail") }
+    readStatus = UInt32(VAULT_STATUS_VIEWING_STALE)
+    let stale = try read()
+    if case .failure(let error) = stale { XCTAssertEqual(error as? IOSVaultFailure, .cancelled) }
+    else { XCTFail("Stale read must fail") }
+    readStatus = UInt32(VAULT_STATUS_UNAVAILABLE)
+    let unavailable = try read()
+    if case .failure(let error) = unavailable { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
+    else { XCTFail("Unavailable read must fail") }
+    readStatus = 0; readPlain = Data([1, 1, 9, 0, 0, 0, 1, 1])
+    let corrupt = try read()
+    if case .failure(let error) = corrupt { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
+    else { XCTFail("Corrupt rows must fail closed") }
+    log.scheduleFlush()
+    XCTAssertEqual(installCalls, 3)
+  }
+
+  func testFixtureConstantsAndAllCasesMatchRustOwnedRules() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../fixtures/app/security_log_v1.json")
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let events = try XCTUnwrap(root["events"] as? [String: Int])
+    XCTAssertEqual(events["begin"], Int(VAULT_SECURITY_EVENT_BEGIN))
+    XCTAssertEqual(events["end"], Int(VAULT_SECURITY_EVENT_END))
+    XCTAssertEqual(events["cancel"], Int(VAULT_SECURITY_EVENT_CANCEL))
+    XCTAssertEqual(events["record"], Int(VAULT_SECURITY_EVENT_RECORD))
+    XCTAssertEqual(events["flushPending"], Int(VAULT_SECURITY_EVENT_FLUSH_PENDING))
+    let sources = try XCTUnwrap(root["sources"] as? [String: Int])
+    XCTAssertEqual(sources["setupCreated"], Int(VAULT_SECURITY_SOURCE_SETUP_CREATED))
+    XCTAssertEqual(sources["setupRestored"], Int(VAULT_SECURITY_SOURCE_SETUP_RESTORED))
+    XCTAssertEqual(sources["roundResponse"], Int(VAULT_SECURITY_SOURCE_ROUND_RESPONSE))
+    XCTAssertEqual(sources["passcodeChanged"], Int(VAULT_SECURITY_SOURCE_PASSCODE_CHANGED))
+    XCTAssertEqual(sources["biometricsConfigured"], Int(VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED))
+    XCTAssertEqual(sources["signingSettingsConfigured"], Int(VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED))
+    XCTAssertEqual(sources["phrasePublished"], Int(VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED))
+    XCTAssertEqual(sources["network"], Int(VAULT_SECURITY_SOURCE_NETWORK))
+    XCTAssertEqual(sources["ignored"], Int(VAULT_SECURITY_SOURCE_IGNORED))
+    let factsTable = try XCTUnwrap(root["facts"] as? [String: Int])
+    XCTAssertEqual(factsTable["foreground"], Int(VAULT_FACT_FOREGROUND))
+    XCTAssertEqual(factsTable["cleanupFault"], Int(VAULT_FACT_CLEANUP_FAULT))
+    XCTAssertEqual(VAULT_SECURITY_FLAG_LOG_FLUSH, 16)
+    let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
+    XCTAssertEqual(cases.count, 81)
+    let sessionData = Data([1, 0, 0, 0, 0, 0, 0, 0])
+    let expectedSession = sessionData.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << UInt64($1.offset * 8) }
+    for entry in cases {
+      let contextName = try XCTUnwrap(entry["context"] as? String)
+      let sourceName = try XCTUnwrap(entry["source"] as? String)
+      let facts = UInt32(try XCTUnwrap(entry["facts"] as? Int))
+      let status = UInt32(try XCTUnwrap(entry["status"] as? Int))
+      let flush = try XCTUnwrap(entry["flush"] as? Bool)
+      let recorded = try XCTUnwrap(entry["recorded"] as? Bool)
+      let expectedKind = entry["kind"] as? Int
+      let context = contextName == "base" ? 1 : contextName == "hidden" ? 2 : 3
+      let fake = StrictSecurityLogFake(context: context)
+      let code = UInt32(try XCTUnwrap(sources[sourceName]))
+      let res: VaultLifecycleResult
+      if code == VAULT_SECURITY_SOURCE_SETUP_CREATED || code == VAULT_SECURITY_SOURCE_SETUP_RESTORED {
+        res = fake.event(VAULT_SECURITY_EVENT_RECORD, facts, UInt64(code), 20_000)
+      } else if code == VAULT_SECURITY_SOURCE_NETWORK || code == VAULT_SECURITY_SOURCE_IGNORED {
+        res = fake.signal(code, sessionData, 20_000, facts)
+      } else {
+        let begun = fake.event(VAULT_SECURITY_EVENT_BEGIN, facts, UInt64(code), 0)
+        if code == VAULT_SECURITY_SOURCE_PASSCODE_CHANGED && context == 1 && begun.ticket != 0 {
+          fake.currentSession = expectedSession + 1
+        }
+        res = fake.event(VAULT_SECURITY_EVENT_END, facts, begun.ticket, 20_000)
+      }
+      XCTAssertEqual(res.status, status, "\(contextName)/\(sourceName)/\(facts)")
+      XCTAssertEqual(res.flags & VAULT_SECURITY_FLAG_LOG_FLUSH != 0, flush, "\(contextName)/\(sourceName)/\(facts)")
+      fake.flush()
+      let rows = context == 2 ? fake.hiddenRows : fake.baseRows
+      XCTAssertEqual(!rows.isEmpty, recorded, "\(contextName)/\(sourceName)/\(facts)")
+      XCTAssertEqual(rows.first?.kind, expectedKind, "\(contextName)/\(sourceName)/\(facts)")
+    }
+  }
+
+  func testStrictFakeDropsLockedOrDeletedQueuedRowsAndMergesNewestRows() {
+    let fake = StrictSecurityLogFake(context: 1)
+    func signed() {
+      let ticket = fake.event(VAULT_SECURITY_EVENT_BEGIN, VAULT_FACT_FOREGROUND,
+                              UInt64(VAULT_SECURITY_SOURCE_ROUND_RESPONSE), 0).ticket
+      _ = fake.event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, ticket, 20_000)
+    }
+    signed()
+    fake.context = 3
+    fake.flush()
+    XCTAssertTrue(fake.baseRows.isEmpty, "Locked context refuses queued writes")
+    fake.context = 1
+    signed(); signed()
+    fake.flush()
+    XCTAssertEqual(fake.baseRows, [StrictSecurityLogFake.Row(
+      kind: Int(IOSSecurityEventKind.signed.rawValue), day: 20_000, count: 2)])
+    signed()
+    fake.deleted = true
+    fake.flush()
+    XCTAssertEqual(fake.baseRows.last?.count, 2, "Deleted wallet refuses queued writes")
+  }
+
+  func testRealRustRejectsMalformedSecurityCallsAndRequiresNoMainQueue() {
+    XCTAssertEqual(vault_security_event(99, VAULT_FACT_FOREGROUND, 0, 20_000).status,
+                   UInt32(VAULT_STATUS_INVALID_INPUT))
+    XCTAssertEqual(vault_security_event(VAULT_SECURITY_EVENT_BEGIN, VAULT_FACT_FOREGROUND,
+                                        UInt64(VAULT_SECURITY_SOURCE_SETUP_CREATED), 0).status,
+                   UInt32(VAULT_STATUS_INVALID_INPUT))
+    let session = [UInt8](repeating: 0, count: 7)
+    let signalStatus = session.withUnsafeBufferPointer {
+      vault_security_signal(VAULT_SECURITY_SOURCE_ROUND_RESPONSE, $0.baseAddress, $0.count,
+                            20_000, VAULT_FACT_FOREGROUND).status
+    }
+    XCTAssertEqual(signalStatus, UInt32(VAULT_STATUS_INVALID_INPUT))
+    let nullRead = vault_security_log_read(nil, 0, 20_000, VAULT_FACT_FOREGROUND)
+    XCTAssertEqual(nullRead.status, UInt32(VAULT_STATUS_INVALID_INPUT))
+    XCTAssertEqual(vault_security_log_flush(), UInt32(VAULT_STATUS_OK))
+  }
+
+  func testSharedLogInstallsOnWorkerWithProtectionCallbacks() {
+    let done = expectation(description: "security log worker install")
+    var installed = false
+    DispatchQueue(label: "security-log-test-install").async {
+      XCTAssertFalse(Thread.isMainThread)
+      installed = IOSWalletSecurityLog.shared.ensureInstalled()
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 5)
+    XCTAssertTrue(installed)
+    XCTAssertTrue(IOSWalletSecurityLog.shared.ensureInstalled())
   }
 }
 

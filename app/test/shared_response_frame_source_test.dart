@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -57,7 +58,7 @@ void main() {
         ? 4
         : 8,
     'size': 21,
-    'modules': Uint8List.fromList(('1' * (21 * 21)).codeUnits),
+    'modules': packedQr(('1' * (21 * 21))),
   };
 
   Future<SharedResponseFrameSource> source() async {

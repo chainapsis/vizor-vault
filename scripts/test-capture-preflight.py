@@ -156,12 +156,16 @@ class CapturePreflightTests(unittest.TestCase):
         def command(arguments, **kwargs):
             args = [str(a) for a in arguments]
             commands.append(args)
+            if args[1] == "swiftc":
+                Path(args[-1]).write_bytes(b"probe")
             if args[1] == '--sdk': return '/public-simulator-sdk'
             if args[1:3] == ['simctl', 'get_app_container']: return str(data)
             if args[1:3] == ['simctl', 'launch']:
                 (data / 'Documents/capture-preflight.json').write_text(json.dumps(packet))
             return ''
-        with mock.patch.dict(GLOBALS, {'command': command}), \
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/capture-keyboard-probe.swift").write_text("probe")
+        with mock.patch.dict(GLOBALS, {'command': command, 'SCRIPT': self.root / 'scripts'}), \
                 mock.patch.object(GLOBALS['secrets'], 'token_hex', return_value=nonce), \
                 mock.patch.object(GLOBALS['platform'], 'machine', return_value='arm64'):
             PREFLIGHT['keyboard_probe'](IOS, output)
@@ -201,16 +205,19 @@ class CapturePreflightTests(unittest.TestCase):
             resource_manifest=self.resources, resource_owner='capture-test', serial='emulator-5586',
             avd='owned-capture-avd', build_only=False, prebuilt=None)
         build, install, invoke = mock.Mock(), mock.Mock(), mock.Mock()
+        wait = mock.Mock()
         with mock.patch.dict(namespace, {
             'load_resources': lambda *_: ({'owner': 'capture-test'}, 'hash'),
             'source_identity': lambda: {'dirty': False}, 'find_android_tools': lambda: ('adb', 'aapt'),
             'validate_owned_emulator': lambda *_: (['adb'], {}),
+            'wait_for_package_manager': wait,
             'prepare_build': build, 'install_build': install, 'run_instrumentation': invoke,
         }), mock.patch.dict(adapter['CAPTURE_PREFLIGHT'], {
             'preflight': mock.Mock(side_effect=Error('screen is not on')),
         }):
             with self.assertRaisesRegex(Error, 'screen is not on'):
                 adapter['run_case'](args)
+        wait.assert_called_once_with(['adb'])
         build.assert_not_called(); install.assert_not_called(); invoke.assert_not_called()
 
     def test_fixed_adapters_refuse_protected_targets_before_inventory(self):
@@ -231,15 +238,18 @@ class CapturePreflightTests(unittest.TestCase):
         build = mock.Mock(return_value=({}, Path('app.apk'), Path('test.apk')))
         install = mock.Mock(return_value=({}, {}))
         invoke = mock.Mock()
+        wait = mock.Mock()
         preflight = mock.Mock(side_effect=[{'status': 'PASS'}, Error('screen is not on')])
         with mock.patch.dict(adapter['run_case'].__globals__, {
             'load_resources': lambda *_: ({'owner': 'capture-test'}, 'hash'),
             'source_identity': lambda: {'dirty': False}, 'find_android_tools': lambda: ('adb', 'aapt'),
             'validate_owned_emulator': lambda *_: (['adb'], {}),
+            'wait_for_package_manager': wait,
             'prepare_build': build, 'install_build': install, 'run_instrumentation': invoke,
         }), mock.patch.dict(adapter['CAPTURE_PREFLIGHT'], {'preflight': preflight}):
             with self.assertRaisesRegex(Error, 'screen is not on'):
                 adapter['run_case'](args)
+        wait.assert_called_once_with(['adb'])
         self.assertEqual(preflight.call_count, 2)
         build.assert_called_once(); install.assert_called_once(); invoke.assert_not_called()
 

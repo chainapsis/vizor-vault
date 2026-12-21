@@ -38,6 +38,33 @@ internal class CredentialUi(private val actor: Instrumentation) {
         digits.forEach { clickId("vault.credential.pin.key.$it") }
     }
 
+    /** Returns elapsed milliseconds from the last PIN digit tap until [settled]. */
+    fun enterPinMeasured(digits: IntArray, timeoutMs: Long = 30_000, settled: () -> Boolean): Long {
+        require(digits.size in 1..6 && digits.all { it in 0..9 })
+        await { isPin() }
+        digits.dropLast(1).forEach { clickId("vault.credential.pin.key.$it") }
+        val id = "vault.credential.pin.key.${digits.last()}"
+        var target: AccessibilityNodeInfo? = null
+        await { target = clickableTarget(id); target != null }
+        val started = SystemClock.elapsedRealtime()
+        check(checkNotNull(target).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        val deadline = started + timeoutMs
+        while (!settled() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(10)
+        check(settled()) { "measured credential action did not settle" }
+        return SystemClock.elapsedRealtime() - started
+    }
+
+    private fun clickableTarget(id: String): AccessibilityNodeInfo? {
+        var target = node(id, includeHidden = true)
+        while (target != null) {
+            if (target.isVisibleToUser && target.isEnabled && target.isClickable) return target
+            if (!target.isVisibleToUser)
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+            target = target.parent
+        }
+        return null
+    }
+
     fun enterPassword(value: String, confirmation: String? = null) {
         require(value.length in 8..64 && value.all { it.code in 0x21..0x7e })
         typePassword("vault.credential.password.primary", value)

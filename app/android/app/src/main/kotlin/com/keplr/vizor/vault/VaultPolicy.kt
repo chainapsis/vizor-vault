@@ -3,12 +3,12 @@ package com.keplr.vizor.vault
 internal enum class VaultFailureCode {
     PASSCODE_MISMATCH, PASSCODE_UNAVAILABLE, PASSCODE_DELAYED, WALLET_FULL,
     BACKUP_EXHAUSTED, RECOVERY_INTERRUPTED, PHRASE_INTERRUPTED,
-    INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
+    INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE, RETIREMENT_REFUSED,
     BIOMETRICS_LOCKED_OUT,
     BIOMETRIC_POLICY_CHANGED_FINGERPRINT, BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, EXTERNAL_SAPLING_RECIPIENT, ORCHARD_INFLOW, SAPLING_NEW_FUNDS, CONSENSUS_BRANCH_EXPIRY, EXPIRY_OUT_OF_RANGE,
-    UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, ROUND_CONTINUATION_UNAVAILABLE, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
+    UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, RETIRED_REQUEST, ROUND_CONTINUATION_UNAVAILABLE, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
     ONE_TIME_ADDRESS_VERIFICATION_DISABLED, ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
     PQ_TRANSPARENT_NOT_OWNED, MULTIPLE_EXTERNAL_RECIPIENTS,
     // Valid custody that is unbound or bound to another network; never corrupt.
@@ -17,6 +17,7 @@ internal enum class VaultFailureCode {
     BINDING_MISMATCH,
     MIXED_PURPOSE,
     SIGNING_FAILED,
+    SCREEN_CAPTURE_ACTIVE, RECOVERY_SCREENSHOT_EXPOSURE,
 }
 
 // Stable codes only: provider exception messages can contain private metadata.
@@ -92,8 +93,6 @@ internal class AndroidRustAdmission {
         if (ticket != generation) null else body()
     }
 
-    fun <T> withPolicyBarrier(body: () -> T): T = synchronized(lock) { body() }
-
     fun <T> transition(body: () -> T): T = synchronized(lock) {
         generation++
         body()
@@ -103,6 +102,8 @@ internal class AndroidRustAdmission {
 /// Background always cancels. No success callback alone can grant key access.
 internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     class Ticket internal constructor(val generation: Long, val deadline: Long)
+    /** Rust owns the window of a signing approval. */
+    companion object { const val NO_DEADLINE = Long.MAX_VALUE }
 
     private val lock = Any()
     private var generation = 0L
@@ -110,12 +111,8 @@ internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoT
     private var pending: Ticket? = null
 
     fun resume() = synchronized(lock) { active = true }
-    fun requireForeground() = synchronized(lock) {
-        if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
-    }
     // Resuming never revives a key-access ticket from an inactive Activity.
-    fun pause() = background()
-    fun reserve(deadline: Long = Long.MAX_VALUE): Ticket = synchronized(lock) {
+    fun reserve(deadline: Long = NO_DEADLINE): Ticket = synchronized(lock) {
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)

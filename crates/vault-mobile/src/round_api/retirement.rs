@@ -56,7 +56,7 @@ impl RoundRetirementReceipt {
     }
 
     pub(crate) fn finish_lifecycle(self, viewing: &mut viewing_api::ViewingOwner) -> bool {
-        viewing.round.finish_lifecycle(self.expected.as_ref())
+        viewing.scans.round.finish_lifecycle(self.expected.as_ref())
     }
 
     pub(super) fn finish_exact(
@@ -64,6 +64,7 @@ impl RoundRetirementReceipt {
         viewing: &mut viewing_api::ViewingOwner,
     ) -> Result<bool, VaultNativeStatus> {
         viewing
+            .scans
             .round
             .finish_exact(self.expected.as_ref().ok_or(VaultNativeStatus::Internal)?)
     }
@@ -105,8 +106,9 @@ pub(crate) fn retire_for_lifecycle(
     session: &mut SessionOwner,
 ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
     viewing
+        .scans
         .round
-        .begin_lifecycle_retirement(session, viewing.generation)
+        .begin_lifecycle_retirement(session, viewing.selection.generation)
 }
 
 pub(crate) fn begin_lifecycle_retirement(
@@ -114,7 +116,7 @@ pub(crate) fn begin_lifecycle_retirement(
     session: &mut SessionOwner,
 ) -> Result<RoundRetirementTransaction, VaultNativeStatus> {
     let detached = retire_for_lifecycle(viewing, session)?;
-    RoundRetirementTransaction::lifecycle(&viewing.round, detached)
+    RoundRetirementTransaction::lifecycle(&viewing.scans.round, detached)
 }
 
 pub(crate) fn preflight_lifecycle_retirement(
@@ -122,6 +124,7 @@ pub(crate) fn preflight_lifecycle_retirement(
     session: &SessionOwner,
 ) -> Result<(), VaultNativeStatus> {
     viewing
+        .scans
         .round
         .preflight_lifecycle(matches!(session.state, SessionState::Round(_)))
 }
@@ -294,9 +297,9 @@ pub(super) fn retire_for_request_loss(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
 ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
-    viewing.round.begin_retirement(
+    viewing.scans.round.begin_retirement(
         session,
-        viewing.generation,
+        viewing.selection.generation,
         ClosingIntent::RequestLoss,
         AcceptedRetirement::RetainAsLost,
     )
@@ -306,12 +309,12 @@ pub(super) fn retire_for_request_loss(
 pub(crate) fn closing_identity(
     viewing: &viewing_api::ViewingOwner,
 ) -> Option<ClosingRoundIdentity> {
-    viewing.round.closing_identity()
+    viewing.scans.round.closing_identity()
 }
 
 pub(super) fn finish_exact_retirement(
     viewing: &mut viewing_api::ViewingOwner,
     expected: ClosingRoundIdentity,
 ) -> Result<bool, VaultNativeStatus> {
-    viewing.round.finish_exact(&expected)
+    viewing.scans.round.finish_exact(&expected)
 }

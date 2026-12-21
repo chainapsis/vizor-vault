@@ -16,6 +16,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                     reviewed.review.clone(),
                     snapshot.review_binding.as_ptr(),
                     snapshot.review_binding.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(approved.status, VaultNativeStatus::Ok);
@@ -26,13 +27,18 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                 reset_worker_drain_probe();
                 // SAFETY: This owned public fixture record outlives the synchronous ABI call.
                 let result = unsafe {
-                    crate::vault_custody_round_finish(lease, record.as_ptr(), record.len())
+                    crate::vault_custody_round_finish(lease, record.as_ptr(), record.len(), NOW_MS)
                 };
                 assert_worker_payloads_drained_before_claim();
                 result
             });
             wait_for_signing_pause();
-            let counted_at_pause = viewing_api::owner().lock().unwrap().round.worker_count();
+            let counted_at_pause = viewing_api::owner()
+                .lock()
+                .unwrap()
+                .scans
+                .round
+                .worker_count();
             // Always release the worker before assertions about retirement, so a
             // changed rejection status cannot strand the test's native worker.
             let retirement = if invalidate {
@@ -42,7 +48,12 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
             };
             let escalation = (!invalidate)
                 .then(|| crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()));
-            let still_counted = viewing_api::owner().lock().unwrap().round.worker_count();
+            let still_counted = viewing_api::owner()
+                .lock()
+                .unwrap()
+                .scans
+                .round
+                .worker_count();
             release_signing_pause();
             let result = worker.join().unwrap();
             assert_eq!(retirement, VaultNativeStatus::Pending);
@@ -56,8 +67,8 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
             assert_eq!(result.response.acknowledgement.bytes, [0; 32]);
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                assert_eq!(viewing.round.worker_count(), 0);
-                assert!(viewing.round.accepted.is_none());
+                assert_eq!(viewing.scans.round.worker_count(), 0);
+                assert!(viewing.scans.round.accepted.is_none());
             }
             assert!(matches!(
                 OWNER.get().unwrap().lock().unwrap().state,
@@ -69,13 +80,22 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                 crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone())
             };
             assert_eq!(drained, VaultNativeStatus::Ok);
-            assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+            assert!(
+                viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .scans
+                    .round
+                    .closing
+                    .is_none()
+            );
             // SAFETY: The original public record remains live and unchanged.
             let stale_lease = unsafe {
                 crate::vault_custody_round_finish(
                     approved.lease,
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(
@@ -89,7 +109,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
             assert_eq!(stale_lease.response.display.bytes, [0; 32]);
             assert_eq!(stale_lease.response.acknowledgement.bytes, [0; 32]);
             if let Some((predecessor, _)) = setup.predecessor {
-                let old = crate::vault_round_redisplay(predecessor.into());
+                let old = crate::vault_round_redisplay(predecessor.into(), NOW_MS);
                 let bytes = Buffer(old.metadata_json);
                 assert_eq!(old.status, VaultNativeStatus::ViewingStale);
                 assert!(bytes.bytes().is_empty());

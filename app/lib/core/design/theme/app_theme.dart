@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'design_tokens.dart';
 import 'theme.dart';
 import 'tokens.dart';
-import 'typography.dart' as foundation;
 
 bool _assetLicensesRegistered = false;
 
@@ -35,10 +34,8 @@ void _registerAssetLicenses() {
 ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
   _registerAssetLicenses();
   final dark = brightness == Brightness.dark;
-  final colors = dark ? VaultColors.dark : VaultColors.light;
-  final type = foundation.VaultType.forPlatform(
-    platform ?? defaultTargetPlatform,
-  );
+  final colors = VaultColors.forBrightness(brightness);
+  final type = VaultType.forPlatform(platform ?? defaultTargetPlatform);
   final ground = colors.canvas;
   final base = colors.surface;
   final raised = colors.surfaceSunken;
@@ -171,7 +168,7 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
       secondaryLabelStyle: textTheme.labelLarge,
       side: BorderSide(color: controlOutline),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VaultRadii.surface),
+        borderRadius: BorderRadius.circular(VaultRadius.row),
       ),
     ),
     cardTheme: CardThemeData(
@@ -179,13 +176,13 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VaultRadii.surface),
+        borderRadius: BorderRadius.circular(VaultRadius.row),
       ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
-          top: Radius.circular(VaultRadii.surface),
+          top: Radius.circular(VaultRadius.row),
         ),
       ),
     ),
@@ -270,38 +267,9 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
   );
 }
 
-extension AppThemeContext on BuildContext {
-  Color get groupedSurface => Theme.of(this).colorScheme.surface;
-  Color get raisedSurface => Theme.of(this).colorScheme.surfaceContainerHighest;
-  Color get secondaryText => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.inkSecondary
-      : VaultColors.light.inkSecondary;
-  Color get mutedIcon => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.inkTertiary
-      : VaultColors.light.inkTertiary;
-  Color get positiveMark => Theme.of(this).colorScheme.tertiary;
-
-  /// Positive reading text on the selected theme's ground and card surfaces.
-  Color get positiveText => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.ok
-      : VaultColors.light.ok;
-  Color get plumForeground => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.dangerInk
-      : VaultColors.light.dangerInk;
-  Color get warningMark => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.warnInk
-      : VaultColors.light.warnInk;
-
-  /// The plate under QR modules: white in light mode, a step below in dark.
-  Color get qrPlate => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.qrPlate
-      : VaultColors.light.qrPlate;
-
-  /// The crimson seal: hold-to-sign progress and the Signed locally seal only.
-  Color get seal => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.informationAccent
-      : VaultColors.light.accent;
-  Color get onSeal => Theme.of(this).brightness == Brightness.dark
-      ? VaultColors.dark.canvas
-      : VaultColors.light.canvas;
+/// QR rendering and its playback chrome share the theme's palette.
+extension QrPresentationColors on BuildContext {
+  Color get groupedSurface => colors.surface;
+  Color get secondaryText => colors.inkSecondary;
+  Color get qrPlate => colors.qrPlate;
 }

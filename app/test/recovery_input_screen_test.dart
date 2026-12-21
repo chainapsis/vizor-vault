@@ -146,6 +146,27 @@ Future<RecoveryInputDraft> retainEnteredDraft(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('large text leaves room for the active restore word', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(375, 667)
+      ..viewInsets = const FakeViewPadding(bottom: 300);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    final (flow, _) = await restoreFlow(profile: RecoveryProfile.androidTee);
+    addTearDown(flow.dispose);
+    await mount(tester, flow, InputActor());
+    await tester.pumpAndSettle();
+    expect(find.byType(VaultSecretTextField).hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(find.byType(VaultSecretTextField)).bottom,
+      lessThan(367),
+    );
+  });
+
   for (final terminal in [SetupFlowPhase.cancelled, SetupFlowPhase.failed]) {
     for (final replyFirst in [true, false]) {
       testWidgets(
@@ -471,6 +492,11 @@ void main() {
       expect(find.text(recoveryDictionary[0]), findsOneWidget);
       expect(field.controller.length, 2);
       await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(
+        find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
+        findsNothing,
+      );
       await tester.pumpAndSettle();
       expect(find.text('ab'), findsOneWidget);
       expect(input.submissions, 0);
@@ -517,6 +543,11 @@ void main() {
       final first = find.bySemanticsLabel('Recovery word 1');
       expect(tester.getSemantics(first).getSemanticsData().value, isEmpty);
       await tester.tap(first);
+      await tester.pump();
+      expect(
+        find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
+        findsNothing,
+      );
       await tester.pumpAndSettle();
       field = tester.widget<VaultSecretTextField>(
         find.byType(VaultSecretTextField),

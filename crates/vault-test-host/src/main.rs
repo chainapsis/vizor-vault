@@ -1,3 +1,4 @@
+mod preseeded;
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
@@ -16,6 +17,13 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("preseeded-e2e-wallet-fixture") => {
+            let directory = PathBuf::from(args.next().context("expected fixture directory")?);
+            if args.next().is_some() {
+                bail!("expected only a fixture directory");
+            }
+            preseeded::write_fixture(&directory)
+        }
         Some("byte-boundary-fixtures") => {
             let destination = args
                 .next()

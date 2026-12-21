@@ -97,15 +97,10 @@ pub(in crate::round_api) fn assert_retired() {
         SessionState::Idle
     ));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none() && viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.accepted.is_none() && viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
     drop(viewing);
-    let neutral = crate::vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
-        VaultNativeStatus::Ok
-    );
+    crate::viewing_api::unified_flow::test_fresh_flow_available();
 }
 
 pub(in crate::round_api) fn install_on(network: NetworkId) -> InstalledSelection {

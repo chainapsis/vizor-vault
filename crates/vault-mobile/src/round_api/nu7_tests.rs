@@ -64,8 +64,9 @@ fn sign_and_verify(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     let response = {
@@ -203,7 +204,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     ));
     assert!(matches!(
         admission.resolve(&unknown),
-        Err(VaultNativeStatus::InvalidInput)
+        Err(VaultNativeStatus::UnsupportedVersion)
     ));
     let other = match crate::selected_network() {
         vault_protocol::NetworkId::Mainnet => vault_protocol::NetworkId::Testnet,

@@ -6,7 +6,7 @@
 //! `Unsupported`; ignored cases name their missing public test capability.
 //! See `session_contract/README.md`.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use vault_mobile::wallet_selection::{self, SwitchTicket};
 use vault_mobile::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_RETIRE_BACKGROUND, VAULT_WORK_RETIRE_INACTIVE,
     VAULT_WORK_RETIRE_LOCK, VAULT_WORK_SECRET_REVEAL, VAULT_WORK_SIGNING_ROUND, VaultNativeStatus,
-    VaultNativeToken, vault_auto_lock_event, vault_custody_passphrase_context_prepare,
+    VaultNativeToken, vault_custody_passphrase_context_prepare, vault_lifecycle_event,
     vault_passphrase_context_begin, vault_passphrase_context_close_begin,
     vault_passphrase_context_close_commit, vault_passphrase_context_commit,
     vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
@@ -33,6 +33,46 @@ const HIDDEN_PASSPHRASE: &[u8] = b"public fixture passphrase";
 
 /// The C ABI owner is process-global, so cases run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Installs the process policy storage once and stores the Auto-lock delay the
+/// native adapter would have persisted before reporting BACKGROUND.
+fn set_stored_auto_lock_delay(seconds: u64) {
+    static STORAGE: OnceLock<()> = OnceLock::new();
+    STORAGE.get_or_init(|| {
+        let mut nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |value| value.as_nanos());
+        nonce ^= u128::from(std::process::id());
+        let path = std::env::temp_dir().join(format!(
+            "vault-session-contract-{}-{nonce}",
+            std::process::id()
+        ));
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // SAFETY: path is live and Android-like host tests pass no protection callback.
+        let status = unsafe {
+            vault_mobile::vault_storage_install(3, bytes.as_ptr(), bytes.len(), std::ptr::null())
+        };
+        assert_eq!(status, VaultNativeStatus::Ok);
+    });
+    let result = vault_mobile::vault_policy_setting_logged(
+        2,
+        3,
+        u32::try_from(seconds).unwrap(),
+        vault_mobile::VAULT_FACT_FOREGROUND,
+        20_000,
+    );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.value, u32::try_from(seconds).unwrap());
+}
+
+/// Device safe; a user Lock also needs the foreground and registered roots.
+const SAFE: u32 = 1 << 10;
+const USER_LOCK_FACTS: u32 = SAFE | 1 | 1 << 6;
+const PUBLISH: u32 = 64;
+const HOLD: u32 = 128;
+const RELEASE: u32 = 256;
+const RESUME: u32 = 512;
+const REFRESH_COVER: u32 = 1024;
 
 #[derive(Deserialize)]
 struct Table {
@@ -97,7 +137,6 @@ struct Driver {
     last_close: Option<VaultNativeToken>,
     switch: Option<SwitchTicket>,
     now_ms: u64,
-    timer_epoch: u64,
     deadline_ms: Option<u64>,
     cover_owner: u64,
     os_safe: bool,
@@ -108,6 +147,16 @@ struct Driver {
 }
 
 type Step<T> = Result<T, String>;
+
+/// The status name the table uses for one Lock or close answer.
+fn lock_status(reply: u32) -> VaultNativeStatus {
+    match reply {
+        1 | 5 | 6 => VaultNativeStatus::Ok,
+        2 => VaultNativeStatus::Expired,
+        4 => VaultNativeStatus::ViewingStale,
+        _ => VaultNativeStatus::Internal,
+    }
+}
 
 fn name(status: VaultNativeStatus) -> String {
     format!("{status:?}")
@@ -122,7 +171,6 @@ impl Driver {
             last_close: None,
             switch: None,
             now_ms: 0,
-            timer_epoch: 0,
             deadline_ms: None,
             cover_owner: 0,
             os_safe: true,
@@ -144,10 +192,9 @@ impl Driver {
         self.last_close = None;
         self.switch = None;
         self.now_ms = 0;
-        self.timer_epoch = 0;
         self.deadline_ms = None;
         self.os_safe = true;
-        let active = vault_auto_lock_event(1, 0, 1, 0, 0);
+        let active = vault_lifecycle_event(1, 0, SAFE, 0);
         assert_eq!(active.status, VaultNativeStatus::Ok);
         for _ in 0..4 {
             if wallet_selection::lock() == VaultNativeStatus::Ok {
@@ -208,7 +255,7 @@ impl Driver {
         assert_eq!(bound.status, VaultNativeStatus::Ok);
         self.cover_owner = bound.owner;
         self.initial_selection_epoch = bound.selection_epoch;
-        self.initial_generation = vault_session_transition(8, 0, 0).generation;
+        self.initial_generation = vault_session_transition(8, 0).generation;
         let ready = vault_privacy_transition(
             7,
             bound.owner,
@@ -238,19 +285,26 @@ impl Driver {
     }
 
     fn lock(&mut self) -> VaultNativeStatus {
-        let claim = vault_session_transition(2, self.now_ms, 0);
-        if claim.status != VaultNativeStatus::Ok {
-            return claim.status;
-        }
-        let mut status = VaultNativeStatus::Pending;
-        for _ in 0..4 {
-            status = vault_session_transition(3, self.now_ms, claim.ticket).status;
-            if status != VaultNativeStatus::Pending {
-                break;
-            }
-        }
+        let lock = vault_lifecycle_event(8, self.now_ms, USER_LOCK_FACTS, 0);
+        let status = match lock.reply {
+            0 => self.answer(lock.ticket),
+            reply => lock_status(reply),
+        };
         self.protect();
         status
+    }
+
+    /// Runs the worker steps and wakes native would until `ticket` is answered.
+    fn answer(&mut self, ticket: u64) -> VaultNativeStatus {
+        for _ in 0..4 {
+            vault_lifecycle_event(7, self.now_ms, 0, 0);
+            self.acknowledge_retired_work();
+            let wake = vault_lifecycle_event(5, self.now_ms, SAFE, ticket);
+            if wake.reply != 0 {
+                return lock_status(wake.reply);
+            }
+        }
+        VaultNativeStatus::Pending
     }
 
     fn lifecycle(&mut self, event: &Event) -> VaultNativeStatus {
@@ -265,36 +319,32 @@ impl Driver {
         if code != 5 {
             self.os_safe = code == 1;
         }
-        let delay = event
-            .delay_ms
-            .and_then(|value| u32::try_from(value / 1_000).ok())
-            .unwrap_or(u32::MAX);
-        let decision = vault_auto_lock_event(
-            code,
-            event.now_ms,
-            u32::from(code != 4),
-            delay,
-            self.timer_epoch,
-        );
+        if code == 3 {
+            set_stored_auto_lock_delay(event.delay_ms.map_or(0, |value| value / 1_000));
+        }
+        let facts = if code == 4 { 0 } else { SAFE };
+        let decision = vault_lifecycle_event(code, event.now_ms, facts, 0);
         assert_eq!(decision.status, VaultNativeStatus::Ok);
-        self.deadline_ms = (decision.timer_ms != 0).then(|| event.now_ms + decision.timer_ms);
-        if decision.timer_ms != 0 {
-            self.timer_epoch = decision.timer_epoch;
-        }
-        if decision.lock != 0 {
-            return self.lock();
-        }
-        if decision.entered != 0 && vault_session_snapshot(0).hidden != 0 {
-            let close = vault_session_transition(6, event.now_ms, 0);
-            assert_eq!(close.status, VaultNativeStatus::Ok);
-            let mut status = VaultNativeStatus::Pending;
+        let locks = decision.effects & PUBLISH != 0;
+        self.deadline_ms =
+            (!locks && decision.wake_ms != 0).then(|| event.now_ms + decision.wake_ms);
+        if locks {
+            vault_lifecycle_event(7, event.now_ms, 0, 0);
+            self.acknowledge_retired_work();
+            let settled = vault_lifecycle_event(5, event.now_ms, facts, 0);
+            assert_eq!(settled.effects & !RELEASE, RESUME | REFRESH_COVER);
+        } else if decision.effects & HOLD != 0 {
+            // The background closes an extra-word vault during grace. Its wakes
+            // end with the grace deadline as the one timer left.
             for _ in 0..4 {
-                status = vault_session_transition(7, event.now_ms, close.ticket).status;
-                if status != VaultNativeStatus::Pending {
+                vault_lifecycle_event(7, event.now_ms, 0, 0);
+                self.acknowledge_retired_work();
+                let wake = vault_lifecycle_event(5, event.now_ms, SAFE, 0);
+                if wake.effects & RELEASE != 0 {
+                    self.deadline_ms = Some(event.now_ms + wake.wake_ms);
                     break;
                 }
             }
-            assert_eq!(status, VaultNativeStatus::Ok);
         }
         self.protect();
         VaultNativeStatus::Ok
@@ -389,11 +439,8 @@ impl Driver {
             "background" | "foreground" | "brief_pause" | "screen_off" | "auto_lock_expiry" => {
                 self.lifecycle(event)
             }
-            "close_request" => {
-                let close = vault_session_transition(6, event.now_ms, 0);
-                close.status
-            }
-            "drain_failure" => vault_session_transition(11, event.now_ms, 0).status,
+            "close_request" => vault_lifecycle_event(9, event.now_ms, 0, 0).status,
+            "drain_failure" => vault_session_transition(11, 0).status,
             "switch_begin" => match wallet_selection::begin_switch() {
                 Ok(ticket) => {
                     self.switch.get_or_insert(ticket);
@@ -407,8 +454,13 @@ impl Driver {
             },
             other => return Err(format!("unsupported event `{other}`: {}", why(other))),
         };
-        // Synthetic native owners acknowledge only the exact tickets Rust
-        // retires. This models no camera/worker resources and proves no drain.
+        self.acknowledge_retired_work();
+        Ok(name(status))
+    }
+
+    /// Synthetic native owners acknowledge only the exact tickets Rust
+    /// retires. This models no camera/worker resources and proves no drain.
+    fn acknowledge_retired_work(&mut self) {
         self.work.retain(|(_, ticket)| {
             let reason = vault_work_retirement(*ticket);
             if reason == 0 {
@@ -423,7 +475,6 @@ impl Driver {
             assert_eq!(vault_work_end(*ticket), VaultNativeStatus::Ok);
             false
         });
-        Ok(name(status))
     }
 
     fn observe(&mut self, field: &str) -> Step<Value> {
@@ -446,7 +497,7 @@ impl Driver {
             })),
             "deadline_ms" => Ok(json!(self.deadline_ms)),
             "generation_bumps" => Ok(json!(
-                vault_session_transition(8, 0, 0).generation - self.initial_generation
+                vault_session_transition(8, 0).generation - self.initial_generation
             )),
             "cover" | "selection_epoch_bumps" => {
                 self.protect();
@@ -517,6 +568,7 @@ fn run_case(case: &Case) -> Outcome {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    set_stored_auto_lock_delay(30);
     let mut driver = Driver::new();
     driver.set_start(&case.start);
     let mut mismatches = Vec::new();

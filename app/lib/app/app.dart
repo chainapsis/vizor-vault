@@ -1,4 +1,5 @@
 import '../features/settings/state/pin_shuffle_controller.dart';
+import '../features/home/widgets/padlock_preload.dart';
 import '../features/settings/native/app_appearance_client.dart';
 
 import 'dart:async';
@@ -70,6 +71,7 @@ class VaultApp extends StatefulWidget {
     this.credentialClient,
     this.appearanceClient,
     this.screenshotBlockedEvents,
+    this.coverMarkReady,
   });
 
   final VaultController controller;
@@ -97,6 +99,9 @@ class VaultApp extends StatefulWidget {
 
   /// Defaults to the native iOS screenshot-shield event.
   final Stream<void>? screenshotBlockedEvents;
+
+  /// Holds the first cover until Flutter can paint the same mark under it.
+  final Future<void>? coverMarkReady;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -169,7 +174,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
-    _credentials.addListener(_releaseInitialFrameWhenReady);
+    _credentials.addListener(_credentialChanged);
     _privacy = PrivacyCoverController(
       _secretClient,
       clearInput: () {
@@ -204,9 +209,20 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   /// route above the current screen, so no flow, owner or deadline changes.
   /// Events during PIN/password entry or the privacy cover are dropped rather
   /// than replayed over the screen the person reaches afterward.
+  bool get _effectiveCover => AppPrivacyHost.effectiveCover(
+    nativeCovered: _privacy.covered,
+    failure:
+        _appController.privacyLockFailure ||
+        _appController.failureRetryChecking ||
+        _appController.failureRetryFailed,
+    preparingExplicitLock:
+        _appController.preparingExplicitLock &&
+        !_credentials.hasOpaquePresentation,
+  );
+
   void _showScreenshotBlocked() {
     if (_screenshotSheetOpen ||
-        _privacy.covered ||
+        _effectiveCover ||
         _credentials.hasOpaquePresentation) {
       return;
     }
@@ -257,6 +273,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     }
   }
 
+  void _credentialChanged() {
+    PadlockPreload.setCredentialChecking(
+      _credentials.phase == CredentialRoutePhase.checking,
+    );
+    _releaseInitialFrameWhenReady();
+  }
+
   void _releaseInitialFrameWhenReady() {
     if (_holdingInitialFrame &&
         _appController.appearance.ready &&
@@ -282,8 +305,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async {
     if (!_credentials.hasOpaquePresentation) {
-      if (_privacy.covered) return true;
-      return false;
+      return _effectiveCover;
     }
     for (final action in [CredentialAction.back, CredentialAction.cancel]) {
       if (!_credentials.canPerform(action)) continue;
@@ -298,7 +320,8 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     ++_presentationReadinessEpoch;
     unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_releaseInitialFrameWhenReady);
-    _credentials.removeListener(_releaseInitialFrameWhenReady);
+    _credentials.removeListener(_credentialChanged);
+    PadlockPreload.setCredentialChecking(false);
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();
     _credentials.dispose();
@@ -348,6 +371,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         shortId: _appController.walletDisplayIdentity?.shortId,
         child: AppPrivacyHost(
           privacy: _privacy,
+          coverMarkReady: widget.coverMarkReady,
           lockFailure: _appController.privacyLockFailure,
           preparingExplicitLock:
               _appController.preparingExplicitLock &&

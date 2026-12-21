@@ -18,6 +18,11 @@ class LastRemovalEvidenceTest(unittest.TestCase):
                 "walletProfile": None, "ordinarySetup": False,
                 "homeOpened": False, "coldPINAccepted": False}
 
+    def test_empty_reopen_cannot_reuse_a_wallet_profile(self):
+        row = dict(self.value(), walletProfile="android-tee")
+        with self.assertRaises(ValueError):
+            MODULE["validate_metadata"](row, "reopen", "h1-test")
+
     def test_canonical_empty_map_is_accepted(self):
         MODULE["validate_metadata"](self.value(), "reopen", "h1-test")
 

@@ -115,12 +115,9 @@ impl Profile {
     }
 
     fn check_binding(&self, keys: &AccountPqKeys) -> Result<()> {
-        let [first, second] = keys.public_keys() else {
+        let [_first] = keys.public_keys() else {
             return Err(Error::Binding);
         };
-        if first == second {
-            return Err(Error::Binding);
-        }
         let child = self
             .validate()?
             .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)

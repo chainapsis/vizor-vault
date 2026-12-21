@@ -1,95 +1,126 @@
 part of 'receive_address_screen.dart';
 
-/// Moves My address between its two views like turning a page: the view
-/// being left steps back and slides away while the chosen one comes forward.
-/// The leaving copy is drawn without any address ([concealed]). Reduce Motion
-/// switches at once.
-class _KindSwitchTransition extends StatefulWidget {
-  const _KindSwitchTransition({
+/// My address as two pages under one finger: Shielded, then Quantum-Safe to
+/// its right. Both stay mounted, so neither page is ever empty on the way in.
+/// [page] runs from 0 to 1 and belongs to the screen, which also owns the
+/// choice. At rest only the chosen page is laid out on screen.
+class _AddressPages extends StatefulWidget {
+  const _AddressPages({
+    required this.page,
     required this.quantumSafe,
-    required this.concealed,
-    required this.child,
+    required this.onChanged,
+    required this.onSettle,
+    required this.shielded,
+    required this.quantum,
   });
 
+  final AnimationController page;
   final bool quantumSafe;
-  final Widget Function(bool quantumSafe) concealed;
-  final Widget child;
+
+  /// Null while the choice cannot change.
+  final ValueChanged<bool>? onChanged;
+
+  /// The finger left. The screen moves [page] to the chosen side.
+  final VoidCallback onSettle;
+  final Widget shielded, quantum;
 
   @override
-  State<_KindSwitchTransition> createState() => _KindSwitchTransitionState();
+  State<_AddressPages> createState() => _AddressPagesState();
 }
 
-class _KindSwitchTransitionState extends State<_KindSwitchTransition>
-    with SingleTickerProviderStateMixin {
-  static const _curve = Cubic(0.32, 0.72, 0, 1);
+class _AddressPagesState extends State<_AddressPages> {
   static const _recede = .06;
-  late final AnimationController _switch = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-    value: 1,
-  );
-  bool? _from;
+  static const _flingVelocity = 365.0;
+  double _travel = 1;
 
-  @override
-  void didUpdateWidget(_KindSwitchTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.quantumSafe == oldWidget.quantumSafe) return;
-    if (VaultMotion.reduced(context)) {
-      _from = null;
-      _switch.value = 1;
-      return;
-    }
-    _from = oldWidget.quantumSafe;
-    _switch.forward(from: 0).whenCompleteOrCancel(() {
-      if (mounted) setState(() => _from = null);
-    });
+  /// The finger's own position. Under Reduce Motion the pages do not follow it.
+  double? _finger;
+
+  void _start(DragStartDetails _) {
+    if (widget.onChanged == null) return;
+    widget.page.stop();
+    _finger = widget.page.value;
+  }
+
+  void _update(DragUpdateDetails details) {
+    final finger = _finger;
+    if (finger == null || widget.onChanged == null) return;
+    _finger = (finger - (details.primaryDelta ?? 0) / _travel).clamp(0.0, 1.0);
+    if (VaultMotion.reduced(context)) return;
+    widget.page.value = _finger!;
+    _choose(_finger! >= .5);
+  }
+
+  void _end(DragEndDetails details) {
+    final finger = _finger;
+    if (finger == null) return;
+    _finger = null;
+    final velocity = details.primaryVelocity ?? 0;
+    _choose(velocity.abs() >= _flingVelocity ? velocity < 0 : finger >= .5);
+    widget.onSettle();
+  }
+
+  void _cancel() {
+    if (_finger == null) return;
+    _finger = null;
+    widget.onSettle();
+  }
+
+  void _choose(bool quantumSafe) {
+    if (quantumSafe != widget.quantumSafe) widget.onChanged?.call(quantumSafe);
   }
 
   @override
-  void dispose() {
-    _switch.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final from = _from;
-    if (from == null) return widget.child;
-    return LayoutBuilder(
-      builder: (context, box) => AnimatedBuilder(
-        animation: _switch,
-        builder: (context, _) {
-          final t = _curve.transform(_switch.value);
-          // Quantum-Safe sits to the right of Shielded.
-          final direction = widget.quantumSafe ? 1.0 : -1.0;
-          final travel = box.maxWidth + 24;
-          Widget place(Widget child, double page) {
-            final distance = page.abs().clamp(0.0, 1.0);
-            return Transform.translate(
-              offset: Offset(page * travel, 0),
-              child: Transform.scale(
-                scale: 1 - _recede * distance,
-                child: Opacity(opacity: 1 - .5 * distance, child: child),
-              ),
-            );
-          }
-
-          return Stack(
-            alignment: Alignment.topCenter,
-            clipBehavior: Clip.none,
-            children: [
-              IgnorePointer(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      _travel = box.maxWidth + 24;
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        excludeFromSemantics: true,
+        onHorizontalDragStart: _start,
+        onHorizontalDragUpdate: _update,
+        onHorizontalDragEnd: _end,
+        onHorizontalDragCancel: _cancel,
+        child: AnimatedBuilder(
+          animation: widget.page,
+          builder: (context, _) {
+            final page = widget.page.value;
+            Widget place(Widget child, double offset, bool chosen) {
+              final distance = offset.abs().clamp(0.0, 1.0);
+              return Offstage(
+                offstage: distance == 1,
                 child: ExcludeSemantics(
-                  child: place(widget.concealed(from), -direction * t),
+                  excluding: !chosen,
+                  child: IgnorePointer(
+                    ignoring: !chosen,
+                    child: Transform.translate(
+                      offset: Offset(offset * _travel, 0),
+                      child: Transform.scale(
+                        scale: 1 - _recede * distance,
+                        child: Opacity(
+                          opacity: 1 - .5 * distance,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              place(widget.child, direction * (1 - t)),
-            ],
-          );
-        },
-      ),
-    );
-  }
+              );
+            }
+
+            return Stack(
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.none,
+              children: [
+                place(widget.shielded, -page, !widget.quantumSafe),
+                place(widget.quantum, 1 - page, widget.quantumSafe),
+              ],
+            );
+          },
+        ),
+      );
+    },
+  );
 }
 
 /// Two equal choices; the selected one sits on the raised surface. When a
@@ -144,7 +175,7 @@ class _AddressKindSwitch extends StatelessWidget {
           child: AnimatedDefaultTextStyle(
             duration: VaultMotion.reduced(context)
                 ? Duration.zero
-                : const Duration(milliseconds: 160),
+                : VaultMotion.shortFade,
             curve: Curves.easeOut,
             style: styleFor(selected),
             child: Text(label, textAlign: TextAlign.center),
@@ -196,7 +227,7 @@ class _AddressKindSwitch extends StatelessWidget {
                 AnimatedPositioned(
                   duration: VaultMotion.reduced(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 160),
+                      : VaultMotion.shortFade,
                   curve: Curves.easeOut,
                   top: 0,
                   bottom: 0,

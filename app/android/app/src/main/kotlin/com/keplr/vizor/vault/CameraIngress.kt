@@ -2,131 +2,122 @@ package com.keplr.vizor.vault
 
 import org.json.JSONObject
 
-internal const val MAX_NATIVE_BYTES = 256 * 1024
-
-internal fun MainActivity.reserveCamera(viewId: Int, handle: String): CameraAdmission? {
-    if (!cameraAllowed(handle)) return null
-    return cameraAdmissions.reserve(viewId, handle)
+internal fun cameraStatusOK(status: Int, gate: AndroidVaultStorageGate = AndroidVaultStorageGate.process): Boolean {
+    if (status == VaultStatusCode.INTERNAL) gate.block()
+    return status == VaultStatusCode.OK
 }
 
-internal fun MainActivity.currentCameraConsumer(physical: CameraAdmission): CameraAdmission? = cameraAdmissions.currentConsumer(physical)
+internal fun cameraPermissionReply(result: LifecycleResult) =
+    if (cameraStatusOK(result.status)) result.reply else LifecycleReply.PERMISSION_UNAVAILABLE
 
-internal fun MainActivity.canPublishCameraPreview(record: ScanCaptureRecord, physical: CameraAdmission,
-    viewId: Int, expectedEpoch: Long): Boolean {
-    val state = cameraPreviewPresentation(record, physical, viewId) ?: return false
-    if (state.consumerEpoch != expectedEpoch) return false
-    val consumer = cameraAdmissions.currentConsumer(physical) ?: return false
-    if (state.ingressOpen) return isCameraActive(consumer)
-    // The successful endpoint rebind can precede selection ACK. The same
-    // visible preview is informational; its decoder ingress remains closed.
-    val binding = state.pausedBinding ?: return false
-    return physical.purpose == CameraPurpose.UNIFIED &&
-        binding.rootGeneration == record.source.rootGeneration && binding.id == record.source.id &&
-        binding.captureGeneration == physical.generation && binding.captureToken == physical.token &&
-        binding.viewId == viewId && binding.consumerEpoch == expectedEpoch && binding.purpose == CameraPurpose.SHARED_SPEND &&
-        consumer.handle == binding.handle && consumer.purpose == binding.purpose && cameraAdmissions.isActive(consumer)
+internal fun cameraDeliveryStatus(status: Int, gate: AndroidVaultStorageGate = AndroidVaultStorageGate.process) {
+    if (status != VaultStatusCode.OK) gate.block()
 }
 
-internal fun MainActivity.attachCamera(admission: CameraAdmission, close: () -> Unit,
-    stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null, freeze: (() -> Boolean)? = null): Boolean =
-    cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop, freeze)
+internal fun addressInvalidFrame(handle: String) = CameraFrameReply(
+    JSONObject().put("ok", true).put("handle", handle).put("status", "addressInvalid")
+        .toString().encodeToByteArray(), false,
+)
 
-internal fun MainActivity.freezeUnifiedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-    isCameraActive(admission) && frozenPreview.freeze(admission, preview)
-internal fun MainActivity.observeSelectedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-    isCameraActive(admission) && frozenPreview.observeSelected(admission, preview)
+internal fun reviewCameraError(code: VaultFailureCode?) = CameraFrameReply(
+    JSONObject().put("ok", false).put("error", when (code) {
+        VaultFailureCode.RESOURCE_LIMIT -> "camera_resource_limit"
+        VaultFailureCode.EXPIRED -> "camera_timeout"
+        VaultFailureCode.INVALID_INPUT -> "camera_invalid_frame"
+        else -> "camera_native"
+    }).toString().encodeToByteArray(), false,
+)
 
-internal fun MainActivity.ownsCamera(admission: CameraAdmission): Boolean = when (admission.purpose) {
-    CameraPurpose.UNIFIED -> unifiedScans.ownsCamera(admission.handle)
-    CameraPurpose.SHARED_SPEND -> sharedSpends.ownsCamera(admission.handle)
-    CameraPurpose.RECEIVE_ADDRESS -> addressScans.ownsCamera(admission.handle)
+internal data class CameraFrameReply(val payload: ByteArray, val terminal: Boolean)
+
+/** One authoritative S8d frame-policy result; native executes its explicit outcome. */
+internal class CameraFrameResult(
+    val lifecycle: LifecycleResult,
+    val outcome: Int,
+    val error: Int,
+    val errorStatus: Int,
+    val purpose: Int,
+    val claim: Long,
+    val uniqueFragments: Int,
+    val expectedFragments: Int,
+) {
+    companion object {
+        fun decode(packet: ByteArray?): CameraFrameResult? = CameraFrameResultPacket.decode(packet)?.let {
+            CameraFrameResult(LifecycleResult(it.effects, it.reply, it.flags, it.ticket, it.wakeMs, it.status, it.dirtyOwners),
+                it.outcome, it.error, it.errorStatus, it.purpose, it.claim, it.uniqueFragments, it.expectedFragments)
+        }
+    }
 }
 
-internal fun MainActivity.acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean = rustAdmission.transition {
-    if (admission.purpose != CameraPurpose.UNIFIED || !isCameraActive(admission)) { bytes.fill(0); false }
-    else unifiedScans.frame(admission, bytes)
+internal fun MainActivity.submitCameraFrame(cameraId: Long, epoch: Long, raw: ByteArray): CameraFrameResult? =
+    rustAdmission.transition { CameraFrameResult.decode(NativeBridge.cameraFrame(cameraId, epoch, raw)) }
+
+internal fun MainActivity.finishCameraFrame(cameraId: Long, claim: Long, delivered: Boolean) {
+    if (claim != 0L) cameraDeliveryStatus(NativeBridge.cameraFrameDelivered(
+        cameraId, claim, if (delivered) CameraFrameDelivery.DELIVERED else CameraFrameDelivery.FAILED,
+    ))
 }
 
-internal fun MainActivity.failUnifiedCamera(admission: CameraAdmission, code: VaultFailureCode) = rustAdmission.transition {
-    if (admission.purpose == CameraPurpose.UNIFIED && cameraAdmissions.isActive(admission)) unifiedScans.cameraFailure(admission.handle, code)
+/** Applies the Rust lifecycle fields and updates the Kotlin owner on main. */
+internal fun MainActivity.completeCameraFrame(admission: CameraAdmission, result: CameraFrameResult): CameraFrameReply? {
+    if (!cameraStatusOK(result.lifecycle.status)) return null
+    lifecycleDriver.applyNativeResult(result.lifecycle)
+    return when (CameraPurpose.fromRust(result.purpose)) {
+        CameraPurpose.RECEIVE_ADDRESS -> if (result.outcome in setOf(CameraFrame.PROGRESS, CameraFrame.ERROR))
+            addressInvalidFrame(admission.handle) else null
+        CameraPurpose.UNIFIED -> { unifiedScans.cameraFrame(admission); null }
+        CameraPurpose.REQUEST_REVIEW -> requestReviewCameraReply(admission, result)
+        else -> null
+    }
 }
-internal fun MainActivity.unsupportedUnifiedCamera(admission: CameraAdmission) = rustAdmission.transition {
-    if (admission.purpose == CameraPurpose.UNIFIED && isCameraActive(admission)) unifiedScans.unsupported(admission.handle)
-}
 
-internal fun MainActivity.isCameraActive(admission: CameraAdmission): Boolean =
-    cameraAllowed(admission.handle) && cameraAdmissions.isActive(admission) &&
-        cameraAdmissions.recordFor(admission)?.ingressOpen != false
-
-internal fun MainActivity.rejectSharedSpendCameraResource(admission: CameraAdmission): Boolean =
-    admission.purpose == CameraPurpose.SHARED_SPEND && isCameraActive(admission) &&
-        sharedSpends.rejectResourceLimit(admission.handle)
-
-internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
-    if (admission.purpose != CameraPurpose.SHARED_SPEND ||
-        payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
-    val progress = rustAdmission.transition {
-        if (!isCameraActive(admission)) null else sharedSpends.scanFrame(admission.handle, payload)
-    } ?: return null
+private fun MainActivity.requestReviewCameraReply(admission: CameraAdmission, result: CameraFrameResult): CameraFrameReply? {
+    val progress = sharedSpends.cameraFrameResult(admission.handle, result)
     return progress.fold(
-        { value -> JSONObject()
+        { value -> CameraFrameReply(JSONObject()
             .put("ok", true)
             .put("handle", admission.handle)
             .put("status", if (value.complete) "preflightComplete" else "incomplete")
             .put("uniqueFragments", value.uniqueFragments)
             .put("expectedFragments", value.expectedFragments)
-            .toString().encodeToByteArray() },
+            .toString().encodeToByteArray(), value.complete) },
         { error -> if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE) return null
-            JSONObject()
-            .put("ok", false)
-            .put("handle", admission.handle)
-            .put("error", ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT))
-            .toString().encodeToByteArray() },
+            reviewCameraError((error as? VaultFailure)?.code) },
     )
 }
 
-internal fun MainActivity.acceptAddressCamera(admission: CameraAdmission, text: String): Boolean = rustAdmission.transition {
-    admission.purpose == CameraPurpose.RECEIVE_ADDRESS && isCameraActive(admission) &&
-        addressScans.acceptCandidate(admission.handle, text) { cameraAdmissions.completeIntake(admission) }
+internal fun MainActivity.failUnifiedCamera(admission: CameraAdmission, code: VaultFailureCode) = rustAdmission.transition {
+    if (admission.purpose == CameraPurpose.UNIFIED) unifiedScans.cameraFailure(admission.handle, code)
 }
 
-internal fun MainActivity.confirmAddressCameraStopped(admission: CameraAdmission): Boolean =
-    admission.purpose == CameraPurpose.RECEIVE_ADDRESS && addressScans.cameraStopped(admission.handle)
-
-internal fun MainActivity.acceptSharedSpendPreflight(admission: CameraAdmission): Boolean =
-    // CAPTURE_STOPPING deliberately closes isCameraActive/new-frame
-    // admission. Only the exact still-owned camera may deliver the
-    // terminal response that starts physical-stop observation.
-    // A final frame that lands during transient inactivity still stops the
-    // camera; the stage then waits behind the cover for hidden acknowledgement.
-    admission.purpose == CameraPurpose.SHARED_SPEND && canDeliverCameraPreflight() &&
-        !sharedSpends.hasCleanupFault && cameraAdmissions.isActive(admission) &&
-        sharedSpends.allowsTerminalResponse(admission.handle)
-
-internal fun MainActivity.confirmSharedSpendCameraStopped(admission: CameraAdmission): Boolean = rustAdmission.transition {
-    admission.purpose == CameraPurpose.SHARED_SPEND && cameraAdmissions.isActive(admission) &&
-        cameraAdmissions.recordFor(admission)?.closedAndDrained == true && sharedSpends.cameraStopped(admission.handle)
+private fun MainActivity.deliverCameraFrame(
+    admission: CameraAdmission, raw: ByteArray, apply: (CameraFrameResult) -> Unit,
+): Boolean {
+    val epoch = RustCameraAdapter.leaseFor(admission.token)?.consumerEpoch ?: admission.generation
+    val result = submitCameraFrame(admission.token, epoch, raw) ?: return false
+    var delivered = false
+    return try {
+        if (!cameraStatusOK(result.lifecycle.status)) return false
+        if (result.claim != 0L) { apply(result); delivered = true; result.outcome == CameraFrame.TERMINAL } else false
+    } finally { finishCameraFrame(admission.token, result.claim, delivered) }
 }
 
-internal fun MainActivity.cancelSharedSpendCamera(admission: CameraAdmission) {
-    if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
+private fun MainActivity.acceptCameraBytes(admission: CameraAdmission, bytes: ByteArray): Boolean = try {
+    deliverCameraFrame(admission, bytes) { completeCameraFrame(admission, it) }
+} finally { bytes.fill(0) }
+
+internal fun MainActivity.acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean =
+    acceptCameraBytes(admission, bytes)
+
+internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? =
+    dispatchCameraFrameReply(admission, payload)?.payload
+
+internal fun MainActivity.dispatchCameraFrameReply(admission: CameraAdmission, payload: ByteArray): CameraFrameReply? {
+    if (admission.purpose != CameraPurpose.REQUEST_REVIEW) return null
+    var reply: CameraFrameReply? = null
+    deliverCameraFrame(admission, payload) { reply = requestReviewCameraReply(admission, it) }
+    return reply
 }
 
-internal fun MainActivity.cancelAddressCamera(admission: CameraAdmission) {
-    if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS) addressScans.cancelHandle(admission.handle)
-}
-
-internal fun MainActivity.cancelCamera(admission: CameraAdmission) {
-    if (!isCameraActive(admission)) return
-    if (sharedSpends.cancelHandle(admission.handle)) return
-    if (addressScans.ownsHandle(admission.handle)) { addressScans.cancelHandle(admission.handle); return }
-    cameraAdmissions.clearHandle(admission.handle)?.invoke()
-}
-
-internal fun MainActivity.releaseCamera(admission: CameraAdmission) {
-    if (cameraAdmissions.release(admission)) {
-        frozenPreview.cameraDisposed(admission)
-        if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
-        if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)
-    }
-}
+internal fun MainActivity.acceptAddressCamera(admission: CameraAdmission, text: String): Boolean =
+    acceptCameraBytes(admission, text.encodeToByteArray())

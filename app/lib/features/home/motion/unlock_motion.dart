@@ -96,12 +96,9 @@ abstract final class UnlockMotion {
 
   /// The beat between the shackle settling open and the camera screen
   /// fading up, so the unlock lands before the next thing starts.
-  static const Duration scanDelay = Duration(milliseconds: 350);
+  static const Duration scanDelay = Duration(milliseconds: 100);
 
-  /// The fade from the open vault into the (black) camera screen.
-  static const Duration scanTransition = Duration(milliseconds: 450);
-
-  /// Where the loud clunk sits inside unlock1.wav (its envelope peaks at
+  /// Where the loud clunk sits inside unlock1.flac (its envelope peaks at
   /// ~200 ms). Start the sound this much before the shackle pops.
   static const Duration soundPeakOffset = Duration(milliseconds: 200);
 
