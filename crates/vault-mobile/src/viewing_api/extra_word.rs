@@ -440,6 +440,15 @@ pub(crate) struct ExtraWordFlows {
 }
 
 impl ExtraWordFlows {
+    // Only the unsubmitted editor can follow the base vault's grace period.
+    // Authorization, preparation and commit still stop on background.
+    pub(super) fn input_ticket(&self) -> Option<u64> {
+        self.flow
+            .as_ref()
+            .filter(|flow| flow.phase == Phase::Input && !flow.retired)
+            .map(|flow| flow.ticket)
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(ExtraWordFlow::active)
     }
@@ -468,7 +477,9 @@ impl ExtraWordFlows {
         }
         flow.now_ms = now_ms;
         let reason = match event {
-            AutoLockEvent::Background => Some(CancelReason::Background),
+            AutoLockEvent::Background if flow.phase != Phase::Input => {
+                Some(CancelReason::Background)
+            }
             AutoLockEvent::LockNow => Some(CancelReason::Lock),
             _ if lock => Some(CancelReason::Lock),
             _ => None,
@@ -1013,7 +1024,15 @@ fn handle_close_reply(ticket: u64) {
 }
 
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
-    owner.flows.extra_word.observe(event, now_ms, lock);
+    let retired_input = owner
+        .flows
+        .extra_word
+        .input_ticket()
+        .is_some_and(|ticket| !owner.lifecycle.private_work.live(ticket));
+    owner
+        .flows
+        .extra_word
+        .observe(event, now_ms, lock || retired_input);
 }
 
 pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {

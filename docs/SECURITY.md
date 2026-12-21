@@ -37,7 +37,7 @@ Bounded exception: individual recovery words for backup display and backup quiz 
 
 An open passphrase account uses a dedicated 15-second lock deadline from the first external focus loss or background event, independent of the base wallet delay. A safe foreground return before expiry cancels it. Internal biometric and camera permission prompts alone do not start it. No foreground idle timer applies. Expiry locks the session and discards the passphrase account. Unsafe device state and explicit lock still take precedence.
 
-Bounded exception: transient BIP39 extra-word input for opening/creating a hidden vault may cross into Flutter only for immediate native handoff and must be zeroized on completion, cancellation, or backgrounding.
+An unsubmitted BIP39 passphrase draft stays in the route-owned Flutter fields under the privacy cover only while the base vault remains unlocked. Focus loss conceals the draft and disconnects the keyboard. Lock, capture revocation, cancellation and disposal retire the fields. Submission clears the editors and transfers the bytes once to native code. Backgrounding still cancels pending authorization and commit.
 
 ## Native ownership, lifecycle and secret memory
 

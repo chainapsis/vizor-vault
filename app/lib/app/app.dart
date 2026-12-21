@@ -177,10 +177,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _credentials.addListener(_credentialChanged);
     _privacy = PrivacyCoverController(
       _secretClient,
-      clearInput: () {
-        _credentials.clearForPrivacy();
-        _appController.extraWords.clearForPrivacy();
-      },
+      // Unsubmitted passphrase input follows the base session. Native
+      // capture revocation and lock terminate its exact owner separately.
+      clearInput: _credentials.clearForPrivacy,
       released: _credentials.restoreAfterPrivacy,
     );
     _privacy.addListener(_privacyChanged);

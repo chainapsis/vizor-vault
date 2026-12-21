@@ -842,7 +842,16 @@ fn decide(
                 && decision.background
                 && !owner.lifecycle.session_control.admission_blocked()
                 && crate::round_api::can_retain_display(owner);
-            owner.lifecycle.private_work.background(keep_display);
+            let input_ticket = owner.flows.extra_word.input_ticket().filter(|_| {
+                device_safe
+                    && !decision.lock
+                    && !owner.lifecycle.session_control.admission_blocked()
+                    && owner.lifecycle.auto_lock.grace_ms(now_ms).is_some()
+            });
+            owner
+                .lifecycle
+                .private_work
+                .background(keep_display, input_ticket);
         }
         _ => {}
     }

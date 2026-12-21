@@ -923,11 +923,52 @@ fn auth_failures_drain_pending_context_before_terminal() {
 }
 
 #[test]
+fn base_grace_preserves_unsubmitted_input_only_until_lock() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    for (event, time) in [
+        (LIFECYCLE_INACTIVE, 1_001),
+        (LIFECYCLE_BACKGROUND, 1_002),
+        (LIFECYCLE_ACTIVE, 31_001),
+    ] {
+        let facts = if event == LIFECYCLE_ACTIVE {
+            FRONT
+        } else {
+            VAULT_FACT_DEVICE_SAFE
+        };
+        assert_eq!(
+            vault_lifecycle_event(event, time, facts, 0).status,
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_extra_word_snapshot(ticket).phase,
+            VAULT_EXTRA_WORD_PHASE_INPUT
+        );
+    }
+    assert_eq!(read_token(ticket), token);
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 32_000, VAULT_FACT_DEVICE_SAFE, 0);
+    vault_lifecycle_event(LIFECYCLE_WAKE, 62_000, VAULT_FACT_DEVICE_SAFE, 0);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_CANCELLING
+    );
+    assert_eq!(
+        effects_done(ticket, 0, 62_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+    );
+    finish_clean(ticket);
+}
+
+#[test]
 fn lock_background_and_destroy_wipe_capability_and_context() {
     for event in [LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW, LIFECYCLE_DETACHED] {
         let _global = crate::global_c_abi_test_guard();
         let (ticket, _payload) = setup_base(1_000);
         assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+        crate::viewing_api::set_auto_lock_delay_seconds(0);
         let res = vault_lifecycle_event(event, 1_010, FRONT, 0);
         assert_ne!(
             res.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,

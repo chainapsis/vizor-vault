@@ -102,23 +102,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final cover in [false, true]) {
-    testWidgets('initial focus waits for entrance, covered=$cover', (
-      tester,
-    ) async {
-      final (route, _) = await mountInput(tester, settle: false);
-      final focus = tester
-          .widget<VaultSecretTextField>(find.byType(VaultSecretTextField).first)
-          .focusNode!;
-      expect(focus.hasFocus, isFalse);
-      if (cover) route.clearForPrivacy();
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
-      expect(focus.hasFocus, !cover);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
-
   Finder openButton() => find.byWidgetPredicate(
     (widget) => widget is VaultButton && widget.label == 'Unlock',
   );
@@ -136,6 +119,103 @@ void main() {
       greaterThanOrEqualTo(tester.getRect(find.byType(Scrollable).first).top),
     );
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
+  }
+
+  for (final leave in ['cover', 'inactive', 'paused', 'revoked']) {
+    testWidgets('passphrase draft follows base session on $leave', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final native = CredentialOperationActor();
+      final route = ExtraWordRouteController();
+      final client = _Client();
+      final privacy = PrivacyCoverController(native, clearInput: () {});
+      const first = PrivacyCover(1, 1, PrivacyState.open);
+      const next = PrivacyCover(2, 1, PrivacyState.open);
+      native.covers.add(first);
+      final opened = route.run('draft', client);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AppPrivacyScope(
+            privacy: privacy,
+            child: ExtraWordScreen(controller: route),
+          ),
+        ),
+      );
+      await privacy.acknowledgeFrame(first);
+      await tester.pumpAndSettle();
+      await enter(tester, 'Passphrase', 'Example');
+      await enter(tester, 'Confirm passphrase', 'Ex');
+      final fields = tester
+          .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+          .toList();
+      expect(fields.last.focusNode!.hasFocus, isTrue);
+      native.covers.add(next);
+      if (leave != 'cover') {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        if (leave == 'paused') {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+        }
+      }
+      await tester.pump();
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
+      if (leave == 'revoked') {
+        client.terminal.complete(false);
+        await tester.pump();
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await privacy.acknowledgeFrame(next);
+      await tester.pumpAndSettle();
+      expect(client.begins, 1);
+      if (leave == 'revoked') {
+        expect(route.inputEnabled, isFalse);
+        expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+      } else {
+        expect(route.inputEnabled, isTrue);
+        expect(fields.first.controller.length, 7);
+        expect(fields.last.controller.length, 2);
+        expect(fields.last.focusNode!.hasFocus, isTrue);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        await route.cancel();
+        expect(fields.every((field) => field.controller.isEmpty), isTrue);
+      }
+      expect(await opened, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+      route.dispose();
+      privacy.dispose();
+      await native.dispose();
+    });
+  }
+
+  for (final cover in [false, true]) {
+    testWidgets('initial focus waits for entrance, covered=$cover', (
+      tester,
+    ) async {
+      final (route, _) = await mountInput(tester, settle: false);
+      final focus = tester
+          .widget<VaultSecretTextField>(find.byType(VaultSecretTextField).first)
+          .focusNode!;
+      expect(focus.hasFocus, isFalse);
+      if (cover) route.clearForPrivacy();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(focus.hasFocus, !cover);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   testWidgets('Next reveals the confirmation above Open', (tester) async {
@@ -438,10 +518,7 @@ void main() {
           final native = CredentialOperationActor();
           final route = ExtraWordRouteController();
           final client = _Client();
-          final privacy = PrivacyCoverController(
-            native,
-            clearInput: route.clearForPrivacy,
-          );
+          final privacy = PrivacyCoverController(native, clearInput: () {});
           const tuple = PrivacyCover(1, 1, PrivacyState.open);
           native.covers.add(tuple);
           final opened = route.run('public-operation', client);

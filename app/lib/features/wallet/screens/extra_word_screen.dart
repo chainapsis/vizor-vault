@@ -52,6 +52,11 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   PrivacyCoverController? _privacy;
   _ExtraWordInputs? _inputs;
   bool _firstEntry = true;
+  bool _inactive =
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) !=
+      AppLifecycleState.resumed;
+  bool get _covered => _inactive || _privacy?.covered == true;
+  FocusNode? _resumeFocus;
   int _submittedLength = 0, _submittedConfirmationLength = 0;
 
   @override
@@ -87,18 +92,44 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   }
 
   void _privacyChanged() {
-    if (_privacy?.covered == true) {
-      _inputs?.retire();
-    } else if (_privacy?.covered == false) {
-      widget.controller.admit();
+    final inputs = _inputs;
+    if (_covered) {
+      if (inputs != null && !inputs.retired) {
+        _resumeFocus ??= inputs.confirmationFocus.hasFocus
+            ? inputs.confirmationFocus
+            : inputs.firstFocus;
+        inputs.pendingFocus?.cancel();
+        inputs.firstFocus.unfocus();
+        inputs.confirmationFocus.unfocus();
+      }
+    } else {
+      if (_privacy != null) widget.controller.admit();
+      _syncInputs();
+      final focus = _resumeFocus;
+      _resumeFocus = null;
+      if (focus != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              !_covered &&
+              identical(inputs, _inputs) &&
+              widget.controller.inputEnabled &&
+              inputs?.retired == false) {
+            focus.requestFocus();
+          }
+        });
+      }
     }
+    if (mounted) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) return;
-    if (state != AppLifecycleState.inactive) _clearMasks();
-    _inputs?.retire();
+    _inactive = state != AppLifecycleState.resumed;
+    if (_inactive && state != AppLifecycleState.inactive) _clearMasks();
+    if (state == AppLifecycleState.detached) {
+      widget.controller.clearForPrivacy();
+    }
+    _privacyChanged();
   }
 
   void _clearMasks() {
@@ -118,19 +149,11 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 
   void _syncInputs() {
     final controller = widget.controller;
-    if (controller.inputEnabled &&
-        (_privacy?.covered == true ||
-            const {
-              AppLifecycleState.inactive,
-              AppLifecycleState.hidden,
-              AppLifecycleState.paused,
-              AppLifecycleState.detached,
-            }.contains(WidgetsBinding.instance.lifecycleState))) {
-      // A retry can arrive after checking was covered. It must not create a
-      // new admitted editor or request a keyboard behind that cover.
-      _dropInputs();
+    if (controller.inputEnabled && _covered) {
+      // Preserve only the existing admission. A retry arriving behind the
+      // cover must wait for safe foreground before mounting a new editor.
+      if (_inputs?.revision != controller.revision) _dropInputs();
       _submittedLength = _submittedConfirmationLength = 0;
-      controller.clearForPrivacy();
       return;
     }
     if (!controller.inputEnabled) {
@@ -150,7 +173,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         void focus() {
           if (mounted &&
               !inputs.confirmationFocus.hasFocus &&
-              _privacy?.covered != true &&
+              !_covered &&
               identical(inputs, _inputs) &&
               !inputs.retired &&
               controller.inputEnabled) {
@@ -171,6 +194,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   }
 
   void _dropInputs() {
+    _resumeFocus = null;
     final inputs = _inputs;
     _inputs = null;
     inputs?.dispose();
@@ -178,7 +202,8 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 
   void _submit() {
     final inputs = _inputs;
-    if (inputs == null ||
+    if (_covered ||
+        inputs == null ||
         !widget.controller.inputEnabled ||
         !inputs.canSubmit) {
       return;
@@ -231,7 +256,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
               identifier: 'vault.extraWord.primary',
               showPasswordSuggestions: false,
               controller: inputs.first,
-              enabled: true,
+              enabled: !_covered,
               focusNode: inputs.firstFocus,
               textInputAction: TextInputAction.next,
               onSubmitted: inputs.confirmationFocus.requestFocus,
@@ -252,7 +277,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
               identifier: 'vault.extraWord.confirmation',
               showPasswordSuggestions: false,
               controller: inputs.confirmation,
-              enabled: true,
+              enabled: !_covered,
               focusNode: inputs.confirmationFocus,
               onSubmitted: _submit,
             ),
@@ -263,7 +288,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
             obscuredLength: _submittedConfirmationLength,
           ),
       ],
-      submit: editing && inputs.canSubmit ? _submit : null,
+      submit: editing && !_covered && inputs.canSubmit ? _submit : null,
       warning: editing && inputs.first.hasSpaceWarning,
       tooLong:
           editing &&

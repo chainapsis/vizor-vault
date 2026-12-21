@@ -108,10 +108,13 @@ impl Registry {
         }
     }
 
-    pub(super) fn background(&mut self, keep_display: bool) {
+    pub(super) fn background(&mut self, keep_display: bool, input_ticket: Option<u64>) {
         self.inactive = true;
         for work in &mut self.pending {
             if work.retirement == 0
+                && !(Some(work.ticket) == input_ticket
+                    && work.kind == VAULT_WORK_CREDENTIAL
+                    && work.phase == VAULT_WORK_PHASE_RETAINED)
                 && !(keep_display && work.phase == VAULT_WORK_PHASE_SIGNING_DISPLAY)
             {
                 work.retirement = VAULT_WORK_RETIRE_BACKGROUND;
