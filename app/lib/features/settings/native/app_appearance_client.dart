@@ -68,7 +68,7 @@ final class PublicBootstrap {
             'theme',
             'pinShuffle',
             'setupComplete',
-            'passwordKeyboard',
+            'vaultKeyboard',
           }.contains,
         )) {
       throw const FormatException('Invalid public preferences');

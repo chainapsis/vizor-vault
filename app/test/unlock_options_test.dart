@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show CheckedState, Tristate;
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,8 +17,8 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  for (final password in [true, false]) {
-    final name = password ? 'passwordKeyboard' : 'pinShuffle';
+  for (final isKeyboard in [true, false]) {
+    final name = isKeyboard ? 'vaultKeyboard' : 'pinShuffle';
     testWidgets('$name separates read-only recovery from explicit changes', (
       tester,
     ) async {
@@ -38,7 +38,7 @@ void main() {
             'theme': 'system',
             'pinShuffle': stored,
             'setupComplete': false,
-            'passwordKeyboard': stored,
+            'vaultKeyboard': stored,
           };
         }
         calls.add(call.method);
@@ -56,7 +56,7 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       rig.vault.unlockSettings = VaultUnlockSettings(
-        usesPassword: password,
+        usesPassword: isKeyboard,
         biometricAvailable: true,
         biometricEnabled: false,
         biometricName: 'Biometrics',
@@ -70,31 +70,34 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final main = vaultControl(VaultSemanticIds.settingsUnlockMethod);
-      await tester.ensureVisible(main);
-      await tester.pumpAndSettle();
-      await tester.tap(main);
-      await tester.pumpAndSettle();
+      if (!isKeyboard) {
+        final main = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+        await tester.ensureVisible(main);
+        await tester.pumpAndSettle();
+        await tester.tap(main);
+        await tester.pumpAndSettle();
+      }
       final control = vaultControl(
-        password
-            ? VaultSemanticIds.settingsPasswordKeyboard
+        isKeyboard
+            ? VaultSemanticIds.settingsVaultKeyboard
             : VaultSemanticIds.settingsPinShuffle,
       );
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
       final link = find.bySemanticsLabel('Check again');
-      final description = password
-          ? 'Replace the system keyboard for all vaults.'
+      final description = isKeyboard
+          ? 'Passwords, passphrases, and recovery phrases'
           : 'Shuffle digits for each PIN entry in all vaults.';
-      final unknown = password
+      final unknown = isKeyboard
           ? 'Couldn’t confirm. Using Vault for now.'
           : 'Couldn’t confirm. Shuffling for now.';
-      final option = password ? 'the Vault keyboard' : 'PIN shuffle';
+      final option = isKeyboard ? 'the Vault keyboard' : 'PIN shuffle';
       void check(bool value, String status) {
         final node = tester.getSemantics(control).getSemanticsData();
         expect(
           node.flagsCollection.isToggled,
           value ? Tristate.isTrue : Tristate.isFalse,
         );
-        expect(node.hint, isEmpty);
         expect(find.bySemanticsLabel(status), findsOneWidget);
         expect(
           tester
@@ -108,27 +111,31 @@ void main() {
       }
 
       calls.clear();
-      await tester.tap(
-        find.text(
-          password ? 'Vault keyboard for passwords' : 'Shuffle PIN keypad',
-        ),
-      );
-      await tester.tap(find.text(description));
-      await tester.pumpAndSettle();
-      expect(calls, isEmpty);
+      if (!isKeyboard) {
+        await tester.tap(find.text('Shuffle PIN keypad'));
+        await tester.tap(find.text(description));
+        await tester.pumpAndSettle();
+        expect(calls, isEmpty);
+      }
       await tester.tap(control);
       await tester.pumpAndSettle();
       check(false, 'Couldn’t turn on $option.');
       expect(calls, ['${name}Write', '${name}Read']);
       failRead = true;
       calls.clear();
-      await tester.drag(control, const Offset(42, 0));
+      if (isKeyboard) {
+        await tester.tap(control);
+      } else {
+        await tester.drag(control, const Offset(42, 0));
+      }
       await tester.pumpAndSettle();
       check(true, unknown);
       expect(calls, ['${name}Write', '${name}Read']);
       expect(tester.getSize(link).height, greaterThanOrEqualTo(48));
       calls.clear();
       pending = Completer();
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
       await tester.tap(link);
       await tester.pump();
       check(true, 'Checking setting…');
@@ -162,6 +169,8 @@ void main() {
       );
       calls.clear();
       commit = true;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
       await tester.tap(control);
       await tester.pumpAndSettle();
       expect(stored, isTrue);
@@ -175,8 +184,6 @@ void main() {
     });
   }
 
-  const baseline = bool.fromEnvironment('VAULT_CAPTURE_BASELINE');
-  const capturing = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY') != '';
   for (final viewport in [
     ...captureViewports,
     (
@@ -189,14 +196,14 @@ void main() {
     for (final password in [false, true]) {
       final current = password ? 'Password' : 'PIN';
       testWidgets(
-        'Unlock options preserve both preferences for $current ${viewport.name}',
+        'Settings Security and Unlock method preserve both preferences for $current ${viewport.name}',
         (tester) async {
           tester.binding.handleAppLifecycleStateChanged(
             AppLifecycleState.resumed,
           );
           configureCaptureViewport(tester, viewport, safeArea: true);
           const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
-          final saved = {'pinShuffle': false, 'passwordKeyboard': false};
+          final saved = {'pinShuffle': false, 'vaultKeyboard': false};
           var failRead = !password;
           final writes = <String>[];
           final messenger = tester.binding.defaultBinaryMessenger;
@@ -207,7 +214,7 @@ void main() {
                 'theme': 'system',
                 if (!failRead) 'pinShuffle': saved['pinShuffle'],
                 'setupComplete': true,
-                'passwordKeyboard': saved['passwordKeyboard'],
+                'vaultKeyboard': saved['vaultKeyboard'],
               };
             }
             if (call.method == 'pinShuffleSetupRead') {
@@ -239,15 +246,11 @@ void main() {
           };
           await rig.app.refreshInventory();
           rig.app.selectSection(AppSection.settings);
-          final boundary = GlobalKey();
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: buildAppTheme(viewport.brightness),
-                home: ProductShell(controller: rig.app),
-              ),
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: ProductShell(controller: rig.app),
             ),
           );
           await tester.pumpAndSettle();
@@ -265,111 +268,81 @@ void main() {
             await tester.pumpAndSettle();
           }
 
-          Future<void> capture(String name, String id) async {
-            if (!capturing) return;
-            boundary.currentContext!.findRenderObject()!.markNeedsPaint();
-            await tester.pump();
-            await captureDesignSurface(
-              tester,
-              boundaryKey: boundary,
-              scenario: '$name-${current.toLowerCase()}',
-              viewport: viewport,
-              primaryControls: [id],
-              evidence: const {'fixture': 'synthetic settings'},
-            );
-          }
-
           const main = VaultSemanticIds.settingsUnlockMethod;
           const pin = VaultSemanticIds.settingsPinShuffle;
-          const keyboard = VaultSemanticIds.settingsPasswordKeyboard;
+          const keyboard = VaultSemanticIds.settingsVaultKeyboard;
           const action = VaultSemanticIds.settingsChangePasscode;
-          await show(main, alignment: .18);
-          await capture('security', main);
-          if (!baseline) {
-            expect(vaultControl(pin), findsNothing);
-            expect(vaultControl(keyboard), findsNothing);
-            expect(
-              tester.getSemantics(vaultControl(main)).label,
-              'Unlock method, $current',
-            );
-          }
-          await tap(main);
-          await capture('detail', action);
-          if (baseline) return;
-          final first = password ? keyboard : pin;
-          final other = password ? pin : keyboard;
-          String option(String id) => id == pin
-              ? VaultSemanticIds.settingsInputPin
-              : VaultSemanticIds.settingsInputPassword;
-          void check(String id, bool enabled) {
-            final choice = tester
-                .getSemantics(vaultControl(option(id)))
-                .getSemanticsData();
-            expect(choice.flagsCollection.isChecked, CheckedState.isTrue);
-            expect(choice.flagsCollection.isInMutuallyExclusiveGroup, isTrue);
-            expect(vaultControl(id == pin ? keyboard : pin), findsNothing);
-            expect(
-              tester
-                  .getSemantics(vaultControl(id))
-                  .getSemanticsData()
-                  .flagsCollection
-                  .isToggled,
-              enabled ? Tristate.isTrue : Tristate.isFalse,
-            );
-            expect(
-              find.text(password ? 'Change password' : 'Change PIN'),
-              findsOneWidget,
-            );
-          }
 
-          if (!password) {
-            expect(rig.app.pinShuffle.confirmed, isNull);
-            await show(pin);
-            check(pin, true);
-            await capture('unknown', pin);
-            await tap(pin);
-            expect(saved['pinShuffle'], isFalse);
-            expect(rig.app.pinShuffle.confirmed, isFalse);
-            expect(writes, ['pinShuffle']);
-            failRead = false;
-          }
-          check(first, false);
-          await tap(first);
-          check(first, true);
-          if (!password) {
-            failRead = true;
-            expect(await rig.app.pinShuffle.load(), isFalse);
-            await tester.pumpAndSettle();
-            await show(pin);
-            check(pin, true);
-            await capture('refresh', pin);
-          }
-          await tap(option(other));
-          check(other, false);
-          await tap(other);
-          check(other, true);
-          await show(other, alignment: .7);
-          await capture('alternate', other);
-          await tap(option(first));
-          check(first, true);
-          await tap(option(other));
-          await tester.tap(vaultControl(VaultSemanticIds.actionBack).last);
-          await tester.pumpAndSettle();
+          // Vault keyboard is directly in Settings -> Security; PIN shuffle is not.
+          await show(main, alignment: .18);
+          expect(vaultControl(pin), findsNothing);
+          expect(vaultControl(keyboard), findsOneWidget);
           expect(
             tester.getSemantics(vaultControl(main)).label,
             'Unlock method, $current',
           );
+          expect(
+            tester
+                .getSemantics(vaultControl(keyboard))
+                .getSemanticsData()
+                .flagsCollection
+                .isToggled,
+            Tristate.isFalse,
+          );
+          await tap(keyboard);
+          expect(
+            tester
+                .getSemantics(vaultControl(keyboard))
+                .getSemanticsData()
+                .flagsCollection
+                .isToggled,
+            Tristate.isTrue,
+          );
+
+          // Unlock method focuses cleanly on Password/PIN + PIN shuffle only.
           await tap(main);
-          check(first, true);
-          await tap(option(other));
-          check(other, true);
-          expect(changes, 0);
-          await tap(action);
-          expect(changes, 1);
+          expect(vaultControl(keyboard), findsNothing);
+          expect(vaultControl(pin), findsOneWidget);
           expect(
             find.text(password ? 'Change password' : 'Change PIN'),
             findsOneWidget,
           );
+          if (!password) {
+            expect(rig.app.pinShuffle.confirmed, isNull);
+            await show(pin);
+            expect(
+              tester
+                  .getSemantics(vaultControl(pin))
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isToggled,
+              Tristate.isTrue,
+            );
+            await tap(pin);
+            expect(saved['pinShuffle'], isFalse);
+            expect(rig.app.pinShuffle.confirmed, isFalse);
+            failRead = false;
+          }
+          expect(
+            tester
+                .getSemantics(vaultControl(pin))
+                .getSemanticsData()
+                .flagsCollection
+                .isToggled,
+            Tristate.isFalse,
+          );
+          await tap(pin);
+          expect(
+            tester
+                .getSemantics(vaultControl(pin))
+                .getSemanticsData()
+                .flagsCollection
+                .isToggled,
+            Tristate.isTrue,
+          );
+          expect(changes, 0);
+          await tap(action);
+          expect(changes, 1);
           expect(saved.values, everyElement(isTrue));
           expect(
             writes,

@@ -12,12 +12,12 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
-import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/settings/state/vault_keyboard_preference.dart';
 import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
-import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
 import 'support/credential_operation_actor.dart';
@@ -32,11 +32,10 @@ const _frame = Duration(milliseconds: 16);
 // Public synthetic input only; never a stored vault credential.
 const _password = 'public9!';
 
-Finder get _keyboard => find.byType(VaultPasswordKeyboard);
+Finder get _keyboard => find.byType(VaultKeyboard);
 Finder get _submit => find.byType(VaultButton);
 Finder get _field => find.byType(VaultSecretTextField);
-Finder _key(String id) =>
-    vaultControl('${VaultSemanticIds.passwordKeyboard}.$id');
+Finder _key(String id) => vaultControl('${VaultSemanticIds.vaultKeyboard}.$id');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -62,13 +61,13 @@ void main() {
       PlatformAppAppearanceClient.channel,
       (_) async => {'version': 1, 'enabled': true},
     );
-    final keyboard = PasswordKeyboardPreference();
+    final keyboard = VaultKeyboardPreference();
     await keyboard.load();
     final shuffle = PinShuffleController()..enabled = true;
     final native = CredentialOperationActor();
     final controller = CredentialRouteController(
       native,
-      passwordKeyboard: () => keyboard,
+      vaultKeyboard: () => keyboard,
       contextFor: CredentialContext.new,
     );
     addTearDown(() async {
@@ -140,7 +139,7 @@ void main() {
       // The entering page has its own short rise. Measure inside that page.
       double inPage(Finder finder) =>
           tester.getTopLeft(finder).dy -
-          tester.getTopLeft(find.byType(PasswordKeyboardLayout)).dy;
+          tester.getTopLeft(find.byType(VaultKeyboardLayout)).dy;
       var button = inPage(_submit);
       final resting = button;
       var fieldTop = inPage(_field);
@@ -167,7 +166,7 @@ void main() {
       expect(button, lessThan(resting));
       expect(
         top,
-        closeTo(778 - VaultPasswordKeyboard.height(375, 1), .01),
+        closeTo(778 - VaultKeyboard.height(375, 1), .01),
         reason: 'the resting layout is unchanged',
       );
       debugDefaultTargetPlatformOverride = null;
@@ -311,7 +310,7 @@ void main() {
   ) async {
     final (_, controller) = await mount(tester, reduced: true);
     final open = tester.getTopLeft(_keyboard).dy;
-    expect(open, closeTo(778 - VaultPasswordKeyboard.height(375, 1), .01));
+    expect(open, closeTo(778 - VaultKeyboard.height(375, 1), .01));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(_keyboard).dy, open);
     controller.setForeground(false);

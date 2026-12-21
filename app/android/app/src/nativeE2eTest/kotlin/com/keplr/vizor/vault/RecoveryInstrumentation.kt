@@ -385,7 +385,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // keyboard became the fresh-install default, run as an installation that
         // explicitly turned it off; the sensitive-surface lane sets its own value.
         check(targetContext.getSharedPreferences("vizor_app_appearance", 0).edit()
-            .putBoolean("password_keyboard", false).commit())
+            .putBoolean("vault_keyboard", false).commit())
         saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
         val report = Bundle()
         coverageCase?.let { name ->
@@ -7496,11 +7496,11 @@ class RecoveryInstrumentation : Instrumentation() {
         val previous = preferences.all
         try {
             check(preferences.edit().putBoolean("pin_shuffle", keys == "shuffled")
-                .putBoolean("password_keyboard", keys == "password").commit())
+                .putBoolean("vault_keyboard", keys == "password").commit())
             probeSensitiveSurfaces(report, keys)
         } finally {
             val restore = preferences.edit()
-            for (key in listOf("pin_shuffle", "password_keyboard")) {
+            for (key in listOf("pin_shuffle", "vault_keyboard")) {
                 if (key in previous) restore.putBoolean(key, previous[key] as Boolean) else restore.remove(key)
             }
             check(restore.commit())

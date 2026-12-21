@@ -47,7 +47,7 @@ extension _ControllerBindings on AppController {
     final bootstrap = appearanceService == null
         ? PublicBootstrap(AppAppearanceController.requestTimeout)
         : null;
-    unawaited(passwordKeyboard.load(bootstrap: bootstrap));
+    unawaited(vaultKeyboard.load(bootstrap: bootstrap));
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load(bootstrap: bootstrap));
@@ -64,7 +64,7 @@ extension _ControllerBindings on AppController {
 
   void _disposeOwners() {
     _disposed = true;
-    passwordKeyboard.dispose();
+    vaultKeyboard.dispose();
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryReads.dispose();

@@ -47,6 +47,13 @@ final class RecoveryInputDraft extends ChangeNotifier {
       ? const []
       : _prefix.recoveryCandidates(recoveryDictionary).take(5).toList();
 
+  bool get canAcceptTypedWord {
+    if (_retired || complete || _prefix.isComposing) return false;
+    final candidates = _prefix.recoveryCandidates(recoveryDictionary);
+    return _prefix.exactRecoveryWord(recoveryDictionary) != null ||
+        candidates.length == 1;
+  }
+
   String? wordAt(int position) =>
       !_retired && position >= 0 && position < _count
       ? recoveryDictionary[_indices[position]]

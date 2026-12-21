@@ -48,20 +48,19 @@ class VaultPasswordController extends ChangeNotifier {
   bool get isEmpty => length == 0;
   bool get isComposing =>
       _value.composing.isValid && !_value.composing.isCollapsed;
-  bool get passphraseAccountWithinLimit =>
-      _value.text.runes.fold<int>(
-        0,
-        (count, rune) =>
-            count +
-            (rune <= 0x7f
-                ? 1
-                : rune <= 0x7ff
-                ? 2
-                : rune <= 0xffff
-                ? 3
-                : 4),
-      ) <=
-      256;
+  int get _utf8ByteLength => _value.text.runes.fold<int>(
+    0,
+    (count, rune) =>
+        count +
+        (rune <= 0x7f
+            ? 1
+            : rune <= 0x7ff
+            ? 2
+            : rune <= 0xffff
+            ? 3
+            : 4),
+  );
+  bool get passphraseAccountWithinLimit => _utf8ByteLength <= 256;
   bool get hasSpaceWarning {
     var first = true, previousSpace = false;
     for (final rune in _value.text.runes) {
@@ -117,22 +116,24 @@ class VaultPasswordController extends ChangeNotifier {
     );
   }
 
-  /// Edits only the active password, at the existing caret, without an IME.
-  /// Null means delete the preceding ASCII byte.
+  /// Edits only the active secret field, at the existing caret, without an IME.
+  /// Null means delete the preceding character.
   bool editPassword(int? code) {
-    if (_disposed ||
-        _sealed ||
-        _passphraseAccount ||
-        _recoveryWord ||
-        isComposing) {
+    if (_disposed || _sealed || isComposing) {
       return false;
     }
     final selection = _value.selection;
     if (!selection.isValid || !selection.isCollapsed) return false;
     final end = selection.extentOffset;
     if (end > length) return false;
-    if (code == null ? end == 0 : code < 0x21 || code > 0x7e || length >= 64) {
-      return false;
+    if (code == null) {
+      if (end == 0) return false;
+    } else if (_recoveryWord) {
+      if (code < 0x61 || code > 0x7a || length >= 8) return false;
+    } else if (_passphraseAccount) {
+      if (code < 0x20 || code > 0x7e || _utf8ByteLength >= 256) return false;
+    } else {
+      if (code < 0x21 || code > 0x7e || length >= 64) return false;
     }
     final start = code == null ? end - 1 : end;
     final insert = code == null ? '' : String.fromCharCode(code);
@@ -604,6 +605,12 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         return KeyEventResult.ignored;
       }
       code = character.codeUnitAt(0);
+    }
+    if (code == null &&
+        widget.controller._recoveryWord &&
+        widget.controller.isEmpty) {
+      widget.onEmptyBackspace?.call();
+      return KeyEventResult.handled;
     }
     if (widget.controller.editPassword(code)) widget.onChanged?.call();
     return KeyEventResult.handled;

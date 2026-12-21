@@ -1,7 +1,7 @@
 import '../features/setup/model/setup_lock_options.dart';
 import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/settings/native/app_appearance_client.dart';
-import '../features/settings/state/password_keyboard_preference.dart';
+import '../features/settings/state/vault_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
@@ -214,7 +214,7 @@ class AppController extends ChangeNotifier {
 
   final VaultController signer;
   final pinShuffle = PinShuffleController();
-  final passwordKeyboard = PasswordKeyboardPreference();
+  final vaultKeyboard = VaultKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final ExperimentalSettingController oneTimeAddressVerification;

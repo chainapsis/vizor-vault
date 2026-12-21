@@ -1,7 +1,7 @@
 import '../state/pin_shuffle_controller.dart';
 import '../native/app_appearance_client.dart';
 import '../state/app_appearance_controller.dart';
-import '../state/password_keyboard_preference.dart';
+import '../state/vault_keyboard_preference.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/task_components.dart'
     show showVaultDetailsSheet, showVaultSheet;
@@ -463,6 +463,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  List<Widget> _vaultKeyboardRows() {
+    final keyboard = controller.vaultKeyboard;
+    final confirmed = keyboard.enabled;
+    final value = confirmed ?? true;
+    final reading = keyboard.reading;
+    final failed = confirmed != null && !reading && keyboard.saveFailed;
+    final unknown = confirmed == null && !reading;
+    final String? status;
+    if (reading) {
+      status = 'Checking setting…';
+    } else if (unknown) {
+      status = 'Couldn’t confirm. Using Vault for now.';
+    } else if (failed) {
+      status = value
+          ? 'Couldn’t turn off the Vault keyboard.'
+          : 'Couldn’t turn on the Vault keyboard.';
+    } else {
+      status = null;
+    }
+    return [
+      _BoolRow(
+        icon: VaultIcons.keyboard,
+        title: VaultKeyboardPreference.title,
+        detail: VaultKeyboardPreference.detail,
+        identifier: VaultSemanticIds.settingsVaultKeyboard,
+        value: value,
+        available: true,
+        changing: keyboard.busy,
+        temporarilyBusy: controller.busy,
+        onChanged: !controller.busy && !keyboard.busy
+            ? (next) => unawaited(keyboard.set(next))
+            : null,
+      ),
+      if (status != null) _PreferenceNotice(text: status, danger: failed),
+      if (unknown)
+        _Row(
+          icon: VaultIcons.rotate,
+          title: 'Check again',
+          chevron: false,
+          onPressed: controller.busy || keyboard.busy
+              ? null
+              : () => unawaited(keyboard.load()),
+        ),
+    ];
+  }
+
   List<Widget> _experimentalRows(
     ExperimentalSettingController setting, {
     required String title,
@@ -511,6 +557,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       controller,
       controller.accountNames,
       controller.accountAvatars,
+      controller.vaultKeyboard,
       connections,
     ]),
     builder: (context, _) {
@@ -683,6 +730,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? () => unawaited(_openUnlockMethod())
                       : null,
                 ),
+                ..._vaultKeyboardRows(),
                 _Row(
                   valueIdentity: ValueKey((
                     VaultSemanticIds.settingsSigning,

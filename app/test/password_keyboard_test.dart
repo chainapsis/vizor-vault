@@ -6,8 +6,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
-import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
-import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+import 'package:vizor_vault/features/settings/state/vault_keyboard_preference.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 
 import 'support/vault_semantic_finders.dart';
 
@@ -35,13 +35,22 @@ void main() {
       }
       expect(editor.isEmpty, isTrue);
       expect(editor.editPassword(65), isFalse);
-      for (final other in [
-        VaultPasswordController.recoveryWord(),
-        VaultPasswordController.passphraseAccount(),
-      ]) {
-        expect(other.editPassword(65), isFalse);
-        other.dispose();
+      final passphrase = VaultPasswordController.passphraseAccount();
+      addTearDown(passphrase.dispose);
+      expect(passphrase.editPassword(0x20), isTrue);
+      expect(passphrase.editPassword(65), isTrue);
+      expect(passphrase.editPassword(0x1f), isFalse);
+      expect(passphrase.editPassword(0x7f), isFalse);
+      final recovery = VaultPasswordController.recoveryWord();
+      addTearDown(recovery.dispose);
+      expect(recovery.editPassword(97), isTrue); // 'a'
+      expect(recovery.editPassword(65), isFalse); // 'A' rejected
+      expect(recovery.editPassword(0x20), isFalse); // space rejected
+      expect(recovery.editPassword(49), isFalse); // '1' rejected
+      for (var i = 0; i < 7; i++) {
+        expect(recovery.editPassword(98), isTrue);
       }
+      expect(recovery.editPassword(99), isFalse); // max 8 chars
     },
   );
 
@@ -52,7 +61,7 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
         (call) async {
-          if (call.method == 'passwordKeyboardWrite') {
+          if (call.method == 'vaultKeyboardWrite') {
             writes++;
             stored = call.arguments['enabled'] as bool;
             throw PlatformException(code: 'lost_reply');
@@ -60,7 +69,7 @@ void main() {
           return {'version': 1, 'enabled': invalid ? 1 : stored};
         },
       );
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       expect(pref.enabled, isNull);
       expect(pref.useVaultKeyboard, isTrue);
@@ -72,7 +81,7 @@ void main() {
       await change;
       expect(pref.enabled, isFalse);
       expect(writes, 1);
-      final restart = PasswordKeyboardPreference();
+      final restart = VaultKeyboardPreference();
       addTearDown(restart.dispose);
       await restart.load();
       expect(restart.enabled, isFalse);
@@ -97,7 +106,7 @@ void main() {
               child: SizedBox(
                 width: 320,
                 height: 301,
-                child: VaultPasswordKeyboard(
+                child: VaultKeyboard(
                   onKey: (code) => typed = code,
                   onDelete: () {},
                   onSystemKeyboard: () {},
@@ -164,7 +173,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        home: VaultPasswordKeyboard(
+        home: VaultKeyboard(
           onKey: (_) {},
           onDelete: () {},
           onSystemKeyboard: () {},
@@ -172,7 +181,7 @@ void main() {
       ),
     );
     expect(find.text('Vault keyboard'), findsOneWidget);
-    const base = VaultSemanticIds.passwordKeyboard;
+    const base = VaultSemanticIds.vaultKeyboard;
     final controls = tester.semantics
         .simulatedAccessibilityTraversal()
         .map((node) => node.getSemanticsData())
@@ -198,8 +207,8 @@ void main() {
               key: panel,
               child: SizedBox(
                 width: 390,
-                height: VaultPasswordKeyboard.height(390, 1),
-                child: VaultPasswordKeyboard(
+                height: VaultKeyboard.height(390, 1),
+                child: VaultKeyboard(
                   onKey: (_) {},
                   onDelete: () {},
                   onSystemKeyboard: () {},
@@ -262,7 +271,7 @@ void main() {
               child: SizedBox(
                 width: width,
                 height: 300,
-                child: VaultPasswordKeyboard(
+                child: VaultKeyboard(
                   onKey: (code) => actual = code,
                   onDelete: () => actual = null,
                   onSystemKeyboard: () {},
