@@ -18,7 +18,7 @@ import org.robolectric.annotation.LooperMode
 @Config(sdk = [35])
 @LooperMode(LooperMode.Mode.PAUSED)
 class AppPrivacyCoverTest {
-    @Test fun userScanCancelOmitsOnlyAnUncoveredInteractiveForegroundPlate() {
+    @Test fun scanRetirementOmitsOnlyAnUncoveredInteractiveForegroundPlate() {
         Fixture().use { f ->
             val activity = testMainActivityController().get()
             fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
@@ -27,18 +27,16 @@ class AppPrivacyCoverTest {
             val power = shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
             power.setIsInteractive(true)
             shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-            val cancel = MainActivity::class.java.getDeclaredMethod("coverReviewDisplay", Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }
             fun release() { assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"]) }
-            release(); cancel.invoke(activity, true)
+            release(); activity.scanSession.coverReviewDisplay(required = false)
             assertFalse(f.owner.held)
-            cancel.invoke(activity, false); assertTrue(f.owner.held)
-            val held = f.events.last(); cancel.invoke(activity, true)
+            activity.scanSession.coverReviewDisplay(required = true); assertTrue(f.owner.held)
+            val held = f.events.last(); activity.scanSession.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
             assertEquals("stale", f.owner.ready(f.engine, held).fields()["status"])
-            release(); field("isForeground", false); cancel.invoke(activity, true)
+            release(); field("isForeground", false); activity.scanSession.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
-            release(); field("isForeground", true); power.setIsInteractive(false); cancel.invoke(activity, true)
+            release(); field("isForeground", true); power.setIsInteractive(false); activity.scanSession.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
         }
     }

@@ -379,7 +379,9 @@ fn step(
                     }
                 };
                 match refusal {
-                    Some(refusal) => ends = Some((refusal, true)),
+                    Some(refusal) => {
+                        ends = Some((refusal, refusal != VaultNativeStatus::InvalidInput))
+                    }
                     None => {
                         flow.phase = FLOW_PRESENTING;
                         result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
@@ -724,7 +726,11 @@ pub(super) fn fragment_bytes(
             SessionState::Idle
         }
         Err(refusal) => {
-            let (effects, session) = close(&mut owner, refusal, true);
+            let (effects, session) = close(
+                &mut owner,
+                refusal,
+                interruption.is_some() || refusal != VaultNativeStatus::InvalidInput,
+            );
             result.merge_scan(effects);
             result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
             session

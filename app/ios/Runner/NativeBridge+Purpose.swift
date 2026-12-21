@@ -162,9 +162,8 @@ extension NativeBridge {
         observe: { self.routing.securityLogObserver.credentialCompletion(call) }, reply: observeContext(result)
       ) { [weak self] _ in
         guard let self else { return }
-        if self.requiresPrivacyCover {
-          NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-        }
+        // A transient removal blocker alone must not install an untracked plate.
+        if self.routing.sessionNativeCleanupFault { self.protectScanRetirement() }
         self.notifyPrivacyCoverMayBeRemovedIfSafe()
       }
       return

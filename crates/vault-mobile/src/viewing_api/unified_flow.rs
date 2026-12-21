@@ -539,22 +539,25 @@ fn release_neutral(ticket: u64) -> bool {
     unified_scan_api::cancel_ticket_transfer_locked(&mut session, ticket)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseReason {
+    Cancelled,
+    Refused,
+    Protect,
+}
+
 fn faults(refusal: VaultNativeStatus) -> bool {
-    !matches!(
-        refusal,
-        VaultNativeStatus::Ok
-            | VaultNativeStatus::InvalidInput
-            | VaultNativeStatus::InvalidHandle
-            | VaultNativeStatus::Pending
-            | VaultNativeStatus::Expired
-            | VaultNativeStatus::Unavailable
-            | VaultNativeStatus::ViewingUnavailable
-            | VaultNativeStatus::ViewingStale
-            | VaultNativeStatus::ResourceLimit
-            | VaultNativeStatus::UnsupportedRequest
-            | VaultNativeStatus::UnsupportedVersion
-            | VaultNativeStatus::RetiredRequest
-    )
+    !unified_refusal_status(refusal as u32)
+        && !matches!(
+            refusal,
+            VaultNativeStatus::Ok
+                | VaultNativeStatus::InvalidHandle
+                | VaultNativeStatus::Pending
+                | VaultNativeStatus::Expired
+                | VaultNativeStatus::Unavailable
+                | VaultNativeStatus::ViewingUnavailable
+                | VaultNativeStatus::ViewingStale
+        )
 }
 
 /// Closes an open flow at once. The caller drops the returned candidate after
@@ -562,12 +565,18 @@ fn faults(refusal: VaultNativeStatus) -> bool {
 fn close_flow(
     owner: &mut ViewingOwner,
     refusal: VaultNativeStatus,
-    user: bool,
+    reason: CloseReason,
     failure_code: u32,
 ) -> u32 {
     let ticket = match owner.scans.unified_flows.current.as_ref() {
         Some(flow) if flow.open() => flow.ticket,
         _ => return 0,
+    };
+    let fault = faults(refusal) || owner.lifecycle.session_control.cleanup_faulted();
+    let (refusal, failure_code) = if fault {
+        (VaultNativeStatus::Internal, FLOW_CODE_STORAGE)
+    } else {
+        (refusal, failure_code)
     };
     let covered = {
         let flow = owner
@@ -581,13 +590,11 @@ fn close_flow(
         flow.refusal = refusal as u32;
         flow.failure_native = refusal as u32;
         flow.failure_code = failure_code;
-        flow.closed_by_user = user;
+        flow.closed_by_user = reason == CloseReason::Cancelled && !fault;
         flow.adopt_pending_cancel = None;
-        let fault = faults(refusal) || refusal == VaultNativeStatus::Internal;
-        flow.covered = !user || fault;
+        flow.covered = reason == CloseReason::Protect || fault;
         flow.covered
     };
-    let fault = faults(refusal) || refusal == VaultNativeStatus::Internal;
     if fault {
         owner
             .lifecycle
@@ -665,9 +672,20 @@ pub(crate) fn event_locked(
         }
         return result;
     }
+    // A cleanup fault may first arrive with a late camera event, effects ACK
+    // or hidden ACK. Escalate only the matching close, then process the ACK.
+    if (facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.lifecycle.session_control.cleanup_faulted())
+        && owner
+            .scans
+            .unified_flows
+            .exact_ref(ticket)
+            .is_some_and(|flow| !flow.open())
+    {
+        result.merge_scan(fault_close(owner, ticket));
+    }
     if event == LIFECYCLE_UNIFIED_EFFECTS_DONE {
         {
-            let commands = effects_done(owner, facts, ticket, &mut result);
+            let commands = effects_done(owner, ticket, &mut result);
             result.merge_scan(commands);
         }
         return result;
@@ -728,6 +746,26 @@ fn step(
         result.status = VaultNativeStatus::InvalidHandle;
         return;
     };
+    // Only the exact ticket may escalate an existing close. A repeated failure
+    // notification does not itself prove loss of custody or foreground.
+    if matches!(
+        event,
+        LIFECYCLE_UNIFIED_WORK_FAILED | LIFECYCLE_UNIFIED_CANCEL | LIFECYCLE_UNIFIED_SELECTED
+    ) {
+        if camera_refusal == Some(VaultNativeStatus::Internal) {
+            result.merge_scan(fault_close(owner, ticket));
+            return;
+        }
+        if flow_phase.0 >= UNIFIED_PHASE_CLOSING {
+            if (camera_refusal.is_some() || facts & VAULT_FACT_FOREGROUND == 0)
+                && let Some(flow) = owner.scans.unified_flows.exact(ticket)
+                && !std::mem::replace(&mut flow.covered, true)
+            {
+                result.merge_scan(LIFECYCLE_EFFECT_UNIFIED_COVER);
+            }
+            return;
+        }
+    }
     match event {
         LIFECYCLE_UNIFIED_CAMERA_QUIET if flow_phase.0 == UNIFIED_PHASE_STOPPING => {
             if flow_phase.1 != UNIFIED_KIND_REQUEST {
@@ -736,7 +774,12 @@ fn step(
             }
             match camera_refusal {
                 Some(refusal) => {
-                    result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
+                    result.merge_scan(close_flow(
+                        owner,
+                        refusal,
+                        CloseReason::Protect,
+                        FLOW_CODE_NONE,
+                    ));
                 }
                 None => {
                     if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
@@ -755,7 +798,12 @@ fn step(
             }
             match camera_refusal {
                 Some(refusal) => {
-                    result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
+                    result.merge_scan(close_flow(
+                        owner,
+                        refusal,
+                        CloseReason::Protect,
+                        FLOW_CODE_NONE,
+                    ));
                 }
                 None => {
                     if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
@@ -782,14 +830,13 @@ fn step(
                 result.merge_scan(close_flow(
                     owner,
                     VaultNativeStatus::Ok,
-                    user,
+                    if user {
+                        CloseReason::Cancelled
+                    } else {
+                        CloseReason::Protect
+                    },
                     FLOW_CODE_NONE,
                 ));
-                return;
-            }
-            if fault {
-                let refusal = flow.adopt_failure.unwrap_or(VaultNativeStatus::Internal);
-                result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
                 return;
             }
             let kind = flow.kind;
@@ -822,20 +869,21 @@ fn step(
                 result.status = VaultNativeStatus::InvalidHandle;
                 return;
             };
-            if flow.phase >= UNIFIED_PHASE_CLOSING {
-                if !flow.covered {
-                    flow.covered = true;
-                    result.merge_scan(LIFECYCLE_EFFECT_UNIFIED_COVER);
-                }
-                return;
-            }
-            let status = flow.adopt_failure.unwrap_or(if fault {
-                VaultNativeStatus::Internal
+            let failure = flow.adopt_failure.take();
+            let reason = if failure.is_some()
+                && camera_refusal.is_none()
+                && facts & VAULT_FACT_FOREGROUND != 0
+            {
+                CloseReason::Refused
             } else {
-                VaultNativeStatus::Unavailable
-            });
-            flow.adopt_failure = None;
-            result.merge_scan(close_flow(owner, status, false, FLOW_CODE_NONE));
+                CloseReason::Protect
+            };
+            result.merge_scan(close_flow(
+                owner,
+                failure.unwrap_or(VaultNativeStatus::Unavailable),
+                reason,
+                FLOW_CODE_NONE,
+            ));
         }
         LIFECYCLE_UNIFIED_CANCEL => {
             let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
@@ -850,19 +898,17 @@ fn step(
                 }
                 return;
             }
-            if flow.phase >= UNIFIED_PHASE_CLOSING {
-                if !deliberate && !flow.covered {
-                    flow.covered = true;
-                    result.merge_scan(LIFECYCLE_EFFECT_UNIFIED_COVER);
-                }
-                return;
-            }
-            let refusal = if fault {
-                VaultNativeStatus::Internal
+            let reason = if deliberate {
+                CloseReason::Cancelled
             } else {
-                VaultNativeStatus::Ok
+                CloseReason::Protect
             };
-            result.merge_scan(close_flow(owner, refusal, deliberate, FLOW_CODE_NONE));
+            result.merge_scan(close_flow(
+                owner,
+                VaultNativeStatus::Ok,
+                reason,
+                FLOW_CODE_NONE,
+            ));
         }
         _ => result.status = VaultNativeStatus::Pending,
     }
@@ -921,13 +967,49 @@ fn selected_retired(owner: &mut ViewingOwner, _facts: u32, ticket: u64) -> Vault
     VaultNativeStatus::Ok
 }
 
-fn effects_done(
-    owner: &mut ViewingOwner,
-    facts: u32,
-    ticket: u64,
-    result: &mut VaultLifecycleResult,
-) -> u32 {
-    let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
+fn fault_close(owner: &mut ViewingOwner, ticket: u64) -> u32 {
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
+        return 0;
+    };
+    if flow.open() {
+        return close_flow(
+            owner,
+            VaultNativeStatus::Internal,
+            CloseReason::Protect,
+            FLOW_CODE_STORAGE,
+        );
+    }
+    if flow.covered
+        && flow.failure_code == FLOW_CODE_STORAGE
+        && flow.refusal == VaultNativeStatus::Internal as u32
+    {
+        return 0;
+    }
+    let mut effects = SCAN_SIGNAL_UNIFIED_CHANGED;
+    flow.failure_native = VaultNativeStatus::Internal as u32;
+    flow.closed_by_user = false;
+    flow.refusal = VaultNativeStatus::Internal as u32;
+    flow.failure_code = FLOW_CODE_STORAGE;
+    flow.adopt_failure = None;
+    owner
+        .lifecycle
+        .session_control
+        .report_work_fault(1 << VAULT_WORK_UNIFIED_SCAN);
+    if !flow.covered {
+        flow.covered = true;
+        effects |= LIFECYCLE_EFFECT_UNIFIED_COVER;
+    }
+    if let Some(mailbox) = flow.mailbox.as_mut() {
+        let _ = mailbox.failure(
+            FLOW_FLAG_MAILBOX_ERROR,
+            FLOW_CODE_STORAGE,
+            VaultNativeStatus::Internal as u32,
+        );
+    }
+    effects
+}
+
+fn effects_done(owner: &mut ViewingOwner, ticket: u64, result: &mut VaultLifecycleResult) -> u32 {
     let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
@@ -936,27 +1018,8 @@ fn effects_done(
         result.status = VaultNativeStatus::Pending;
         return 0;
     }
+
     let mut effects = 0;
-    if fault {
-        flow.refusal = VaultNativeStatus::Internal as u32;
-        flow.failure_code = FLOW_CODE_STORAGE;
-        flow.adopt_failure = None;
-        owner
-            .lifecycle
-            .session_control
-            .report_work_fault(1 << VAULT_WORK_UNIFIED_SCAN);
-        if !flow.covered {
-            flow.covered = true;
-            effects |= LIFECYCLE_EFFECT_UNIFIED_COVER;
-        }
-        if let Some(mailbox) = flow.mailbox.as_mut() {
-            let _ = mailbox.failure(
-                FLOW_FLAG_MAILBOX_ERROR,
-                FLOW_CODE_STORAGE,
-                VaultNativeStatus::Internal as u32,
-            );
-        }
-    }
     flow.effects_done = true;
     if flow.phase == UNIFIED_PHASE_CLOSING {
         flow.phase = UNIFIED_PHASE_DRAINED;
@@ -998,23 +1061,22 @@ pub(crate) fn follow_locked(
     let ticket = flow.ticket;
     let open = flow.open();
     let closing = flow.phase == UNIFIED_PHASE_CLOSING;
-    if resend {
-        if open {
-            result.merge_scan(close_flow(
-                owner,
-                VaultNativeStatus::Internal,
-                false,
-                FLOW_CODE_NONE,
-            ));
-        } else if closing && !flow.effects_done {
+    if !open && (resend || owner.lifecycle.session_control.cleanup_faulted()) {
+        let retry_retire = resend && closing && !flow.effects_done;
+        result.merge_scan(fault_close(owner, ticket));
+        if retry_retire {
             result.merge_scan(
                 LIFECYCLE_EFFECT_UNIFIED_COVER
                     | LIFECYCLE_EFFECT_UNIFIED_RETIRE
                     | SCAN_SIGNAL_UNIFIED_CHANGED,
             );
-        } else {
+        } else if resend {
             result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
         }
+        return;
+    }
+    if resend {
+        result.merge_scan(fault_close(owner, ticket));
         return;
     }
     let refusal = if !owner.lifecycle.private_work.live(ticket) {
@@ -1029,7 +1091,12 @@ pub(crate) fn follow_locked(
     if let Some(refusal) = refusal
         && open
     {
-        result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
+        result.merge_scan(close_flow(
+            owner,
+            refusal,
+            CloseReason::Protect,
+            FLOW_CODE_NONE,
+        ));
     }
     let _ = now_ms;
 }

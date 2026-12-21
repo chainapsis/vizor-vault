@@ -365,6 +365,9 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(response["ok"] as? Bool, true, "\(response)")
     XCTAssertEqual(response["status"] as? String, "unifiedCandidate", "\(response)")
     let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
+    let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+      object: nil, queue: .main) { _ in XCTFail("A request refusal must not cover the app") }
+    defer { NotificationCenter.default.removeObserver(observer) }
     let refused = channelCall(fixture.messenger, "adoptUnifiedScan", command)
     let error = try XCTUnwrap(refused as? FlutterError)
     XCTAssertEqual(error.code, "vault_native_status")

@@ -128,7 +128,7 @@ class E2EUnifiedAddressReleaseTest {
             selected = { _, _ -> },
             selectedStateChanged = {},
             event = {},
-            revoke = { _, _ -> },
+            revoke = {},
             protect = {},
             releaseRoot = { _, _ -> error("No logical root release") },
             captureForSource = { requestedId, handle, generation -> recordOrNull()?.takeIf {

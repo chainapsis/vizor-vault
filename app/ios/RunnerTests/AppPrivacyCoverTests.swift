@@ -12,6 +12,10 @@ final class AppPrivacyCoverTests: XCTestCase {
     }
   }
 
+  func testDuplicateSafeCaptureNotificationDoesNotRepublish() {
+    SceneDelegate.ensureProtection(false, needed: false) { XCTFail("Unexpected protection") }
+  }
+
   func testActivityFlagsAgreeWithSessionSnapshot() {
     let mask = VAULT_SNAPSHOT_PRIVATE_PRESENTATION | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE
     XCTAssertEqual(vault_activity_flags(), vault_session_snapshot(0).flags & mask)

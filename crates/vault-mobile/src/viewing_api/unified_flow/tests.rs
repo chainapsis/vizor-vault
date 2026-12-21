@@ -297,9 +297,7 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
     let rejected = fragment(ticket, &fragments[0]);
     assert_eq!(
         rejected.scan_commands(),
-        LIFECYCLE_EFFECT_UNIFIED_COVER
-            | LIFECYCLE_EFFECT_UNIFIED_RETIRE
-            | SCAN_SIGNAL_UNIFIED_CHANGED
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
     );
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
@@ -557,8 +555,8 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
     let failed = event(ticket, LIFECYCLE_UNIFIED_WORK_FAILED, FRONT);
     assert_eq!(failed.status, VaultNativeStatus::Ok);
     assert_eq!(
-        failed.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
-        LIFECYCLE_EFFECT_UNIFIED_RETIRE
+        failed.scan_commands(),
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
     );
     assert_eq!(crate::vault_work_faults(), faults);
     assert_eq!(
@@ -578,6 +576,10 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
+    assert_next_request_adopts();
+}
+
+fn assert_next_request_adopts() {
     let (next, next_started) = start(false);
     assert_eq!(next_started.status, VaultNativeStatus::Ok);
     let single = crate::round_api::intake_tests::abi_unified_single_fragment();
@@ -1131,9 +1133,7 @@ fn native_failure_report_closes_with_its_local_code_or_storage_fault() {
     let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_UNAVAILABLE, 0);
     assert_eq!(
         failed.scan_commands(),
-        LIFECYCLE_EFFECT_UNIFIED_COVER
-            | LIFECYCLE_EFFECT_UNIFIED_RETIRE
-            | SCAN_SIGNAL_UNIFIED_CHANGED
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
     );
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
@@ -1169,10 +1169,7 @@ fn typed_native_failure_keeps_refusal_without_work_fault() {
     crate::viewing_api::private_work::reset_for_test();
     let (ticket, _) = start(false);
     let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_NATIVE, 13);
-    assert_eq!(
-        failed.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER,
-        LIFECYCLE_EFFECT_UNIFIED_COVER
-    );
+    assert_eq!(failed.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
     assert_eq!(state.refusal, 13);
@@ -1545,4 +1542,192 @@ fn credential_result_carries_pending_unified_and_camera_effects() {
         0,
         "camera follow runs last and adds its pending close effect"
     );
+}
+
+fn refusal_frames(wrong_network: bool, size: usize) -> Vec<String> {
+    use vault_core::NetworkId;
+    let network = match (wrong_network, selected_network()) {
+        (true, NetworkId::Mainnet) => NetworkId::Testnet,
+        (true, NetworkId::Testnet) => NetworkId::Mainnet,
+        (_, network) => network,
+    };
+    crate::round_api::intake_tests::unified_request_frames(
+        network,
+        vault_protocol::AccountCommitment::new([0x55; 32]),
+        size,
+    )
+}
+
+fn adopt_first(ticket: u64, first: &str) -> VaultNativeStatus {
+    use crate::viewing_api::camera;
+    assert_eq!(
+        fragment(ticket, first).reply,
+        camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    assert_eq!(
+        camera::test_camera_event(camera::LIFECYCLE_CAMERA_FENCED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    crate::round_abi::adopt_unified_round_ticket(ticket).status
+}
+
+#[test]
+fn single_part_network_and_account_refusals_preserve_retry_without_cover() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    for (wrong_network, status) in [
+        (true, VaultNativeStatus::NetworkMismatch),
+        (false, VaultNativeStatus::BindingMismatch),
+    ] {
+        let frames = refusal_frames(wrong_network, vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+        assert_eq!(frames.len(), 1);
+        let (ticket, _) = start(false);
+        assert_eq!(adopt_first(ticket, &frames[0]), status);
+        let refused = event(ticket, LIFECYCLE_UNIFIED_WORK_FAILED, FRONT);
+        assert_eq!(
+            refused.scan_commands(),
+            LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
+        );
+        for late in [LIFECYCLE_UNIFIED_WORK_FAILED, LIFECYCLE_UNIFIED_CANCEL] {
+            assert_eq!(event(ticket, late, FRONT).scan_commands(), 0);
+            assert_eq!(snapshot(ticket).refusal, status as u32);
+        }
+        assert_eq!(finish_close(ticket, false, false), 0);
+        assert_eq!(crate::vault_work_faults(), 0);
+    }
+    assert_next_request_adopts();
+}
+
+#[test]
+fn multipart_account_refusal_is_a_typed_camera_error() {
+    use crate::viewing_api::camera;
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let frames = refusal_frames(false, 80);
+    assert!(frames.len() > 1);
+    let (ticket, _) = start(false);
+    assert_eq!(adopt_first(ticket, &frames[0]), VaultNativeStatus::Pending);
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        camera::test_camera_event(camera::LIFECYCLE_CAMERA_REBOUND, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTION_SEEN, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let slot = crate::vault_camera_snapshot(0);
+    for (i, frame) in frames.iter().enumerate().skip(1) {
+        let result = crate::vault_camera_frame(
+            slot.ticket,
+            slot.consumer_epoch,
+            frame.as_ptr(),
+            frame.len(),
+        );
+        assert_eq!(result.effects & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+        if i + 1 == frames.len() {
+            assert_eq!(result.outcome, camera::VAULT_CAMERA_FRAME_ERROR);
+            assert_eq!(
+                result.error_status,
+                VaultNativeStatus::BindingMismatch as u32
+            );
+        } else {
+            assert_eq!(result.outcome, camera::VAULT_CAMERA_FRAME_PROGRESS);
+        }
+        assert_eq!(
+            crate::vault_camera_frame_delivered(
+                slot.ticket,
+                result.claim,
+                camera::VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+            ),
+            0
+        );
+    }
+    // The selected owner publishes the terminal error before retiring its
+    // presentation. The mailbox must preserve it even after a late cancel.
+    let status = VaultNativeStatus::BindingMismatch as u32;
+    let published = report(ticket, FLOW_REPORT_FAILURE, FLOW_CODE_NATIVE, status);
+    assert_eq!(published.scan_commands(), SCAN_SIGNAL_UNIFIED_CHANGED);
+    assert_eq!(snapshot(ticket).refusal, status);
+    let refusal = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_NATIVE, status);
+    assert_eq!(
+        refusal.scan_commands(),
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
+    );
+    assert_eq!(snapshot(ticket).refusal, status);
+    assert_eq!(finish_close(ticket, false, false), 0);
+    assert_eq!(crate::vault_work_faults(), 0);
+}
+
+#[test]
+fn cleanup_failure_overrides_a_refusal_even_after_retire() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_NATIVE, 3);
+    let fault = event(
+        ticket,
+        LIFECYCLE_UNIFIED_WORK_FAILED,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+    );
+    assert_ne!(fault.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_eq!(snapshot(ticket).refusal, VaultNativeStatus::Internal as u32);
+    assert_ne!(crate::vault_work_faults(), 0);
+    finish_close(ticket, true, false);
+    crate::viewing_api::private_work::reset_for_test();
+}
+
+#[test]
+fn hidden_ack_fault_during_refusal_is_ticket_bound_and_still_closes() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_NATIVE, 11);
+    event(ticket, LIFECYCLE_UNIFIED_EFFECTS_DONE, FRONT);
+    let facts = FRONT | VAULT_FACT_CLEANUP_FAULT;
+    let stale = event(ticket + 1, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, facts);
+    assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(crate::vault_work_faults(), 0);
+    let hidden = event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, facts);
+    assert_ne!(hidden.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
+    assert_eq!(snapshot(ticket).guidance, FLOW_CODE_STORAGE);
+    assert_ne!(crate::vault_work_faults(), 0);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::private_work::reset_for_test();
+}
+
+#[test]
+fn cleanup_fault_wins_over_simultaneous_adoption_refusal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let frames = refusal_frames(false, vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+    let (ticket, _) = start(false);
+    assert_eq!(
+        adopt_first(ticket, &frames[0]),
+        VaultNativeStatus::BindingMismatch
+    );
+    let fault = event(
+        ticket,
+        LIFECYCLE_UNIFIED_WORK_FAILED,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+    );
+    assert_eq!(
+        fault.scan_commands(),
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE
+            | SCAN_SIGNAL_UNIFIED_CHANGED
+            | LIFECYCLE_EFFECT_UNIFIED_COVER
+    );
+    assert_eq!(snapshot(ticket).refusal, VaultNativeStatus::Internal as u32);
+    assert_ne!(crate::vault_work_faults(), 0);
+    finish_close(ticket, false, false);
+    crate::viewing_api::private_work::reset_for_test();
 }

@@ -38,7 +38,7 @@ pub(crate) fn fragment_too_large(ticket: u64) -> VaultLifecycleResult {
     result.merge_scan(close_flow(
         &mut owner,
         VaultNativeStatus::ResourceLimit,
-        false,
+        CloseReason::Refused,
         FLOW_CODE_NONE,
     ));
     result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -103,7 +103,12 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     if let Some(refusal) = interruption(&owner, ticket, VAULT_FACT_FOREGROUND) {
-        result.merge_scan(close_flow(&mut owner, refusal, false, FLOW_CODE_NONE));
+        result.merge_scan(close_flow(
+            &mut owner,
+            refusal,
+            CloseReason::Protect,
+            FLOW_CODE_NONE,
+        ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
@@ -128,7 +133,7 @@ pub(crate) fn fragment_for_epoch(
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::RetiredRequest,
-            false,
+            CloseReason::Refused,
             FLOW_CODE_NONE,
         ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -138,7 +143,7 @@ pub(crate) fn fragment_for_epoch(
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::UnsupportedVersion,
-            false,
+            CloseReason::Refused,
             FLOW_CODE_NONE,
         ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -153,7 +158,7 @@ pub(crate) fn fragment_for_epoch(
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::Ok,
-            false,
+            CloseReason::Refused,
             FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
         ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -167,7 +172,7 @@ pub(crate) fn fragment_for_epoch(
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::UnsupportedRequest,
-            false,
+            CloseReason::Refused,
             FLOW_CODE_NONE,
         ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -181,7 +186,7 @@ pub(crate) fn fragment_for_epoch(
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::UnsupportedRequest,
-            false,
+            CloseReason::Refused,
             FLOW_CODE_NONE,
         ));
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
@@ -208,7 +213,7 @@ pub(crate) fn fragment_for_epoch(
             result.merge_scan(close_flow(
                 &mut owner,
                 classified.status,
-                false,
+                CloseReason::Refused,
                 FLOW_CODE_NONE,
             ));
             return result;
@@ -249,7 +254,7 @@ pub(crate) fn fragment_for_epoch(
                         result.merge_scan(close_flow(
                             &mut owner,
                             VaultNativeStatus::Internal,
-                            false,
+                            CloseReason::Protect,
                             FLOW_CODE_NONE,
                         ));
                         return result;
@@ -280,7 +285,7 @@ pub(crate) fn fragment_for_epoch(
                 result.merge_scan(close_flow(
                     &mut owner,
                     VaultNativeStatus::Internal,
-                    false,
+                    CloseReason::Protect,
                     FLOW_CODE_NONE,
                 ));
             }

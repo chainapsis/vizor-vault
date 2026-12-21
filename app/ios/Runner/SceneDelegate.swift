@@ -86,10 +86,10 @@ class SceneDelegate: FlutterSceneDelegate {
     #endif
     installCaptureObserver()
     let published = nativeBridge.didBecomeActive()
-    reconcileCapture(safe: captureObserver?.isSafe == true, alreadyProtected: published)
+    reconcileCapture(safe: captureObserver?.isSafe == true, alreadyProtected: published, activating: true)
   }
 
-  func reconcileCapture(safe: Bool, alreadyProtected: Bool = false) {
+  func reconcileCapture(safe: Bool, alreadyProtected: Bool = false, activating: Bool = false) {
     guard safe else {
       nativeBridge.wordDisplayWillCover(reason: "capture")
       installPrivacyCover()
@@ -97,12 +97,13 @@ class SceneDelegate: FlutterSceneDelegate {
       nativeBridge.wordDisplayDidCover()
       return
     }
-    Self.ensureProtection(alreadyProtected, protect: nativeBridge.resumeCredentialVisualProtectionIfSafe)
+    Self.ensureProtection(alreadyProtected, needed: activating || nativeBridge.privacyCoverHeld,
+                          protect: nativeBridge.resumeCredentialVisualProtectionIfSafe)
     removePrivacyCoverIfSafe()
   }
 
-  static func ensureProtection(_ alreadyProtected: Bool, protect: () -> Void) {
-    if !alreadyProtected { protect() }
+  static func ensureProtection(_ alreadyProtected: Bool, needed: Bool = true, protect: () -> Void) {
+    if needed && !alreadyProtected { protect() }
   }
 
   private func installCaptureObserver() {

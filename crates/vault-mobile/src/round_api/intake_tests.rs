@@ -22,7 +22,7 @@ pub(crate) use abi::{
     abi_next_request_replacement, abi_next_request_replay, abi_next_request_successor,
     abi_release_prepare_pause, abi_release_receive_pause, abi_release_redisplay_pause,
     abi_unified_fragments, abi_unified_single_fragment, abi_wait_prepare_pause,
-    abi_wait_receive_pause, abi_wait_redisplay_pause,
+    abi_wait_receive_pause, abi_wait_redisplay_pause, unified_request_frames,
 };
 use fixtures::{
     app_fixture_request, arm_pause, assert_reset_pending, begin_base, feed_ready, fragments,

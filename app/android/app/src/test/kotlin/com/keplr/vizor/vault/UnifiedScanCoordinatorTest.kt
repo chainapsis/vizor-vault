@@ -299,9 +299,9 @@ internal class ScriptedUnifiedNative(
                 lastFlowFailure = value to extra
                 if (phase < UnifiedPhase.CLOSING) {
                     guidance = value
+                    val cover = if (value == FlowCode.STORAGE) LifecycleEffect.UNIFIED_COVER else 0
                     phase = UnifiedPhase.CLOSING
-                    deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
-                        ScanSignal.UNIFIED_CHANGED)
+                    deliver(cover or LifecycleEffect.UNIFIED_RETIRE or ScanSignal.UNIFIED_CHANGED)
                 } else deliver(0)
             }
             else -> LifecycleResult(status = VaultStatusCode.INVALID_INPUT)
@@ -417,7 +417,7 @@ class UnifiedScanCoordinatorTest {
     private class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1,
         private val replayCase: org.json.JSONObject? = null) {
-        val revocations = mutableListOf<Boolean>()
+        val revocations = mutableListOf<String>()
         val selectedHints = mutableListOf<Map<String, Any?>>()
         var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
@@ -500,7 +500,7 @@ class UnifiedScanCoordinatorTest {
             { _, _ -> },
             { selectedHints.add(it) },
             { events.add(it) },
-            { _, userCancelled -> revocations.add(userCancelled) },
+            { revocations.add(it) },
             { protections++ },
             { _, verified -> rootReleases++; if (verified) { root.close(); root = gate.reserveOwner() } else root.abandon() },
             { requestId, handle, generation -> capture?.takeIf {
@@ -626,6 +626,8 @@ class UnifiedScanCoordinatorTest {
         val failure = checkNotNull(outcome).exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.INVALID_INPUT, failure.code)
         assertEquals(FlowCode.NATIVE to VaultStatusCode.INVALID_INPUT, f.native.lastFlowFailure)
+        assertEquals(1, f.revocations.size)
+        assertEquals(0, f.protections)
         assertFalse(f.coordinator.hasCleanupFault)
         val cancel = f.command("cancelUnifiedScan")
         var cancelled: Result<Map<String, Any?>>? = null

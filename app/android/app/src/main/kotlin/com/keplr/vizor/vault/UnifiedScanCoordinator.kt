@@ -23,7 +23,7 @@ internal class AndroidUnifiedScanCoordinator(
     private val selected: (String, String) -> Unit,
     private val selectedStateChanged: (Map<String, Any?>) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
-    private val revoke: (String, Boolean) -> Unit,
+    private val revoke: (String) -> Unit,
     private val protect: () -> Unit,
     private val releaseRoot: (String, Boolean) -> Unit,
     private val captureForSource: (String, String, Long) -> ScanCaptureRecord?,
@@ -388,7 +388,7 @@ internal class AndroidUnifiedScanCoordinator(
         val current = operation ?: return
         if (current.cleanupResult != null) { reportEffectsDone(current); return }
         endKeepAwake(current.key.id)
-        runCatching { revoke(current.key.id, current.userCancelled && !fault) }.onFailure { fault = true; protect() }
+        runCatching { revoke(current.key.id) }.onFailure { fault = true; protect() }
         val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
         capture?.let {
             it.noteFailure(if (fault) VaultFailureCode.STORAGE else VaultFailureCode.CANCELLED)
@@ -487,7 +487,7 @@ internal class AndroidUnifiedScanCoordinator(
         val typed = failure as? VaultFailure
         val code = typed?.code ?: VaultFailureCode.STORAGE
         if (code == VaultFailureCode.STORAGE) fault = true
-        if (phase(current) >= UnifiedPhase.CLOSING) return
+        if (phase(current) >= UnifiedPhase.CLOSING && code != VaultFailureCode.STORAGE) return
         val status = refusalStatus(typed)
         reportFlowFailure(current, flowCode(code),
             if (status != 0) status else if (code == VaultFailureCode.STORAGE) VaultStatusCode.INTERNAL else 0)
