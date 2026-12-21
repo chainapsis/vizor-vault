@@ -229,7 +229,6 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           onKey: _typeRecoveryKey,
           onDelete: _deleteRecoveryKey,
           onSystemKeyboard: _useSystemKeyboard,
-          onDismiss: _dismissKeyboard,
           onSubmit: _acceptWord,
           submitLabel: _draft.count == 23 ? 'Done' : 'Next',
           submitHighlighted: _draft.canAcceptTypedWord,

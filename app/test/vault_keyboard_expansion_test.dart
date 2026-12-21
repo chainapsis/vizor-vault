@@ -1041,23 +1041,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(VaultKeyboard), findsOneWidget);
-        // Type 'ab' so BIP-39 suggestions appear alongside the compact dismiss button.
+        // Type 'ab' so BIP-39 suggestions appear; Recovery omits toolbar dismiss.
         await tester.tap(_kbKey('key.97'));
         await tester.pump();
         await tester.tap(_kbKey('key.98'));
         await tester.pump();
         expect(find.text('abandon'), findsOneWidget);
-        expect(_kbKey('dismiss'), findsOneWidget);
-
-        // Tap dismiss -> Vault keyboard hides.
-        await tester.tap(_kbKey('dismiss'));
-        await tester.pumpAndSettle();
-        expect(find.byType(VaultKeyboard), findsNothing);
-
-        // Tap word input -> Vault keyboard re-opens.
-        await tester.tap(vaultControl('vault.recovery.input.word'));
-        await tester.pumpAndSettle();
-        expect(find.byType(VaultKeyboard), findsOneWidget);
+        expect(_kbKey('dismiss'), findsNothing);
 
         // Switch to System keyboard -> prefix clears, screen stays mounted.
         final scaffoldBefore = tester.element(find.byType(StepScaffold));

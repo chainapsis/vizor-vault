@@ -7,6 +7,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../setup/model/recovery_dictionary.dart';
 import 'vault_keyboard_presence.dart';
@@ -230,28 +231,19 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
 
   Widget _dismissButton(double scale, {bool compact = false}) {
     final c = context.colors;
-    final size = compact
-        ? VaultKeyboard._chipHeight(scale)
-        : math.max(36.0, VaultKeyboard._chipHeight(scale));
     return Pressable(
       identifier: '${VaultSemanticIds.vaultKeyboard}.dismiss',
       semanticLabel: 'Hide keyboard',
       onPressed: widget.onDismiss,
       scale: 1,
       child: SizedBox(
-        width: math.max(44, size),
+        width: compact ? 36 : 40,
         height: VaultKeyboard._toolbarHeight(scale),
         child: Center(
-          child: Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: ShapeDecoration(
-              color: c.surface,
-              shape: const CircleBorder(),
-              shadows: VaultShadows.raised(c),
-            ),
-            child: Icon(VaultIcons.check, size: 20, color: c.ink),
+          child: VaultIcon(
+            VaultGlyph.chevronDown,
+            size: 20,
+            color: c.inkSecondary,
           ),
         ),
       ),

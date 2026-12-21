@@ -169,19 +169,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onKey: _type,
           onDelete: () => _type(null),
           onSystemKeyboard: _useSystemKeyboard,
-          onDismiss: _dismissKeyboard,
         ),
         move: !_reduced,
       );
     } else {
       _keyboard.hide(frame.identity, move: !_reduced && _routeCurrent);
     }
-  }
-
-  void _dismissKeyboard() {
-    if (!mounted) return;
-    _primaryFocus.unfocus();
-    _confirmationFocus.unfocus();
   }
 
   bool get _awaitingPreference =>
