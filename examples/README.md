@@ -9,11 +9,11 @@ A standalone, zero-sync, 100% offline browser playground for testing Vizor Vault
 
 ```bash
 cd examples
-npm install
-npm run dev      # Local dev server (http://localhost:5173)
-npm test         # Run protocol, UR fountain, and verification unit tests
-npm run build    # Type-check and build static bundle into dist/
-npm run preview  # Preview the production dist/ bundle locally
+pnpm install
+pnpm dev      # Local dev server (http://localhost:5173)
+pnpm test         # Run protocol, UR fountain, and verification unit tests
+pnpm build    # Type-check and build static bundle into dist/
+pnpm preview  # Preview the production dist/ bundle locally
 ```
 
 ## 2-Minute App Store Reviewer Walkthrough
