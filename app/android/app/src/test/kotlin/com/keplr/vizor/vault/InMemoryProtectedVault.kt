@@ -206,12 +206,8 @@ internal class InMemoryProtectedVault(
         }
     }
 
-    internal enum class ReadPurpose { SIGNING_ROUND_SIGN, NETWORK_ENTRY, PHRASE_REVEAL, PASSPHRASE_OPEN }
+    internal enum class ReadPurpose { SIGNING_ROUND_SIGN, NETWORK_ENTRY, PASSPHRASE_OPEN }
 
-    fun preparePhraseReveal(handle: ByteArray): Read {
-        if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.PHRASE_REVEAL, phraseHandle = handle)
-    }
 
     fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit = {}): Read {
         if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -229,7 +225,7 @@ internal class InMemoryProtectedVault(
     }
 
     private fun prepareRead(
-        purpose: ReadPurpose, lease: ByteArray? = null, phraseHandle: ByteArray? = null,
+        purpose: ReadPurpose, lease: ByteArray? = null,
         beforeRoundFinish: (() -> Unit)? = null,
     ): Read = try {
         val use = storageOwner.acquireUse()
@@ -249,7 +245,7 @@ internal class InMemoryProtectedVault(
             }
             Read(
                 cipher, Record(current.profile, current.iv.copyOf(), current.ciphertext.copyOf()),
-                form, purpose, lease?.copyOf(), phraseHandle?.copyOf(), use, beforeRoundFinish,
+                form, purpose, lease?.copyOf(), use, beforeRoundFinish,
             )
         } catch (failure: Exception) { use.close(); throw failure }
     } catch (failure: Exception) {
@@ -262,7 +258,6 @@ internal class InMemoryProtectedVault(
         private val form: AndroidVaultStorageForm,
         private val purpose: ReadPurpose,
         private val lease: ByteArray?,
-        private val phraseHandle: ByteArray?,
         private val use: AndroidVaultStorageGate.Use,
         private val beforeRoundFinish: (() -> Unit)? = null,
     ) : VaultProtectedRead {
@@ -295,7 +290,7 @@ internal class InMemoryProtectedVault(
                     if (payload.size != TEST_RECORD_BYTES) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                     val validation = native.validate(payload)
                     if (validation != 0) throw VaultFailure(custodyValidationFailure(validation))
-                    if (purpose != ReadPurpose.NETWORK_ENTRY && purpose != ReadPurpose.PHRASE_REVEAL) {
+                    if (purpose != ReadPurpose.NETWORK_ENTRY) {
                         val status = native.networkStatus(payload)
                         if (status != 0) throw VaultFailure(custodyNetworkFailure(status))
                     }
@@ -311,11 +306,6 @@ internal class InMemoryProtectedVault(
                             if (status != 0) throw VaultFailure(networkEntryFailure(status))
                             ByteArray(0)
                         }
-                        ReadPurpose.PHRASE_REVEAL -> {
-                            val packet = native.revealPhrase(phraseHandle!!, payload)
-                            try { AndroidPhraseWords.validate(packet); packet }
-                            catch (failure: Exception) { packet.fill(0); throw failure }
-                        }
                         ReadPurpose.PASSPHRASE_OPEN -> testDirectPayload(payload) {
                             val status = native.passphrasePrepare(lease!!, it)
                             if (status != 0) throw VaultFailure(passphrasePrepareFailure(status))
@@ -328,12 +318,12 @@ internal class InMemoryProtectedVault(
                     }
                     result
                 } finally { payload.fill(0) }
-            } finally { current.close(); lease?.fill(0); phraseHandle?.fill(0); use.close() }
+            } finally { current.close(); lease?.fill(0); use.close() }
         }
 
         @Synchronized override fun close() {
             try {
-                if (consumed.compareAndSet(false, true)) { current.close(); lease?.fill(0); phraseHandle?.fill(0) }
+                if (consumed.compareAndSet(false, true)) { current.close(); lease?.fill(0) }
             } catch (failure: Exception) { use.block(); throw failure } finally { use.close() }
         }
     }

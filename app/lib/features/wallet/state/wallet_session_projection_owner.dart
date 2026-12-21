@@ -26,14 +26,12 @@ final class WalletSessionProjectionInputs {
     required this.addressCleanupFault,
     required this.unifiedCleanupFault,
     required this.retirementDiagnostic,
-    required this.phraseFailure,
   });
   final bool active, disposed, networkVerified, retirementPending;
   final bool setupCleanupFault, setupProofPending;
   final bool requestCleanupFault, addressCleanupFault, unifiedCleanupFault;
   final CustodyFault? custodyFault;
   final RetirementDiagnostic? retirementDiagnostic;
-  final NativeFailure? phraseFailure;
 }
 
 typedef WalletSummaryStamp = ({
@@ -255,8 +253,6 @@ final class WalletSessionProjectionOwner {
         : _inventoryFailure ?? _inventory?.inspectionCode;
     final classificationCode =
         currentInspectionCode ?? entryInspection?.classificationCode;
-    final primaryPhraseCode = _phraseSupportCode(_inputs.phraseFailure?.code);
-    final primaryPhraseDiagnostic = _inputs.phraseFailure?.diagnostic;
     if (_selectionDraining ||
         _privacyUnavailable ||
         _sessionLockFailed ||
@@ -269,8 +265,6 @@ final class WalletSessionProjectionOwner {
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,
-        primaryPhraseCode: primaryPhraseCode,
-        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
@@ -281,8 +275,6 @@ final class WalletSessionProjectionOwner {
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,
-        primaryPhraseCode: primaryPhraseCode,
-        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
@@ -292,8 +284,6 @@ final class WalletSessionProjectionOwner {
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,
-        primaryPhraseCode: primaryPhraseCode,
-        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
@@ -303,8 +293,6 @@ final class WalletSessionProjectionOwner {
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,
-        primaryPhraseCode: primaryPhraseCode,
-        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
@@ -324,22 +312,8 @@ final class WalletSessionProjectionOwner {
       inspectionCode: currentInspectionCode,
       entryInspectionCode: entryInspection?.supportCode,
       entryInspectionDiagnostic: entryInspection?.diagnostic,
-      primaryPhraseCode: primaryPhraseCode,
-      primaryPhraseDiagnostic: primaryPhraseDiagnostic,
       inventoryDiagnostic: _inventoryDiagnostic,
     );
-  }
-
-  static String? _phraseSupportCode(String? code) {
-    if (code == null) return null;
-    return NativeFailureInfo(NativeFailure(code)).terminal ||
-            const {
-              'phrase_not_supported',
-              'invalid_phrase_result',
-              'invalid_phrase_id',
-            }.contains(code)
-        ? code
-        : 'phrase_unavailable';
   }
 
   void dispose() {

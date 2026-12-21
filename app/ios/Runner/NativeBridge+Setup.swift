@@ -607,7 +607,7 @@ extension NativeBridge {
               self.flowContext.recoveryPresentationSource() === source, source.viewIfLoaded?.window === window,
               window.windowScene === scene else { return .cancelled }
         guard !self.flowContext.wordDisplayCleanupFault, !self.vault.hasCleanupFault,
-              !self.flowContext.recoveryAdmission.hasFault, !self.flowContext.phraseAdmission.hasFault else { return .storage }
+              !self.flowContext.recoveryAdmission.hasFault else { return .storage }
         guard self.lifecycleGate.ticketIfActive() != nil, self.flowContext.protectedDataAvailable else { return .inactive }
         guard self.accountDisplayIsSafe else { return .screenCaptureActive }
         // A pre-existing global cover needs a public frame before Ready. Do
@@ -616,9 +616,6 @@ extension NativeBridge {
         if request.setup {
           guard request.round == nil ? self.flowContext.setupFlow?.matchesWords(request) == true && self.flowContext.setupFlow?.quizScopeActive != true :
             self.flowContext.setupFlow?.matchesQuiz(request) == true else { return .cancelled }
-        } else {
-          guard self.flowContext.phrasePresenter?.id == request.id, self.flowContext.phrasePresenter?.readAuthorized == true,
-                self.vault.phrasePresentationIsCurrent(id: request.id) else { return .cancelled }
         }
         return nil
       }
@@ -675,7 +672,7 @@ extension NativeBridge {
               let failure = (error as? IOSVaultFailure) ?? .native
               completion(.failure(failure))
             }
-          } else if let owner = self.flowContext.phrasePresenter, owner.id == request.id { owner.consume(completion) }
+          }
           else { completion(.failure(.cancelled)) }
         }, cleanup: { [weak self] reason, complete in
           guard let self else { complete(false); return }
@@ -694,9 +691,7 @@ extension NativeBridge {
             // The display registration settles independently of the parent receipt.
             complete(!self.flowContext.wordDisplayCleanupFault && !self.storageGate.hasCleanupFault)
             if !flow.isTerminal { flow.interrupt(failure) }
-          } else if let owner = self.flowContext.phrasePresenter, owner.id == request.id {
-            owner.close { outcome in if case .success = outcome { complete(true) } else { complete(false) } }
-          } else { complete(!self.flowContext.phraseAdmission.hasFault && !self.vault.hasCleanupFault) }
+          } else { complete(false) }
         }, settled: { [weak self] confirmed in
           guard let self else { return }
           if !confirmed { self.flowContext.wordDisplayCleanupFault = true }

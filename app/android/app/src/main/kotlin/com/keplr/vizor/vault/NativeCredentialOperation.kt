@@ -406,7 +406,7 @@ internal class NativeCredentialOperation(
         val startedAt = effects.now()
         val result = try {
             if (session.isEmpty() && value.kind in setOf(CredentialKind.SIGNING_APPROVAL,
-                    CredentialKind.ACCOUNT_REVEAL, CredentialKind.PHRASE_VIEW,
+                    CredentialKind.ACCOUNT_REVEAL,
                     CredentialKind.NETWORK_SWITCH)) {
                 session = effects.selectedSession()
             }

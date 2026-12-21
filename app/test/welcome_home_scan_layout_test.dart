@@ -220,7 +220,7 @@ void main() {
       );
       await t.pumpAndSettle();
       app.completePublicSetupEvent();
-      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
       app.notifyListeners();
       await t.pumpAndSettle();
       expect(

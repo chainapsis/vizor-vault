@@ -396,7 +396,6 @@ void main() {
       (CredentialFlow.change, CredentialPurpose.current),
       (CredentialFlow.removal, CredentialPurpose.delete),
       (CredentialFlow.account, CredentialPurpose.authorize),
-      (CredentialFlow.phrase, CredentialPurpose.authorize),
       (CredentialFlow.signing, CredentialPurpose.authorize),
     ]) {
       testWidgets(

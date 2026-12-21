@@ -19,9 +19,6 @@ extension IOSVaultCoordinator.RequestContext {
     case .signingRoundFinish(let owner):
       purpose = .signingRoundFinish
       selected = owner.withToken { request(purpose, $0) } ?? nil
-    case .phrase(let owner):
-      purpose = .phrase
-      selected = owner.withHandle { request(purpose, $0) } ?? nil
     case .pqAccountQr(let owner):
       purpose = .pqAccountQr
       selected = owner.withValue { request(purpose, $0) } ?? nil
@@ -37,7 +34,6 @@ extension IOSVaultCoordinator.RequestContext {
     admissionTicket: IOSRustAdmission.Ticket,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
     protectedStore: IOSVaultStore? = nil,
-    phraseReadAuthorized: (() -> Void)? = nil,
     completion: @escaping IOSVaultCoordinator.NativeCompletion
   ) {
     let operation = IOSVaultCoordinator.Operation(
@@ -114,22 +110,7 @@ extension IOSVaultCoordinator.RequestContext {
               operation, intent: intent, result: .failure(.storage))
             return
           }
-          if case .phrase = intent {
-            guard let phraseReadAuthorized else {
-              self.finishTerminalSelectedReauthorization(operation, result: .success(grant))
-              return
-            }
-            // Keep the unconsumed grant under this operation's cancellation
-            // and original deadline, without blocking the serial worker.
-            operation.phraseRead = { dispatchRead(request.intent, grant) }
-            operation.cancelPhraseRead = { [weak owner = self.owner, access = lifecycleAccess, weak operation] in
-              guard let owner, let operation else { return }
-              owner.contextForLifecycle(access).finishTerminalSelectedReauthorization(operation, result: .success(grant))
-            }
-            phraseReadAuthorized()
-          } else {
             dispatchRead(request.intent, grant)
-          }
         case .failure(let failure):
           // Selected reauthorization authenticates the same fixed Root64 and
           // wallet document as useProtected. Preserve its custody taxonomy so

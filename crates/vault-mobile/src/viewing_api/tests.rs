@@ -71,7 +71,7 @@ fn poisoned_viewing_cleanup_releases_hidden_and_base_owners_and_keeps_poison() {
         vault_api::assert_draft_empty_for_test();
         assert!(crate::ensure_custody_healthy().is_err());
         assert_eq!(
-            crate::vault_phrase_reveal_begin().status,
+            crate::address_api::address_scan_begin().status,
             VaultNativeStatus::Internal
         );
         assert_eq!(

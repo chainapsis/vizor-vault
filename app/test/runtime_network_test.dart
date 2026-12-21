@@ -393,7 +393,6 @@ void main() {
     await app.switchNetwork(true);
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
-    expect(app.canViewRecoveryWords, isFalse);
   });
 
   test(

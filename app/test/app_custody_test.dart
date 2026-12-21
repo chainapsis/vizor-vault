@@ -135,11 +135,6 @@ void main() {
         expect(app.canAttemptRecovery, isFalse);
         await app.begin();
         app.inspectProtection();
-        app.openPhraseView();
-        if (profile != null) {
-          expect(app.stage, AppStage.phraseView);
-          await app.closePhraseView();
-        }
         app.openAccountReveal();
         await launchRecoveryThroughLock(app, RecoveryMode.create);
         expect(app.stage, AppStage.storageBlocked);

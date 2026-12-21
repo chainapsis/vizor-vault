@@ -20,7 +20,6 @@ import 'support/wallet_display_lookup_fake.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
@@ -45,7 +44,6 @@ final class _Rig {
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: requestCamera,
       addressService: address,
@@ -69,7 +67,6 @@ final class _Rig {
   );
   late final walletSelections = vault.sessions;
   final account = RecordingAccountService();
-  final phrase = RecordingPhraseService();
   final request = RecordingSharedSpendService();
   final address = RecordingAddressService();
   final requestCamera = RequestCamera();

@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
@@ -202,51 +201,11 @@ void main() {
     expect(cancels, 0);
     expect(runner.frame, isNull);
   });
-  test('Phrase cancel before purpose observer joins exact authorization child, including rejected competing launch', () async {
-    final client = PlatformPhraseViewClient(credentialOperations: runner);
-    final id = 'a' * 64, other = 'b' * 64;
-    late String child;
-    var parentSettled = false, observations = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      final args = call.arguments as Map;
-      switch (call.method) {
-        case 'launchPhraseView':
-          child = args['operation'] as String;
-          return need(child, 'authorize');
-        case 'cancelPhraseView':
-          parentSettled = true;
-          return {'version': 1, 'id': args['id'], 'status': 'closed'};
-        case 'awaitPhraseViewTerminal':
-          observations++;
-          throw StateError('observer cannot precede authorization');
-      }
-      throw StateError('unexpected public command');
-    });
-    native.onRevoke = (operation) async {
-      expect(parentSettled, isTrue);
-      expect(operation, child);
-      return CredentialDone(
-        operation,
-        const CredentialResult(CredentialOutcome.cancelled, null, false, null),
-      );
-    };
-    final launched = client.launch(id);
-    await flushParent();
-    await expectLater(client.launch(other), throwsA(isA<NativeFailure>()));
-    await client.cancel(other);
-    expect(native.revokes, 0);
-    expect(runner.frame, isNotNull);
-    await client.cancel(id);
-    expect(await launched, PhraseOutcome.cancelled);
-    expect(native.revokes, 1);
-    expect(runner.frame, isNull);
-    expect(observations, 0);
-  });
   test('local exact revoke cannot retire a successor operation', () async {
     final old = 'a' * 64, next = 'b' * 64;
     final first = runner.run(
       old,
-      CredentialFlow.phrase,
+      CredentialFlow.account,
       () async => native.need(old, purpose: CredentialPurpose.authorize),
     );
     await flushParent();
@@ -254,7 +213,7 @@ void main() {
     await first;
     final second = runner.run(
       next,
-      CredentialFlow.phrase,
+      CredentialFlow.account,
       () async => native.need(next, purpose: CredentialPurpose.authorize),
     );
     await flushParent();

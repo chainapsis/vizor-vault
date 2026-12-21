@@ -212,7 +212,6 @@ impl SessionOwner {
         &mut self,
         now: Instant,
     ) -> Result<VaultNativeToken, VaultNativeStatus> {
-        self.clear_expired(now);
         if !self.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
         }
@@ -259,12 +258,8 @@ impl SessionOwner {
     fn address_claim(
         &mut self,
         handle: &VaultNativeToken,
-        now: Instant,
+        _now: Instant,
     ) -> Result<(), VaultNativeStatus> {
-        if self.is_expired(now) {
-            self.state = SessionState::Idle;
-            return Err(VaultNativeStatus::Expired);
-        }
         let SessionState::Address(current) = &mut self.state else {
             return Err(VaultNativeStatus::InvalidHandle);
         };
@@ -282,12 +277,8 @@ impl SessionOwner {
         &mut self,
         handle: &VaultNativeToken,
         computed: Result<VaultAddressVerificationResult, VaultNativeStatus>,
-        now: Instant,
+        _now: Instant,
     ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
-        if self.is_expired(now) {
-            self.state = SessionState::Idle;
-            return Err(VaultNativeStatus::Expired);
-        }
         let SessionState::Address(current) = &mut self.state else {
             return Err(VaultNativeStatus::InvalidHandle);
         };

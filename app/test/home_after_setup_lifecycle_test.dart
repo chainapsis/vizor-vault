@@ -7,15 +7,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 
-import 'support/account_avatar_fakes.dart';
-
-import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
@@ -28,24 +23,6 @@ import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
-import 'support/retirement_fakes.dart';
-
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
-
-class _Names implements AccountDisplayNameClient {
-  bool fail = false;
-  @override
-  Future<AccountDisplayName?> load() async {
-    if (fail) throw StateError('public fixture');
-    return AccountDisplayName.defaultAccount0;
-  }
-
-  @override
-  Future<void> save(AccountDisplayName value) async {}
-  @override
-  Future<void> clear() async {}
-}
 
 class _ExposureApp extends AppController {
   _ExposureApp(
@@ -156,53 +133,6 @@ void main() {
     },
   );
   testWidgets(
-    'a failed name read after phrase return does not reach the reported unavailable-header state',
-    (t) async {
-      final signer = VaultController(CustodyObservationNative());
-      final names = _Names();
-      final phrase = RecordingPhraseService();
-      final app = AppController(
-        signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
-        passphraseService: PassphraseFake(),
-        accountDisplayNameStore: names,
-        networkService: RemovalNetworkService(),
-        phraseService: phrase,
-        accountAvatarStore: MemoryAvatarStore()
-          ..stored = AccountAvatar.profile06,
-      );
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await app.refreshInventory();
-      await host(t, app);
-      expect(app.homeAvatarReady, isTrue);
-      phrase.onLaunch = () async {
-        app.onLifecycle(AppLifecycleState.inactive);
-        app.onLifecycle(AppLifecycleState.hidden);
-        app.onLifecycle(AppLifecycleState.paused);
-        names.fail = true;
-        app.onLifecycle(AppLifecycleState.resumed);
-        return PhraseOutcome.closed;
-      };
-      app.selectSection(AppSection.settings);
-      app.openPhraseView();
-      app.acknowledgePhrase(true);
-      await app.launchPhraseView();
-      app.selectSection(AppSection.home);
-      await t.pumpAndSettle();
-      expect(names.fail, isTrue);
-      expect(phrase.launches, hasLength(1));
-      expect(app.homeAccessUnavailable, isFalse);
-      expect(app.homeAvatarReady, isTrue);
-      expect(find.byType(AccountAvatarImage), findsOneWidget);
-    },
-  );
-  testWidgets(
     'exposure action opens the guide before acknowledging its cause',
     (t) async {
       final signer = VaultController(CustodyObservationNative());
@@ -219,12 +149,12 @@ void main() {
         signer.dispose();
       });
       await app.refreshInventory();
-      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
       await host(t, app);
       await t.tap(find.text(ScreenCopy.recoveryWordsMayBeExposed));
       await t.pumpAndSettle();
       expect(app.stage, AppStage.recoveryGuide);
-      expect(app.seenOnOpen, AppMessage.phraseScreenshotExposure);
+      expect(app.seenOnOpen, AppMessage.recoveryScreenshotExposure);
       expect(app.recoveryMessage, isNull);
     },
   );
@@ -234,7 +164,7 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await t.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -253,12 +183,12 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       rig.app.acknowledgeHomeAttention(rig.app.pendingHomeAttention!);
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       expect(rig.app.pendingHomeAttention, isNull);
       rig.app.recoveryMessage = null;
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       expect(rig.app.pendingHomeAttention, isNotNull);
     },
   );

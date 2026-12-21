@@ -121,7 +121,6 @@ class _RecordingSecurityLog implements SecurityLogClient {
 
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
-    ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
     (
       'Unlock passphrase account',
       VaultSemanticIds.passphraseEntry,
@@ -775,14 +774,12 @@ void main() {
           final blocked = <String>{
             if (online) ...[
               VaultSemanticIds.settingsConnectWallet,
-              VaultSemanticIds.phraseEntry,
               VaultSemanticIds.passphraseEntry,
             ],
           };
           const allRows = [
             VaultSemanticIds.settingsName,
             VaultSemanticIds.settingsConnectWallet,
-            VaultSemanticIds.phraseEntry,
             VaultSemanticIds.passphraseEntry,
             VaultSemanticIds.settingsAddWallet,
             VaultSemanticIds.settingsLockWallet,
@@ -823,7 +820,6 @@ void main() {
                   !blocked.contains(id) &&
                   [
                     VaultSemanticIds.settingsName,
-                    VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
                     VaultSemanticIds.settingsSigning,
                     VaultSemanticIds.retirementEntry,
@@ -849,9 +845,6 @@ void main() {
             if (hidden) {
               expect(find.textContaining('Removes only'), findsNothing);
               expect(reads, (1, 0, 0));
-              expect(app.canViewRecoveryWords, isFalse);
-              app.openPhraseView();
-              await app.launchPhraseView();
               expect(await app.readVaultUnlockSettings(), vault.unlockSettings);
               expect(await app.readVaultSigningSettings(), isNull);
               // B reads its own in-memory log through the same session.
@@ -1607,15 +1600,15 @@ void main() {
       platform: TargetPlatform.android,
     );
     final phrase = tester.renderObject<RenderParagraph>(
-      find.text('Show secret passphrase'),
+      find.text('Unlock passphrase account'),
     );
-    const phraseLabel = 'Show secret passphrase';
+    const phraseLabel = 'Unlock passphrase account';
     final phraseStart = phraseLabel.indexOf('passphrase');
     expect(
       phrase.getBoxesForSelection(
         TextSelection(
           baseOffset: phraseStart,
-          extentOffset: phraseLabel.length,
+          extentOffset: phraseStart + "passphrase".length,
         ),
       ),
       hasLength(1),
@@ -1834,7 +1827,7 @@ void main() {
       expect(find.text('Add more vaults'), findsNothing);
       expect(find.text('Add another vault'), findsOneWidget);
       expect(find.text('Lock Vizor Vault'), findsOneWidget);
-      final label = find.text('Show secret passphrase');
+      final label = find.text('Unlock passphrase account');
       expect(
         tester.widget<Text>(label).style!.fontSize,
         tester.element(label).type.callout.fontSize,

@@ -72,14 +72,12 @@ final class _WalletInventory {
     if (!_app.networkBusy &&
         !_app.recoveryBusy &&
         !authenticating &&
-        !_app.phraseBusy &&
         !_app.passphraseBusy &&
         !_app.accountBusy &&
         !_app._retirement.pending &&
         _app.stage != AppStage.requestReview &&
         _app.stage != AppStage.unifiedScan &&
         _app.stage != AppStage.addressCheck &&
-        _app.stage != AppStage.phraseView &&
         _app.stage != AppStage.accountReveal &&
         _app.stage != AppStage.recoveryGuide &&
         _app.stage != AppStage.retirement) {
@@ -370,7 +368,6 @@ final class _WalletInventory {
       _app.sessionProjection.recordOpenedEntry(openedEntry!);
       _app.passphraseMessage = null;
       _app.accountMessage = null;
-      _app.phraseMessage = null;
     } else if (entryRequested) {
       _app.sessionProjection.retireEntry();
       _app.displayOwner.retire();
@@ -442,8 +439,7 @@ final class _WalletInventory {
       );
     } else if (settledInventory.state == VaultState.locked &&
         _app.stage != AppStage.requestReview &&
-        _app.stage != AppStage.accountReveal &&
-        _app.stage != AppStage.phraseView) {
+        _app.stage != AppStage.accountReveal) {
       _app._dispatch(AppEvent.inventoryReady);
     }
     if (!_app._setupCleanupFault &&
@@ -453,7 +449,6 @@ final class _WalletInventory {
         settledInventory?.state == VaultState.locked &&
         (_app._establishedProfile == null ||
             settledInventory?.profile == _app._establishedProfile)) {
-      if (_app.stage != AppStage.phraseView) _app._phraseAttemptFailure = null;
       _app.sessionProjection.clearEntryInspectionFailure();
       _app.sessionProjection.recordEstablishedProfile(
         settledInventory!.profile,

@@ -64,10 +64,10 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       final old = rig.app.pendingHomeAttention!;
       rig.app.recoveryMessage = null;
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       final next = rig.app.pendingHomeAttention!;
       expect(next.occurrence, isNot(same(old.occurrence)));
       rig.app.acknowledgeHomeAttention(old);
@@ -75,7 +75,7 @@ void main() {
       rig.app.acknowledgeHomeAttention(next);
       expect(rig.app.pendingHomeAttention, isNull);
       // The cause is retained for its other existing consumers.
-      expect(rig.app.recoveryMessage, AppMessage.phraseInterrupted);
+      expect(rig.app.recoveryMessage, AppMessage.recoveryInterrupted);
     },
   );
   test('returning from guidance preserves a newer exposure notice', () async {
@@ -83,18 +83,18 @@ void main() {
     addTearDown(rig.dispose);
     final app = rig.app;
     await app.refreshInventory();
-    app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
     final shown = app.pendingHomeAttention!;
     await app.reviewRecoveryWordExposure();
     expect(app.stage, AppStage.recoveryGuide);
     app.recoveryMessage = null;
-    app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
     await app.closeRecoveryGuide();
     expect(app.stage, AppStage.shell);
     app.acknowledgeHomeAttention(shown);
     final current = app.pendingHomeAttention!;
     expect(current.occurrence, isNot(same(shown.occurrence)));
-    expect(current.appMessage, AppMessage.phraseScreenshotExposure);
+    expect(current.appMessage, AppMessage.recoveryScreenshotExposure);
     app.acknowledgeHomeAttention(current);
     expect(app.pendingHomeAttention, isNull);
     expect(app.recoveryMessage, isNull);
@@ -153,10 +153,10 @@ void main() {
       expect(app.requests.hasUnconfirmedResponse, isTrue);
       final unconfirmed = app.pendingHomeAttention!;
       expect(unconfirmed.kind, HomeAttentionKind.unconfirmed);
-      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
       expect(
         app.pendingHomeAttention!.appMessage,
-        AppMessage.phraseScreenshotExposure,
+        AppMessage.recoveryScreenshotExposure,
       );
       await app.openUnifiedScan();
       final session = unified.session;
@@ -293,7 +293,7 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
       rig.app.selectSection(AppSection.settings);
@@ -317,13 +317,13 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       rig.app.recoveryMessage = AppMessage.accountDisplayFailed;
       rig.app.selectSection(AppSection.home);
       await tester.pumpAndSettle();
       expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
         findsOneWidget,
       );
       await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
@@ -345,7 +345,7 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       Set<String> identifiers() {
         final result = <String>{};
@@ -643,11 +643,11 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
         findsOneWidget,
       );
       final dial = find.bySemanticsIdentifier(
@@ -665,7 +665,7 @@ void main() {
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsNothing);
       rig.app.recoveryMessage = null;
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       rig.app.selectSection(AppSection.home);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
@@ -706,7 +706,7 @@ void main() {
     final rig = RetirementRig();
     addTearDown(rig.dispose);
     await rig.app.refreshInventory();
-    rig.app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    rig.app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
     await mount(tester, rig);
     expect(find.byType(BottomSheet), findsOneWidget);
     await tester.tap(find.text('Secret passphrase may be exposed'));

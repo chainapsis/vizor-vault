@@ -28,19 +28,6 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
     private fun signal(source: Int, session: ByteArray, localDay: Int, facts: Int): LifecycleResult =
         relay { NativeBridge.securitySignal(source, session, localDay, facts) }
 
-    fun beginPhraseView(): Long =
-        event(SecurityEvent.BEGIN, activity.get()?.securityLogFacts() ?: 0, SecuritySource.PHRASE_PUBLISHED.toLong(), 0).ticket
-
-    fun endPhraseView(ticket: Long) {
-        if (ticket == 0L) return
-        event(SecurityEvent.END, activity.get()?.securityLogFacts() ?: 0, ticket, log.currentDay())
-    }
-
-    fun cancelPhraseView(ticket: Long) {
-        if (ticket == 0L) return
-        event(SecurityEvent.CANCEL, 0, ticket, 0)
-    }
-
     fun recordCompletedSetup(mode: RecoveryMode) {
         val source = if (mode == RecoveryMode.CREATE) {
             SecuritySource.SETUP_CREATED

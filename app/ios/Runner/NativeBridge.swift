@@ -243,8 +243,6 @@ final class NativeBridge {
   private var setupFlow: IOSSetupFlowOwner?
   #if DEBUG
   #endif
-  private let phraseAdmission = IOSRecoveryAdmission()
-  private var phrasePresenter: IOSPhraseDisplayOwner?
   // The vault owns the response buffer until discard or cancellation. Never
   // copy it into Flutter while Face ID is still returning the scene to us.
   private var accountAuthorizationReady: ((Bool) -> Void)?
@@ -267,11 +265,9 @@ final class NativeBridge {
     ready(!cancel)
   }
 
-  private var phraseAuthorizationReady: (() -> Void)?
   private var wordDisplayBorrow: IOSWordDisplayBorrow?
   private var wordDisplayEngine: ObjectIdentifier?
   private var quizAdvancePending = false
-  private var completedPhraseParents: [String] = []
   private let passphraseAdmission = IOSRecoveryAdmission()
   private var extraWordInput: IOSExtraWordInputOwner?
 
@@ -301,8 +297,6 @@ final class NativeBridge {
     var rustProtectedRelay: IOSRustProtectedRelay { owner.rustProtectedRelay }
     var privacyCover: IOSAppPrivacyCover { owner.privacyCover }
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
-    var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
-    var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var responseDisplayId: String? { owner.responseDisplayId }
     var securityLogObserver: IOSWalletSecurityLogObserver { owner.securityLogObserver }
@@ -400,7 +394,6 @@ final class NativeBridge {
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
-    var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
     var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
@@ -465,7 +458,6 @@ final class NativeBridge {
   private(set) lazy var unifiedScans: IOSUnifiedScanCoordinator = makeUnifiedScans(
     privateWorkEffects: privateWorkEffects)
 
-  var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool {
@@ -473,7 +465,7 @@ final class NativeBridge {
       nativePresentationPending || sessionNativeCleanupFault
   }
   private var nativePresentationPending: Bool {
-    phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
+    passphraseAdmission.unavailable || hasAccountReveal ||
       responseDisplayId != nil || recoveryAdmission.isBusy || vault.isBusy
   }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
@@ -529,7 +521,7 @@ final class NativeBridge {
   }
   private var nonWordCoreCleanupFault: Bool {
     multiWalletCleanupFault || recoveryAdmission.hasFault ||
-      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+      passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   private var coreCleanupFault: Bool {
     wordDisplayCleanupFault || nonWordCoreCleanupFault || cameraAdapter.hasCleanupFault()
@@ -620,7 +612,7 @@ final class NativeBridge {
   /// Native work that Rust's registry cannot describe on its own.
   private var osOperationActive: Bool {
     storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
-      phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
+      passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
   func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
@@ -1000,8 +992,6 @@ final class NativeBridge {
       parent = signingRounds.operation?.storageOwner.privateWork?.ticket ?? 0
     case .pqAccountQr:
       kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL; parent = 0
-    case .phrase:
-      kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW; parent = 0
     }
     startRustSelectedCredential(
       kind: kind, parent: parent, material: request.intent,
@@ -1053,7 +1043,7 @@ final class NativeBridge {
     guard recoveryPresentationSource() != nil else {
       completion(.failure(.inactive)); return
     }
-    // Account reveal, phrase view, and network switch pass VAULT_ADMIT_START
+    // Account reveal and network switch pass VAULT_ADMIT_START
     // before reserving their own storage root. Do not report that own root
     // back to Rust's decide_start as a conflicting owner.
     let selfOwnedFacts = parent == 0 && !storageGate.removalPending
@@ -1087,7 +1077,6 @@ final class NativeBridge {
       lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     }
     wordDisplayEngine = nil
-    phraseAuthorizationReady = nil
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
       view.endEditing(true); view.isHidden = true
@@ -1128,11 +1117,8 @@ final class NativeBridge {
         } else if method == "privacyReady" {
           if self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizDisplayActive == true { reply(["version": 1, "status": "unsafe"]) }
           else {
-            self.privacyCover.ready(fields: fields, packet: packet) { [weak self] value in
+            self.privacyCover.ready(fields: fields, packet: packet) { value in
               reply(value)
-              if value["status"] as? String == "released" {
-                DispatchQueue.main.async { [weak self] in self?.phraseAuthorizationReady?() }
-              }
             }
           }
         } else {
@@ -1260,17 +1246,7 @@ final class NativeBridge {
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
-    var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
-    var phrasePresenter: IOSPhraseDisplayOwner? {
-      get { owner.phrasePresenter }
-      nonmutating set { owner.phrasePresenter = newValue }
-    }
-    var phraseAuthorizationReady: (() -> Void)? {
-      get { owner.phraseAuthorizationReady }
-      nonmutating set { owner.phraseAuthorizationReady = newValue }
-    }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
-    var completedPhraseParents: [String] { owner.completedPhraseParents }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
     var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
@@ -1303,11 +1279,6 @@ final class NativeBridge {
     #if DEBUG
     var testCapabilities: (() -> [String: Any])? { owner.testCapabilities }
     #endif
-
-    func appendCompletedPhrase(_ id: String) {
-      owner.completedPhraseParents.append(id)
-      if owner.completedPhraseParents.count > 8 { owner.completedPhraseParents.removeFirst() }
-    }
 
     func bootstrapExperimentalSettings() { owner.bootstrapExperimentalSettings() }
     func sessionDeliveryDidFail() { owner.sessionDeliveryDidFail() }

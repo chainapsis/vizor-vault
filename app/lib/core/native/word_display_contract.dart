@@ -34,14 +34,13 @@ final class SetupDisplaySuspended implements Exception {
 
 /// Correlation with the existing purpose, never a read grant or display ticket.
 final class WordDisplayRequest {
-  const WordDisplayRequest.phrase(this.id) : generation = null, revision = null;
   const WordDisplayRequest.setup(this.id, this.generation, this.revision);
   final String id;
   final int? generation, revision;
   bool get setup => generation != null;
   bool get valid =>
       credentialOperationId(id) &&
-      (setup ? _positive(generation) && _positive(revision) : revision == null);
+      _positive(generation) && _positive(revision);
   Map<String, Object> get fields => {
     'version': 1,
     'id': id,
@@ -49,7 +48,7 @@ final class WordDisplayRequest {
     if (setup) 'revision': revision!,
   };
   String method(String action) =>
-      'wordDisplay.${setup ? 'setup' : 'phrase'}.$action';
+      'wordDisplay.setup.$action';
 }
 
 bool _positive(int? value) =>

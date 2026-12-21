@@ -125,20 +125,6 @@ internal fun addressVerificationPacket(address: ByteArray = syntheticReceiveAddr
 }.array()
 
 internal class SyntheticVaultNative : VaultNativeAccess {
-    var phraseReveals = 0
-    var phrasePacketOverride: ByteArray? = null
-    var afterPhrase: (() -> Unit)? = null
-    val phrasePackets = mutableListOf<ByteArray>()
-    val phraseHandles = mutableListOf<ByteArray>()
-    override fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray {
-        phraseReveals++
-        secretReferences.add(payload)
-        phraseHandles.add(handle)
-        val result = phrasePacketOverride?.copyOf() ?: ByteArray(52).also { it[51] = 102 }
-        phrasePackets.add(result)
-        afterPhrase?.invoke()
-        return result
-    }
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var restores = 0

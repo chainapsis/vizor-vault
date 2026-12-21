@@ -15,7 +15,6 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             READ_ORDINARY_SIGN
                 | READ_SHARED_SPEND_FINISH
                 | READ_SIGNING_ROUND_FINISH
-                | READ_PHRASE
                 | READ_PQ_ACCOUNT_QR
         ) || intent[1..] == EMPTY_TOKEN
         {

@@ -8,7 +8,6 @@
 //! drop its grant before this module can take it, or refuse the late result.
 
 use super::*;
-use crate::viewing_api::word_borrow::SETUP_BORROW_KIND_PHRASE;
 use crate::wallet_api::steps;
 use zeroize::Zeroizing;
 
@@ -39,62 +38,6 @@ impl Drop for AuthorizedReadGrant {
         }
         let _ = cancel_wallet(Some(Arc::clone(&self.grant)));
     }
-}
-
-/// Single seam with S5a's process word borrow for the phrase view entry.
-/// `vault_work_end` settles a dead owner through
-/// `WordBorrows::release_owner_gone(ticket)`, so this side only opens and
-/// consumes the exact ticket's borrow once after the authorized read.
-fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNativeStatus {
-    if payload.len() != vault_store::native_vault::PAYLOAD_BYTES || ticket == 0 {
-        return VaultNativeStatus::InvalidInput;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let revision = {
-        let Some(flow) = owner.flows.operation.current(ticket) else {
-            return VaultNativeStatus::InvalidHandle;
-        };
-        if flow.kind != VAULT_CREDENTIAL_KIND_PHRASE_VIEW
-            || flow.active()
-            || flow.release.reason().is_some()
-            || flow.expired(now_ms)
-        {
-            return VaultNativeStatus::ViewingStale;
-        }
-        if owner.flows.words.view_for(ticket).is_some() {
-            return VaultNativeStatus::ViewingStale;
-        }
-        flow.revision
-    };
-    let generation = match owner
-        .flows
-        .words
-        .open(ticket, revision, SETUP_BORROW_KIND_PHRASE, 0)
-    {
-        Ok(generation) => generation,
-        Err(crate::viewing_api::word_borrow::BorrowRefusal::Busy)
-        | Err(crate::viewing_api::word_borrow::BorrowRefusal::Stale) => {
-            return VaultNativeStatus::ViewingStale;
-        }
-        Err(crate::viewing_api::word_borrow::BorrowRefusal::Fenced) => {
-            return VaultNativeStatus::Internal;
-        }
-    };
-    if owner
-        .flows
-        .words
-        .consume(ticket, revision, generation)
-        .is_err()
-        || !owner
-            .flows
-            .words
-            .open_at(ticket, revision, SETUP_BORROW_KIND_PHRASE)
-    {
-        return VaultNativeStatus::Internal;
-    }
-    VaultNativeStatus::Ok
 }
 
 pub(super) unsafe fn authorized_read(
@@ -143,7 +86,6 @@ pub(super) unsafe fn authorized_read(
             flow.kind,
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
                 | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-                | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
                 | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
         );
         let completed = matches!(
@@ -203,12 +145,6 @@ pub(super) unsafe fn authorized_read(
             || flow.expired(now_ms)
         {
             return empty_work(VaultNativeStatus::ViewingStale);
-        }
-    }
-    if kind == VAULT_CREDENTIAL_KIND_PHRASE_VIEW {
-        let status = begin_phrase_word_view(ticket, payload.as_slice(), now_ms);
-        if status != VaultNativeStatus::Ok {
-            return empty_work(status);
         }
     }
     VaultCredentialWork {

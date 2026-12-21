@@ -485,24 +485,6 @@ pub(super) const SITES: &[Site] = &[
     },
     Site {
         target: Target::Both,
-        name: "phraseReadFailure",
-        doc: "Phrase reveal after validating the empty error payload.",
-        unknown: Local("storage"),
-        action: policy! {
-            Own => [Pending, Expired, InvalidLease, Internal],
-            Native => [InvalidInput, InvalidHandle, Unavailable],
-            Local("storage") => [
-                Ok, BindingMismatch, SigningFailed, ResponseLimit, NetworkMismatch, ResourceLimit,
-                ViewingUnavailable, ViewingStale, PassphraseMismatch, UnsupportedSapling,
-                ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
-                UnsupportedVersion, RetiredRequest, BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
-                ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
-            ],
-        },
-    },
-    Site {
-        target: Target::Both,
         name: "recoveryFailure",
         doc: "Recovery draft result.",
         unknown: Native,

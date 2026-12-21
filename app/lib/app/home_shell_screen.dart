@@ -244,7 +244,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (attention.appMessage ==
-                      AppMessage.phraseScreenshotExposure)
+                      AppMessage.recoveryScreenshotExposure)
                     _HomeGuidanceAction(
                       label: ScreenCopy.recoveryWordsMayBeExposed,
                       identifier: VaultSemanticIds.recoveryExposure,

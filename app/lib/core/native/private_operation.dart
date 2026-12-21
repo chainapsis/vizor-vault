@@ -2,7 +2,6 @@ enum PrivateOperationKind {
   network,
   experimentalPreference,
   recovery,
-  phrase,
   passphrase,
   account,
   request,

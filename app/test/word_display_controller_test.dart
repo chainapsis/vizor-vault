@@ -17,7 +17,7 @@ Future<void> flushWords() async {
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  final request = WordDisplayRequest.phrase('a' * 64);
+  final request = WordDisplayRequest.setup('a' * 64, 2, 3);
   late WordDisplayActor native;
   late WordDisplayController controller;
   var current = true;

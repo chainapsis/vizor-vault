@@ -42,7 +42,7 @@ final class _WalletNotices {
         const {
           AppMessage.accountDisplayFailed,
           AppMessage.remainingRequestsCancelled,
-          AppMessage.phraseScreenshotExposure,
+          AppMessage.recoveryScreenshotExposure,
         }.contains(recoveryMessage)) {
       return recovery();
     }
@@ -87,5 +87,5 @@ final class _WalletNotices {
       recoveryMessage == AppMessage.appSettingsUnavailable ||
       recoveryMessage == AppMessage.accountDisplayFailed ||
       recoveryMessage == AppMessage.remainingRequestsCancelled ||
-      recoveryMessage == AppMessage.phraseScreenshotExposure;
+      recoveryMessage == AppMessage.recoveryScreenshotExposure;
 }

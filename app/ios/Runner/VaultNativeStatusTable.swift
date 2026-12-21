@@ -900,45 +900,6 @@ enum VaultNativeStatusTable {
     }
   }
 
-  /// Phrase reveal after validating the empty error payload.
-  static func phraseReadFailure(_ status: UInt32) -> IOSVaultFailure {
-    switch status {
-    case 0: return .storage // Ok
-    case 1: return .native // InvalidInput
-    case 2: return .native // InvalidHandle
-    case 3: return .storage // BindingMismatch
-    case 4: return .busy // Pending
-    case 5: return .expired // Expired
-    case 6: return .cancelled // InvalidLease
-    case 7: return .native // Unavailable
-    case 8: return .storage // SigningFailed
-    case 9: return .storage // Internal
-    case 10: return .storage // ResponseLimit
-    case 11: return .storage // NetworkMismatch
-    case 13: return .storage // ResourceLimit
-    case 14: return .storage // ViewingUnavailable
-    case 15: return .storage // ViewingStale
-    case 16: return .storage // PassphraseMismatch
-    case 19: return .storage // UnsupportedSapling
-    case 20: return .storage // ConsensusBranchExpiry
-    case 21: return .storage // OneTimeAddressVerificationDisabled
-    case 22: return .storage // UnsupportedRequest
-    case 23: return .storage // UnsupportedVersion
-    case 24: return .storage // BackupMismatch
-    case 25: return .storage // BackupExhausted
-    case 26: return .storage // RoundContinuationUnavailable
-    case 27: return .storage // ExternalSaplingRecipient
-    case 28: return .storage // OrchardInflow
-    case 29: return .storage // SaplingNewFunds
-    case 30: return .storage // MixedPurpose
-    case 31: return .storage // ExpiryOutOfRange
-    case 33: return .storage // PqTransparentNotOwned
-    case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
-    default: return .storage
-    }
-  }
-
   /// Recovery draft result.
   static func recoveryFailure(_ status: UInt32) -> IOSVaultFailure {
     switch status {
@@ -1332,6 +1293,5 @@ enum IOSSelectedReauthorizationPurpose: UInt8, CaseIterable {
   case ordinarySign = 1
   case sharedSpendFinish = 2
   case signingRoundFinish = 3
-  case phrase = 4
   case pqAccountQr = 6
 }

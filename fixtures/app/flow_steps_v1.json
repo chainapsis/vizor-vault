@@ -55,8 +55,8 @@
   ],
   "flows": [
     {
-      "kind": 6,
-      "name": "credential.phrase",
+      "kind": 5,
+      "name": "credential.account",
       "purpose": 6,
       "steps": [
         {
@@ -572,7 +572,7 @@
       ]
     },
     {
-      "kind": 6,
+      "kind": 5,
       "name": "credential.cancel",
       "purpose": 6,
       "steps": [

@@ -88,10 +88,10 @@ void main() {
           });
           await app.refreshInventory();
           if (scene == 'recovery') {
-            app.recoveryMessage = AppMessage.phraseInterrupted;
+            app.recoveryMessage = AppMessage.recoveryInterrupted;
           }
           if (scene == 'exposure') {
-            app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+            app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
           }
           if (scene == 'scan-failure') {
             await app.openUnifiedScan();

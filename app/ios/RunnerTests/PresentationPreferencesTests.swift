@@ -852,38 +852,26 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(calls[1].2, 3)
   }
 
-  func testRelaySetupFlushAndPhraseHooksUseFactsAndLocalDay() {
+  func testRelaySetupAndFlushUseFactsAndLocalDay() {
     var calls: [(UInt32, UInt32, UInt64, UInt32)] = []
     let host = TestSecurityLogHost()
     host.facts = VAULT_FACT_FOREGROUND
-    var ticket: UInt64 = 0
     let observer = IOSWalletSecurityLogObserver(bridge: host, log: testLog(),
       event: { event, facts, arg, day in
         calls.append((event, facts, arg, day))
-        if event == VAULT_SECURITY_EVENT_BEGIN { ticket += 1; return securityLifecycle(ticket: ticket) }
         return securityLifecycle(flags: event == VAULT_SECURITY_EVENT_RECORD ? VAULT_SECURITY_FLAG_LOG_FLUSH : 0)
       }, signal: { _, _, _, _ in securityLifecycle() })
     observer.recordCompletedSetup(mode: .create)
     observer.recordCompletedSetup(mode: .restore)
     observer.flushPending()
-    let started = observer.beginPhraseView()
-    observer.endPhraseView(started)
-    let other = observer.beginPhraseView()
-    observer.cancelPhraseView(other)
     XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_EVENT_RECORD,
-      VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END,
-      VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
-    guard calls.count == 7 else { return }
+      VAULT_SECURITY_EVENT_FLUSH_PENDING])
+    guard calls.count == 3 else { return }
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_CREATED))
     XCTAssertEqual(calls[1].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_RESTORED))
     XCTAssertEqual(calls[0].3, 20_000)
     XCTAssertEqual(calls[2].2, 0)
     XCTAssertEqual(calls[2].3, 20_000)
-    XCTAssertEqual(calls[4].2, started)
-    XCTAssertEqual(calls[4].3, 20_000)
-    XCTAssertEqual(calls[6].2, other)
-    XCTAssertEqual(calls[6].1, 0)
-    XCTAssertEqual(calls[6].3, 0)
   }
 
   func testRelaySignalMapsKindsSchedulesFlushAndRejectsBadArguments() {

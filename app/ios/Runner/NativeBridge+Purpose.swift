@@ -21,7 +21,7 @@ extension NativeBridge {
 
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
-    "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
+    "launchVaultPasscodeChange", "launchVaultRetirement",
     "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount",
     "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
@@ -262,17 +262,6 @@ extension NativeBridge {
       default: failure = .recoveryInterrupted
       }
       routing.setupFlow?.interrupt(failure)
-    case "launchPhraseView":
-      if let parentID {
-        if let phrase = routing.phrasePresenter, phrase.id == parentID {
-          if reason == nil { phrase.close() }
-          else {
-            phrase.interrupt(reason == "capture" ? .screenCaptureActive : reason == "screenshot" ? .screenshotTaken :
-              reason == "expired" ? .expired : .phraseInterrupted)
-          }
-        }
-        else { vault.closePhrase(id: parentID) { _ in } }
-      }
     case "finishSharedSpend":
       // The credential result rolls back its exact signing lease before the
       // review resumes. Terminal exits keep the parent until that callback drains.
@@ -480,110 +469,6 @@ extension NativeBridge {
         case VAULT_LIFECYCLE_REPLY_NOT_OPEN: result(["version": 1, "id": id, "status": "absent"])
         case VAULT_LIFECYCLE_REPLY_INTERRUPTED: result(Self.flutterError(code: "vault_cancelled", message: "Vault did not close."))
         default: result(Self.flutterError(code: "vault_storage", message: "Vault did not close."))
-        }
-      }
-    case "launchPhraseView":
-      guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid phrase viewing request.")); return
-      }
-      guard !routing.completedPhraseParents.contains(id) else {
-        result(Self.flutterError(code: "vault_cancelled", message: "Phrase viewing already ended.")); return
-      }
-      guard !refuses(VAULT_ADMIT_START, result, "Phrase viewing is unavailable now.") else { return }
-      guard accountDisplayIsSafe, let presenter = routing.recoveryPresentationSource(), presenter.viewIfLoaded?.window != nil,
-            !presenter.isBeingDismissed, !presenter.isBeingPresented, presenter.presentedViewController == nil else {
-        result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
-      }
-      let root: IOSVaultStorageGate.Owner
-      do { root = try storageGate.reserveOwner() }
-      catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
-        message: "Phrase viewing is unavailable now.")); return }
-      if let failure = routing.phraseAdmission.reserve() {
-        root.close()
-        result(Self.flutterError(failure: failure, message: "Phrase viewing is unavailable now.")); return
-      }
-      guard routing.credentialMessenger != nil,
-            let credentialID = routing.rustCredentialRelay.pendingParentID else {
-        root.close(); routing.phraseAdmission.finish(.failure(.cancelled))
-        result(Self.flutterError(code: "vault_cancelled", message: "Phrase authorization is no longer current.")); return
-      }
-      var authenticated = false
-      var phrasePublished = false
-      var presented: IOSPhraseDisplayOwner!
-      let securityLogTicket = routing.securityLogObserver.beginPhraseView()
-      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        if CoverageDevice.enabled { CoverageDevice.post("phrase-published") }
-        #endif
-        guard let self, !phrasePublished, securityLogTicket != 0 else { return }
-        phrasePublished = true
-        self.routing.securityLogObserver.endPhraseView(securityLogTicket)
-      }) { [weak self] completion in
-        guard let self else { return }
-        if !phrasePublished { self.routing.securityLogObserver.cancelPhraseView(securityLogTicket) }
-        if self.routing.phrasePresenter === presented { self.routing.phrasePresenter = nil; self.routing.phraseAuthorizationReady = nil }
-        self.routing.phraseAdmission.finish(completion)
-        if self.routing.wordDisplayBorrow?.request.id == id {
-          let cause: String
-          switch completion {
-          case .success: cause = "closed"
-          case .failure(let failure): cause = IOSWordDisplayBorrow.reason(failure)
-          }
-          self.routing.wordDisplayBorrow?.end(cause)
-        }
-        self.routing.privacyCover.observeOperationSettlement()
-        self.routing.appendCompletedPhrase(id)
-        if !authenticated {
-          if case .failure(let failure) = completion {
-            result(Self.flutterError(failure: failure, message: "Phrase authorization did not complete."))
-          } else { result(["version": 1, "id": id, "status": "cancelled"]) }
-        }
-      }
-      presented = owner
-      rustAdmission.transition { routing.phrasePresenter = owner }
-      guard routing.privateWorkEffects.bind(VAULT_WORK_CREDENTIAL, root: root,
-        protect: { [weak self] in self?.routing.recoveryAdmission.latchFault(); self?.routing.privacyCover.require() },
-        retire: { [weak owner] _ in owner?.interrupt() }) != nil else {
-        owner.interrupt(.busy); return
-      }
-      owner.prepare { [weak self, weak owner] in
-        guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-              self.routing.rustCredentialRelay.pendingParentID == credentialID,
-              !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID) else { owner?.close(); return }
-        // Keep the original bounded grant while the existing global public
-        // frame becomes safe. No W borrow or new acknowledgement is introduced.
-        self.routing.phraseAuthorizationReady = { [weak self, weak owner] in
-          guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-                self.routing.rustCredentialRelay.pendingParentID == credentialID,
-                !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID),
-                self.vault.phrasePresentationIsCurrent(id: id),
-                self.lifecycleGate.ticketIfActive() != nil,
-                !self.routing.privacyCover.requiresCover else { return }
-          self.routing.phraseAuthorizationReady = nil
-          guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
-          authenticated = true
-          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-          if CoverageDevice.enabled { CoverageDevice.post("phrase-authorized") }
-          #endif
-          result(["version": 1, "id": id, "status": "readAuthorized"])
-        }
-        self.routing.phraseAuthorizationReady?()
-      }
-    case "cancelPhraseView":
-      guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid phrase viewing cancellation.")); return
-      }
-      guard let presenter = routing.phrasePresenter, presenter.id == id else {
-        if routing.phraseAdmission.hasFault || vault.hasCleanupFault {
-          result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
-        } else { result(["version": 1, "id": id, "status": "absent"]) }
-        return
-      }
-      if routing.wordDisplayBorrow?.request.id == id { routing.wordDisplayBorrow?.cancel() }
-      presenter.close { cleanup in
-        switch cleanup {
-        case .success: result(["version": 1, "id": id, "status": "closed"])
-        case .failure: result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
         }
       }
     case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "awaitSetupCompletion", "awaitSetupTermination":

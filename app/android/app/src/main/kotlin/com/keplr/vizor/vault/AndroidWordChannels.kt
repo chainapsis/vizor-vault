@@ -4,7 +4,7 @@ import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.embedding.engine.FlutterEngine
 
-/** Routes recovery and extra-word input, setup quizzes and authorized phrase display.
+/** Routes recovery and extra-word input, setup quizzes and setup word display.
  * The activity host retains the live scopes, input owners and display borrow.
  */
 internal class AndroidWordChannels(
@@ -25,9 +25,7 @@ internal class AndroidWordChannels(
             parent.receiveDisplay(method, request, reply)
             return
         }
-        val owner = host.wordDisplay
-        if (owner == null) reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
-        else owner.receive(flutterEngine, request, method.endsWith(".consume"), reply)
+        reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST))
     }
 
     private fun receiveExtraWordInput(method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
@@ -134,99 +132,6 @@ internal class AndroidWordChannels(
         } catch (error: Exception) { failed(AndroidVaultStore.failureCode(error)) }
     }
 
-    internal fun presentPhrase(id: String, admission: CredentialOperationAdmission? = null,
-        completion: (Result<Unit>) -> Unit) {
-        val engine = host.credentialFlutterEngine
-        if (admission == null || engine == null) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))); return
-        }
-        val scope = try { host.reserveScope(ScopeKind.PHRASE, id) }
-            catch (error: Exception) { completion(Result.failure(error)); return }
-        val child = try { admission.admitNative(
-            { host.nativeScope === scope && scope.owner.isCurrent && host.credentialFlutterEngine === engine },
-            { if (host.nativeScope === scope) host.wordDisplay?.interrupt() })
-        } catch (failure: Exception) { host.finishScope(scope, true) { completion(Result.failure(failure)) }; return }
-        scope.credential = child
-        scope.committed = true
-        val request = WordDisplayRequest(id)
-        val securityLogTicket = activity.beginPhraseViewLog()
-        var phrasePublished = false
-        var authorized = false
-        lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(host.privateWorkEffects, request, engine,
-            admission = {
-                when {
-                    host.nativeScope !== scope || !scope.owner.isCurrent || host.wordDisplay !== display -> WordDisplayFailure.STALE_READ
-                    !authorized -> WordDisplayFailure.DENIED
-                    host.custodyFault -> WordDisplayFailure.CLEANUP_UNCERTAIN
-                    !wordDisplaySafe(engine) -> WordDisplayFailure.INACTIVE
-                    else -> null
-                }
-            },
-            read = { reply ->
-                host.idlePreferences.beginSecret(display)
-                activity.nativeVault.consumePhrase(id) { result ->
-                    reply(result.mapCatching { packet ->
-                        val words = AndroidPhraseWords(checkNotNull(packet))
-                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close,
-                            published = {
-                                phrasePublished = true
-                                activity.endPhraseViewLog(securityLogTicket)
-                            })
-                    })
-                }
-            },
-            closeNative = { _, done ->
-                if (!phrasePublished) activity.cancelPhraseViewLog(securityLogTicket)
-                if (host.wordDisplay === display) host.phraseAuthorizationReady = null
-                activity.nativeVault.closePhrase(id) { cleanup ->
-                    val clean = cleanup.isSuccess && !host.custodyFault
-                    if (!clean) host.phraseFault = true
-                    host.finishScope(scope, clean) { host.idlePreferences.endSecret(display); done(clean) }
-                }
-            }, settled = ::wordBorrowSettled)
-        host.wordDisplay = display
-        host.phraseStarting = true
-        try {
-            val deadline = protectedActionDeadline(android.os.SystemClock.elapsedRealtime())
-                ?: throw VaultFailure(VaultFailureCode.EXPIRED)
-            activity.nativeVault.revealPhrase(id, deadline,
-                { failure -> display.close(wordDisplayEnd(failure)) },
-                { publish -> awaitPhrasePrivacy(engine, display) { authorized = true; publish() } }) { result ->
-                if (result.isFailure) {
-                    if (!child.completedSuccessfully) completion(result.map { Unit })
-                    display.close(wordDisplayEnd(result.exceptionOrNull()))
-                }
-            }
-        } catch (error: Exception) {
-            if (!child.completedSuccessfully) completion(Result.failure(error))
-            display.close(wordDisplayEnd(error))
-        } finally { host.phraseStarting = false }
-    }
-
-    private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
     fun wordDisplaySafe(engine: Any) = host.credentialFlutterEngine === engine && host.isForeground && host.nativeWindowFocused &&
         host.screenIsInteractive() && !activity.isDestroyed && !activity.isFinishing && activity.window.decorView.isAttachedToWindow && !host.appPrivacyCover.held
-    private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
-        if (host.credentialFlutterEngine !== engine || host.wordDisplay !== display || display.isTerminal)
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        // The coordinator keeps its original grant, selected owner, deadline and timer.
-        host.phraseAuthorizationReady = {
-            if (host.wordDisplay === display && !display.isTerminal && !host.custodyFault && wordDisplaySafe(engine)) {
-                host.phraseAuthorizationReady = null
-                val root = host.nativeScope?.takeIf { it.kind == ScopeKind.PHRASE && it.id == display.request.id }?.owner
-                if (root?.privateWork?.phase(PrivateWorkPhase.PRIVATE) == true) publish()
-            }
-        }
-        host.phraseAuthorizationReady?.invoke()
-    }
-    private fun wordBorrowSettled(clean: Boolean) {
-        if (!clean) host.appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-        host.appPrivacyCover.wordBorrowSettled()
-    }
-    fun wordDisplayEnd(error: Throwable?): WordDisplayEnd = when ((error as? VaultFailure)?.code) {
-        VaultFailureCode.EXPIRED -> WordDisplayEnd.EXPIRED
-        VaultFailureCode.CANCELLED -> WordDisplayEnd.CANCELLED
-        else -> WordDisplayEnd.INTERRUPTED
-    }
 }

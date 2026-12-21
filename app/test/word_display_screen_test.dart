@@ -66,9 +66,11 @@ void main() {
         final page = tester.element(find.byType(StepScaffold));
         final card = find.byKey(const ValueKey('setup-backup-card'));
         final beforeCard = tester.getRect(card);
-        final beforeTitle = tester.getRect(find.text('Your secret passphrase'));
+        final beforeTitle = tester.getRect(find.text('Your recovery words'));
         final beforeNotice = tester.getRect(
-          find.text('Never type these words into another phone or app.'),
+          find.text(
+            'Vizor Vault can never show these words again after setup.',
+          ),
         );
         final scroll = tester
             .state<ScrollableState>(find.byType(Scrollable).first)
@@ -104,13 +106,12 @@ void main() {
         revealedScroll.jumpTo(0);
         await tester.pump();
         expect(tester.getRect(card), beforeCard);
-        expect(
-          tester.getRect(find.text('Your secret passphrase')),
-          beforeTitle,
-        );
+        expect(tester.getRect(find.text('Your recovery words')), beforeTitle);
         expect(
           tester.getRect(
-            find.text('Never type these words into another phone or app.'),
+            find.text(
+              'Vizor Vault can never show these words again after setup.',
+            ),
           ),
           beforeNotice,
         );
@@ -140,7 +141,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
         expect(find.bySemanticsLabel('Word 1'), findsNothing);
-        expect(find.text('Your secret passphrase'), findsOneWidget);
+        expect(find.text('Your recovery words'), findsOneWidget);
         expect(find.text('******'), findsNWidgets(24));
         expect(tester.getRect(card), foldedCard);
         expect(tester.widget<VaultButton>(action).onPressed, isNull);
@@ -173,7 +174,7 @@ void main() {
             final native = WordDisplayActor();
             final words = WordDisplayController(
               native,
-              WordDisplayRequest.phrase('a' * 64),
+              WordDisplayRequest.setup('a' * 64, 2, 3),
               cancelNative: native.cancel,
               isCurrent: () => true,
             );
@@ -193,6 +194,7 @@ void main() {
                 home: WordDisplayScreen(
                   controller: words,
                   onClose: () => unawaited(words.close()),
+                  onContinue: () => unawaited(words.close()),
                 ),
               ),
             );
@@ -236,7 +238,16 @@ void main() {
             for (var position = 1; position <= 24; position++) {
               expect(find.bySemanticsLabel('Word $position'), findsOneWidget);
             }
-            final done = find.widgetWithText(VaultButton, 'Hide');
+            if (size == const Size(375, 812) && scale == 1) {
+              expect(
+                tester
+                    .state<ScrollableState>(find.byType(Scrollable).first)
+                    .position
+                    .maxScrollExtent,
+                0,
+              );
+            }
+            final done = find.widgetWithText(VaultButton, 'I wrote them down');
             expect(tester.getRect(done).bottom, lessThanOrEqualTo(size.height));
             await tester.tap(done);
             expect(owner.disposed, isTrue);

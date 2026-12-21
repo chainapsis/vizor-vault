@@ -388,7 +388,6 @@ fn failed_result_packaging_preserves_a_replacement_owner() {
                 .map(|_| VaultNativeStatus::Ok)
                 .unwrap_or_else(|error| match error {
                     StableError::InvalidHandle => VaultNativeStatus::InvalidHandle,
-                    StableError::SessionExpired => VaultNativeStatus::Expired,
                     _ => VaultNativeStatus::Internal,
                 })
         },

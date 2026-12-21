@@ -356,7 +356,6 @@ void main() {
     );
     for (final (flow, destination, hidden) in [
       (CredentialFlow.change, 'Unlock method', false),
-      (CredentialFlow.phrase, 'Recovery words', false),
       (CredentialFlow.account, 'Hidden vault account QR', true),
       (CredentialFlow.account, 'Connect / My address', false),
       (CredentialFlow.signing, 'Response QR', false),
@@ -548,7 +547,7 @@ void main() {
     (tester) async {
       final rig = _Rig();
       await rig.mount(tester);
-      final running = rig.enter(CredentialFlow.phrase, CredentialMethod.pin);
+      final running = rig.enter(CredentialFlow.account, CredentialMethod.pin);
       await _paint(tester);
       await tester.pump(const Duration(milliseconds: 16));
       expect(_alpha(tester, find.byType(CredentialRouteForm)), lessThan(1));
@@ -573,7 +572,7 @@ void main() {
     (tester) async {
       final rig = _Rig();
       await rig.mount(tester);
-      final running = rig.enter(CredentialFlow.phrase, CredentialMethod.pin);
+      final running = rig.enter(CredentialFlow.account, CredentialMethod.pin);
       await _paint(tester);
       await tester.pumpAndSettle();
       final drain = Completer<CredentialStep>();
@@ -646,7 +645,7 @@ void main() {
     (tester) async {
       final rig = _Rig();
       await rig.mount(tester, reduced: true);
-      final running = rig.enter(CredentialFlow.phrase, CredentialMethod.pin);
+      final running = rig.enter(CredentialFlow.account, CredentialMethod.pin);
       await _paint(tester);
       expect(_alpha(tester, find.byType(CredentialRouteForm)), 1);
       await rig.controller.perform(CredentialAction.cancel);

@@ -74,15 +74,7 @@ abstract final class AppCopy {
     AppMessage.recoveryScreenshotTaken => 'Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.',
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
-    AppMessage.phraseInterrupted => 'Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.',
-    AppMessage.phraseScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
-    AppMessage.phraseScreenshotTaken => 'Secret passphrase viewing stopped because a screenshot was taken. Delete the screenshot, then try again in a private place.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
-    AppMessage.phraseExpired =>
-      'Secret passphrase viewing expired. Start again in a private space.',
-    AppMessage.phraseUnavailable => 'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
-    AppMessage.phraseIncompleteActive => 'Secret passphrase viewing did not complete. Try again while this app is active.',
-    AppMessage.phraseIncompleteStorage => 'Your secret passphrase could not be shown. Check this vault before continuing.',
     AppMessage.accountDisplayFailed =>
       'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',

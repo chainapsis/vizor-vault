@@ -338,7 +338,6 @@ abstract final class ScreenCopy {
 
   // Recovery-word viewing and recovery guidance.
   static const recoveryWords = 'Secret passphrase';
-  static const viewWords = 'View secret passphrase';
   static const viewingStopped = 'Viewing stopped';
   static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';
@@ -700,8 +699,6 @@ abstract final class ScreenCopy {
       'Checking wallet access does not show your secret passphrase or sign a transaction.';
   static String vaultInspectionDiagnostic(String phase, String reason) =>
       'Vault inspection diagnostic: $phase / $reason';
-  static String phraseDiagnostic(String phase, String reason) =>
-      'Phrase diagnostic: $phase / $reason';
   static String storageInspectionDiagnostic(String phase, String reason) =>
       'Storage inspection diagnostic: $phase / $reason';
   static String supportCode(String code) => 'Code: $code';

@@ -4,7 +4,6 @@ import android.app.Activity
 import java.nio.ByteBuffer
 
 internal interface VaultNativeSessions {
-    fun beginPhrase(): ByteArray
     fun renderAccount(account: ByteArray): ByteArray =
         NativeBridge.vaultRenderAccount(account)
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
@@ -32,7 +31,6 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
     override fun closeHidden(reply: (Int) -> Unit) = lifecycle.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
     override fun lifecycleWake() = lifecycle.wake()
 
-    override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
     override fun beginAccountExport(kind: Int, intent: ByteArray) =
         NativeBridge.vaultExportBegin(kind, intent)
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)

@@ -159,25 +159,10 @@ def verify_basic_authentication_events(raw):
         raw,
         re.MULTILINE,
     )
-    expected_sources = [
-        # RecoveryInstrumentation resets evidence after restore/network setup.
-        # Receive-address checks are keyless; phrase viewing covers denial,
-        # hide, Back, background and callback isolation. The separate current
-        # ACCOUNT fixture reports its credential verification independently.
-        "deny", "allow", "allow", "allow", "allow",
-    ]
-    if len(captures) != 1 or len(captures[0].encode()) > 4096 or reads != [str(len(expected_sources))]:
-        raise RuntimeError("Missing exact basic-flow authentication ownership evidence")
-    events = json.loads(captures[0])
-    expected = []
-    for sequence, source in enumerate(expected_sources, start=1):
-        expected += [
-            {"sequence": sequence, "event": "presented"},
-            {"sequence": sequence, "event": "resolved", "source": source},
-        ]
-    if events != expected:
-        raise RuntimeError("Basic-flow authentication evidence is reordered or substituted")
-    return events
+    # Receive-address checks are keyless. Account authentication is checked separately.
+    if captures != ["[]"] or reads != ["0"]:
+        raise RuntimeError("Unexpected authentication or protected read during address checks")
+    return []
 
 
 def verify_account_disclosure_events(raw):
@@ -446,15 +431,8 @@ def main():
                 raise RuntimeError("Basic Android app evidence unexpectedly includes a legacy signing case")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAddressFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter receive-address ownership flow acknowledgement")
-        if not re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseFlow=true\s*$", raw, re.MULTILINE):
-            raise RuntimeError("No successful actual Flutter/native phrase-viewing flow acknowledgement")
-        phrase_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseCases=([^\r\n]+)$", raw, re.MULTILINE)
-        expected_phrase = {"syntheticOnly": True, "cases": ["denied", "allWords", "back", "background", "callbackIsolation"],
-                           "wordCounts": [24], "callbackOrder": ["launch", "first", "second"]}
-        if phrase_capture is None or len(phrase_capture[1]) > 1024 or json.loads(phrase_capture[1]) != expected_phrase:
-            raise RuntimeError("Incomplete or expanded native phrase-viewing evidence")
-        (output / "phrase-cases.json").write_text(json.dumps(expected_phrase, indent=2) + "\n")
-        (output / "phrase-view.png").write_bytes(decode_capture_packets(raw, 1, "phraseView"))
+        if re.findall(r"^INSTRUMENTATION_RESULT: noStoredPhraseEntry=([^\r\n]+)$", raw, re.MULTILINE) != ["true"]:
+            raise RuntimeError("Stored phrase entry must be absent")
         fault_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterCustodyFaultCases=([^\r\n]+)$", raw, re.MULTILINE)
         if fault_capture is None or len(fault_capture[1]) > 2048:
             raise RuntimeError("Missing or oversized custody-fault UI evidence")
@@ -490,19 +468,14 @@ def main():
                                "actual Flutter repeated external, internal-change and not-owned operations with no authentication or protected read",
                                "full canonical address and fixed profile shown before hidden ACK and locked Home"]
         report["addressCaptures"] = str((output / "address-captures.json").relative_to(ROOT))
-        report["phraseCaptures"] = str((output / "phrase-cases.json").relative_to(ROOT))
         report["custodyFaultCases"] = str((output / "custody-fault-cases.json").relative_to(ROOT))
         report["verified"] += ["authenticated test-fixture ciphertext tag corruption blocks protected actions without erasing custody",
                                "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
-        report["verified"] += ["explicit phrase warning and acknowledgement before synthetic native authentication",
-                               "actual direct JNI phrase retrieval and six native words on each of four pages",
-                               "native hide/back and actual emulator Home/background/return cleanup before Flutter completion",
-                               "throwing launch/waiter callbacks cannot strand another native closure acknowledgement"]
         report["cameraInput"] = "pre-granted harness permission; excluded view injects Vision-decoded plain addresses"
         report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration", "iOS native retirement UI/channel"]
     verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
+    print("Android basic Flutter recovery, account, address and retirement flow passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

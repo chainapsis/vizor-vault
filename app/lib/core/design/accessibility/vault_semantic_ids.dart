@@ -20,7 +20,6 @@ abstract final class VaultSemanticIds {
   static const screenRequestScan = 'vault.screen.request_scan';
   static const scanViewfinderHeading = 'vault.scan.viewfinder_heading';
   static const screenAccountExport = 'vault.screen.account_export';
-  static const screenPhrase = 'vault.screen.phrase';
   static const screenWalletEntryWaiting = 'vault.screen.wallet_entry_waiting';
   static const screenWalletLockFailure = 'vault.screen.wallet_lock_failure';
   static const walletFailureRetry = 'vault.wallet.failure_retry';
@@ -173,9 +172,6 @@ abstract final class VaultSemanticIds {
 
   static const passphraseEntry = 'vault.passphrase.entry';
   static const passphraseClose = 'vault.passphrase.close';
-  static const phraseEntry = 'vault.phrase.entry';
-  static const phraseApprove = 'vault.phrase.approve';
-  static const phraseClose = 'vault.phrase.close';
 
   static const retirementEntry = 'vault.retirement.entry';
   static const retirementKeep = 'vault.retirement.keep';

@@ -25,7 +25,7 @@ void main() {
       }
       final result = await NativeOutcome.capture<void>(
         () => Future.error(const NativeFailure('vault_denied')),
-        operation: NativeOperation.phrase,
+        operation: NativeOperation.account,
       );
       expect(result, isA<NativeFailed<void>>());
       expect(result.protectedReadReturn, ProtectedReadReturn.returned);
@@ -38,7 +38,6 @@ void main() {
 
   test('unsupported protected reads are not admitted', () async {
     for (final (code, operation) in [
-      ('phrase_not_supported', NativeOperation.phrase),
       ('passphrase_not_supported', NativeOperation.passphrase),
     ]) {
       final result = await NativeOutcome.capture<void>(
@@ -115,9 +114,9 @@ void main() {
           code: 'provider-specific-secret-error',
           details: {'secret': 'discard'},
         ),
-        NativeOperation.phrase,
+        NativeOperation.account,
       );
-      expect(failure.code, 'phrase_unavailable');
+      expect(failure.code, 'account_unavailable');
       expect(failure.diagnostic, isNull);
       expect(NativeFailureInfo(failure).terminal, isFalse);
       expect(NativeFailureInfo(failure).deferred, isFalse);

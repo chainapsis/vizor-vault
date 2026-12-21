@@ -36,11 +36,9 @@ struct IOSWordDisplayRequest: Equatable {
   static func parse(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
                     packet: IOSCredentialWirePacket) -> Self? {
     let setup = method == "wordDisplay.setup.awaitTerminal" || method == "wordDisplay.setup.consume"
-    guard setup || method == "wordDisplay.phrase.awaitTerminal" || method == "wordDisplay.phrase.consume",
-          Set(fields.keys) == (setup ? ["version", "id", "generation", "revision"] : ["version", "id"]),
+    guard setup, Set(fields.keys) == ["version", "id", "generation", "revision"],
           case .integer(1)? = fields["version"], let id = packet.string(fields["id"], maximum: 64),
           IOSCredentialOperationOwner.validID(id) else { return nil }
-    if !setup { return Self(id: id, generation: nil, revision: nil) }
     guard case .integer(let generation)? = fields["generation"], generation > 0,
           case .integer(let revision)? = fields["revision"], revision > 0 else { return nil }
     return Self(id: id, generation: generation, revision: revision)
@@ -268,86 +266,6 @@ final class IOSWordDisplayBorrow {
     case .storage: return "cleanupUncertain"
     case .cancelled: return "staleRead"
     default: return "unavailable"
-    }
-  }
-}
-
-/// Settings' original protected-read owner, without a native word renderer.
-final class IOSPhraseDisplayOwner {
-  let id: String
-  private let coordinator: IOSVaultCoordinator
-  private let storageOwner: IOSVaultStorageGate.Owner
-  private let published: () -> Void
-  private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
-  private var readReply: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
-  private var waiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
-  private var closing = false
-  private var cleanupResult: Result<Void, IOSVaultFailure>?
-  private var failure: IOSVaultFailure?
-  private var dictionary: [String] = []
-  private(set) var readAuthorized = false
-
-  init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
-       published: @escaping () -> Void = {},
-       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.id = id; self.coordinator = coordinator; self.storageOwner = storageOwner; self.completion = completion
-    self.published = published
-  }
-  deinit { if completion != nil { storageOwner.abandon() } }
-  func prepare(authorized: @escaping () -> Void) {
-    do { dictionary = try IOSRecoveryDictionary.load() }
-    catch { interrupt(.native); return }
-    coordinator.withStorageOwner(storageOwner) {
-      coordinator.revealPhrase(id: id, conceal: { [weak self] in self?.interrupt($0) },
-        readAuthorized: { [weak self] in
-          guard let self, !self.closing, self.storageOwner.isCurrent else { return }
-          self.readAuthorized = true
-          authorized()
-        }) { [weak self] outcome in
-          guard let self else { if case .success(let words) = outcome { words.close() }; return }
-          let reply = self.readReply; self.readReply = nil
-          switch outcome {
-          case .failure(let failure): reply?(.failure(failure)); self.interrupt(failure)
-          case .success(let words):
-            defer { words.close() }
-            guard !self.closing, self.storageOwner.isCurrent,
-                  self.coordinator.phrasePresentationIsCurrent(id: self.id), let reply else {
-              self.interrupt(.cancelled); return
-            }
-            do {
-              let packet = try IOSWordDisplayPacket(request: .init(id: self.id, generation: nil, revision: nil),
-                dictionary: self.dictionary, index: { words.wordIndex(at: $0) })
-              packet.didPublish = self.published
-              reply(.success(packet))
-            } catch { reply(.failure((error as? IOSVaultFailure) ?? .native)); self.interrupt(.native) }
-          }
-        }
-    }
-  }
-  func consume(_ reply: @escaping (Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void) {
-    guard readAuthorized, !closing, readReply == nil, storageOwner.isCurrent else { reply(.failure(.cancelled)); return }
-    readReply = reply
-    if !coordinator.consumePhrase(id: id) { readReply = nil; reply(.failure(.cancelled)); interrupt(.cancelled) }
-  }
-  func interrupt(_ cause: IOSVaultFailure = .phraseInterrupted) {
-    if failure == nil || cause == .recoveryScreenshotExposure { failure = cause }
-    close()
-  }
-  func close(afterCleanup: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
-    if let cleanupResult { afterCleanup?(cleanupResult); return }
-    if let afterCleanup { waiters.append(afterCleanup) }
-    guard !closing else { return }
-    closing = true
-    coordinator.closePhrase(id: id) { [self] cleanup in
-      let confirmed: Result<Void, IOSVaultFailure> = cleanup.map { _ in () }
-      cleanupResult = confirmed
-      if case .failure = confirmed { storageOwner.block() }
-      storageOwner.close()
-      let read = readReply; readReply = nil
-      read?(.failure(failure ?? .cancelled))
-      let callback = completion; completion = nil
-      callback?(confirmed.flatMap { failure.map { .failure($0) } ?? .success(()) })
-      let callbacks = waiters; waiters.removeAll(); callbacks.forEach { $0(confirmed) }
     }
   }
 }

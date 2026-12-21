@@ -11,36 +11,16 @@ extension IOSVaultCoordinator {
     /// Hidden closes whose OS cleanup continuation has not run yet.
     fileprivate(set) var closeReplies = 0
     fileprivate(set) var operation: Operation?
-    fileprivate var phraseDisplay: PhraseDisplay?
     fileprivate var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
-    fileprivate(set) var retiringPhraseId: String?
     func detach(_ current: Operation, _: LifecycleAccess) {
       precondition(operation === current)
       operation = nil
     }
-    func install(_ display: PhraseDisplay, _: LifecycleAccess) { phraseDisplay = display }
-    func retiring(_ id: String?, _: LifecycleAccess) { retiringPhraseId = id }
   }
 
   private var delivery: OperationDelivery { OperationDelivery(resources: resources, access: LifecycleAccess()) }
   private var resources: RequestContext { contextForLifecycle(LifecycleAccess()) }
   private var operationState: OperationLifecycle { resources.lifecycle }
-
-  /// Returns whether this exact phrase read or display is still owned.
-  func phrasePresentationIsCurrent(id: String) -> Bool {
-    precondition(Thread.isMainThread)
-    if let display = operationState.phraseDisplay, display.owner.id == id,
-      display.custody.isCurrent, resources.lifetime.isCurrent(display.ticket)
-    {
-      return true
-    }
-    guard let operation = operationState.operation,
-      case .read(.phrase(let owner)) = operation.intent,
-      owner.id == id, operation.custody.isCurrent,
-      resources.lifetime.isCurrent(operation.ticket)
-    else { return false }
-    return true
-  }
 
   // AUTHORIZED can succeed while Face ID still covers the scene. Rust assigns
   // the render worker only on ACTIVE, before the coordinator is resumed.
@@ -90,12 +70,8 @@ extension IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     resources.lifetime.stop()
     resumeNetworkActivation(active: false)
-    if let display = operationState.phraseDisplay {
-      retirePhraseDisplay(display, failure: .phraseInterrupted)
-    }
     guard let operation = operationState.operation else { return }
-    if case .read(.phrase) = operation.intent { delivery.retire(operation, failure: .phraseInterrupted) }
-    else { delivery.retire(operation, failure: .cancelled) }
+    delivery.retire(operation, failure: .cancelled)
   }
 
   func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
@@ -144,63 +120,6 @@ extension IOSVaultCoordinator {
   }
 
   func passphraseContextKind() -> IOSPassphraseContextKind { walletContext()?.kind ?? .unavailable }
-
-  /// Releases only the already authenticated, exact one-use phrase read.
-  /// The original lifetime, custody and grant are rechecked by the worker.
-  func consumePhrase(id: String) -> Bool {
-    precondition(Thread.isMainThread)
-    guard let operation = operationState.operation,
-      case .read(.phrase(let owner)) = operation.intent,
-      owner.id == id, operation.custody.isCurrent,
-      resources.lifetime.isCurrent(operation.ticket),
-      let read = operation.phraseRead
-    else { return false }
-    operation.phraseRead = nil
-    operation.cancelPhraseRead = nil
-    read()
-    return true
-  }
-
-  func closePhrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
-    precondition(Thread.isMainThread)
-    if let display = operationState.phraseDisplay, display.owner.id == id {
-      operationState.cleanupWaiters.append { completion($0.map { true }) }
-      retirePhraseDisplay(display, failure: nil)
-    } else if let operation = operationState.operation,
-      case .read(.phrase(let owner)) = operation.intent, owner.id == id
-    {
-      operationState.cleanupWaiters.append { completion($0.map { true }) }
-      delivery.retire(operation, failure: .cancelled)
-    } else if operationState.retiringPhraseId == id {
-      operationState.cleanupWaiters.append { completion($0.map { true }) }
-    } else {
-      completion(hasCleanupFault ? .failure(.storage) : .success(false))
-    }
-  }
-
-  private func retirePhraseDisplay(_ display: PhraseDisplay, failure: IOSVaultFailure?) {
-    guard operationState.phraseDisplay === display else { return }
-    resources.lifetime.beginCleanup(display.ticket)
-    operationState.phraseDisplay = nil
-    operationState.retiringPhraseId = display.owner.id
-    if let failure { display.owner.conceal(failure) }
-    display.words.close()
-    resources.worker.async {
-      let released =
-        display.owner.withHandle {
-          VaultNativeStatusTable.releasedStatuses.contains(self.resources.sessions.cancelHandle($0))
-        } ?? false
-      display.owner.close()
-      DispatchQueue.main.async {
-        self.resources.lifetime.finishCleanup(released: released)
-        display.custody.close(released: released && !self.hasCleanupFault)
-        if self.operationState.retiringPhraseId == display.owner.id {
-          self.operationState.retiringPhraseId = nil
-        }
-        self.notifyCleanupWaiters()
-      }
-    }
-  }
 
   func discardResponse(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)

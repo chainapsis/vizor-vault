@@ -112,13 +112,6 @@ const _scenarios = [
     purpose: 'authorize',
     method: 'password',
   ),
-  (name: 'phrase-pin', flow: 'phrase', purpose: 'authorize', method: 'pin'),
-  (
-    name: 'phrase-password',
-    flow: 'phrase',
-    purpose: 'authorize',
-    method: 'password',
-  ),
   (name: 'account-pin', flow: 'account', purpose: 'authorize', method: 'pin'),
   (
     name: 'testnet-pin',

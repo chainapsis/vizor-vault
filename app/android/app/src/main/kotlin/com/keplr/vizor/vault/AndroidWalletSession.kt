@@ -20,7 +20,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val wordDisplay: WordDisplayOwner?
     protected abstract val extraWordInput: ExtraWordRelay?
     protected abstract val additionFlow: AdditionRelay?
-    protected abstract val phraseStarting: Boolean
     protected abstract val recoveryStarting: Boolean
     protected abstract var accountRevealId: String?
     protected abstract var accountObservation: NativeRevealRelay?
@@ -53,7 +52,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             val workKind = when (kind) {
                 ScopeKind.SHARED_SPEND -> PrivateWorkCode.SIGNING_ROUND
                 ScopeKind.UNIFIED -> PrivateWorkCode.UNIFIED_SCAN
-                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> PrivateWorkCode.CREDENTIAL
+                ScopeKind.ACCOUNT -> PrivateWorkCode.CREDENTIAL
                 // Empty-store bootstrap Lock must finish before the new setup registration.
                 ScopeKind.RECOVERY -> null
                 ScopeKind.ADDRESS -> PrivateWorkCode.ADDRESS_SCAN
@@ -84,10 +83,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         activity.setupSession.onScopeRetired(scope, reason)
                     }
                     ScopeKind.ACCOUNT, ScopeKind.NETWORK -> retireProtectedOwners(revocation)
-                    ScopeKind.PHRASE -> {
-                        scope.credential?.retire(revocation)
-                        wordDisplay?.interrupt()
-                    }
                     ScopeKind.WALLET, ScopeKind.PASSPHRASE -> {
                         scope.credential?.retire(revocation)
                         if (scope.kind == ScopeKind.WALLET) {

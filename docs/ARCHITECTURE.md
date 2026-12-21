@@ -52,7 +52,7 @@ Recovery-word display runs under an authorized native session with capture shiel
 
 ### Backup quiz boundary
 
-Backup verification checks user-selected quiz words against native custody without exposing the full recovery phrase to Dart.
+Setup delivers individual backup words under a generation and revision bound to the live draft. Rust verifies quiz answers. No post-setup word export exists in the mobile ABI, JNI or platform channels.
 
 ### Signing cleanup notice
 

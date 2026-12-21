@@ -21,8 +21,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
   }) : custodyFault = null,
@@ -32,8 +30,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
     this.custodyFault,
@@ -45,8 +41,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
     this.custodyFault,
@@ -57,8 +51,6 @@ class VaultProblem {
   final VaultInspectionCode? inspectionCode;
   final String? entryInspectionCode;
   final NativeSupportDiagnostic? entryInspectionDiagnostic;
-  final String? primaryPhraseCode;
-  final NativeSupportDiagnostic? primaryPhraseDiagnostic;
   final NativeSupportDiagnostic? inventoryDiagnostic;
   final RetirementDiagnostic? retirementDiagnostic;
   final CustodyFault? custodyFault;

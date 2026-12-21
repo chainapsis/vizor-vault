@@ -120,7 +120,7 @@ class _CaptureState extends State<_Capture> {
           actor,
           _mode == 'setup'
               ? WordDisplayRequest.setup('b' * 64, 1, 3)
-              : WordDisplayRequest.phrase('c' * 64),
+              : WordDisplayRequest.setup('c' * 64, 2, 3),
           cancelNative: actor.cancel,
           isCurrent: () => mounted,
         );
@@ -213,7 +213,6 @@ class _CaptureState extends State<_Capture> {
             onContinue: _mode == 'setup'
                 ? () => unawaited(_words!.close())
                 : null,
-            vaultLabel: _mode == 'settings' ? 'Public fixture vault' : null,
             preparing: _mode == 'setup'
                 ? SetupBackupIntroductionScreen(
                     onShowWords: _reveal,
@@ -221,7 +220,6 @@ class _CaptureState extends State<_Capture> {
                   )
                 : WordDisplayScreen.concealed(
                     onClose: () => unawaited(_words!.close()),
-                    vaultLabel: 'Public fixture vault',
                   ),
           ),
   );

@@ -21,7 +21,6 @@ import 'package:vizor_vault/app/product_shell.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
@@ -72,7 +71,6 @@ final class _LifecycleRig {
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -88,7 +86,6 @@ final class _LifecycleRig {
     profile: 'android-strongbox',
   );
   final account = RecordingAccountService();
-  final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
   late final walletSelections = vault.sessions;
   late final RecordingSharedSpendService request;

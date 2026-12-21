@@ -57,22 +57,6 @@ extension IOSVaultCoordinator {
         operation.completion = nil
         callback?(committed ? .success(.inventory(observation)) : .failure(.storage))
         resources.finishDrain(access)
-      case .success(.phrase(let words)):
-        guard case .read(.phrase(let owner)) = operation.intent,
-          let displayTicket = resources.lifetime.transferToUntimed(operation.ticket)
-        else {
-          words.close()
-          retire(operation, failure: .cancelled)
-          return
-        }
-        operationState.detach(operation, access)
-        operation.ready = nil
-        operation.timer?.cancel()
-        let callback = operation.completion
-        operation.completion = nil
-        operationState.install(PhraseDisplay(
-          ticket: displayTicket, owner: owner, words: words, custody: operation.custody), access)
-        callback?(.success(.phrase(words)))
       case .success(let response):
         operation.ready = nil
         let callback = operation.completion
@@ -103,7 +87,7 @@ extension IOSVaultCoordinator {
       let performsFreshProtectedRead: Bool
       switch intent {
       case .read(.signingRoundFinish),
-        .read(.phrase), .read(.viewingInstall),
+           .read(.viewingInstall),
         .read(.pqAccountQr):
         performsFreshProtectedRead = true
       case .exportAccount(let owner):
@@ -125,13 +109,6 @@ extension IOSVaultCoordinator {
     ) {
       guard self.operationState.operation === operation else { return }
       operation.pendingAccountExport = nil
-      if let cancel = operation.cancelPhraseRead {
-        operation.phraseRead = nil
-        operation.cancelPhraseRead = nil
-        operation.deferredRetirement = (failure, invalidateViewing)
-        cancel()
-        return
-      }
       if operation.selectedGrantCleanupPending || operation.accountAuthorizationPending {
         if operation.accountAuthorizationPending { resources.lifetime.cancel(operation.ticket) }
         if let deferred = operation.deferredRetirement {
@@ -156,10 +133,6 @@ extension IOSVaultCoordinator {
       if case .read(let intent) = operation.intent { intent.closeHandle(IOSVaultCoordinator.lifecycleStoreAccess(access)) }
       operationState.detach(operation, access)
       operation.timer?.cancel()
-      if case .read(.phrase(let owner)) = operation.intent {
-        operationState.retiring(owner.id, access)
-        owner.conceal(failure ?? .cancelled)
-      }
       operation.response?.closePresentation(IOSVaultCoordinator.lifecycleStoreAccess(access))
       operation.response = nil
       if case .success(let ready)? = operation.ready {
@@ -187,7 +160,6 @@ extension IOSVaultCoordinator {
         if case .read(.signingRoundFinish(let owner)) = operation.intent {
           owner.close()
         }
-        if case .read(.phrase(let owner)) = operation.intent { owner.close() }
         if case .read(.viewingInstall(let owner)) = operation.intent {
           _ = owner.cancel()
         }
@@ -201,11 +173,6 @@ extension IOSVaultCoordinator {
         DispatchQueue.main.async {
           self.resources.lifetime.finishCleanup(released: verifiedRelease)
           operation.custody.close(released: verifiedRelease && !self.hasCleanupFault)
-          if case .read(.phrase(let owner)) = operation.intent,
-            self.operationState.retiringPhraseId == owner.id
-          {
-            self.operationState.retiring(nil, self.access)
-          }
           self.resources.finishDrain(self.access)
           if let failure {
             callback?(.failure(self.hasCleanupFault ? .storage : failure))
@@ -222,10 +189,6 @@ extension IOSVaultCoordinator {
       case .read(.signingRoundFinish(let owner)):
         owner.close()
         return true
-      case .read(.phrase(let owner)):
-        return owner.withHandle {
-          VaultNativeStatusTable.releasedStatuses.contains(resources.sessions.cancelHandle($0))
-        } ?? false
       case .read(.networkEntry), .read(.pqAccountQr): return true
       case .read(.viewingInstall(let owner)):
         return owner.cancel()
@@ -240,7 +203,7 @@ extension IOSVaultCoordinator {
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.display(let buffer)): completion(.success(buffer))
-        case .success(.phrase), .success(.inventory),
+        case .success(.inventory),
           .success(.signingRoundReview), .success(.signingRoundResponse),
           .success(.viewingPrepared):
           self.resources.latchCleanupFault()

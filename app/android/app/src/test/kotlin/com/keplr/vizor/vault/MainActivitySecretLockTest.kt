@@ -328,51 +328,6 @@ class MainActivitySecretLockTest {
         }
     }
 
-    @Test fun phraseAuthorizationUsesTheActualReadyReleaseTriggerWithoutOpeningABorrowUnderTheCover() {
-        val f = Fixture()
-        f.showWindow()
-        val engine = engineIdentity()
-        set(f.activity, "credentialFlutterEngine", engine)
-        val privacy = cover(f.activity)
-        var tuple: AppPrivacyTuple? = null
-        privacy.bind(engine) { tuple = it }
-        privacy.attach(engine) {}
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "PHRASE" }, "d".repeat(64), Admit.START, false)
-        val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
-        val display = WordDisplayOwner(f.work.effects, WordDisplayRequest("d".repeat(64)), engine, { null },
-            { error("Ready must not read or open a W borrow") }, { _, done -> done(true) }, {})
-        set(f.activity, "wordDisplay", display)
-        var publications = 0
-        val publish: () -> Unit = { publications++ }
-        val wait = AndroidWordChannels::class.java.getDeclaredMethod("awaitPhrasePrivacy", Any::class.java,
-            WordDisplayOwner::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
-        wait.invoke(f.activity.setupSession.words, engine, display, publish)
-        assertEquals(0, publications)
-        assertTrue(privacy.held)
-        assertFalse(display.borrowed)
-        val ready = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java,
-            AppPrivacyTuple::class.java).apply { isAccessible = true }
-        assertEquals(AppPrivacyReadyStatus.RELEASED,
-            (ready.invoke(f.activity, engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
-        assertEquals("Ready reply precedes authorization publication", 0, publications)
-        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, publications)
-        assertFalse(display.borrowed)
-        ready.invoke(f.activity, engine, checkNotNull(tuple))
-        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, publications)
-        privacy.safeReturn()
-        wait.invoke(f.activity.setupSession.words, engine, display, publish)
-        display.close(WordDisplayEnd.CANCELLED)
-        ready.invoke(f.activity, engine, checkNotNull(tuple))
-        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("A late Ready cannot publish a cancelled purpose", 1, publications)
-        root.close()
-    }
-
     @Test fun uncertainWordCleanupRetainsActualMainCoverAndCustodyFenceAcrossFreshPublicProofs() {
         val f = Fixture()
         f.showWindow()
@@ -392,8 +347,8 @@ class MainActivitySecretLockTest {
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { clean ->
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity.setupSession.words, "wordBorrowSettled",
-                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, clean))
+            if (!clean) privacy.observeInventory(PrivacyInventory.UNAVAILABLE)
+            privacy.wordBorrowSettled()
         })
         set(f.activity, "wordDisplay", display)
         display.receive(engine, request, false, terminal::add)
@@ -447,8 +402,8 @@ class MainActivitySecretLockTest {
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { result ->
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity.setupSession.words, "wordBorrowSettled",
-                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, result))
+            if (!result) privacy.observeInventory(PrivacyInventory.UNAVAILABLE)
+            privacy.wordBorrowSettled()
         })
         set(f.activity, "wordDisplay", display)
         var beforeSettlement: AppPrivacyTuple? = null

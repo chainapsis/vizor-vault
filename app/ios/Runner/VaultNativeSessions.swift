@@ -27,7 +27,6 @@ protocol IOSVaultNativeSessions {
   func sessionTransition(_ command: UInt32, ticket: UInt64) -> VaultSessionTransitionResult
   func lifecycleEvent(_ event: UInt32, nowMs: UInt64, facts: UInt32, arg: UInt64) -> VaultLifecycleResult
   func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32
-  func beginPhrase() -> VaultPhraseBeginResult
   func viewingInstallBegin() -> VaultViewingInstallResult
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
   func viewingInstallCommit(_ install: VaultNativeToken) -> UInt32
@@ -35,7 +34,6 @@ protocol IOSVaultNativeSessions {
   func viewingInvalidate() -> UInt32
   func networkWalletRemoved() -> UInt32
   func viewingStatus() -> UInt32
-  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32
   func reset() -> Bool
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult

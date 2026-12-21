@@ -949,43 +949,6 @@ internal fun addressCandidateFailure(status: Int): VaultFailureCode? = when (sta
     else -> VaultFailureCode.NATIVE
 }
 
-/** Phrase reveal after validating the empty error payload. */
-internal fun phraseReadFailure(status: Int): VaultFailureCode = when (status) {
-    0 -> VaultFailureCode.STORAGE // Ok
-    1 -> VaultFailureCode.NATIVE // InvalidInput
-    2 -> VaultFailureCode.NATIVE // InvalidHandle
-    3 -> VaultFailureCode.STORAGE // BindingMismatch
-    4 -> VaultFailureCode.BUSY // Pending
-    5 -> VaultFailureCode.EXPIRED // Expired
-    6 -> VaultFailureCode.CANCELLED // InvalidLease
-    7 -> VaultFailureCode.NATIVE // Unavailable
-    8 -> VaultFailureCode.STORAGE // SigningFailed
-    9 -> VaultFailureCode.STORAGE // Internal
-    10 -> VaultFailureCode.STORAGE // ResponseLimit
-    11 -> VaultFailureCode.STORAGE // NetworkMismatch
-    13 -> VaultFailureCode.STORAGE // ResourceLimit
-    14 -> VaultFailureCode.STORAGE // ViewingUnavailable
-    15 -> VaultFailureCode.STORAGE // ViewingStale
-    16 -> VaultFailureCode.STORAGE // PassphraseMismatch
-    19 -> VaultFailureCode.STORAGE // UnsupportedSapling
-    20 -> VaultFailureCode.STORAGE // ConsensusBranchExpiry
-    21 -> VaultFailureCode.STORAGE // OneTimeAddressVerificationDisabled
-    22 -> VaultFailureCode.STORAGE // UnsupportedRequest
-    23 -> VaultFailureCode.STORAGE // UnsupportedVersion
-    24 -> VaultFailureCode.STORAGE // BackupMismatch
-    25 -> VaultFailureCode.STORAGE // BackupExhausted
-    26 -> VaultFailureCode.STORAGE // RoundContinuationUnavailable
-    27 -> VaultFailureCode.STORAGE // ExternalSaplingRecipient
-    28 -> VaultFailureCode.STORAGE // OrchardInflow
-    29 -> VaultFailureCode.STORAGE // SaplingNewFunds
-    30 -> VaultFailureCode.STORAGE // MixedPurpose
-    31 -> VaultFailureCode.STORAGE // ExpiryOutOfRange
-    33 -> VaultFailureCode.STORAGE // PqTransparentNotOwned
-    34 -> VaultFailureCode.STORAGE // MultipleExternalRecipients
-    35 -> VaultFailureCode.STORAGE // RetiredRequest
-    else -> VaultFailureCode.STORAGE
-}
-
 /** Recovery draft result. */
 internal fun recoveryFailure(status: Int): VaultFailureCode = when (status) {
     0 -> VaultFailureCode.NATIVE // Ok

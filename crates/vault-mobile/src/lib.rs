@@ -58,7 +58,6 @@ mod experimental_policy;
 mod export_api;
 mod native_api;
 mod one_time_policy;
-mod phrase_api;
 mod pq_transparent_api;
 mod round_abi;
 pub mod round_api;
@@ -87,9 +86,6 @@ pub use export_api::{
 pub use native_api::{
     VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
     VaultNativeToken, vault_native_cancel_handle,
-};
-pub use phrase_api::{
-    VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
 pub use pq_transparent_api::vault_custody_pq_account_qr;
 pub use round_abi::{
@@ -437,7 +433,6 @@ impl Drop for ProcessOwnerTestGuard {
 enum SessionState {
     #[default]
     Idle,
-    Phrase(phrase_api::PhraseSession),
     Address(address_api::AddressSession),
     UnifiedScan(unified_scan_api::UnifiedScanSession),
     ExportAuthorizing(export_api::ExportAuthorizingSession),
@@ -461,7 +456,6 @@ enum StableError {
     WrongNetwork,
     UnsupportedRequest,
     InvalidHandle,
-    SessionExpired,
     InternalError,
 }
 
@@ -473,42 +467,18 @@ impl SessionOwner {
     fn cancel_handle(
         &mut self,
         handle: &[u8; HANDLE_BYTES],
-        now: Instant,
+        _now: Instant,
     ) -> Result<(), StableError> {
         if self.active_handle() != Some(handle) {
             return Err(StableError::InvalidHandle);
-        }
-        if self.is_expired(now) {
-            self.state = SessionState::Idle;
-            return Err(StableError::SessionExpired);
         }
         self.state = SessionState::Idle;
         Ok(())
     }
 
-    fn is_expired(&self, now: Instant) -> bool {
-        match &self.state {
-            SessionState::Idle => false,
-            SessionState::Phrase(phrase) => {
-                phrase.stage != phrase_api::PhraseStage::Revealed
-                    && now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Address(_) | SessionState::UnifiedScan(_) => false,
-            SessionState::Round(_) => false,
-            _ => false,
-        }
-    }
-
-    fn clear_expired(&mut self, now: Instant) {
-        if self.is_expired(now) {
-            self.state = SessionState::Idle;
-        }
-    }
-
     fn active_handle(&self) -> Option<&[u8; HANDLE_BYTES]> {
         match &self.state {
             SessionState::Idle => None,
-            SessionState::Phrase(phrase) => Some(&phrase.handle),
             SessionState::Address(address) => Some(&address.handle),
             SessionState::UnifiedScan(unified) => Some(&unified.token),
             SessionState::Round(_) => None,

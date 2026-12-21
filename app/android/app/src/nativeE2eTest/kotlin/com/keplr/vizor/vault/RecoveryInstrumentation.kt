@@ -581,7 +581,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 E2EVaultKeys.protectedReads.set(0)
                 mainNow { activity.testAuth.resetEvidence() }
                 verifyAddressNavigation(activity, report)
-                verifyPhraseNavigation(activity, report)
+                check(!WordDisplayUi(this).isVisible())
+                if (flutterScreenNode(FlutterScreenId.SETTINGS)?.isVisibleToUser != true) openFlutterSettings()
+                awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
+                check(flutterNode(FlutterControlId.PHRASE_ENTRY) == null)
+                report.putBoolean("noStoredPhraseEntry", true)
                 check(activity.requestCaptures.snapshot().length() == 0)
                 report.putString(
                     "flutterBasicAuthenticationEvents",
@@ -7850,13 +7854,8 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitGeneratedBaseWalletName()
         evidence.put("publicFixtureRecordCreated", true)
 
-        stage = "AX stored phrase through the actual Flutter purpose"
-        openAuthenticatedWordDisplay(activity)
-        val storedWords = WordDisplayUi(this)
-        check(storedWords.assertPositionsOnly() == 24)
-        storedWords.hide()
-        await { !activity.nativeVault.isBusy }
-        evidence.put("storedPhraseProtectedAndClosed", true).put("wordFramesCaptured", 0)
+        check(!WordDisplayUi(this).isVisible())
+        evidence.put("wordFramesCaptured", 0)
 
         stage = "AX Flutter extra-word controls and actual input events"
         val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
@@ -7940,17 +7939,10 @@ class RecoveryInstrumentation : Instrumentation() {
         check(kotlin.math.abs(configuration.fontScale - nativeAccessibilityScale) < 0.01f)
         check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
 
-        stage = "Flutter word position accessibility and reachable Hide control"
-        openAuthenticatedWordDisplay(activity)
-        val words = WordDisplayUi(this)
-        check(words.assertPositionsOnly() == 24)
         val actual = activity.resources.configuration
         check(kotlin.math.abs(actual.fontScale - nativeAccessibilityScale) < 0.01f)
         check((actual.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES) == expectedDark)
-        words.hide()
-        await { !activity.nativeVault.isBusy }
-        report.putBoolean("flutterWordPositionsOnly", true)
         report.putInt("wordFramesCaptured", 0)
 
         stage = "native accessibility removal headings and cancel"
@@ -8019,39 +8011,6 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putInt("hiddenNativeFramesCaptured", 0)
     }
 
-    private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
-        val words = WordDisplayUi(this)
-        stage = "Flutter phrase Hide and Back dispose through the actual purpose"
-        openAuthenticatedWordDisplay(activity)
-        check(words.assertPositionsOnly() == 24)
-        words.hide()
-        await { !activity.nativeVault.isBusy }
-        awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        openAuthenticatedWordDisplay(activity)
-        words.back()
-        await { !activity.nativeVault.isBusy }
-        awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        revealFlutter("Show secret passphrase")
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        await { CredentialUi(this).isVisible() }
-        CredentialUi(this).cancel()
-        await { !words.isVisible() && !activity.nativeVault.isBusy }
-        awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        report.putBoolean("flutterPhraseHideAndBackDisposed", true)
-        report.putBoolean("phraseReentryRequiresFreshCredential", true)
-        report.putInt("wordFramesCaptured", 0)
-    }
-
-    private fun openAuthenticatedWordDisplay(activity: E2EMainActivity) {
-        if (flutterScreenNode(FlutterScreenId.SETTINGS)?.isVisibleToUser != true) openFlutterSettings()
-        revealFlutter("Show secret passphrase")
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        await { CredentialUi(this).isVisible() }
-        enterPublicTestWalletPasscode(activity, setPasscode = false)
-        WordDisplayUi(this).awaitVisible()
-    }
-
-
     private fun verifyCustodyFaultNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter protected ciphertext corruption and recovery guidance"
         // Direct component prompts are outside Flutter's private-operation
@@ -8060,14 +8019,16 @@ class RecoveryInstrumentation : Instrumentation() {
         if (flutterNode(FlutterControlId.SETTINGS_RECHECK, action = true) != null) {
             clickFlutter(FlutterControlId.SETTINGS_RECHECK)
         }
-        revealFlutter("Show secret passphrase")
+        check(flutterNode(FlutterControlId.PHRASE_ENTRY) == null)
         val path = activity.testRoot.resolve("multi-wallet/root.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
         Files.write(path, corrupted)
         java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
         mainNow { check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED) }
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
+        clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+        awaitFlutterActions(FlutterControlId.RETIREMENT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
         allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
         check(!WordDisplayUi(this).isVisible())

@@ -89,14 +89,12 @@ final class IOSVaultDisplayBuffer {
 enum IOSVaultReadResult {
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
-  case phrase(IOSPhraseWords)
   case signingRoundReview(IOSSigningRoundReview)
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
-    if case .phrase(let words) = self { words.close() }
     if case .signingRoundReview(let review) = self { review.close() }
     if case .signingRoundResponse(let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
@@ -219,7 +217,6 @@ final class IOSAccountExportOwner {
 enum IOSVaultReadIntent {
   case signingRoundReview(IOSNativeHandle<VaultNativeToken>)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
-  case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(IOSNativeHandle<VaultNativeToken>)
   /// Bound to the reveal id. Rust keeps no lease for this read, only its one-use
@@ -284,8 +281,6 @@ final class IOSVaultStore {
       return failed(.native)
     default: break
     }
-    let phrase: Bool
-    if case .phrase = intent { phrase = true } else { phrase = false }
     return autoreleasepool {
       guard isCurrent() else { return failed(.cancelled) }
       diagnostics?.mark("protected-read")
@@ -315,11 +310,9 @@ final class IOSVaultStore {
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: custodyStatus)
             return failed(failure)
           }
-      // The complete canonical Mainnet custody record passed. Phrase viewing
-      // needs no derived account; other purposes use native-selected derivation.
       let targetEntry: Bool
       if case .networkEntry = intent { targetEntry = true } else { targetEntry = false }
-      if !phrase && !targetEntry {
+      if !targetEntry {
         if case .signingRoundFinish = intent { diagnostics?.mark("signing-network-status") }
         let networkStatus = sessions.networkStatus(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
@@ -411,21 +404,6 @@ final class IOSVaultStore {
         return display.publicResult(maximumBytes: 96 * 1024)
       }
       switch intent {
-      case .phrase(let owner):
-        guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
-        diagnostics?.mark("phrase-derive")
-        let revealed = owner.withHandle { token in
-          IOSPhraseWords.reveal(deadline: owner.deadline, now: now) { output in
-            sessions.revealPhrase(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes), output)
-          }
-        }
-        guard isCurrent(), admission.isCurrent(admissionTicket) else {
-          if case .success(let words)? = revealed { words.close() }
-          return failed(.cancelled)
-        }
-        guard let revealed else { return failed(.cancelled) }
-        if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
-        return revealed.map { .phrase($0) }
       case .signingRoundReview, .signingRoundFinish,
            .viewingInstall, .networkEntry, .pqAccountQr:
         return .failure(.native)
@@ -511,10 +489,6 @@ final class IOSVaultAnswers {
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
-  func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
-  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
-  }
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }

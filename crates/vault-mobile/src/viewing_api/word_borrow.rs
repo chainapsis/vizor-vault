@@ -13,7 +13,6 @@
 /// one-based for the five quiz choices.
 pub const SETUP_BORROW_KIND_WORDS: u32 = 1;
 pub const SETUP_BORROW_KIND_QUIZ: u32 = 2;
-pub const SETUP_BORROW_KIND_PHRASE: u32 = 3;
 
 /// Native-reported reasons a protected display ended. Higher ranked causes win
 /// over lower ones; equal ranks keep the first cause that was recorded.
@@ -129,7 +128,7 @@ impl WordBorrows {
     }
 
     /// The borrow state for one exact owner ticket. Another flow's open
-    /// phrase borrow is not this ticket's borrow.
+    /// word borrow is not this ticket's borrow.
     pub(super) fn view_for(&self, ticket: u64) -> Option<BorrowView> {
         self.view().filter(|view| view.ticket == ticket)
     }
@@ -395,7 +394,7 @@ mod tests {
     #[test]
     fn orphan_report_matches_the_ticket_not_the_newer_action_revision() {
         let mut borrows = WordBorrows::default();
-        let generation = borrows.open(21, 4, SETUP_BORROW_KIND_PHRASE, 0).unwrap();
+        let generation = borrows.open(21, 4, SETUP_BORROW_KIND_WORDS, 0).unwrap();
         borrows.consume(21, 4, generation).unwrap();
         assert!(
             borrows
@@ -412,18 +411,18 @@ mod tests {
     }
 
     #[test]
-    fn phrase_kind_has_a_per_ticket_view_and_open_at_and_owner_gone_release() {
+    fn setup_words_has_a_per_ticket_view_and_open_at_and_owner_gone_release() {
         let mut borrows = WordBorrows::default();
         let generation = borrows
-            .open(11, 2, SETUP_BORROW_KIND_PHRASE, 0)
-            .expect("phrase borrow");
-        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
-        borrows.consume(11, 2, generation).unwrap();
-        assert!(borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
+            .open(11, 2, SETUP_BORROW_KIND_WORDS, 0)
+            .expect("word borrow");
         assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_WORDS));
+        borrows.consume(11, 2, generation).unwrap();
+        assert!(borrows.open_at(11, 2, SETUP_BORROW_KIND_WORDS));
+        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_QUIZ));
         assert_eq!(
             borrows.view_for(11).expect("exact ticket view").kind,
-            SETUP_BORROW_KIND_PHRASE
+            SETUP_BORROW_KIND_WORDS
         );
         assert!(borrows.view_for(12).is_none());
         assert_eq!(borrows.view().expect("any borrow").ticket, 11);
