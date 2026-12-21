@@ -7,3 +7,12 @@ Map<String, Object> responseSchedule(int primary) => {
   ],
   'repairFrameCount': primary > 1 ? primary : 0,
 };
+
+// Native slots span both densities, but each frame reports its own
+// density's data count, including when the requested slot is a repair.
+int responseFrameCountForSlot(int primary, int index) {
+  final schedule = responseSchedule(primary);
+  final primarySlots = primary + (schedule['repairFrameCount'] as int);
+  if (index < primarySlots) return primary;
+  return (schedule['coarserFrameCounts'] as List<int>).single;
+}

@@ -350,7 +350,10 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': _responseFrameCounts[id] ?? 2,
+        'count': responseFrameCountForSlot(
+          _responseFrameCounts[id] ?? 2,
+          arguments['index'] as int,
+        ),
         'size': presentationFrame?['size'] ?? 21,
         'modules': packedQr(
           presentationFrame?['modules'] as String? ?? '0' * 441,
