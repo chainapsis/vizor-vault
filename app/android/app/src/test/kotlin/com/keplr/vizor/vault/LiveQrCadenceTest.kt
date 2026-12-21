@@ -5,6 +5,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LiveQrCadenceTest {
+    @Test fun keepsAnOwnedCopyOfBinaryFramesAndAddressBytes() {
+        val raw = byteArrayOf(8, 1, 16, 4, 0, -1, -128)
+        val owned = checkNotNull(cameraFrameBytes(raw))
+        raw.fill(0)
+        assertEquals(listOf<Byte>(8, 1, 16, 4, 0, -1, -128), owned.toList())
+        assertEquals("u1test", cameraFrameBytes("u1test".encodeToByteArray())?.decodeToString())
+        assertNull(cameraFrameBytes(byteArrayOf()))
+    }
+
     @Test fun recoversOnEverySecondMissAndResetsAfterFastSuccess() {
         val cadence = LiveQrCadence()
         var attempts = 0

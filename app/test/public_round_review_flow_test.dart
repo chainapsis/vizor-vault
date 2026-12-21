@@ -697,15 +697,15 @@ void main() {
   for (final (path, checksum) in const [
     (
       'output-roles/plain-t-mainnet.native-review.json',
-      '574ef6d0e36fc2cc8c04bc631ef76227d3de639d193c6c2113a7d54fb8596a10',
+      '69ee14f2a3048f24450378ed9a348c73c466f40fdafee8c6c26367a72d543f00',
     ),
     (
       'signing_round_owned_transparent_review.json',
-      '8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31',
+      'dad743353839a469b22ddac1d114e99835265cfa1f08a92778db888952f5e238',
     ),
     (
       'signing_round_one_time_mixed_review.json',
-      '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
+      '5f6f1fa128fa942cd4862a815f880188c3bcc07f315052332b192b3574076656',
     ),
   ]) {
     test('historical native payment stays refused: $path', () {

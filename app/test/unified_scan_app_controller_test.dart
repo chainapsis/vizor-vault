@@ -27,7 +27,6 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
-import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -560,16 +559,15 @@ void main() {
       final rig = _Rig(selectionKind: 'address');
       rigs.add(rig);
       await rig.ready();
-      rig.account.onReceiveAddressReveal = () async =>
-          AccountDisplay.fromReceiveAddress({
-            'ok': true,
-            'kind': 'receiveAddress',
-            'quantumSafe': quantumSafeHalfFixture(),
-            'network': kSignerNetwork,
-            'address':
-                '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
-            'frame': {'size': 21, 'modules': '1' * (21 * 21)},
-          });
+      rig.account.onReceiveAddressReveal = () async => receiveDisplayFixture({
+        'ok': true,
+        'kind': 'receiveAddress',
+        'quantumSafe': quantumSafeHalfFixture(),
+        'network': kSignerNetwork,
+        'address':
+            '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
+        'frameSize': 21,
+      });
       rig.app.openReceiveAddress();
       await _flush(10);
       expect(rig.app.accountDisplay, isNotNull);

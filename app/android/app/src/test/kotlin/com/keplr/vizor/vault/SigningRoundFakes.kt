@@ -273,8 +273,9 @@ internal class RoundNativeFake : SigningRoundNative {
     var canonicalBytes = 400
     var responseRequestDigest = "12".repeat(32)
     var responseSide = 21
-    var responseCoarser = emptyList<Int>()
-    var responseRepair = 0
+    val responseCoarser get() = if (2 * responseCount <= 128)
+        listOf(2 * responseCount) else emptyList()
+    val responseRepair get() = if (responseCount == 1) 0 else responseCount
     var responseIndexOverride: Int? = null
     var responseDelay: () -> Unit = {}
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
@@ -282,7 +283,8 @@ internal class RoundNativeFake : SigningRoundNative {
         frameCalls++; responseDelay()
         assertArrayEquals(pair.copyOfRange(0, 32), display)
         assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
-        return (responsePacketOverride?.copyOf() ?: packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
+        val cycleCount = if (index < responseCount + responseRepair) responseCount else responseCoarser.singleOrNull() ?: responseCount
+        return (responsePacketOverride?.copyOf() ?: packet(number(responseIndexOverride ?: index), number(cycleCount), number(responseSide),
             ByteArray((responseSide * responseSide + 7) / 8) { if (it == 0) 0x80.toByte() else 0 })
             ).also { lastPacket = it }
     }

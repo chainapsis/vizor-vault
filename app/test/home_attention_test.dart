@@ -407,12 +407,6 @@ void main() {
         ResultTone.neutral,
       ),
       (
-        'retired-request',
-        'retired_request',
-        ScreenCopy.retiredRequestRefusal,
-        ResultTone.neutral,
-      ),
-      (
         'one-time-off',
         'one_time_address_verification_disabled',
         ScreenCopy.oneTimeOffRefusal,

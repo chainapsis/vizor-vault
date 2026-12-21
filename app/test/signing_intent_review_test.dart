@@ -158,7 +158,7 @@ void main() {
       file.path,
     ]);
     const expected =
-        '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b';
+        '28497d694040cb5f55e9cc6571dd46bfe3d2b326de0a9d0c320ef1031ae1411b';
     expect(checksum.exitCode, 0);
     expect((checksum.stdout as String).trim(), expected);
     expect(provenance['sha256'], expected);

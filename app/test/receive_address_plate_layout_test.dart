@@ -10,7 +10,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
-import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -29,16 +28,14 @@ Future<RetirementRig> _open(WidgetTester tester) async {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final rig = RetirementRig();
   await rig.app.refreshInventory();
-  rig.account.onReceiveAddressReveal = () async =>
-      AccountDisplay.fromReceiveAddress({
-        'ok': true,
-        'kind': 'receiveAddress',
-        'quantumSafe': quantumSafeHalfFixture(),
-        'network': kSignerNetwork,
-        'address':
-            '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
-        'frame': {'size': 41, 'modules': '0' * (41 * 41)},
-      });
+  rig.account.onReceiveAddressReveal = () async => receiveDisplayFixture({
+    'ok': true,
+    'kind': 'receiveAddress',
+    'quantumSafe': quantumSafeHalfFixture(),
+    'network': kSignerNetwork,
+    'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
+    'frameSize': 41,
+  });
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await rig.app.closeAccountReveal();

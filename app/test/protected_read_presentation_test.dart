@@ -37,14 +37,14 @@ void main() {
         final account = RecordingAccountService();
         final accountReply = Completer<AccountDisplay>();
         AccountDisplay publicDisplay() => kind == 'address'
-            ? AccountDisplay.fromReceiveAddress({
+            ? receiveDisplayFixture({
                 'ok': true,
                 'kind': 'receiveAddress',
                 'quantumSafe': quantumSafeHalfFixture(),
                 'network': kSignerNetwork,
                 'address':
                     '${kSignerNetwork == "mainnet" ? "u1" : "utest1"}${"a" * 76}',
-                'frame': {'size': 21, 'modules': '1' * 441},
+                'frameSize': 21,
               })
             : AccountDisplay.fromNative(fixture());
         final operation = 'a' * 64;

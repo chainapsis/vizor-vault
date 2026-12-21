@@ -637,7 +637,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(accountFailure == null && account == null)
             enterPublicTestWalletPasscode(activity, setPasscode = false)
             await { account != null }
-            val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
+            val expected = targetContext.assets.open("native-vault/compiled-account-export.pb").use { it.readBytes() }
             AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
             await { !activity.nativeVault.isBusy }
@@ -1115,7 +1115,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
         check(manifest.keys().asSequence().toSet() == setOf(
             "schema", "syntheticOnly", "sourceBuilder", "referenceWallet",
-            "sourceAccountExportSha256", "urTypes", "accountCommitment", "requestBytes", "requestSha256",
+            "sourceAccountExportSha256", "kinds", "accountCommitment", "requestBytes", "requestSha256",
             "reviewOracleSha256", "memberCount", "requiredSignatures", "sourcePartLimit",
             "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
         ))
@@ -1125,11 +1125,11 @@ class RecoveryInstrumentation : Instrumentation() {
             "public-testnet-account-export-orchard-transparent-signing-round-v1")
         check(manifest.getString("referenceWallet") ==
             "testnet-bip39-zero256-empty-passphrase-account-0")
-        val types = manifest.getJSONObject("urTypes")
+        val types = manifest.getJSONObject("kinds")
         check(types.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
-        checkUrMessageType(types.getString("account"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(types.getString("roundRequest"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(types.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
+        checkMessageKind(types.getInt("account"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(types.getInt("roundRequest"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(types.getInt("roundResponse"), VaultMessageKind.ROUND_RESPONSE)
         check(manifest.getInt("memberCount") == 39)
         check(manifest.getInt("requiredSignatures") == 94)
         check(manifest.getInt("sourcePartLimit") == 256)
@@ -1156,7 +1156,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(reviewOracle.getString("profile") == "signing_request")
         check(reviewOracle.getString("purpose") == "payment")
         check(reviewOracle.getJSONArray("members").length() == manifest.getInt("memberCount"))
-        val request = targetContext.assets.open("source-part-boundary/request.cbor").use { it.readBytes() }
+        val request = targetContext.assets.open("source-part-boundary/request.pb").use { it.readBytes() }
         check(request.size == manifest.getInt("requestBytes"))
         check(sha256(request) == manifest.getString("requestSha256"))
         request.fill(0)
@@ -1805,7 +1805,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private data class SigningRoundAsset(
         val case: String,
         val round: Int,
-        val frames: List<String>,
+        val frames: List<ByteArray>,
         val requestSha256: String,
         val responseSha256: String,
     )
@@ -1823,10 +1823,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
         check(source.getString("schema") == "vault.signing-round-app-e2e-frames.v1")
         check(source.getString("message") == "SigningRoundRequest")
-        checkUrMessageType(source.getString("urType"), VaultUrMessageType.ROUND_REQUEST)
+        checkMessageKind(source.getInt("kind"), VaultMessageKind.ROUND_REQUEST)
         check(source.getInt("fragmentDataBytes") == 200)
         val values = source.getJSONArray("frames")
-        val frames = List(values.length()) { index -> values.getString(index) }
+        val frames = List(values.length()) { index -> values.frameBytes(index) }
         check(frames.size == when (case to round) {
             "pq16" to 0 -> 18
             "voting-single" to 0 -> 11
@@ -1838,8 +1838,8 @@ class RecoveryInstrumentation : Instrumentation() {
             "nfkd-hidden-owned-transparent-two-round" to 0 -> 8
             else -> 3
         })
-        val request = targetContext.assets.open("$root-request.cbor").use { it.readBytes() }
-        val response = targetContext.assets.open("$root-response.cbor").use { it.readBytes() }
+        val request = targetContext.assets.open("$root-request.pb").use { it.readBytes() }
+        val response = targetContext.assets.open("$root-response.pb").use { it.readBytes() }
         return SigningRoundAsset(case, round, frames, sha256(request), sha256(response))
     }
 
@@ -1872,16 +1872,16 @@ class RecoveryInstrumentation : Instrumentation() {
         val index = targetContext.assets.open("signing-round-v1/index.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
         }
-        check(index.keys().asSequence().toSet() == setOf("schema", "network", "urTypes", "cases", "files"))
+        check(index.keys().asSequence().toSet() == setOf("schema", "network", "kinds", "cases", "files"))
         check(index.getString("schema") == "vault.signing-round-app-e2e-fixtures.v1")
         check(index.getString("network") == "testnet")
-        val urTypes = index.getJSONObject("urTypes")
-        check(urTypes.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
-        checkUrMessageType(urTypes.getString("account"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(urTypes.getString("roundRequest"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(urTypes.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
+        val kinds = index.getJSONObject("kinds")
+        check(kinds.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
+        checkMessageKind(kinds.getInt("account"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(kinds.getInt("roundRequest"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(kinds.getInt("roundResponse"), VaultMessageKind.ROUND_RESPONSE)
         fun readAccountExport(caseName: String): ByteArray {
-            val path = "$caseName/account-export.cbor"
+            val path = "$caseName/account-export.pb"
             val files = index.getJSONArray("files")
             val descriptor = (0 until files.length()).map { files.getJSONObject(it) }.single {
                 it.getString("path") == path
@@ -2172,7 +2172,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         check(expected.getString("schema") == "vault.recoverable-voting-app-review.v1")
         check(expected.getString("sourceIndexSha256") ==
-            "44ed1c1f7072dd6e48cd760405a2708c9327e7db699509c918db2b44667823bc")
+            "ee3ddfdf970db582c8960e84bed465a2d514509879ac316d474e530259d11d5a")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
         revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
@@ -2388,7 +2388,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..total) {
-                val expectedFrame = expected.getString(index - 1)
+                val expectedFrame = expected.frameBytes(index - 1)
                 var matched: JSONObject? = null
                 for (attemptIndex in 0 until 30) {
                     val observedBefore = alignOrdinal("capture-index", index, captureIndex = index)
@@ -2397,7 +2397,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(node.isVisibleToUser)
                     val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                     check(!bounds.isEmpty)
-                    val screen = publicScreenshot(qrPrefix = "ur:", pureQrBounds = bounds)
+                    val screen = publicScreenshot(requireProtocolFrame = true, pureQrBounds = bounds)
                     try {
                         val crop = Bitmap.createBitmap(
                             screen,
@@ -2411,13 +2411,13 @@ class RecoveryInstrumentation : Instrumentation() {
                             check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
                             val bytes = output.toByteArray()
                             check(bytes.size in 1..8 * 1024 * 1024)
-                            val decodedResult = runCatching { decodeQrCropText(screen, bounds) }
+                            val decodedResult = runCatching { decodeQrCropBytes(screen, bounds) }
                             val decoded = decodedResult.getOrNull()
                             val observedAfter = current()
                             val ordinalStable = observedAfter?.let {
                                 it.first == index && it.second == total
                             } == true
-                            val matchesExpected = ordinalStable && decoded == expectedFrame
+                            val matchesExpected = ordinalStable && decoded.contentEquals(expectedFrame)
                             val attempt = attemptIndex + 1
                             val fileSuffix = if (matchesExpected) {
                                 "$index-of-$total"
@@ -2434,13 +2434,13 @@ class RecoveryInstrumentation : Instrumentation() {
                                 .put("observedOrdinalAfter", observedAfter?.first ?: JSONObject.NULL)
                                 .put("total", total)
                                 .put("attempt", attempt)
-                                .put("decoded", decoded ?: JSONObject.NULL)
+                                .put("decoded", decoded?.frameJson() ?: JSONObject.NULL)
                                 .put(
                                     "decodeError",
                                     decodedResult.exceptionOrNull()?.javaClass?.simpleName ?: JSONObject.NULL,
                                 )
-                                .put("expectedSha256", sha256(expectedFrame.toByteArray()))
-                                .put("observedSha256", decoded?.let { sha256(it.toByteArray()) } ?: JSONObject.NULL)
+                                .put("expectedSha256", sha256(expectedFrame))
+                                .put("observedSha256", decoded?.let { sha256(it) } ?: JSONObject.NULL)
                                 .put("pngSha256", sha256(bytes))
                                 .put("sandboxPath", file.absolutePath)
                                 .put("ordinalStable", ordinalStable)
@@ -2493,8 +2493,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(size in 21..177 && modules.length == size * size)
                 check(frame.getInt("index") == index && frame.getInt("count") == frames.length())
                 val decodedFrame = ExpectedQrMatrixDecoder.decode(size, modules)
-                check(decodedFrame.startsWith("ur:"))
-                decoded.put(decodedFrame)
+                decoded.put(decodedFrame.frameJson())
             }
         }
     }
@@ -2561,10 +2560,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (resumePlayback) {
                 if (signingRoundProfile == "pq16") {
                     // This response has one density. Help exposes controls on the same cycle.
-                    check(count == 209)
+                    check(count == 142)
                     clickFlutterLabel("Scan not working?")
                     await { flutterNode(FlutterControlId.QR_PAUSE, action = true) != null }
-                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 209)
+                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 142)
                 }
                 clickFlutter(FlutterControlId.QR_PAUSE)
                 awaitFlutter("Play QR")
@@ -2760,7 +2759,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.testAuth.snapshot().length() == authentication)
         }
         stage = "unknown unified QR cancel and Settings recovery"
-        mainNow { activity.unifiedAddressFixture = null; activity.twoAppRequestFrames = listOf("not a vault QR") }
+        mainNow { activity.unifiedAddressFixture = null; activity.twoAppRequestFrames = listOf("not a vault QR".encodeToByteArray()) }
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
         await { activity.unifiedCaptures.snapshot().optJSONObject(3)?.optBoolean("unsupportedObserved") == true }
         // The native unsupported observation above proves an active neutral
@@ -2973,10 +2972,10 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally { session.fill(0); changed.fill(0) }
         }
 
-        private fun decodedQr(node: AccessibilityNodeInfo): String {
+        private fun decodedQr(node: AccessibilityNodeInfo): ByteArray {
             val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
             val frame = mainNowResult { checkNotNull(activity.flutterEngineForCoverage().renderer.bitmap) }
-            try { return decodeQrCropText(frame, bounds) } finally { frame.recycle() }
+            try { return decodeQrCropBytes(frame, bounds) } finally { frame.recycle() }
         }
 
         private fun protectedFlows() {
@@ -3192,7 +3191,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { flutterNode(WalletRole("vault.receive.address.kind.quantum_safe"))?.isSelected == true }
             check(!ui.isVisible() && E2EVaultKeys.protectedReads.get() == reads)
             waitForIdleSync()
-            val address = decodedQr(checkNotNull(flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR)))
+            val address = decodedQr(checkNotNull(flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR))).decodeToString(throwOnInvalidSequence = true)
             check(address.isNotEmpty() && flutterNode(FlutterControlId.RECEIVE_ADDRESS_VALUE)?.contentDescription?.toString()?.contains(address) == true)
             clickFlutterLabel("Done")
             home()
@@ -3208,13 +3207,13 @@ class RecoveryInstrumentation : Instrumentation() {
             await { currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern) != null }
             val count = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern)).second
             check(count in 1..12)
-            val frames = mutableSetOf<String>()
+            val frames = mutableSetOf<List<Byte>>()
             val deadline = SystemClock.elapsedRealtime() + 30_000
             while (frames.size < count && SystemClock.elapsedRealtime() < deadline) {
                 val qr = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern))
                 val payload = decodedQr(qr.third)
-                check(payload.startsWith("ur:", ignoreCase = true))
-                frames.add(payload)
+                check(payload.take(4) == listOf<Byte>(8, 1, 16, 1))
+                frames.add(payload.toList())
                 Thread.sleep(100)
             }
             check(frames.size == count)
@@ -3513,7 +3512,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
                 })
                 .toString()
-        // Keep the 209 native reference matrices off Binder.
+        // Keep the 142 native reference matrices off Binder.
         val result = if (pq16) {
             val bytes = evidence.toByteArray(Charsets.UTF_8)
             java.io.File(targetContext.filesDir, "pq16-evidence.json").writeBytes(bytes)
@@ -5447,7 +5446,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (voting) requireCanonicalVotingAuthorization(activity, approved = true, selectedPayloadReadsBefore = selectedPayloadReadsBefore)
             val afterSign = activity.signingRoundRuntimeDiagnostic()
             check(afterSign.getBoolean("ownerPresent") && afterSign.getBoolean("responsePresent"))
-            val responseFrames = List(decodedFrames.length()) { decodedFrames.getString(it) }
+            val responseFrames = List(decodedFrames.length()) { decodedFrames.frameBytes(it) }
             val responseFramesSha256 = CanonicalPairedSigningContract.frameCycleSha256(responseFrames)
             stage = "canonical paired response receipt"
             val responseReady = contract.publishResponse(
@@ -5761,7 +5760,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
-            "native-vault-producer/$profile/account-export.cbor",
+            "native-vault-producer/$profile/account-export.pb",
         ).use { it.readBytes() }
         val descriptor = targetContext.assets.open("native-vault-producer/$profile/manifest.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
@@ -5769,18 +5768,18 @@ class RecoveryInstrumentation : Instrumentation() {
         check(descriptor.getString("schema") == "vizor.native-vault-roundtrip.fixture.v1")
         check(descriptor.getString("fixture") == "testnet-$profile")
         check(descriptor.getString("network") == "testnet")
-        checkUrMessageType(descriptor.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(descriptor.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(descriptor.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
+        checkMessageKind(descriptor.getInt("account_kind"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(descriptor.getInt("request_kind"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(descriptor.getInt("response_kind"), VaultMessageKind.ROUND_RESPONSE)
         val account = descriptor.getJSONObject("files").getJSONObject("account")
         check(account.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
-        check(account.getString("path") == "account-export.cbor")
+        check(account.getString("path") == "account-export.pb")
         val retained = targetContext.assets.open(
-            "native-vault-producer/$profile/source-account-export.cbor",
+            "native-vault-producer/$profile/source-account-export.pb",
         ).use { it.readBytes() }
         check(account.getInt("bytes") == retained.size)
         check(account.getString("sha256") == sha256(retained))
-        check(sha256(expected) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
+        check(sha256(expected) == "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da")
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
@@ -5800,29 +5799,29 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
-            "native-producer-roundtrip/$case/account-export.cbor",
+            "native-producer-roundtrip/$case/account-export.pb",
         ).use { it.readBytes() }
         val sourceManifestBytes = targetContext.assets.open(
             "native-producer-roundtrip/$case/source-manifest.json",
         ).use { it.readBytes() }
         val sourceManifest = JSONObject(sourceManifestBytes.toString(Charsets.UTF_8))
         val request = targetContext.assets.open(
-            "native-producer-roundtrip/$case/request.cbor",
+            "native-producer-roundtrip/$case/request.pb",
         ).use { it.readBytes() }
         val generatedManifest = targetContext.assets.open(
             "native-producer-roundtrip/$case/manifest.json",
         ).use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         check(generatedManifest.keys().asSequence().toSet() == setOf(
-            "schema", "case", "network", "source", "account_ur_type", "request_ur_type",
-            "expected_response_ur_type", "account_export", "request", "expected_review",
+            "schema", "case", "network", "source", "account_kind", "request_kind",
+            "expected_response_kind", "account_export", "request", "expected_review",
             "source_manifest", "proof_or_finalization_verified",
         ))
         check(generatedManifest.getString("schema") == "vizor.native-corpus-ui-fixture.v1")
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == case.substringBefore('-'))
-        checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
+        checkMessageKind(generatedManifest.getInt("account_kind"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(generatedManifest.getInt("request_kind"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(generatedManifest.getInt("expected_response_kind"), VaultMessageKind.ROUND_RESPONSE)
         val account = generatedManifest.getJSONObject("account_export")
         check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
         check(account.getInt("bytes") == expected.size)
@@ -5835,20 +5834,20 @@ class RecoveryInstrumentation : Instrumentation() {
             "schema", "source", "fixture", "network", "native_network", "native_nu6_3_activation",
             "account_index", "public_entropy_hex", "public_seed_kind", "base_account_commitment",
             "funding_source", "compact_source", "producer", "review", "proof", "files",
-            "account_export_derivation", "account_ur_type", "request_ur_type", "response_ur_type",
+            "account_export_derivation", "account_kind", "request_kind", "response_kind",
             "admission", "synthetic_only",
         ))
         check(sourceManifest.getString("schema") == "vizor.native-vault-roundtrip.fixture.v1")
         check(sourceManifest.getString("fixture") == case)
         check(sourceManifest.getString("network") == case.substringBefore('-'))
-        checkUrMessageType(sourceManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(sourceManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(sourceManifest.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
+        checkMessageKind(sourceManifest.getInt("account_kind"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(sourceManifest.getInt("request_kind"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(sourceManifest.getInt("response_kind"), VaultMessageKind.ROUND_RESPONSE)
         val sourceAccount = sourceManifest.getJSONObject("files").getJSONObject("account")
         check(sourceAccount.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
-        check(sourceAccount.getString("path") == "account-export.cbor")
+        check(sourceAccount.getString("path") == "account-export.pb")
         val retained = targetContext.assets.open(
-            "native-producer-roundtrip/$case/source-account-export.cbor",
+            "native-producer-roundtrip/$case/source-account-export.pb",
         ).use { it.readBytes() }
         check(sourceAccount.getInt("bytes") == retained.size)
         check(sourceAccount.getString("sha256") == sha256(retained))
@@ -5883,8 +5882,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
-        val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
-        val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
+        val expected = targetContext.assets.open("$root/account-export.pb").use { it.readBytes() }
+        val request = targetContext.assets.open("$root/request.pb").use { it.readBytes() }
         val sourceIndex = targetContext.assets.open("$root/source-index.json").use { it.readBytes() }
         val cases = targetContext.assets.open("$root/cases.json").use { it.readBytes() }
         val requestFrames = targetContext.assets.open("$root/request-frames.json").use {
@@ -5899,9 +5898,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(generatedManifest.getString("schema") == "vizor.native-immediate-ui-fixture.v1")
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == network)
-        checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
-        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
+        checkMessageKind(generatedManifest.getInt("account_kind"), VaultMessageKind.ACCOUNT)
+        checkMessageKind(generatedManifest.getInt("request_kind"), VaultMessageKind.ROUND_REQUEST)
+        checkMessageKind(generatedManifest.getInt("expected_response_kind"), VaultMessageKind.ROUND_RESPONSE)
         val account = generatedManifest.getJSONObject("account_export")
         check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
         check(account.getInt("bytes") == expected.size)
@@ -6222,11 +6221,12 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun checkUrMessageType(type: String, expected: VaultUrMessageType) {
-        val header = "ur:$type/".toByteArray(Charsets.US_ASCII)
+    private fun checkMessageKind(kind: Int, expected: VaultMessageKind) {
+        check(kind == expected.nativeValue)
+        val header = byteArrayOf(8, 1, 16, kind.toByte())
         try {
-            check(NativeBridge.urMessageType(header) == expected.nativeValue) {
-                "Published UR type does not match the SDK message family"
+            check(NativeBridge.qrFrameKind(header) == expected.nativeValue) {
+                "Published frame type does not match the SDK message family"
             }
         } finally {
             header.fill(0)
@@ -6281,7 +6281,7 @@ class RecoveryInstrumentation : Instrumentation() {
         ).getJSONArray("frames")
         val observed = observation?.lastFragment
         val fixtureIndex = if (observed == null) -1 else (0 until frames.length()).firstOrNull {
-            frames.getString(it) == observed
+            frames.frameBytes(it).contentEquals(observed)
         } ?: -2
         val diagnostic = JSONObject()
             .put("schema", "vault.android-camera-diagnostic.v2")
@@ -6479,7 +6479,7 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor Wallet.")
             Thread.sleep(100)
             val screen = publicScreenshot(
-                qrTextPredicate = { frame ->
+                qrFramePredicate = { frame ->
                     TwoAppResponseCaptureCycle.acceptsDecodedFrame(frame, index, 3)
                 },
                 checkStatusContrast = true,
@@ -6842,12 +6842,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 check(!bounds.isEmpty)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:",
+                    requireProtocolFrame = true,
                     pureQrBounds = bounds,
                 )
                 try {
-                    val decoded = decodeQrCropText(screen, bounds)
-                    check(decoded.matches(Regex("^ur:[a-z0-9-]+/$index-$total/[a-z0-9]+$")))
+                    val decoded = decodeQrCropBytes(screen, bounds)
+                    check(E2ECameraFixturePolicy.isSourceFrame(decoded, 1, index, total))
                     val crop = Bitmap.createBitmap(
                         screen,
                         bounds.left,
@@ -6870,7 +6870,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         frames.put(JSONObject()
                             .put("ordinal", index)
                             .put("total", total)
-                            .put("decoded", decoded)
+                            .put("decoded", decoded.frameJson())
                             .put("pngSha256", sha256(bytes))
                             .put("sandboxPath", file.absolutePath))
                     } finally {
@@ -6969,7 +6969,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!qrBounds.isEmpty)
                 Thread.sleep(150)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:",
+                    requireProtocolFrame = true,
                     pureQrBounds = qrBounds,
                     diagnosticFrameOrdinal = index,
                 )
@@ -8027,23 +8027,23 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun publicScreenshot(
-        qrPrefix: String? = null,
-        qrTextPredicate: ((String) -> Boolean)? = null,
+        requireProtocolFrame: Boolean = false,
+        qrFramePredicate: ((ByteArray) -> Boolean)? = null,
         checkStatusContrast: Boolean = false,
         pureQrBounds: android.graphics.Rect? = null,
         diagnosticFrameOrdinal: Int? = null,
     ): Bitmap {
-        check(qrPrefix == null || qrTextPredicate == null)
-        check(diagnosticFrameOrdinal == null || qrPrefix != null)
+        check(!requireProtocolFrame || qrFramePredicate == null)
+        check(diagnosticFrameOrdinal == null || requireProtocolFrame)
         check(
             pureQrBounds == null ||
-                passphrasePath && diagnosticFrameOrdinal == null && qrPrefix == "ur:" ||
+                passphrasePath && diagnosticFrameOrdinal == null && requireProtocolFrame ||
                 (signingRoundPath || signingRoundLifetimePath || canonicalPairedPath) &&
                     diagnosticFrameOrdinal == null &&
-                    qrPrefix == "ur:" ||
+                    requireProtocolFrame ||
                 appFlow &&
                 diagnosticFrameOrdinal in 1..2 &&
-                qrPrefix == "ur:",
+                requireProtocolFrame,
         )
         val qrCropBounds = pureQrBounds?.let { android.graphics.Rect(it) }
         qrCropDecodeFailure = null
@@ -8061,12 +8061,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(image.width in 1..4096 && image.height in 1..4096)
             var visible = true
             var decodeSucceeded = false
-            if (qrPrefix != null || qrTextPredicate != null) {
+            if (requireProtocolFrame || qrFramePredicate != null) {
                 if (qrCropBounds != null) {
                     val (succeeded, matched) = decodeQrCrop(
                         image,
                         qrCropBounds,
-                        checkNotNull(qrPrefix),
                     )
                     decodeSucceeded = succeeded
                     visible = matched
@@ -8076,8 +8075,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     visible = runCatching {
                         val decoded = ScreenshotQrDecoder.decode(pixels, image.width, image.height).valueOrThrow()
                         decodeSucceeded = true
-                        decoded.length in 1..4096 &&
-                            (qrTextPredicate?.invoke(decoded) ?: decoded.startsWith(checkNotNull(qrPrefix)))
+                        decoded.size in 1..VaultLimits.QR_FRAME_BYTES &&
+                            (qrFramePredicate?.invoke(decoded) ?: (decoded.first() == 8.toByte()))
                     }.getOrDefault(false)
                     pixels.fill(0)
                 }
@@ -8145,12 +8144,11 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun decodeQrCrop(
         image: Bitmap,
         bounds: android.graphics.Rect,
-        qrPrefix: String,
     ): Pair<Boolean, Boolean> {
         val attempt = observedQrCrop(image, bounds)
         return runCatching {
             val decoded = attempt.valueOrThrow()
-            true to (decoded.length in 1..4096 && decoded.startsWith(qrPrefix))
+            true to (decoded.size in 1..VaultLimits.QR_FRAME_BYTES && decoded.first() == 8.toByte())
         }.onFailure {
             retainQrCropFailure(it, attempt.operation, bounds)
         }.getOrDefault(false to false)
@@ -8196,10 +8194,10 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun decodeQrCropText(
+    private fun decodeQrCropBytes(
         image: Bitmap,
         bounds: android.graphics.Rect,
-    ): String = observedQrCrop(image, bounds).valueOrThrow()
+    ): ByteArray = observedQrCrop(image, bounds).valueOrThrow()
 
     private fun sendAccountQrFailureDiagnostic(
         image: Bitmap?,

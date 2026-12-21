@@ -36,7 +36,6 @@ enum ControllerMessageCode {
   quantumStorageNotOwned,
   unsupportedRequest,
   unsupportedRequestVersion,
-  retiredRequest,
   roundContinuationUnavailable,
   saplingUnsupported,
   externalSaplingRecipient,

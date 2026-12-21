@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/credential_operation_actor.dart';
 
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
@@ -119,9 +120,7 @@ final class _Rig {
               'id': operationId,
               'phase': 'response',
               'displayId': _display,
-              'frameCount': 2,
-              'coarserFrameCounts': <int>[],
-              'repairFrameCount': 0,
+              ...responseSchedule(2),
             },
       'cancelSigningScan' =>
         failHiddenAck
@@ -1642,10 +1641,6 @@ void main() {
           ControllerMessageCode.unsupportedRequestVersion,
         ),
       ),
-      (
-        'retired_request',
-        const ControllerMessage(ControllerMessageCode.retiredRequest),
-      ),
     ]) {
       final value = rig();
       await value.controller.start();
@@ -1657,8 +1652,6 @@ void main() {
         controllerMessageText(expected),
         code == 'unsupported_version'
             ? contains('Update Vizor Vault')
-            : code == 'retired_request'
-            ? contains('Update Vizor Wallet')
             : isNot(contains('Update')),
       );
       expect(value.controller.review, isNull);
@@ -1679,7 +1672,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.scanning);
       expect(value.controller.scanHandle, _handle);
 
-      await value.progress(unique: 3, expected: 2);
+      await value.progress(unique: 3, expected: 3);
       expect(value.controller.uniqueFragments, 3);
       expect(value.controller.phase, RequestPhase.scanning);
 
@@ -2077,9 +2070,7 @@ void main() {
             'id': value.id!,
             'phase': 'response',
             'displayId': _display,
-            'frameCount': 2,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
+            ...responseSchedule(2),
           });
         }
         if (end == 'inactive') {
@@ -2256,9 +2247,7 @@ void main() {
         'id': value.id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(1),
       });
       await value.flush();
       concealment.complete();
@@ -2315,9 +2304,7 @@ void main() {
         'id': value.id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(1),
       });
       await value.flush();
       expect(value.controller.hasUnconfirmedResponse, isFalse);
@@ -2680,9 +2667,7 @@ void main() {
       'id': value.id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': 1,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
+      ...responseSchedule(1),
     });
     await approval;
     expect(controller.phase, RequestPhase.idle);
@@ -2710,11 +2695,11 @@ void main() {
       'id': value.id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': (controller.review! as SharedRoundReviewReady)
-          .review
-          .projectedResponseFragments,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
+      ...responseSchedule(
+        (controller.review! as SharedRoundReviewReady)
+            .review
+            .projectedResponseFragments,
+      ),
     });
     await value.flush();
     expect(controller.phase, RequestPhase.authorizing);

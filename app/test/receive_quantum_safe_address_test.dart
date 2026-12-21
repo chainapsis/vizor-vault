@@ -1,3 +1,5 @@
+import 'support/receive_address_fixture.dart';
+
 import 'dart:math' as math;
 
 import 'support/account_display_native_fake.dart';
@@ -27,11 +29,6 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-Map<String, Object> _frameOf() => {
-  'size': 21,
-  'modules': List.generate(21 * 21, (i) => i.isEven ? '1' : '0').join(),
-};
-
 String _quantumSafe(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
 String _shielded(String seed) =>
@@ -42,8 +39,8 @@ Map<String, Object> _receipt({String shielded = 'q', String quantum = 'p'}) => {
   'kind': 'receiveAddress',
   'network': kSignerNetwork,
   'address': _shielded(shielded),
-  'frame': _frameOf(),
-  'quantumSafe': {'address': _quantumSafe(quantum), 'frame': _frameOf()},
+  'frameSize': 21,
+  'quantumSafe': {'address': _quantumSafe(quantum), 'frameSize': 21},
 };
 
 class _Presentation implements QrPresentationClient {
@@ -97,12 +94,9 @@ Future<_Harness> _open(
   final account = RecordingAccountService();
   final presentation = _Presentation();
   // Rust draws a new shielded address on every read. The other one repeats.
-  account.onReceiveAddressReveal = () async =>
-      AccountDisplay.fromReceiveAddress(
-        _receipt(
-          shielded: 'qz'[(account.receiveAddressReveals.length - 1) % 2],
-        ),
-      );
+  account.onReceiveAddressReveal = () async => receiveDisplayFixture(
+    _receipt(shielded: 'qz'[(account.receiveAddressReveals.length - 1) % 2]),
+  );
   final controller = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -193,38 +187,32 @@ void main() {
   tearDown(() => _selectNetwork(1));
 
   test('one receipt carries a bounded Quantum-Safe address beside the shielded one', () {
-    final valid = AccountDisplay.fromReceiveAddress(_receipt());
+    final valid = receiveDisplayFixture(_receipt());
     expect(valid.receiveAddress, _shielded('q'));
     expect(valid.quantumSafe!.address, _quantumSafe('p'));
     expect(valid.quantumSafe!.frames, hasLength(1));
     valid.close();
-    AccountDisplay withHalf(Object? half) => AccountDisplay.fromReceiveAddress({
-      ..._receipt(),
-      'quantumSafe': ?half,
-    });
+    AccountDisplay withHalf(Object? half) =>
+        receiveDisplayFixture({..._receipt(), 'quantumSafe': ?half});
     // Rust encodes the address. Keep the presentation bounds independent of its alphabet.
     for (final address in ['b' * 8, 'b' * 128]) {
-      final display = withHalf({'address': address, 'frame': _frameOf()});
+      final display = withHalf({'address': address, 'frameSize': 21});
       expect(display.quantumSafe!.address, address);
       display.close();
     }
     for (final half in <Object>[
       'address',
       {'address': _quantumSafe('p')},
-      {'address': 1, 'frame': _frameOf()},
-      {'address': 'b' * 7, 'frame': _frameOf()},
-      {'address': 'b' * 129, 'frame': _frameOf()},
-      {'address': _quantumSafe('p'), 'frame': _frameOf(), 'height': 1},
-      {
-        'address': _quantumSafe('p'),
-        'frame': {'size': 21, 'modules': '1'},
-      },
+      {'address': 1, 'frameSize': 21},
+      {'address': 'b' * 7, 'frameSize': 21},
+      {'address': 'b' * 129, 'frameSize': 21},
+      {'address': _quantumSafe('p'), 'frameSize': 21, 'height': 1},
+      {'address': _quantumSafe('p'), 'frameSize': 22},
     ]) {
       expect(() => withHalf(half), throwsA(isA<Exception>()), reason: '$half');
     }
     expect(
-      () =>
-          AccountDisplay.fromReceiveAddress(_receipt()..remove('quantumSafe')),
+      () => receiveDisplayFixture(_receipt()..remove('quantumSafe')),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -232,10 +220,7 @@ void main() {
   test('Mainnet refuses a stale Testnet display', () async {
     final stale = _receipt();
     await _selectNetwork(1);
-    expect(
-      () => AccountDisplay.fromReceiveAddress(stale),
-      throwsA(isA<NativeFailure>()),
-    );
+    expect(() => receiveDisplayFixture(stale), throwsA(isA<NativeFailure>()));
   });
 
   for (final network in [1, 2]) {

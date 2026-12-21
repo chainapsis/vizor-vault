@@ -268,14 +268,14 @@ void main() {
     'closing during rotation cancels once and prevents a replacement',
     () async {
       await app.refreshInventory();
-      final address = AccountDisplay.fromReceiveAddress({
+      final address = receiveDisplayFixture({
         'ok': true,
         'kind': 'receiveAddress',
         'quantumSafe': quantumSafeHalfFixture(),
         'network': kSignerNetwork,
         'address':
             '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
-        'frame': {'size': 21, 'modules': '1' * 441},
+        'frameSize': 21,
       });
       account.onReceiveAddressReveal = () async => address;
       app.openReceiveAddress();

@@ -44,10 +44,10 @@ class SigningRoundReviewProjectionTest {
 
     @Test fun rejectsTheHistoricalPresentationDtoWithoutRewritingItsPinnedBytes() {
         val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
-        assertEquals(6588, bytes.size)
+        assertEquals(6592, bytes.size)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        assertEquals("21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b", digest)
+        assertEquals("28497d694040cb5f55e9cc6571dd46bfe3d2b326de0a9d0c320ef1031ae1411b", digest)
         val projection = storedSchema2PaymentReviewProjection()
         assertEquals(1, projection["roundCount"])
         assertFalse(valid(projection))

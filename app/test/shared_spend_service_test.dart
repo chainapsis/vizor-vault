@@ -1,4 +1,8 @@
+import 'support/response_schedule.dart';
 import 'support/packed_qr.dart';
+
+import 'package:vizor_vault/core/qr/response_limits.dart';
+
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -135,9 +139,7 @@ void main() {
             'id': _id,
             'phase': 'response',
             'displayId': _display,
-            'frameCount': 2,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
+            ...responseSchedule(2),
           },
           'sharedSpendResponseFrame' => {
             'version': 1,
@@ -215,9 +217,7 @@ void main() {
       'id': _id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': 2,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
+      ...responseSchedule(2),
     };
     var calls = 0;
     mockCredentialMethods(messenger, channel, (call) async {
@@ -251,7 +251,7 @@ void main() {
       service.responseFrame(
         _id,
         response,
-        response.repairSlot + response.repairFrameCount,
+        response.primarySlots + 2 * response.coarserFrameCounts.single,
       ),
       _failure('invalid_shared_spend_frame'),
     );
@@ -294,7 +294,7 @@ void main() {
       selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
-    for (final count in [1, 40, 41, 209, 219, 220]) {
+    for (final count in [1, 40, 41, 64, 65, 149, 150, 219]) {
       mockCredentialMethods(
         messenger,
         channel,
@@ -303,16 +303,14 @@ void main() {
           'id': _id,
           'phase': 'response',
           'displayId': _display,
-          'frameCount': count,
-          'coarserFrameCounts': <int>[],
-          'repairFrameCount': 0,
+          ...responseSchedule(count),
         },
       );
       final binding = SharedRoundBinding.fromNative({
         'reviewId': _handle,
         'binding': _handle,
       });
-      if (count <= 219) {
+      if (count <= ResponseLimits.maximumFrames) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(
@@ -329,9 +327,7 @@ void main() {
         'id': _id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 256,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(256),
       },
     );
     await expectLater(
@@ -414,11 +410,11 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 12,
-      'coarserFrameCounts': [20, 40],
-      'repairFrameCount': 440,
+      'coarserFrameCounts': [24],
+      'repairFrameCount': 12,
     };
     mockCredentialMethods(messenger, channel, (_) async => limit);
-    expect((await service.finish(_id, binding)).repairFrameCount, 440);
+    expect((await service.finish(_id, binding)).repairFrameCount, 12);
     for (final (key, bad) in <(String, Object?)>[
       ('coarserFrameCounts', [12]),
       ('coarserFrameCounts', [40, 20]),
@@ -427,7 +423,8 @@ void main() {
       ('coarserFrameCounts', [127, 128]),
       ('coarserFrameCounts', ['20']),
       ('repairFrameCount', -1),
-      ('repairFrameCount', 441),
+      ('repairFrameCount', 11),
+      ('repairFrameCount', 13),
       ('repairFrameCount', '0'),
     ]) {
       mockCredentialMethods(
@@ -441,8 +438,9 @@ void main() {
         reason: '$key: $bad',
       );
     }
-    // Only a pair has the tighter first-cycle limit.
+    // Exactly one coarser cycle fits and its length must be doubled.
     for (final coarser in [
+      [80],
       [120],
       [65, 128],
       [64, 128],
@@ -454,12 +452,12 @@ void main() {
           ...limit,
           'frameCount': 40,
           'coarserFrameCounts': coarser,
-          'repairFrameCount': 0,
+          'repairFrameCount': 40,
         },
       );
       await expectLater(
         service.finish(_id, binding),
-        coarser.length == 2 && coarser.first > 64
+        coarser.length != 1 || coarser.single != 80
             ? _failure('invalid_shared_spend_response')
             : completion(isA<SharedSpendResponse>()),
         reason: '$coarser',
@@ -495,9 +493,7 @@ void main() {
           'id': _id,
           'phase': 'response',
           'displayId': _display,
-          'frameCount': 1,
-          'coarserFrameCounts': <int>[],
-          'repairFrameCount': 0,
+          ...responseSchedule(1),
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
@@ -713,7 +709,6 @@ void main() {
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
-      'retired_request',
       'round_continuation_unavailable',
       'orchard_inflow',
       'external_sapling_recipient',
@@ -906,8 +901,6 @@ void main() {
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
         ('vault_unsupported_version', 'unsupported_version'),
-        ('retired_request', 'retired_request'),
-        ('vault_retired_request', 'retired_request'),
         (
           'vault_round_continuation_unavailable',
           'round_continuation_unavailable',

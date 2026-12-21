@@ -219,7 +219,7 @@ internal class NativeRevealRelay(
             accept(backend.store(ticket, bytes, nowMs()))
         } finally { bytes.fill(0) }
     }
-    /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
+    /** Reads the raw canonical account QR payload once from Rust so display packets stays outside the 1,536-byte cap. */
     fun readRaw(candidate: Any?): ByteArray {
         if (candidate !== engine || closed || displayConsumed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
         val res = readAndDispatch()

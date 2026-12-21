@@ -27,10 +27,11 @@ import 'support/vault_semantic_finders.dart';
 
 /// The selected network's account display, with or without Quantum-Safe keys.
 AccountDisplay _display({required bool quantumStorage}) =>
-    AccountDisplay.fromNative({
-      ...currentAccountDisplayFixture(),
-      if (quantumStorage) 'quantumStorage': true,
-    });
+    AccountDisplay.fromNative(
+      currentAccountDisplayFixture((m) {
+        if (quantumStorage) m['quantumStorage'] = true;
+      }),
+    );
 
 class _Account extends RecordingAccountService
     implements QuantumStorageAccountClient {
@@ -292,10 +293,9 @@ void main() {
     expect(carrying.frames, hasLength(2));
     for (final value in <Object?>[false, 1, 'true', null]) {
       expect(
-        () => AccountDisplay.fromNative({
-          ...currentAccountDisplayFixture(),
-          'quantumStorage': value,
-        }),
+        () => AccountDisplay.fromNative(
+          currentAccountDisplayFixture((m) => m['quantumStorage'] = value),
+        ),
         throwsA(isA<NativeFailure>()),
         reason: '$value',
       );
@@ -303,11 +303,11 @@ void main() {
     await _selectNetwork(1);
     expect(_display(quantumStorage: true).carriesQuantumStorage, isTrue);
     expect(
-      () => AccountDisplay.fromNative({
-        ...currentAccountDisplayFixture(),
-        'network': 'testnet',
-        'quantumStorage': true,
-      }),
+      () => AccountDisplay.fromNative(
+        currentAccountDisplayFixture(
+          (m) => m.addAll({'network': 'testnet', 'quantumStorage': true}),
+        ),
+      ),
       throwsA(isA<NativeFailure>()),
     );
     expect(_display(quantumStorage: false).carriesQuantumStorage, isFalse);

@@ -84,11 +84,11 @@ void main() {
     expect(hash.exitCode, 0);
     expect(
       (hash.stdout as String).trim(),
-      '12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca',
+      'f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab',
     );
     expect(
       provenance['sha256'],
-      '12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca',
+      'f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab',
     );
     expect(File(path).lengthSync(), provenance['bytes']);
     final source = File(path).readAsStringSync();

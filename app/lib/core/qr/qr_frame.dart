@@ -16,33 +16,11 @@ class QrFrame {
     return !_closed && (_modules[bit >> 3] & (0x80 >> (bit & 7))) != 0;
   }
 
-  factory QrFrame.fromNative(Object? value) {
-    if (value is! Map ||
-        value.length != 2 ||
-        !value.containsKey('size') ||
-        !value.containsKey('modules')) {
+  static int byteLength(int size) {
+    if (size < 21 || size > ResponseLimits.maximumSide || size % 4 != 1) {
       throw const NativeFailure('invalid_qr_frame');
     }
-    final size = value['size'];
-    final modules = value['modules'];
-    if (size is! int ||
-        size < 21 ||
-        size > ResponseLimits.maximumSide ||
-        size % 4 != 1 ||
-        modules is! String ||
-        modules.length != size * size) {
-      throw const NativeFailure('invalid_qr_frame');
-    }
-    final owned = Uint8List((modules.length + 7) >> 3);
-    for (var index = 0; index < modules.length; index++) {
-      final unit = modules.codeUnitAt(index);
-      if (unit != 48 && unit != 49) {
-        owned.fillRange(0, owned.length, 0);
-        throw const NativeFailure('invalid_qr_frame');
-      }
-      if (unit == 49) owned[index >> 3] |= 0x80 >> (index & 7);
-    }
-    return QrFrame._(size, owned);
+    return (size * size + 7) >> 3;
   }
 
   /// Takes ownership of one mutable MSB-first working buffer. Callers copy unowned
@@ -52,14 +30,15 @@ class QrFrame {
     if (modules is! Uint8List) {
       throw const NativeFailure('invalid_qr_frame');
     }
-    if (size is! int ||
-        size < 21 ||
-        size > ResponseLimits.maximumSide ||
-        size % 4 != 1 ||
-        modules.length != (size * size + 7) >> 3 ||
-        (modules.last & 0x7f) != 0) {
+    try {
+      if (size is! int ||
+          modules.length != byteLength(size) ||
+          (modules.last & 0x7f) != 0) {
+        throw const NativeFailure('invalid_qr_frame');
+      }
+    } catch (_) {
       modules.fillRange(0, modules.length, 0);
-      throw const NativeFailure('invalid_qr_frame');
+      rethrow;
     }
     return QrFrame._(size, modules);
   }
