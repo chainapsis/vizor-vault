@@ -217,10 +217,12 @@ enum IOSCanonicalPairedE2E {
     }
 
     func recordPairingRender(_ result: VaultNativeDisplayResult) {
-      let frames = Self.displayFrames(result.display)
+      guard result.status == 0, let count = Self.accountFrameCount(result.display) else {
+        preconditionFailure("Malformed pairing display packet")
+      }
       lock.lock(); defer { lock.unlock() }
-      precondition(result.status == 0 && !pairing.isEmpty && !frames.isEmpty)
-      pairingFrameCount = frames.count
+      precondition(!pairing.isEmpty)
+      pairingFrameCount = count
       Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.pb"))
       var value = sourceJSON("vault.canonical-paired-ios-pairing-ready.v2")
       value["runId"] = expectedRunId
@@ -768,23 +770,24 @@ enum IOSCanonicalPairedE2E {
       return frames
     }
 
-    private static func displayFrames(_ buffer: VaultMobileBuffer) -> [[String: Any]] {
-      guard let data = data(buffer), data.count <= 192 * 1024,
-            let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let frames = value["frames"] as? [[String: Any]],
-            !frames.isEmpty && frames.count <= 12,
-            frames.allSatisfy({ frame in
-              guard Set(frame.keys) == ["size", "modules"],
-                    let size = integer(frame["size"]), (21...117).contains(size), size % 4 == 1,
-                    let modules = frame["modules"] as? String else { return false }
-              return modules.utf8.count == size * size && modules.utf8.allSatisfy { $0 == 48 || $0 == 49 }
-            }) else { return [] }
-      return frames.enumerated().map { index, frame in
-        var copy = frame
-        copy["index"] = index
-        copy["modulesSha256"] = sha256(Data((frame["modules"] as! String).utf8))
-        return copy
+    private static func accountFrameCount(_ buffer: VaultMobileBuffer) -> Int? {
+      guard let pointer = buffer.data, (5...96 * 1024).contains(buffer.len) else { return nil }
+      let packet = UnsafeBufferPointer(start: pointer, count: buffer.len)
+      let length = packet.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+      guard (1...1024).contains(length), 4 + length < packet.count,
+            let metadata = try? JSONSerialization.jsonObject(with: Data(packet[4..<(4 + length)]))
+              as? [String: Any], metadata["kind"] as? String == "account",
+            metadata["ok"] as? Bool == true,
+            let primary = metadata["frameSizes"] as? [Int], primary.count == 2,
+            let coarse = metadata["coarserFrameSizes"] as? [[Int]], coarse.map(\.count) == [4, 8]
+      else { return nil }
+      var offset = 4 + length
+      for side in primary + coarse.flatMap({ $0 }) {
+        guard (21...117).contains(side), side % 4 == 1 else { return nil }
+        offset += (side * side + 7) / 8
+        guard offset <= packet.count, packet[offset - 1] & 0x7f == 0 else { return nil }
       }
+      return offset == packet.count ? primary.count : nil
     }
     fileprivate static func validCycle(_ frames: [[UInt8]], family: UInt32) -> Bool {
       let limit = family == VaultMessageKind.roundRequest.rawValue

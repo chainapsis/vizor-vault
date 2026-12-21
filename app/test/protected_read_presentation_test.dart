@@ -46,14 +46,14 @@ void main() {
         final accountReply = Completer<AccountDisplay>();
         final isAccount = kind != 'phrase';
         AccountDisplay publicDisplay() => kind == 'address'
-            ? AccountDisplay.fromReceiveAddress({
+            ? receiveDisplayFixture({
                 'ok': true,
                 'kind': 'receiveAddress',
                 'quantumSafe': quantumSafeHalfFixture(),
                 'network': kSignerNetwork,
                 'address':
                     '${kSignerNetwork == "mainnet" ? "u1" : "utest1"}${"a" * 76}',
-                'frame': {'size': 21, 'modules': '1' * 441},
+                'frameSize': 21,
               })
             : AccountDisplay.fromNative(fixture());
         final operation = 'a' * 64;

@@ -5266,7 +5266,7 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     let mainnet = try XCTUnwrap(export(coordinator))
-    let mainnetDisplay = try XCTUnwrap(JSONSerialization.jsonObject(with: mainnet) as? [String: Any])
+    let mainnetDisplay = try TestQrDisplay(mainnet).metadata
     XCTAssertEqual(mainnetDisplay["network"] as? String, "mainnet")
     XCTAssertNil(mainnetDisplay["quantumStorage"])
     switchSelectedNetwork(coordinator, store, to: .testnet)
@@ -5294,8 +5294,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pqAccountQrCalls, 3, "Each hidden PQ export uses a fresh purpose6 read")
     XCTAssertNotEqual(hiddenPq, basePq)
     for (plain, quantum) in [(basePlain, basePq), (hiddenPlain, hiddenPq)] {
-      let plainDisplay = try XCTUnwrap(JSONSerialization.jsonObject(with: plain) as? [String: Any])
-      let pqDisplay = try XCTUnwrap(JSONSerialization.jsonObject(with: quantum) as? [String: Any])
+      let plainDisplay = try TestQrDisplay(plain).metadata
+      let pqDisplay = try TestQrDisplay(quantum).metadata
       XCTAssertNil(plainDisplay["quantumStorage"])
       XCTAssertEqual(pqDisplay["quantumStorage"] as? Bool, true)
       XCTAssertEqual(pqDisplay["network"] as? String, "testnet")
@@ -5525,7 +5525,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
     let mainBytes = try XCTUnwrap(revealQuantumSafe(coordinator))
-    let main = try XCTUnwrap(JSONSerialization.jsonObject(with: mainBytes) as? [String: Any])
+    let main = try TestQrDisplay(mainBytes).metadata
     XCTAssertEqual(main["network"] as? String, "mainnet")
     XCTAssertEqual(main["kind"] as? String, "receiveAddress")
     XCTAssertTrue(try XCTUnwrap(main["address"] as? String).hasPrefix("u1"))
@@ -5536,20 +5536,15 @@ final class VaultTests: XCTestCase {
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
     let bytes = try XCTUnwrap(revealQuantumSafe(coordinator))
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-    XCTAssertEqual(Set(display.keys), ["ok", "kind", "network", "address", "frame", "quantumSafe"])
+    let display = try TestQrDisplay(bytes).metadata
+    XCTAssertEqual(Set(display.keys), ["ok", "kind", "network", "address", "frameSize", "quantumSafe"])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "receiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
     // Key 0 of the public test seed, as the core Bonsai tests pin it.
     let prepared = try XCTUnwrap(display["quantumSafe"] as? [String: Any])
-    XCTAssertEqual(Set(prepared.keys), ["address", "frame"])
+    XCTAssertEqual(Set(prepared.keys), ["address", "frameSize"])
     XCTAssertEqual(prepared["address"] as? String, try publicQuantumSafeAddress())
-    for source in [display, prepared] {
-      let frame = try XCTUnwrap(source["frame"] as? [String: Any])
-      let size = try XCTUnwrap(frame["size"] as? Int)
-      XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
-    }
     XCTAssertEqual(try preparedAddress(revealQuantumSafe(coordinator)), try publicQuantumSafeAddress(),
       "Every reveal displays the same prepared address")
     XCTAssertEqual(sessions.pairingExports, 3)
@@ -5728,7 +5723,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
     let mainBytes = try XCTUnwrap(revealQuantumSafe(coordinator, account: true))
-    let main = try XCTUnwrap(JSONSerialization.jsonObject(with: mainBytes) as? [String: Any])
+    let main = try TestQrDisplay(mainBytes).metadata
     XCTAssertEqual(main["network"] as? String, "mainnet")
     XCTAssertEqual(main["quantumStorage"] as? Bool, true)
     XCTAssertEqual(sessions.viewingInvalidations, 0)
@@ -5737,12 +5732,12 @@ final class VaultTests: XCTestCase {
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
     let shieldedBytes = try XCTUnwrap(export(coordinator))
-    let shielded = try XCTUnwrap(JSONSerialization.jsonObject(with: shieldedBytes) as? [String: Any])
+    let shielded = try TestQrDisplay(shieldedBytes).metadata
     let bytes = try XCTUnwrap(revealQuantumSafe(coordinator, account: true))
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    let display = try TestQrDisplay(bytes).metadata
     XCTAssertEqual(Set(display.keys), Set(shielded.keys).union(["quantumStorage"]))
     XCTAssertEqual(Set(shielded.keys), [
-      "ok", "kind", "protocolVersion", "network", "accountIndex", "frames", "coarserFrames",
+      "ok", "kind", "protocolVersion", "network", "accountIndex", "frameSizes", "coarserFrameSizes",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
@@ -5750,18 +5745,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["protocolVersion"] as? Int, 1)
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
-    let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
-    XCTAssertEqual(frames.count, 2)
-    for (index, frame) in frames.enumerated() { try TestPairingQr.validateFrame(frame, index: index) }
-    let coarse = try XCTUnwrap(display["coarserFrames"] as? [[[String: Any]]])
-    XCTAssertEqual(coarse.map(\.count), [4, 8])
-    for cycle in coarse {
-      for (index, frame) in cycle.enumerated() { try TestPairingQr.validateFrame(frame, index: index) }
-    }
-    // Two keys make each frame of the same two-frame cycle larger.
-    let shieldedFrames = try XCTUnwrap(shielded["frames"] as? [[String: Any]])
-    XCTAssertGreaterThan(try XCTUnwrap(frames[0]["size"] as? Int),
-      try XCTUnwrap(shieldedFrames[0]["size"] as? Int))
+    let sizes = try XCTUnwrap(display["frameSizes"] as? [Int])
+    let shieldedSizes = try XCTUnwrap(shielded["frameSizes"] as? [Int])
+    XCTAssertGreaterThan(sizes[0], shieldedSizes[0])
     XCTAssertEqual(revealQuantumSafe(coordinator, account: true), bytes,
       "Every reveal derives the same keys again")
     XCTAssertEqual(sessions.pqAccountQrCalls, 3)
@@ -5803,7 +5789,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.renderedPairings[1].first, 0x10, "The first field is the network")
     XCTAssertEqual(plainAccount.displayName, try store.selectedPresentation().name)
     XCTAssertEqual(plainAccount.fieldCount, 5)
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
+    let display = try TestQrDisplay(on).metadata
     XCTAssertNil(display["quantumStorage"])
     XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
     XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2,
@@ -5858,12 +5844,11 @@ final class VaultTests: XCTestCase {
       XCTAssertThrowsError(try TestAccountExport(malformed))
     }
 
-    let display = try XCTUnwrap(
-      JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
-    )
+    let packet = try TestQrDisplay(displayBytes)
+    let display = packet.metadata
     XCTAssertEqual(Set(display.keys), [
-      "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
-      "coarserFrames",
+      "ok", "kind", "protocolVersion", "network", "accountIndex", "frameSizes",
+      "coarserFrameSizes",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
@@ -5872,18 +5857,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
     XCTAssertNil(display["accountCommitment"])
     XCTAssertNil(display["seedFingerprint"])
-    let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
-    XCTAssertEqual(frames.count, 2)
-    let coarse = try XCTUnwrap(display["coarserFrames"] as? [[[String: Any]]])
-    XCTAssertEqual(coarse.map(\.count), [4, 8])
-    for cycle in coarse {
-      for (index, frame) in cycle.enumerated() {
-        try TestPairingQr.validateFrame(frame, index: index)
-      }
-    }
-    let evidence = try TestPairingQr.evidence(frames: frames, expected: pairingBytes)
-    let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.json")
-    attachment.name = "native-pairing-qr-evidence.json"
+    XCTAssertThrowsError(try TestQrDisplay(Data(displayBytes.dropLast())))
+    XCTAssertThrowsError(try TestQrDisplay(displayBytes + Data([0])))
+    var badPadding = displayBytes
+    badPadding[badPadding.endIndex - 1] |= 1
+    XCTAssertThrowsError(try TestQrDisplay(badPadding))
+    let evidence = try packet.pairingEvidence(expected: pairingBytes)
+    let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-pairing-qr-evidence.bin"
     attachment.lifetime = .keepAlways
     add(attachment)
     // Account presentation is the typed viewing-context export above. The JSON
@@ -9158,7 +9139,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(value["version"] as? Int, 1)
     XCTAssertEqual(value["id"] as? String, context.id)
     let expected = try XCTUnwrap((value["display"] as? FlutterStandardTypedData)?.data)
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
+    let display = try TestQrDisplay(expected).metadata
     XCTAssertEqual(display["kind"] as? String, "receiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual(try preparedAddress(expected), try publicQuantumSafeAddress())
@@ -9203,7 +9184,7 @@ final class VaultTests: XCTestCase {
     let arguments: [String: Any] = ["version": 1, "id": context.id]
     let reply = try XCTUnwrap(bridgeCall(context.messenger, "revealReceiveAddress", arguments) as? [String: Any])
     let bytes = try XCTUnwrap((reply["display"] as? FlutterStandardTypedData)?.data)
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    let display = try TestQrDisplay(bytes).metadata
     XCTAssertEqual(display["network"] as? String, "mainnet")
     XCTAssertEqual(display["kind"] as? String, "receiveAddress")
     XCTAssertTrue(try preparedAddress(bytes).hasPrefix("tu1"))
@@ -9275,12 +9256,12 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(value["version"] as? Int, 1)
     XCTAssertEqual(value["id"] as? String, context.id)
     let expected = try XCTUnwrap((value["display"] as? FlutterStandardTypedData)?.data)
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
+    let display = try TestQrDisplay(expected).metadata
     XCTAssertEqual(display["kind"] as? String, "account")
     XCTAssertEqual(display["quantumStorage"] as? Bool, true)
     XCTAssertEqual(display["network"] as? String, "testnet")
-    XCTAssertEqual((display["frames"] as? [Any])?.count, 2)
-    XCTAssertEqual((display["coarserFrames"] as? [[Any]])?.map(\.count), [4, 8])
+    XCTAssertEqual((display["frameSizes"] as? [Int])?.count, 2)
+    XCTAssertEqual((display["coarserFrameSizes"] as? [[Int]])?.map(\.count), [4, 8])
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertEqual(context.sessions.pqAccountQrCalls, 1)
     XCTAssertEqual(context.sessions.pqAccountQrValidRecords, 1)
@@ -9612,7 +9593,7 @@ final class VaultTests: XCTestCase {
   @discardableResult
   /// The shielded half of My address is fresh and random; only this one repeats.
   private func preparedAddress(_ display: Data?) throws -> String {
-    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(display)) as? [String: Any])
+    let fields = try TestQrDisplay(XCTUnwrap(display)).metadata
     return try XCTUnwrap((fields["quantumSafe"] as? [String: Any])?["address"] as? String)
   }
   private func revealQuantumSafe(
@@ -9777,17 +9758,8 @@ final class VaultTests: XCTestCase {
 }
 
 // Public synthetic BIP39 entropy-zero records for the current network-bound format.
-/// Test-only Keychain keyed by service and account. No OS authentication is
-/// modelled; reads record the exact context and reason only.
 private enum TestPairingDecodeError: Error {
   case invalid
-  case emptyFrames
-  case tooManyFrames(Int)
-  case frameKeys(index: Int, keys: [String])
-  case frameSize(index: Int, value: Any.Type?)
-  case frameModules(index: Int, size: Int, value: Any.Type?)
-  case frameModuleCount(index: Int, size: Int, count: Int)
-  case frameModuleAlphabet(index: Int, size: Int)
 }
 
 private struct TestProtobufReader {
@@ -9861,44 +9833,59 @@ private struct TestAccountExport {
   }
 }
 
-private enum TestPairingQr {
-  static func evidence(frames: [[String: Any]], expected: Data) throws -> Data {
-    guard !frames.isEmpty else { throw TestPairingDecodeError.emptyFrames }
-    guard frames.count == 2 else { throw TestPairingDecodeError.tooManyFrames(frames.count) }
-    for (index, frame) in frames.enumerated() {
-      try validateFrame(frame, index: index)
+/// Independent reader of the display packet forwarded by the native owner.
+private struct TestQrDisplay {
+  let metadata: [String: Any]
+  private let primary: Data
+
+  init(_ data: Data) throws {
+    guard (5...96 * 1024).contains(data.count) else { throw TestPairingDecodeError.invalid }
+    let length = data.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    guard (1...1024).contains(length), 4 + length < data.count,
+          let fields = try JSONSerialization.jsonObject(with: Data(data.dropFirst(4).prefix(length)))
+            as? [String: Any], fields["ok"] as? Bool == true else {
+      throw TestPairingDecodeError.invalid
     }
-    return try JSONSerialization.data(withJSONObject: [
+    let sizes: [Int]
+    switch fields["kind"] as? String {
+    case "account":
+      guard let first = fields["frameSizes"] as? [Int], first.count == 2,
+            let coarse = fields["coarserFrameSizes"] as? [[Int]], coarse.map(\.count) == [4, 8]
+      else { throw TestPairingDecodeError.invalid }
+      sizes = first + coarse.flatMap { $0 }
+    case "receiveAddress":
+      guard let first = fields["frameSize"] as? Int,
+            let quantum = fields["quantumSafe"] as? [String: Any],
+            let second = quantum["frameSize"] as? Int else { throw TestPairingDecodeError.invalid }
+      sizes = [first, second]
+    default:
+      throw TestPairingDecodeError.invalid
+    }
+    let start = data.startIndex + 4 + length
+    var offset = start
+    var primaryEnd = start
+    for (index, side) in sizes.enumerated() {
+      guard (21...117).contains(side), side % 4 == 1 else { throw TestPairingDecodeError.invalid }
+      offset += (side * side + 7) / 8
+      guard offset <= data.endIndex, data[offset - 1] & 0x7f == 0 else {
+        throw TestPairingDecodeError.invalid
+      }
+      if index == 1 { primaryEnd = offset }
+    }
+    guard offset == data.endIndex else { throw TestPairingDecodeError.invalid }
+    metadata = fields
+    primary = data.subdata(in: start..<primaryEnd)
+  }
+
+  func pairingEvidence(expected: Data) throws -> Data {
+    guard let sizes = metadata["frameSizes"] as? [Int] else { throw TestPairingDecodeError.invalid }
+    let header = try JSONSerialization.data(withJSONObject: [
       "schema": "vault.ios-pairing-qr-evidence.v1",
       "syntheticOnly": true,
       "expectedProtobuf": expected.hex,
-      "frames": frames,
-    ], options: [.prettyPrinted, .sortedKeys])
-  }
-
-  static func validateFrame(_ frame: [String: Any], index: Int) throws {
-    let keys = frame.keys.sorted()
-    guard Set(keys) == ["size", "modules"] else {
-      throw TestPairingDecodeError.frameKeys(index: index, keys: keys)
-    }
-    guard let size = frame["size"] as? Int, (21...117).contains(size) else {
-      throw TestPairingDecodeError.frameSize(
-        index: index, value: frame["size"].map { type(of: $0) }
-      )
-    }
-    guard let modules = frame["modules"] as? String else {
-      throw TestPairingDecodeError.frameModules(
-        index: index, size: size, value: frame["modules"].map { type(of: $0) }
-      )
-    }
-    guard modules.utf8.count == size * size else {
-      throw TestPairingDecodeError.frameModuleCount(
-        index: index, size: size, count: modules.utf8.count
-      )
-    }
-    guard modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else {
-      throw TestPairingDecodeError.frameModuleAlphabet(index: index, size: size)
-    }
+      "frameSizes": sizes,
+    ], options: [.sortedKeys])
+    return withUnsafeBytes(of: UInt32(header.count).bigEndian) { Data($0) } + header + primary
   }
 }
 

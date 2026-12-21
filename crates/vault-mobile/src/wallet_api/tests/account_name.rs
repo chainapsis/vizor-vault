@@ -57,9 +57,9 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         crate::viewing_api::wallet_selection::selected_display_identity(&session, &generation)
             .unwrap();
     let title = std::str::from_utf8(&projection[10..]).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(actual_display).unwrap();
-    let levels = std::iter::once(value["frames"].as_array().unwrap()).chain(
-        value["coarserFrames"]
+    let (value, _) = crate::display::split_display(actual_display);
+    let levels = std::iter::once(value["frameSizes"].as_array().unwrap()).chain(
+        value["coarserFrameSizes"]
             .as_array()
             .unwrap()
             .iter()
@@ -73,12 +73,8 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         let mut encoder = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();
         assert_eq!(encoder.fragment_count(), count);
         carriers.push(serde_json::json!({"frames":count,"parts":(0..count).map(|_| encoder.next_frame().unwrap().to_vec()).collect::<Vec<_>>()}));
-        assert!(
-            frames
-                .iter()
-                .all(|frame| frame["size"].as_u64().unwrap() <= 117)
-        );
-        densities.push(serde_json::json!({"frames": count, "piece_bytes": piece, "sides": frames.iter().map(|frame| frame["size"].as_u64().unwrap()).collect::<Vec<_>>() }));
+        assert!(frames.iter().all(|frame| frame.as_u64().unwrap() <= 117));
+        densities.push(serde_json::json!({"frames": count, "piece_bytes": piece, "sides": frames.iter().map(|frame| frame.as_u64().unwrap()).collect::<Vec<_>>() }));
     }
     assert!(actual_display.len() <= 96 * 1024);
     assert!(value.get("walletStartHeight").is_none());
@@ -90,7 +86,7 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         let root = std::path::Path::new(&root);
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(root.join(format!("{id}.pb")), &bytes).unwrap();
-        std::fs::write(root.join(format!("{id}.display.json")), actual_display).unwrap();
+        std::fs::write(root.join(format!("{id}.display.bin")), actual_display).unwrap();
         std::fs::write(
             root.join(format!("{id}.frames.json")),
             serde_json::to_vec_pretty(&carriers).unwrap(),

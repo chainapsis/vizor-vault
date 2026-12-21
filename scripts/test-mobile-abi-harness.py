@@ -16,6 +16,18 @@ SPEC.loader.exec_module(QR)
 
 
 class ExportContractTests(unittest.TestCase):
+    def test_display_requires_canonical_packed_tail_for_all_three_densities(self):
+        for network in ("testnet", "mainnet"):
+            path = QR.mobile_abi.ROOT / f"fixtures/app/account-display-current-{network}.bin"
+            packet = path.read_bytes()
+            self.assertEqual(QR.mobile_abi.packed_display(packet)["network"], network)
+            wrong_padding = bytearray(packet)
+            wrong_padding[-1] |= 1
+            for invalid in (packet[:3], packet[:-1], packet + bytes(1), wrong_padding,
+                            (1025).to_bytes(4, "big") + packet[4:]):
+                with self.assertRaises(AssertionError):
+                    QR.mobile_abi.packed_display(invalid)
+
     def test_qr_review_requires_current_bound_member_and_ordinal(self):
         member = {"ordinal": 0, "review": {"review_hash": QR.APP_MEMBER_HASH}}
         value = {"review_binding": QR.APP_BINDING, "content": {"members": [member]}}

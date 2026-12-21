@@ -23,13 +23,13 @@ import 'support/receive_address_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
 // Public synthetic parser-valid display data; no wallet material is disclosed.
-AccountDisplay _display(String symbol) => AccountDisplay.fromReceiveAddress({
+AccountDisplay _display(String symbol) => receiveDisplayFixture({
   'ok': true,
   'kind': 'receiveAddress',
   'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${symbol * 76}',
-  'frame': {'size': 21, 'modules': '1' * (21 * 21)},
+  'frameSize': 21,
 });
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);

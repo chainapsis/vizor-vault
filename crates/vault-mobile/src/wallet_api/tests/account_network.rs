@@ -358,7 +358,7 @@ fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
             );
             assert!(account.pq_keys.is_none() && account.display_name.is_some());
             let rendered = crate::display::account_bytes_display(&plain).unwrap();
-            let plain_display: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
+            let (plain_display, _) = crate::display::split_display(&rendered);
             assert!(plain_display.get("quantumStorage").is_none());
             let ungranted = reveal_account_qr(&record[..]);
 
@@ -400,11 +400,11 @@ fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
             let canonical = keyed.encode_sensitive().unwrap();
             let expected = crate::display::account_bytes_display(&canonical).unwrap();
             assert!(actual.as_slice() == expected.as_slice());
-            let shown: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+            let (shown, _) = crate::display::split_display(&actual);
             assert!(shown["quantumStorage"] == true);
-            assert_eq!(shown["frames"].as_array().unwrap().len(), 2);
-            assert_eq!(shown["coarserFrames"][0].as_array().unwrap().len(), 4);
-            assert_eq!(shown["coarserFrames"][1].as_array().unwrap().len(), 8);
+            assert_eq!(shown["frameSizes"].as_array().unwrap().len(), 2);
+            assert_eq!(shown["coarserFrameSizes"][0].as_array().unwrap().len(), 4);
+            assert_eq!(shown["coarserFrameSizes"][1].as_array().unwrap().len(), 8);
         }
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }

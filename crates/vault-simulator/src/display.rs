@@ -20,34 +20,80 @@ pub enum Render {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Account<'a> {
-    #[serde(borrow)]
-    frames: Vec<Matrix<'a>>,
-    #[serde(borrow)]
-    coarser_frames: Vec<Vec<Matrix<'a>>>,
+struct Account {
+    frame_sizes: [usize; 2],
+    coarser_frame_sizes: ([usize; 4], [usize; 8]),
 }
-#[derive(Deserialize)]
+
 struct Matrix<'a> {
     size: usize,
-    modules: &'a str,
+    modules: &'a [u8],
 }
+
+impl<'a> Matrix<'a> {
+    fn read(size: usize, remaining: &mut &'a [u8]) -> Result<Self> {
+        if !(21..=MAX_SIDE).contains(&size) || size % 4 != 1 {
+            return Err(Status::Internal);
+        }
+        let (modules, rest) = remaining
+            .split_at_checked((size * size).div_ceil(8))
+            .ok_or(Status::Internal)?;
+        // Each valid QR side is odd, leaving seven unused low bits.
+        if modules[modules.len() - 1] & 0x7f != 0 {
+            return Err(Status::Internal);
+        }
+        *remaining = rest;
+        Ok(Self { size, modules })
+    }
+
+    fn dark(&self, index: usize) -> bool {
+        self.modules[index / 8] & (0x80 >> (index % 8)) != 0
+    }
+}
+
+impl Account {
+    fn parse(bytes: &[u8]) -> Result<(Schedule, Vec<Matrix<'_>>)> {
+        if bytes.len() > 96 * 1024 {
+            return Err(Status::Internal);
+        }
+        let (prefix, data) = bytes.split_first_chunk::<4>().ok_or(Status::Internal)?;
+        let length = u32::from_be_bytes(*prefix) as usize;
+        if !(1..=1024).contains(&length) {
+            return Err(Status::Internal);
+        }
+        let (metadata, mut tail) = data.split_at_checked(length).ok_or(Status::Internal)?;
+        let account: Self = serde_json::from_slice(metadata).map_err(|_| Status::Internal)?;
+        let (medium, coarse) = account.coarser_frame_sizes;
+        let schedule = Schedule {
+            frame_count: account.frame_sizes.len(),
+            coarser_frame_counts: vec![medium.len(), coarse.len()],
+            repair_frame_count: 0,
+            account: true,
+        };
+        let frames = account
+            .frame_sizes
+            .into_iter()
+            .chain(medium)
+            .chain(coarse)
+            .map(|size| Matrix::read(size, &mut tail))
+            .collect::<Result<Vec<_>>>()?;
+        if !tail.is_empty() {
+            return Err(Status::Internal);
+        }
+        Ok((schedule, frames))
+    }
+}
+
 impl rqrr::BitGrid for &Matrix<'_> {
     fn size(&self) -> usize {
         self.size
     }
     fn bit(&self, y: usize, x: usize) -> bool {
-        self.modules.as_bytes()[y * self.size + x] == b'1'
+        self.dark(y * self.size + x)
     }
 }
 impl Matrix<'_> {
     fn frame(&self, slot: usize, render: Render) -> Result<Value> {
-        if !(21..=MAX_SIDE).contains(&self.size)
-            || self.size % 4 != 1
-            || self.modules.len() != self.size * self.size
-            || !self.modules.bytes().all(|b| matches!(b, b'0' | b'1'))
-        {
-            return Err(Status::Internal);
-        }
         let mut frame = json!({"event":"frame","slot":slot,"side":self.size});
         if matches!(render, Render::Bytes | Render::Both) {
             let mut raw = Zeroizing::new(Vec::with_capacity(vault_protocol::MAX_QR_FRAME_BYTES));
@@ -73,8 +119,8 @@ impl Matrix<'_> {
         let width = (self.size + 8) * 2;
         let stride = width.div_ceil(8);
         let mut pixels = Zeroizing::new(vec![0xff; stride * width]);
-        for (i, bit) in self.modules.bytes().enumerate() {
-            if bit == b'1' {
+        for i in 0..self.size * self.size {
+            if self.dark(i) {
                 let x = (4 + i % self.size) * 2;
                 let y = (4 + i / self.size) * 2;
                 for row in [y, y + 1] {
@@ -105,16 +151,6 @@ struct Schedule {
     account: bool,
 }
 impl Schedule {
-    fn account(data: &Buffer) -> Result<Self> {
-        let display: Account =
-            serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)?;
-        Ok(Self {
-            frame_count: display.frames.len(),
-            coarser_frame_counts: display.coarser_frames.iter().map(Vec::len).collect(),
-            repair_frame_count: 0,
-            account: true,
-        })
-    }
     fn response(handle: &VaultRoundResponseHandle) -> Result<Self> {
         let shown = vault_round_redisplay(handle.clone(), crate::device::now_ms());
         // SAFETY: Move the unmodified mobile allocation into its sole owner.
@@ -150,31 +186,6 @@ impl Schedule {
     }
 }
 
-// Response frames use VaultMobileBuffer with row-major MSB-first bits.
-// Account displays still borrow their ASCII module strings from JSON.
-fn unpack(size: usize, bytes: &[u8]) -> Result<Zeroizing<String>> {
-    if !(21..=MAX_SIDE).contains(&size) || size % 4 != 1 {
-        return Err(Status::Internal);
-    }
-    let bits = size * size;
-    let len = bits.div_ceil(8);
-    let padding = len * 8 - bits;
-    if bytes.len() != len || bytes[len - 1] & ((1 << padding) - 1) != 0 {
-        return Err(Status::Internal);
-    }
-    Ok(Zeroizing::new(
-        (0..bits)
-            .map(|i| {
-                if bytes[i / 8] & (0x80 >> (i % 8)) != 0 {
-                    '1'
-                } else {
-                    '0'
-                }
-            })
-            .collect(),
-    ))
-}
-
 enum Source {
     Account(Buffer),
     Response(VaultRoundResponseHandle),
@@ -187,7 +198,7 @@ pub struct Player {
 }
 impl Player {
     pub fn account(data: Buffer, density: usize) -> Result<Self> {
-        let schedule = Schedule::account(&data)?;
+        let (schedule, _) = Account::parse(data.bytes())?;
         schedule.cycle(density)?;
         Ok(Self {
             source: Source::Account(data),
@@ -234,17 +245,11 @@ impl Player {
         });
         let slot = self.schedule.slot(density, index)?;
         let frame = match &self.source {
-            Source::Account(data) => {
-                let display: Account =
-                    serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)?;
-                display
-                    .frames
-                    .iter()
-                    .chain(display.coarser_frames.iter().flatten())
-                    .nth(slot)
-                    .ok_or(Status::Internal)?
-                    .frame(slot, render)?
-            }
+            Source::Account(data) => Account::parse(data.bytes())?
+                .1
+                .get(slot)
+                .ok_or(Status::Internal)?
+                .frame(slot, render)?,
             Source::Response(handle) => {
                 let r = vault_round_response_frame(handle.clone(), slot as u32);
                 // SAFETY: Move the unmodified mobile allocation into its sole owner.
@@ -252,11 +257,12 @@ impl Player {
                 if r.index as usize != slot {
                     return Err(Status::Internal);
                 }
-                Matrix {
-                    size: r.side as usize,
-                    modules: &unpack(r.side as usize, data.bytes())?,
+                let mut remaining = data.bytes();
+                let matrix = Matrix::read(r.side as usize, &mut remaining)?;
+                if !remaining.is_empty() {
+                    return Err(Status::Internal);
                 }
-                .frame(slot, render)?
+                matrix.frame(slot, render)?
             }
         };
         self.density = density;
@@ -273,13 +279,43 @@ mod tests {
         let mut bytes = [0u8; 56];
         bytes[0] = 0x81;
         bytes[55] = 0x80;
-        let bits = unpack(21, &bytes).unwrap();
-        assert!(bits.starts_with("10000001") && bits.ends_with('1') && bits.len() == 441);
-        assert!(unpack(21, &bytes[..55]).is_err());
+        let matrix = Matrix::read(21, &mut bytes.as_slice()).unwrap();
+        assert!(matrix.dark(0) && !matrix.dark(1) && matrix.dark(7) && matrix.dark(440));
+        assert!(Matrix::read(21, &mut &bytes[..55]).is_err());
         bytes[55] |= 1;
-        assert!(unpack(21, &bytes).is_err());
-        assert!(unpack(usize::MAX, &bytes).is_err());
+        assert!(Matrix::read(21, &mut bytes.as_slice()).is_err());
+        assert!(Matrix::read(usize::MAX, &mut bytes.as_slice()).is_err());
     }
+
+    #[test]
+    fn account_packet_requires_complete_canonical_matrix_tail() {
+        let json = serde_json::to_vec(&json!({
+            "frameSizes": vec![21; 2],
+            "coarserFrameSizes": [vec![21; 4], vec![21; 8]]
+        }))
+        .unwrap();
+        let mut bytes = (json.len() as u32).to_be_bytes().to_vec();
+        bytes.extend_from_slice(&json);
+        bytes.resize(bytes.len() + 14 * 56, 0);
+        let (schedule, frames) = Account::parse(&bytes).unwrap();
+        assert_eq!(frames.len(), 14);
+        assert_eq!(schedule.slot(2, 7).unwrap(), 13);
+        let mut oversized = 1025_u32.to_be_bytes().to_vec();
+        oversized.extend_from_slice(&json);
+        oversized.resize(4 + 1025, b' ');
+        oversized.extend_from_slice(&bytes[4 + json.len()..]);
+        assert!(Account::parse(&oversized).is_err());
+        assert!(Account::parse(&bytes[..3]).is_err());
+        assert!(Account::parse(&bytes[..bytes.len() - 1]).is_err());
+        bytes.push(0);
+        assert!(Account::parse(&bytes).is_err());
+        bytes.pop();
+        *bytes.last_mut().unwrap() = 1;
+        assert!(Account::parse(&bytes).is_err());
+        bytes[..4].fill(255);
+        assert!(Account::parse(&bytes).is_err());
+    }
+
     #[test]
     fn maximum_grid_round_trips_without_resampling() {
         // A standalone test pattern, never a re-encoding of a mobile frame.
@@ -289,17 +325,17 @@ mod tests {
             qrcode::QrCode::with_version(&input, qrcode::Version::Normal(25), qrcode::EcLevel::M)
                 .unwrap();
         assert_eq!(code.width(), MAX_SIDE);
-        let modules: String = code
-            .into_colors()
-            .into_iter()
-            .map(|c| if c == qrcode::Color::Dark { '1' } else { '0' })
-            .collect();
-        let frame = Matrix {
-            size: MAX_SIDE,
-            modules: &modules,
+        let colors = code.into_colors();
+        let mut modules = vec![0; colors.len().div_ceil(8)];
+        for (index, color) in colors.iter().enumerate() {
+            if *color == qrcode::Color::Dark {
+                modules[index / 8] |= 0x80 >> (index % 8);
+            }
         }
-        .frame(0, Render::Both)
-        .unwrap();
+        let frame = Matrix::read(MAX_SIDE, &mut modules.as_slice())
+            .unwrap()
+            .frame(0, Render::Both)
+            .unwrap();
         assert!(frame["frame"] == json!(&input));
         assert!(serde_json::to_vec(&frame).unwrap().len() + 64 < crate::LINE);
         let png = STANDARD.decode(frame["png"].as_str().unwrap()).unwrap();
@@ -316,7 +352,7 @@ mod tests {
                     white,
                     !inside(x)
                         || !inside(y)
-                        || modules.as_bytes()[(y / 2 - 4) * MAX_SIDE + x / 2 - 4] == b'0'
+                        || colors[(y / 2 - 4) * MAX_SIDE + x / 2 - 4] == qrcode::Color::Light
                 );
             }
         }

@@ -48,13 +48,13 @@ class _ConnectionClient extends ConnectionFake {
       pendingPath?.asStream() ?? super.watchPath(generation);
 }
 
-AccountDisplay _receive() => AccountDisplay.fromReceiveAddress({
+AccountDisplay _receive() => receiveDisplayFixture({
   'ok': true,
   'kind': 'receiveAddress',
   'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
-  'frame': {'size': 21, 'modules': '1' * 441},
+  'frameSize': 21,
 });
 
 void main() {

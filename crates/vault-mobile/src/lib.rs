@@ -189,7 +189,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use vault_protocol::{Message, MessageKind, NetworkId};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -514,14 +514,6 @@ fn fill_random_handle(handle: &mut [u8; HANDLE_BYTES]) -> Result<(), StableError
         return Err(StableError::InternalError);
     }
     Ok(())
-}
-
-fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| StableError::InternalError)?;
-    if bytes.len() > MAX_OUTPUT_BYTES {
-        return Err(StableError::InternalError);
-    }
-    Ok(bytes)
 }
 
 /// An owned response allocated by Rust. Release it exactly once with

@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
+
 import 'support/account_display_native_fake.dart';
 
 import 'support/credential_terminal_fixture.dart';
@@ -238,7 +240,7 @@ void main() {
           await path.parent.create(recursive: true);
           await File('${path.parent.path}/metadata.json').writeAsString(
             jsonEncode({
-              'network': source['network'],
+              'network': kSignerNetwork,
               'frameCount': display.frames.length,
             }),
           );

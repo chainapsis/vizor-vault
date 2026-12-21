@@ -154,7 +154,7 @@ fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
             Message::AccountExport(account).encode().unwrap(),
         ))
         .unwrap();
-        let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        let (receipt, _) = crate::display::split_display(&display);
         assert!(receipt.get("walletStartHeight").is_none());
         // Product custody remains a Mainnet record after selecting Testnet.
         let mut words = [0u16; vault_store::native_vault::WORD_COUNT];
@@ -177,7 +177,7 @@ fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
             Message::AccountExport(account).encode().unwrap(),
         ))
         .unwrap();
-        let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        let (receipt, _) = crate::display::split_display(&display);
         assert!(receipt.get("walletStartHeight").is_none());
         assert_eq!(selection::lock(), VaultNativeStatus::Ok);
     }
@@ -358,8 +358,8 @@ fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
     let account = selected.identity.signing_account().account_context();
     let mut addresses = Vec::new();
     for _ in 0..2 {
-        let display: serde_json::Value =
-            serde_json::from_slice(&copied(export_for_test(RECEIVE_ADDRESS_EXPORT_KIND))).unwrap();
+        let bytes = copied(export_for_test(RECEIVE_ADDRESS_EXPORT_KIND));
+        let (display, mut packed) = crate::display::split_display(&bytes);
         assert_eq!(display["kind"], "receiveAddress");
         assert_eq!(
             display["network"],
@@ -376,23 +376,25 @@ fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
             vault_core::address_check::AddressVerdict::OwnedReceive
         );
         assert_ne!(address, account.orchard_receive_address([0; 11]));
-        let matrix = &display["frame"];
-        let expected =
-            qrcode::QrCode::with_error_correction_level(address.as_bytes(), qrcode::EcLevel::M)
-                .unwrap();
-        assert_eq!(matrix["size"], expected.width());
-        let modules: String = expected
-            .into_colors()
-            .into_iter()
-            .map(|color| {
-                if color == qrcode::Color::Dark {
-                    '1'
-                } else {
-                    '0'
-                }
-            })
-            .collect();
-        assert_eq!(matrix["modules"], modules);
+        for entry in [&display, &display["quantumSafe"]] {
+            let qr = qrcode::QrCode::with_error_correction_level(
+                entry["address"].as_str().unwrap().as_bytes(),
+                qrcode::EcLevel::M,
+            )
+            .unwrap();
+            assert_eq!(entry["frameSize"], qr.width());
+            let (modules, tail) = packed.split_at((qr.width() * qr.width()).div_ceil(8));
+            assert_eq!(modules.last().unwrap() & 0x7f, 0);
+            assert!(
+                qr.into_colors()
+                    .iter()
+                    .enumerate()
+                    .all(|(i, color)| (*color == qrcode::Color::Dark)
+                        == (modules[i / 8] & (0x80 >> (i % 8)) != 0))
+            );
+            packed = tail;
+        }
+        assert!(packed.is_empty());
         addresses.push(address.to_owned());
     }
     assert_ne!(addresses[0], addresses[1]);

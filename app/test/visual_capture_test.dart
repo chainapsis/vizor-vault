@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -372,7 +373,7 @@ void main() {
           focusEvidence: focusEvidence,
           evidence: {
             'fixture': entry.key == 'account-reveal'
-                ? '../fixtures/app/account-display.json'
+                ? '../fixtures/app/account-display-current-$kSignerNetwork.bin'
                 : entry.key == 'receive-verified'
                 ? '../fixtures/native-vault/receive-addresses.json'
                 : 'public synthetic custody inventory',

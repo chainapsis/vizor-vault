@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use crate::decode_hex;
-use crate::{StableError, selected_network, serialize_json};
+use crate::{StableError, selected_network};
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
@@ -44,19 +44,12 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    frames: Vec<QrFrame>,
-    coarser_frames: [Vec<QrFrame>; 2],
+    frame_sizes: Vec<usize>,
+    coarser_frame_sizes: [Vec<usize>; 2],
     /// Present, and true, only when the QR carries Quantum storage keys (key 23),
     /// so an account QR without them keeps its exact display.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     quantum_storage: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QrFrame {
-    size: usize,
-    modules: String,
 }
 
 // Own the QR library's returned module allocation until its final use.
@@ -106,7 +99,7 @@ struct SigningRoundResponseDisplay {
     repair_frame_count: usize,
 }
 
-pub(crate) struct SigningRoundQrFrame {
+pub(crate) struct QrFrame {
     pub(crate) side: usize,
     pub(crate) modules: Zeroizing<Vec<u8>>,
 }
@@ -119,15 +112,16 @@ struct ReceiveAddressDisplay<'a> {
     kind: &'static str,
     network: &'static str,
     address: &'a str,
-    frame: QrFrame,
+    frame_size: usize,
     /// Kept apart so that it is never shown as the Orchard address.
     quantum_safe: QuantumSafeAddressDisplay<'a>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct QuantumSafeAddressDisplay<'a> {
     address: &'a str,
-    frame: QrFrame,
+    frame_size: usize,
 }
 
 pub(super) fn receive_address_display(
@@ -135,7 +129,8 @@ pub(super) fn receive_address_display(
     quantum_safe: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
-    serialize_json(&ReceiveAddressDisplay {
+    let frames = [address_frame(address)?, address_frame(quantum_safe)?];
+    let metadata = ReceiveAddressDisplay {
         ok: true,
         kind: "receiveAddress",
         network: match network {
@@ -143,36 +138,20 @@ pub(super) fn receive_address_display(
             NetworkId::Testnet => "testnet",
         },
         address,
-        frame: address_frame(address)?,
+        frame_size: frames[0].side,
         quantum_safe: QuantumSafeAddressDisplay {
             address: quantum_safe,
-            frame: address_frame(quantum_safe)?,
+            frame_size: frames[1].side,
         },
-    })
+    };
+    packed_display(&metadata, &frames)
 }
 
 fn address_frame(address: &str) -> Result<QrFrame, StableError> {
-    let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
-    let size = qr.width();
-    let colors = QrColors(qr.into_colors());
-    if size > MAX_SIDE {
-        return Err(StableError::TransportLimit);
-    }
-    Ok(QrFrame {
-        size,
-        modules: colors
-            .0
-            .iter()
-            .map(|color| if *color == Color::Dark { '1' } else { '0' })
-            .collect(),
-    })
-}
-
-impl Drop for QrFrame {
-    fn drop(&mut self) {
-        self.modules.zeroize();
-    }
+    pack_qr(
+        QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
+            .map_err(|_| StableError::TransportLimit)?,
+    )
 }
 
 #[cfg(test)]
@@ -222,7 +201,10 @@ fn account_bytes_display_for_network(
     if canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
-    let [frames, medium_frames, coarse_frames] = account_density_frames(&message, bytes.len())?;
+    let levels = account_density_frames(&message, bytes.len())?;
+    let [frame_sizes, medium_sizes, coarse_sizes] = levels
+        .each_ref()
+        .map(|level| level.iter().map(|frame| frame.side).collect::<Vec<_>>());
     let display = AccountDisplay {
         ok: true,
         kind: "account",
@@ -232,11 +214,11 @@ fn account_bytes_display_for_network(
             NetworkId::Testnet => "testnet",
         },
         account_index,
-        frames,
-        coarser_frames: [medium_frames, coarse_frames],
+        frame_sizes,
+        coarser_frame_sizes: [medium_sizes, coarse_sizes],
         quantum_storage,
     };
-    bounded_output(&display)
+    packed_display(&display, levels.iter().flatten())
 }
 
 #[cfg(test)]
@@ -307,8 +289,11 @@ fn response_side(fragment: &[u8]) -> Result<usize, StableError> {
         .ok_or(StableError::TransportLimit)
 }
 
-fn signing_round_qr_frame(fragment: &[u8]) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = binary_qr_code(fragment)?;
+fn signing_round_qr_frame(fragment: &[u8]) -> Result<QrFrame, StableError> {
+    pack_qr(binary_qr_code(fragment)?)
+}
+
+fn pack_qr(qr: QrCode) -> Result<QrFrame, StableError> {
     let side = qr.width();
     let colors = QrColors(qr.into_colors());
     if side > MAX_SIDE {
@@ -320,7 +305,7 @@ fn signing_round_qr_frame(fragment: &[u8]) -> Result<SigningRoundQrFrame, Stable
             modules[index / 8] |= 0x80 >> (index % 8);
         }
     }
-    Ok(SigningRoundQrFrame { side, modules })
+    Ok(QrFrame { side, modules })
 }
 
 /// Scoped to one immutable response. The encoder owns a zeroizing Protobuf
@@ -480,7 +465,7 @@ fn signing_round_response_frame(
     response: &SigningRoundResponse,
     expected: SigningRoundResponseGeometry,
     index: usize,
-) -> Result<SigningRoundQrFrame, StableError> {
+) -> Result<QrFrame, StableError> {
     ResponseEncoder::frame(&std::sync::Mutex::new(None), response, expected, index)
 }
 
@@ -490,7 +475,7 @@ impl ResponseEncoder {
         response: &SigningRoundResponse,
         expected: SigningRoundResponseGeometry,
         index: usize,
-    ) -> Result<SigningRoundQrFrame, StableError> {
+    ) -> Result<QrFrame, StableError> {
         let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
         let (piece_size, count, position) =
             schedule.slot(index).ok_or(StableError::InvalidInput)?;
@@ -532,26 +517,47 @@ fn qr_frames_from_encoder(
             let frame = encoder
                 .next_frame()
                 .map_err(|_| StableError::TransportLimit)?;
-            let qr = binary_qr_code(&frame)?;
-            let size = qr.width();
-            let colors = QrColors(qr.into_colors());
-            if size > MAX_SIDE {
-                return Err(StableError::TransportLimit);
-            }
-            Ok(QrFrame {
-                size,
-                modules: colors
-                    .0
-                    .iter()
-                    .map(|color| if *color == Color::Dark { '1' } else { '0' })
-                    .collect(),
-            })
+            pack_qr(binary_qr_code(&frame)?)
         })
         .collect()
 }
 
-fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
-    bounded_output_with_limit(display, MAX_DISPLAY_BYTES)
+// Presentation only. The u32 BE prefix bounds the JSON metadata. Each
+// row-major MSB-first matrix starts on a new byte, in metadata order.
+const MAX_DISPLAY_METADATA_BYTES: usize = 1024;
+
+fn packed_display<'a>(
+    metadata: &impl Serialize,
+    frames: impl IntoIterator<Item = &'a QrFrame> + Clone,
+) -> Result<Vec<u8>, StableError> {
+    let header = Zeroizing::new(bounded_output_with_limit(
+        metadata,
+        MAX_DISPLAY_METADATA_BYTES,
+    )?);
+    let total = frames
+        .clone()
+        .into_iter()
+        .try_fold(4 + header.len(), |len, frame| {
+            len.checked_add(frame.modules.len())
+                .filter(|size| *size <= MAX_DISPLAY_BYTES)
+                .ok_or(StableError::TransportLimit)
+        })?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(total));
+    bytes.extend_from_slice(&(header.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&header);
+    for frame in frames {
+        bytes.extend_from_slice(&frame.modules);
+    }
+    Ok(std::mem::take(&mut *bytes))
+}
+
+#[cfg(test)]
+pub(crate) fn split_display(bytes: &[u8]) -> (serde_json::Value, &[u8]) {
+    assert!(bytes.len() <= MAX_DISPLAY_BYTES);
+    let n = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+    assert!((1..=MAX_DISPLAY_METADATA_BYTES).contains(&n));
+    let (metadata, modules) = bytes[4..].split_at(n);
+    (serde_json::from_slice(metadata).unwrap(), modules)
 }
 
 // A fixed-capacity display writer owns partial JSON until it transfers the

@@ -22,6 +22,36 @@ LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())
 CAP = LIMITS["maximumReviewBytes"]
 
 
+def packed_display(encoded):
+    """Read a display packet and verify every packed matrix, including its unused bits."""
+    assert 4 < len(encoded) <= 96 * 1024
+    offset = 4 + int.from_bytes(encoded[:4], "big")
+    assert 4 < offset <= 4 + 1024 and offset < len(encoded)
+    metadata = json.loads(encoded[4:offset])
+    assert metadata["ok"] is True
+    if metadata["kind"] == "receiveAddress":
+        assert set(metadata) == {"ok", "kind", "network", "address", "frameSize", "quantumSafe"}
+        assert set(metadata["quantumSafe"]) == {"address", "frameSize"}
+        sizes = [metadata["frameSize"], metadata["quantumSafe"]["frameSize"]]
+    else:
+        assert metadata["kind"] == "account"
+        assert set(metadata) - {"quantumStorage"} == {
+            "ok", "kind", "network", "protocolVersion", "accountIndex",
+            "frameSizes", "coarserFrameSizes",
+        }
+        assert metadata.get("quantumStorage", True) is True
+        cycles = [metadata["frameSizes"], *metadata["coarserFrameSizes"]]
+        assert all(type(cycle) is list for cycle in cycles)
+        assert list(map(len, cycles)) == [2, 4, 8]
+        sizes = [size for cycle in cycles for size in cycle]
+    for side in sizes:
+        assert type(side) is int and 21 <= side <= LIMITS["maximumSide"] and side % 4 == 1
+        offset += (side * side + 7) // 8
+        assert offset <= len(encoded) and encoded[offset - 1] & 0x7f == 0
+    assert offset == len(encoded)
+    return metadata
+
+
 def response_slots(metadata):
     count = metadata["frameCount"]
     coarser = metadata["coarserFrameCounts"]
@@ -1400,6 +1430,8 @@ def main():
     library.vault_custody_export_cancel.restype = ctypes.c_uint32
     library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_custody_validate.restype = ctypes.c_uint32
+    library.vault_custody_render_account.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_render_account.restype = DisplayResult
     library.vault_custody_pq_account_qr.argtypes = [
         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -1719,11 +1751,9 @@ def main():
         try:
             status, encoded = take(library.vault_custody_export_finish(reserved.lease))
             assert status == 0 and len(encoded) <= 96 * 1024
-            display = json.loads(encoded)
-            assert set(display) == {"ok", "kind", "network", "address", "frame", "quantumSafe"}
-            assert display["ok"] and display["kind"] == "receiveAddress"
+            display = packed_display(encoded)
+            assert display["kind"] == "receiveAddress"
             prepared = display["quantumSafe"]
-            assert set(prepared) == {"address", "frame"}
             assert display["network"] == network
             if network == "mainnet":
                 assert display["address"].startswith("u1") and prepared["address"].startswith("tu1")
@@ -1731,8 +1761,6 @@ def main():
                 assert network == "testnet"
                 expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
                 assert prepared["address"] == expected["receiveAddress"]
-            for frame in (display["frame"], prepared["frame"]):
-                assert len(frame["modules"]) == frame["size"] ** 2
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             return prepared
         finally:
@@ -1952,6 +1980,13 @@ def main():
 
     export_status, mobile_export = export_once()
     assert export_status == 0 and mobile_export == expected_named_export
+    rendered = secret_call(library.vault_custody_render_account, mobile_export)
+    try:
+        assert rendered.status == 0 and rendered.display.data and 4 < rendered.display.len <= 96 * 1024
+        account_display = packed_display(ctypes.string_at(rendered.display.data, rendered.display.len))
+        assert account_display["kind"] == "account" and "quantumStorage" not in account_display
+    finally:
+        library.vault_mobile_free(rendered.display)
     mobile_fields, _ = decode_account_export(mobile_export)
     expected_fields, _ = decode_account_export(expected_named_export)
     assert set(mobile_fields) == {2, 3, 4, 5, 6, 21}
@@ -1996,7 +2031,7 @@ def main():
                 assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
             else:
                 status, encoded = take(secret_call(library.vault_custody_pq_account_qr, record))
-                assert status == 0 and json.loads(encoded)["quantumStorage"]
+                assert status == 0 and packed_display(encoded)["quantumStorage"] is True
                 assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
         finally:
             record[:] = bytes(len(record))

@@ -1637,7 +1637,10 @@ VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
 /* Native QR renderer for the exact protocol-v1 account map; returns bounded
- * metadata and modules without publishing account PROTOBUF through Dart. */
+ * presentation data without publishing account Protobuf through Dart.
+ * Account and receive displays start with a u32 BE JSON metadata length
+ * (1..1024), followed by metadata and byte-aligned MSB-first QR matrices
+ * in declared order. Unused low bits are zero. Total at most 96 KiB. */
 VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical
@@ -2202,7 +2205,7 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * native work at the total limit ends CLEANUP_UNCERTAIN with Lock and a free
  * slot. A held action is not acknowledged before it runs. CANCEL reports
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
- * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
+ * is capped at 1,536 bytes; receive-address and Quantum-Safe displays are
  * capped at 96 KiB. */
 VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
     uint32_t intent, uint64_t now_ms, uint32_t facts);

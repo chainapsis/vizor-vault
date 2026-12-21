@@ -6,7 +6,7 @@ use super::pq_tests::{self, HIDDEN, assert_retired, open_hidden_vault, take, wal
 
 use super::*;
 use crate::pq_transparent_api::AFTER_PQ_DERIVATION;
-use serde_json::Value;
+
 use vault_core::bonsai::PqError;
 use vault_protocol::{
     AccountExport, MessageKind,
@@ -110,19 +110,19 @@ fn switch_account_network(network: NetworkId, payload: &[u8]) {
 
 /// The account QR after an unused protected read of the record for it, as native
 /// code calls it.
-fn account_qr(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
+fn account_qr(payload: &[u8]) -> Result<Vec<u8>, VaultNativeStatus> {
     crate::pq_transparent_api::grant_reveal_for_test(6, payload);
     ungranted_account_qr(payload)
 }
 
-fn ungranted_account_qr(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
+fn ungranted_account_qr(payload: &[u8]) -> Result<Vec<u8>, VaultNativeStatus> {
     // SAFETY: The test-owned record remains readable for this call.
     let result = unsafe { crate::vault_custody_pq_account_qr(payload.as_ptr(), payload.len()) };
     if result.status != VaultNativeStatus::Ok {
         assert!(result.response.data.is_null() && result.response.len == 0);
         return Err(result.status);
     }
-    Ok(serde_json::from_slice(&take(result.response)).unwrap())
+    Ok(take(result.response))
 }
 
 /// The account export that the account QR without keys carries, from kind 1.
@@ -162,13 +162,12 @@ fn decoded(bytes: &[u8]) -> AccountExport {
 
 /// The canonical account QR bytes that `shown` displays: the shielded export with
 /// `keys` as key 23. The whole display must be exactly theirs.
-fn shown_bytes(shown: &Value, shielded: &[u8], keys: AccountPqKeys) -> Vec<u8> {
+fn shown_bytes(shown: &[u8], shielded: &[u8], keys: AccountPqKeys) -> Vec<u8> {
     let bytes = Message::AccountExport(decoded(shielded).with_pq_keys(Some(keys)))
         .encode()
         .unwrap();
-    let expected: Value =
-        serde_json::from_slice(&crate::display::account_bytes_display(&bytes).unwrap()).unwrap();
-    assert!(*shown == expected);
+    let expected = crate::display::account_bytes_display(&bytes).unwrap();
+    assert!(shown == expected);
     bytes
 }
 
@@ -188,12 +187,13 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     let shown = account_qr(&selection.payload).unwrap();
-    assert_eq!(shown["ok"], true);
-    assert_eq!(shown["kind"], "account");
-    assert_eq!(shown["network"], "testnet");
-    assert_eq!(shown["quantumStorage"], true);
-    assert_eq!(shown["frames"].as_array().unwrap().len(), 2);
-    let coarser = shown["coarserFrames"].as_array().unwrap();
+    let (metadata, _) = crate::display::split_display(&shown);
+    assert_eq!(metadata["ok"], true);
+    assert_eq!(metadata["kind"], "account");
+    assert_eq!(metadata["network"], "testnet");
+    assert_eq!(metadata["quantumStorage"], true);
+    assert_eq!(metadata["frameSizes"].as_array().unwrap().len(), 2);
+    let coarser = metadata["coarserFrameSizes"].as_array().unwrap();
     assert_eq!(coarser[0].as_array().unwrap().len(), 4);
     assert_eq!(coarser[1].as_array().unwrap().len(), 8);
     let shielded = shielded_export();
@@ -214,7 +214,7 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     assert!(keys.binding_signature().is_some());
     assert_eq!(keys.public_keys(), wallet().public_keys(0, 1).unwrap());
     // Every call derives again and gives the same QR.
-    assert_eq!(account_qr(&selection.payload).unwrap(), shown);
+    assert!(account_qr(&selection.payload).unwrap() == shown);
     assert_retired();
 }
 
@@ -241,8 +241,8 @@ fn the_account_qr_without_keys_keeps_its_verification_only_route() {
     .unwrap();
     assert_eq!(shielded, expected);
     assert!(decoded(&shielded).pq_keys.is_none());
-    let display: Value =
-        serde_json::from_slice(&crate::display::account_bytes_display(&shielded).unwrap()).unwrap();
+    let (display, _) =
+        crate::display::split_display(&crate::display::account_bytes_display(&shielded).unwrap());
     assert!(display.get("quantumStorage").is_none());
 }
 
@@ -439,7 +439,7 @@ fn a_hidden_vault_carries_its_own_account_and_keys() {
 }
 
 /// The result of one call during which `hook` runs between derivation and the final checks.
-fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultNativeStatus> {
+fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Vec<u8>, VaultNativeStatus> {
     AFTER_PQ_DERIVATION.set(Some(hook));
     let result = account_qr(payload);
     assert!(AFTER_PQ_DERIVATION.take().is_none());

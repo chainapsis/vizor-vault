@@ -346,7 +346,7 @@ fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
 fn primary_playback(
     encoder: &QrFrameEncoder,
     geometry: SigningRoundResponseGeometry,
-    frame: &dyn Fn(usize) -> Result<SigningRoundQrFrame, StableError>,
+    frame: &dyn Fn(usize) -> Result<QrFrame, StableError>,
 ) -> Vec<Zeroizing<Vec<u8>>> {
     let count = geometry.fragment_count;
     let slots = 0..2 * count;
@@ -600,7 +600,7 @@ fn selected_network_display_accepts_and_labels_derived_export() {
     let _process_owner = crate::global_c_abi_test_guard();
     let encoded = public_account_message(selected_network()).encode().unwrap();
     let display = account_display(&hex::encode(encoded)).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+    let (value, _) = split_display(&display);
     assert_eq!(
         value["network"],
         match selected_network() {
@@ -632,32 +632,14 @@ fn export_public_account_qr_artifacts() {
         let levels = account_density_frames(&message, bytes.len()).unwrap();
         let qr_sides = levels
             .iter()
-            .map(|frames| frames.iter().map(|frame| frame.size).collect::<Vec<_>>())
+            .map(|frames| frames.iter().map(|frame| frame.side).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         let maximum_side = qr_sides.iter().flatten().copied().max().unwrap();
         let piece_bytes = ACCOUNT_DENSITY_FRAME_COUNTS.map(|count| bytes.len().div_ceil(count));
-        let [frames, medium_frames, coarse_frames] = levels;
-        let display = bounded_output(&AccountDisplay {
-            ok: true,
-            kind: "account",
-            protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-            network: match network {
-                NetworkId::Mainnet => "mainnet",
-                NetworkId::Testnet => "testnet",
-            },
-            account_index: account.account_index,
-            frames,
-            coarser_frames: [medium_frames, coarse_frames],
-            quantum_storage: false,
-        })
-        .unwrap();
+        let display = account_bytes_display_for_network(&bytes, network).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
         std::fs::write(output.join(format!("{name}-account.pb")), &bytes).unwrap();
-        std::fs::write(
-            output.join(format!("{name}-account-display.json")),
-            &display,
-        )
-        .unwrap();
+        std::fs::write(output.join(format!("{name}-account-display.bin")), &display).unwrap();
         measurements.push(serde_json::json!({
             "name": name,
             "network": match network {
@@ -690,7 +672,7 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
     let encoded = message.encode().unwrap();
     let display = account_display(&hex::encode(&encoded)).unwrap();
     assert!(display.len() <= MAX_DISPLAY_BYTES);
-    let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+    let (value, mut packed) = split_display(&display);
     assert_eq!(value["kind"], "account");
     assert_eq!(value["protocolVersion"], 1);
     assert!(value.get("quantumStorage").is_none());
@@ -702,9 +684,9 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
             NetworkId::Testnet => "testnet",
         },
     );
-    let levels = std::iter::once(value["frames"].as_array().unwrap())
+    let levels = std::iter::once(value["frameSizes"].as_array().unwrap())
         .chain(
-            value["coarserFrames"]
+            value["coarserFrameSizes"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -722,17 +704,20 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
             let fragment = encoder.next_frame().unwrap();
             let qr = binary_qr_code(&fragment).unwrap();
             assert!(qr.width() <= MAX_SIDE);
-            assert_eq!(frame["size"], qr.width());
-            let modules = frame["modules"].as_str().unwrap();
-            assert_eq!(modules.len(), qr.width() * qr.width());
+            assert_eq!(frame, qr.width());
+            let (modules, remaining) = packed.split_at((qr.width() * qr.width()).div_ceil(8));
+            packed = remaining;
+            assert_eq!(modules.last().unwrap() & 0x7f, 0);
             assert!(
                 qr.into_colors()
                     .iter()
-                    .zip(modules.bytes())
-                    .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
+                    .enumerate()
+                    .all(|(i, color)| (*color == Color::Dark)
+                        == (modules[i / 8] & (0x80 >> (i % 8)) != 0))
             );
         }
     }
+    assert!(packed.is_empty());
 }
 
 #[test]
@@ -771,10 +756,11 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
         {
             assert_eq!(frames.len(), expected_count);
             assert!(frames.iter().all(|frame| {
-                frame.size <= MAX_SIDE && frame.modules.len() == frame.size * frame.size
+                frame.side <= MAX_SIDE
+                    && frame.modules.len() == (frame.side * frame.side).div_ceil(8)
             }));
             if expected_side_order > 0 {
-                assert!(frames[0].size < levels[expected_side_order - 1][0].size);
+                assert!(frames[0].side < levels[expected_side_order - 1][0].side);
             }
         }
     }
@@ -805,7 +791,7 @@ fn the_longest_account_fits_all_density_cycles() {
             serde_json::json!({
                 "pieceBytes": bytes.len().div_ceil(frame_count),
                 "frameCount": level.len(),
-                "qrMaxSide": level.iter().map(|frame| frame.size).max().unwrap(),
+                "qrMaxSide": level.iter().map(|frame| frame.side).max().unwrap(),
             })
         })
         .collect::<Vec<_>>();
@@ -814,19 +800,9 @@ fn the_longest_account_fits_all_density_cycles() {
         .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
     {
         assert_eq!(level.len(), frame_count);
-        assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+        assert!(level.iter().all(|frame| frame.side <= MAX_SIDE));
     }
-    let display = bounded_output(&AccountDisplay {
-        ok: true,
-        kind: "account",
-        protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-        network: "mainnet",
-        account_index: account.account_index,
-        frames,
-        coarser_frames: [medium_frames, coarse_frames],
-        quantum_storage: false,
-    })
-    .unwrap();
+    let display = account_bytes_display_for_network(&bytes, NetworkId::Mainnet).unwrap();
     assert!(display.len() <= MAX_DISPLAY_BYTES);
     if let Some(output) = std::env::var_os("VAULT_MAX_ACCOUNT_DISPLAY_MEASUREMENT_PATH") {
         let artifact = serde_json::json!({
@@ -876,19 +852,9 @@ fn the_longest_account_with_quantum_storage_keys_fits_all_density_cycles() {
             .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
         {
             assert_eq!(level.len(), frame_count);
-            assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+            assert!(level.iter().all(|frame| frame.side <= MAX_SIDE));
         }
-        let display = bounded_output(&AccountDisplay {
-            ok: true,
-            kind: "account",
-            protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-            network: "testnet",
-            account_index: 0,
-            frames,
-            coarser_frames: [medium_frames, coarse_frames],
-            quantum_storage: true,
-        })
-        .unwrap();
+        let display = account_bytes_display_for_network(&bytes, NetworkId::Testnet).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
     }
 }
@@ -909,11 +875,11 @@ fn render_public_account(message: Message) -> Result<serde_json::Value, crate::V
         // live, then return the allocation exactly once even on a parse error.
         let parsed = unsafe {
             let data = std::slice::from_raw_parts(result.display.data, result.display.len);
-            let parsed = serde_json::from_slice::<serde_json::Value>(data);
+            let parsed = split_display(data).0;
             crate::vault_mobile_free(result.display);
             parsed
         };
-        Ok(parsed.unwrap())
+        Ok(parsed)
     } else {
         assert!(result.display.data.is_null() && result.display.len == 0);
         Err(result.status)
@@ -990,21 +956,23 @@ fn only_an_account_qr_with_keys_is_marked_as_carrying_them() {
     let network = NetworkId::Testnet;
     let without = public_account_message(network).encode().unwrap();
     let plain = account_bytes_display_for_network(&without, network).unwrap();
-    assert!(plain.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
-    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert!(plain[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+    let (plain, _) = split_display(&plain);
     assert!(plain.get("quantumStorage").is_none());
     let message = with_keys(network, None, 2);
     let bytes = message.encode().unwrap();
     let marked = account_bytes_display_for_network(&bytes, network).unwrap();
-    assert!(marked.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
-    let marked: serde_json::Value = serde_json::from_slice(&marked).unwrap();
+    assert!(marked[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+    let (marked, mut packed) = split_display(&marked);
     assert_eq!(marked["quantumStorage"], true);
     // Every other field is that of the same QR's display.
     let frames = account_density_frames(&message, bytes.len()).unwrap();
-    for (shown, expected) in marked["frames"].as_array().unwrap().iter().zip(&frames[0]) {
-        assert_eq!(shown["size"], expected.size);
-        assert_eq!(shown["modules"], expected.modules.as_str());
+    for expected in frames.iter().flatten() {
+        let (shown, tail) = packed.split_at(expected.modules.len());
+        assert!(shown == expected.modules.as_slice());
+        packed = tail;
     }
+    assert!(packed.is_empty());
     let mut stripped = marked.clone();
     stripped.as_object_mut().unwrap().remove("quantumStorage");
     assert_eq!(
@@ -1059,7 +1027,7 @@ fn display_checks_wire_account_before_rendering() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let mut bytes = public_account_message(network).encode().unwrap();
         let display = account_bytes_display_for_network(&bytes, network).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        let (value, _) = split_display(&display);
         assert_eq!(value["accountIndex"], 0);
         // The default index is absent. Insert field 3 with an unsupported
         // nonzero index between the network and seed fingerprint.

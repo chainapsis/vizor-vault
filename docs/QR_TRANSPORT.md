@@ -16,6 +16,12 @@ Native scan controllers hand off only verified opaque handles and structured rev
 
 Presented QR codes (account export and signed responses) are bound to the active session epoch and cleared immediately on lock, background, wallet switch, or cancellation.
 
+## Account and receive-address display packets
+
+Native code sends the renderer a packet of at most 96 KiB. A four-byte unsigned big-endian length precedes that many bytes of UTF-8 JSON metadata (at most 1,024 bytes), followed by the QR matrices. For account export, `frameSizes` lists the two primary sides and `coarserFrameSizes` lists the four- and eight-frame cycles. The matrices follow in that order. For receive addresses, `frameSize` and `quantumSafe.frameSize` give the two sides in display order.
+
+Each matrix starts at a byte boundary. Dark modules are one bits, ordered left to right then top to bottom, most significant bit first. Each side is a valid QR dimension from 21 through 117. Each matrix uses exactly `ceil(side² / 8)` bytes, with zero padding in the last byte. Readers reject truncation, nonzero padding and trailing bytes.
+
 ## Plain receive-address scan
 
 Scanning a plain receive address performs read-only ownership verification against the active viewing context and never opens a signing session.

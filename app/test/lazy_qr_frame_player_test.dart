@@ -59,9 +59,9 @@ class _FakeSource implements QrFrameSource {
 
 QrFrame _frame(int marker) {
   const size = 21;
-  final modules = List.filled(size * size, '0');
-  modules[marker] = '1';
-  return QrFrame.fromNative({'size': size, 'modules': modules.join()});
+  final modules = Uint8List(QrFrame.byteLength(size));
+  modules[marker >> 3] = 0x80 >> (marker & 7);
+  return QrFrame.fromNativeBytes(size, modules);
 }
 
 final _plate = find.byWidgetPredicate(

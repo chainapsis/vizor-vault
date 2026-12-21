@@ -110,9 +110,6 @@ void main() {
         throwsA(isA<NativeFailure>()),
       );
     }
-    final ordinary = QrFrame.fromNative({'size': 21, 'modules': '1' * 441});
-    expect(ordinary.isDark(0, 0), isTrue);
-    ordinary.close();
   });
 
   test(
