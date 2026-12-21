@@ -77,6 +77,7 @@ final class IOSUnifiedScanCoordinator {
   let workEffects: IOSPrivateWorkEffects
   let retireRoot: (IOSVaultStorageGate.Owner) -> Void
   let protect: () -> Void
+  private let onClosed: () -> Void
   let makeAlias: () -> String?
 
   var operation: Operation?
@@ -94,6 +95,7 @@ final class IOSUnifiedScanCoordinator {
     lifecycle: IOSLifecycleDriver,
     foreground: @escaping () -> Bool,
     protect: @escaping () -> Void = {},
+    onClosed: @escaping () -> Void = {},
     adoptAddressNative: @escaping AddressNative,
     adoptRoundNative: @escaping RoundNative,
     prepareRoundHandle: @escaping () -> String? = { nil },
@@ -112,6 +114,7 @@ final class IOSUnifiedScanCoordinator {
   ) {
     self.storageGate = storageGate; self.lifecycle = lifecycle; self.foreground = foreground
     self.protect = protect
+    self.onClosed = onClosed
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
     self.prepareRoundHandle = prepareRoundHandle
     self.adoptAddress = adoptAddress; self.adoptRound = adoptRound
@@ -275,7 +278,10 @@ final class IOSUnifiedScanCoordinator {
     }
     let waiters = current.cleanupWaiters; current.cleanupWaiters.removeAll()
     current.storageOwner.close()
-    if operation === current { operation = nil }
+    if operation === current {
+      operation = nil
+      onClosed()
+    }
     waiters.forEach { $0(cleanup) }
   }
 

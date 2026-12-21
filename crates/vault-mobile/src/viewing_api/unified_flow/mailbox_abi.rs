@@ -200,9 +200,14 @@ pub(super) fn report_locked(
             }
         }
         FLOW_REPORT_FLOW_FAILURE => {
-            if flow.open() {
-                flow.failure_code = value;
-                flow.failure_native = extra;
+            if owner.lifecycle.session_control.cleanup_faulted()
+                || value == FLOW_CODE_STORAGE
+                || extra == VaultNativeStatus::Internal as u32
+                || !(FLOW_CODE_UNSUPPORTED_QR..=FLOW_CODE_CONTEXT_CHANGED).contains(&value)
+                || (extra != 0 && !unified_refusal_status(extra))
+            {
+                result.merge_scan(fault_close(owner, ticket));
+            } else if flow.open() {
                 result.merge_scan(close_flow_with_code(owner, ticket, value, extra));
             }
         }
@@ -515,13 +520,14 @@ pub(super) fn close_flow_with_code(
     code: u32,
     native_status: u32,
 ) -> u32 {
-    let refusal =
-        if code == FLOW_CODE_STORAGE || native_status == VaultNativeStatus::Internal as u32 {
-            VaultNativeStatus::Internal
-        } else {
-            VaultNativeStatus::Ok
-        };
-    let effects = close_flow(owner, refusal, false, code);
+    let is_refusal = (native_status != 0 && unified_refusal_status(native_status))
+        || code == FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED;
+    let reason = if is_refusal && owner.lifecycle.private_work.live(ticket) {
+        CloseReason::Refused
+    } else {
+        CloseReason::Protect
+    };
+    let effects = close_flow(owner, VaultNativeStatus::Ok, reason, code);
     if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
         flow.failure_code = code;
         flow.failure_native = native_status;

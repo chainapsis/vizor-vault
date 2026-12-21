@@ -204,7 +204,7 @@ open class MainActivity : FlutterActivity() {
         override val appPrivacyCover: AppPrivacyCover get() = activity.appPrivacyCover
         override val walletSettings: WalletSettingsChannel get() = activity.walletSettings
         override fun coverReviewDisplay() =
-            activity.coverReviewDisplay()
+            activity.scanSession.coverReviewDisplay(required = true)
         override fun randomPrivateId() =
             activity.randomPrivateId()
     }
@@ -854,7 +854,6 @@ open class MainActivity : FlutterActivity() {
                     MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
-    private fun coverReviewDisplay(userCancelled: Boolean = false) = scanSession.coverReviewDisplay(userCancelled)
     override fun onStart() {
         super.onStart()
         lifecycleDriver.start(walletSession, activate = false)

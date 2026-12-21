@@ -486,6 +486,7 @@ final class NativeBridge {
     #endif
     channel?.invokeMethod("screenshotBlocked", arguments: ["version": 1])
   }
+  var privacyCoverHeld: Bool { privacyCover.requiresCover }
   var requiresPrivacyCover: Bool {
     privacyCover.requiresCover || blocksPrivacyCoverRemoval
   }
@@ -586,7 +587,14 @@ final class NativeBridge {
       rustCredentialRelay.requireTerminalStartReply()
     }
   }
-  func protectScanRetirement() { privacyCover.require() }
+  func protectScanRetirement() {
+    // Without a bound presentation window, only the scene can install a plate.
+    guard privacyWindow != nil else {
+      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+      return
+    }
+    privacyCover.require()
+  }
   func endSigningApproval(expired: Bool) {
     if expired { rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_EXPIRED) }
     vault.endSigningApproval(expired ? .expired : .cancelled)

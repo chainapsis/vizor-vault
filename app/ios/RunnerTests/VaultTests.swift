@@ -2797,9 +2797,18 @@ final class VaultTests: XCTestCase {
     let effects = IOSPrivateWorkEffects { _ in work }
     let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
+    // A published tuple still owns its launch cover until the renderer
+    // acknowledges removal. Start the account flow from an uncovered scene.
+    messenger.automaticPrivacyReady = false
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
     awaitPrivacyTuple(messenger)
+    try onMain {
+      let tuple = try XCTUnwrap(messenger.privacyTuple)
+      XCTAssertEqual(messenger.privacyReady(tuple)?["status"] as? String, "released")
+      XCTAssertFalse(bridge.requiresPrivacyCover)
+      messenger.automaticPrivacyReady = true
+    }
     installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket })
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
     XCTAssertNotNil((bridgeCall(messenger, "revealAccount", arguments) as? [String: Any])?["display"])
