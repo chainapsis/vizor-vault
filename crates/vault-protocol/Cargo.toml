@@ -15,10 +15,8 @@ keystone-ur = "=0.1.1"
 minicbor = { version = "=0.19.1", features = ["alloc"] }
 # SHA-256 for request, review, effect and manifest hashes. RustCrypto; MIT OR Apache-2.0.
 sha2 = "=0.10.9"
-# CRC-32 (ISO-HDLC) transport checksum of the UR and binary QR payloads. MIT OR Apache-2.0.
+# CRC-32 (ISO-HDLC) transport checksum of the UR payload. MIT OR Apache-2.0.
 crc = "=3.4.0"
-# Checked-in Protobuf message structs for Mode B binary QR transport (no runtime protoc). Apache-2.0.
-prost = "=0.14.4"
 # Clears owned key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = "1.9.1"
 

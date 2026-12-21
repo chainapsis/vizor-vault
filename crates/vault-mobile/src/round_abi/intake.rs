@@ -96,29 +96,19 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                     return VaultRoundScanResult::error(status);
                 }
             };
-            let bytes = candidate.as_slice();
-            let is_binary = vault_protocol::is_binary_qr_frame_prefix(bytes);
-            if is_binary {
-                if !vault_protocol::binary_qr_message_type(bytes).is_request() {
-                    let status = VaultNativeStatus::UnsupportedRequest;
-                    viewing_api::unified_flow::round_adopt_failed(ticket, status);
-                    return VaultRoundScanResult::error(status);
-                }
-            } else {
-                let Ok(fragment) = std::str::from_utf8(bytes) else {
-                    viewing_api::unified_flow::round_adopt_failed(
-                        ticket,
-                        VaultNativeStatus::InvalidInput,
-                    );
-                    return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
-                };
-                if !vault_protocol::ur_message_type(fragment).is_request()
-                    || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
-                {
-                    let status = crate::unsupported_request_status(fragment);
-                    viewing_api::unified_flow::round_adopt_failed(ticket, status);
-                    return VaultRoundScanResult::error(status);
-                }
+            let Ok(fragment) = std::str::from_utf8(candidate.as_slice()) else {
+                viewing_api::unified_flow::round_adopt_failed(
+                    ticket,
+                    VaultNativeStatus::InvalidInput,
+                );
+                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+            };
+            if !vault_protocol::ur_message_type(fragment).is_request()
+                || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
+            {
+                let status = crate::unsupported_request_status(fragment);
+                viewing_api::unified_flow::round_adopt_failed(ticket, status);
+                return VaultRoundScanResult::error(status);
             }
             let adopted = {
                 let mut viewing = match viewing_api::healthy_lock() {
@@ -146,7 +136,7 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                     return VaultRoundScanResult::error(status);
                 }
             };
-            match round_api::replay_unified_first_fragment(&begun.scan, bytes) {
+            match round_api::replay_unified_first_fragment(&begun.scan, fragment) {
                 Ok(value) => {
                     let (ready, unique, expected) = match value.status {
                         RoundScanFrameStatus::RequestReady {
@@ -217,12 +207,11 @@ pub unsafe extern "C" fn vault_round_scan_frame(
             // contract keeps this region valid and unchanged without concurrent
             // mutation.
             let bytes = unsafe { std::slice::from_raw_parts(fragment, len) };
-            let is_binary = vault_protocol::is_binary_qr_frame_prefix(bytes);
-            if !is_binary && std::str::from_utf8(bytes).is_err() {
+            let Ok(fragment) = std::str::from_utf8(bytes) else {
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
-            }
+            };
             let scan_handle = RoundScanHandle::from_token(scan);
-            match round_api::scan_frame_bytes(&scan_handle, bytes) {
+            match round_api::scan_frame(&scan_handle, fragment) {
                 Ok(value) => scan_frame_result(scan_handle, value),
                 Err(status) => VaultRoundScanResult::error(status),
             }

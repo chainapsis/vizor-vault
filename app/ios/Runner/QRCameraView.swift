@@ -274,23 +274,6 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
           completion(response, claim)
         }
       },
-      submitBytes: { [weak self] fragmentBytes, completion in
-        guard let self else {
-          completion(IOSQrCameraResponse.error("camera_invalid_handle"), 0); return
-        }
-        guard let bridge = self.bridge else {
-          completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
-        }
-        let epoch = self.adapter?.lease?.consumerEpoch ?? 0
-        bridge.submitScanFrameBytes(
-          cameraId: self.hostCameraId,
-          consumerEpoch: epoch,
-          handle: self.handle,
-          fragment: fragmentBytes
-        ) { response, claim in
-          completion(response, claim)
-        }
-      },
       deliver: { [weak self] claim, delivered in
         guard let self, let bridge = self.bridge else { return }
         bridge.finishScanFrame(cameraId: self.hostCameraId, claim: claim, delivered: delivered)
@@ -785,36 +768,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   ) {
     guard let code = metadataObjects.first(where: {
       ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
-    }) as? AVMetadataMachineReadableCodeObject else { return }
-    // Prefer lossless ISO 18004 Byte-mode extraction for Mode B binary QRFrames.
-    if let descriptor = code.descriptor as? CIQRCodeDescriptor,
-       let rawBytes = ISO18004BinaryQRParser.extractRawBytes(from: descriptor),
-       ISO18004BinaryQRParser.isBinaryQRFramePrefix(rawBytes) {
-      admitMetadataBytes(rawBytes)
-      return
-    }
-    guard let fragment = code.stringValue else { return }
+    }) as? AVMetadataMachineReadableCodeObject,
+      let fragment = code.stringValue else { return }
     admitMetadataFragment(fragment)
-  }
-
-  private func admitMetadataBytes(_ rawBytes: Data) {
-    guard !closed, !fenced, !paused, captureLifecycle.canReceive(),
-          frameAdmission.acquire() else { return }
-    let admission = frameAdmission
-    let epoch = lockedState { metadataEpoch }
-    let duplicate = rawBytes.withUnsafeBytes { buffer -> Bool in
-      guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
-      return vault_camera_frame_duplicate(hostCameraId, epoch, base, buffer.count) == 1
-    }
-    if duplicate { admission.release(); return }
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { admission.release(); return }
-      guard !self.closed, !self.fenced, !self.paused, self.captureLifecycle.canReceive(),
-            self.adapter?.lease?.consumerEpoch == epoch else {
-        admission.release(); return
-      }
-      self.coordinator.receiveBytes(rawBytes, release: { admission.release() })
-    }
   }
 
   private func admitMetadataFragment(_ fragment: String) {
