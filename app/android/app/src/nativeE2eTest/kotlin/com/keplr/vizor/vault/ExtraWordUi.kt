@@ -85,7 +85,7 @@ internal class ExtraWordUi(private val actor: Instrumentation, private val activ
     }
 
     fun assertValueFreePurposeNodes(): Int {
-        for ((id, label) in listOf(PRIMARY to "Extra word", CONFIRMATION to "Confirm extra word")) {
+        for ((id, label) in listOf(PRIMARY to "Passphrase", CONFIRMATION to "Confirm passphrase")) {
             val field = checkNotNull(node(id, false))
             check(field.contentDescription?.toString() == label || field.text?.toString() == label)
             check(field.text == null || field.text?.toString() == label)

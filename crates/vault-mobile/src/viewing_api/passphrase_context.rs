@@ -35,6 +35,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             authorization: None,
             staged: None,
         });
+        owner.lifecycle.auto_lock.arm_hidden_if_inactive();
         Ok(token)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
@@ -190,6 +191,7 @@ pub(super) fn begin_and_install_authorization(
         authorization: Some(Arc::new(HiddenAuthorization { passphrase })),
         staged: None,
     });
+    owner.lifecycle.auto_lock.arm_hidden_if_inactive();
     Ok(stored)
 }
 
@@ -337,6 +339,7 @@ pub(super) fn commit_inner(context: &VaultNativeToken) -> VaultNativeStatus {
         authorization,
         activity: None,
     });
+    owner.lifecycle.auto_lock.arm_hidden_if_inactive();
     VaultNativeStatus::Ok
 }
 

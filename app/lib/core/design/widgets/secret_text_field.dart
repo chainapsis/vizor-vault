@@ -393,7 +393,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       (oldWidget.focusNode ?? _ownedFocusNode).removeListener(_focusChanged);
       _focusNode.addListener(_focusChanged);
     }
-    if (!widget.enabled ||
+    if (!widget.enabled && widget.controller._extraWord) {
+      _concealDraft();
+    } else if (!widget.enabled ||
         (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
       _retire();
     }
@@ -684,14 +686,19 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _focusNode.unfocus();
   }
 
+  void _concealDraft() {
+    _revealed = false;
+    _closeInput();
+    _focusNode.unfocus();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive &&
-        widget.controller._recoveryWord) {
-      // The exact restore draft survives a transient overlay; its IME does not.
+        (widget.controller._recoveryWord || widget.controller._extraWord)) {
+      // The draft survives a transient overlay; its reveal and IME do not.
       _transientInactive = true;
-      _closeInput();
-      _focusNode.unfocus();
+      _concealDraft();
       if (mounted) setState(() {});
     } else if (state == AppLifecycleState.resumed && _transientInactive) {
       setState(() => _transientInactive = false);

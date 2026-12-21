@@ -147,7 +147,7 @@ extension _SettingsSheets on _SettingsScreenState {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'You can open a vault with an extra word again anytime.',
+            'This passphrase account will lock. You can unlock it again anytime.',
             style: sheetContext.type.callout.copyWith(
               color: sheetContext.colors.inkSecondary,
             ),

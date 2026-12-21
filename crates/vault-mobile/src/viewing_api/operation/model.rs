@@ -576,6 +576,12 @@ pub(crate) struct CredentialOperations {
 }
 
 impl CredentialOperations {
+    pub(crate) fn biometric_prompt_pending(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.phase == Phase::Biometric)
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(CredentialFlow::active)
     }

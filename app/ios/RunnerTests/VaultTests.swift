@@ -3907,7 +3907,12 @@ final class VaultTests: XCTestCase {
       let release = DispatchSemaphore(value: 0)
       let hold = NSLock()
       var held = false
+      var backgroundTime: UInt64?
       sessions.lifecycleEventOverride = { event, nowMs, facts, arg in
+        if event == VAULT_LIFECYCLE_BACKGROUND { backgroundTime = nowMs }
+        if event == VAULT_LIFECYCLE_WAKE, let start = backgroundTime {
+          return vault_lifecycle_event(event, start + 15_000, facts, arg)
+        }
         if event == VAULT_LIFECYCLE_DRAIN {
           hold.lock()
           let first = !held
@@ -3924,14 +3929,16 @@ final class VaultTests: XCTestCase {
       onMain {
         bridge.didEnterBackground()
         XCTAssertTrue(bridge.hasAccountReveal, "background retirement starts account cleanup")
-        XCTAssertTrue(coordinator.isBusy, "hidden close is pending")
+        XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+        _ = coordinator.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE)
+        XCTAssertTrue(bridge.testBackgroundLockIsInFlight, "hidden close is pending")
       }
       wait(for: [entered], timeout: 8)
       onMain { firstCompletion?(.failure(.cancelled)) }
       wait(for: [firstReplyDone], timeout: 8)
       onMain {
-        XCTAssertTrue(bridge.hasAccountReveal, "account cleanup waits for hidden close DRAIN")
-        XCTAssertTrue(coordinator.isBusy)
+        XCTAssertTrue(bridge.testBackgroundLockIsInFlight, "new operations remain fenced while Rust drains")
+        XCTAssertFalse(bridge.hasAccountReveal, "background may retire the display before lock drain")
       }
       release.signal()
     } else {
@@ -3960,7 +3967,7 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       NativeBridgeTestMessenger.resumeReadiness(for: bridge)
     }
-    if !autoLock {
+    do {
       let unlocked = expectation(description: "locked selection unlocked through native flow")
       var inspectReply: Any?
       onMain {

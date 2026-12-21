@@ -688,7 +688,7 @@ contract_cases! {
         second_switch_begin_is_refused,
         switch_retires_open_hidden,
         background_delay_zero_locks_and_closes_hidden,
-        background_with_grace_closes_hidden_keeps_base,
+        background_with_grace_uses_hidden_deadline,
         foreground_within_grace_stays_open,
         foreground_after_deadline_locks,
         timer_expiry_in_background_locks,

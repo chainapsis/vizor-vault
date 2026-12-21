@@ -7,8 +7,11 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show showVaultDetailsSheet;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
@@ -17,14 +20,18 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
 import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
 
 import 'support/credential_operation_actor.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 class _Client implements ExtraWordInputClient {
-  int begins = 0, submits = 0;
+  int begins = 0, submits = 0, cancels = 0;
   ExtraWordFeedback? retryFeedback;
   Completer<void>? submitGate, cancelGate;
   final terminal = Completer<bool>();
@@ -60,16 +67,20 @@ class _Client implements ExtraWordInputClient {
   @override
   Future<bool> awaitOpened(String id) => terminal.future;
   @override
-  Future<void> cancelInput(String id) async => await cancelGate?.future;
+  Future<void> cancelInput(String id) async {
+    ++cancels;
+    await cancelGate?.future;
+  }
 }
 
 void main() {
-  const limitMessage = 'This extra word is too long. Enter a shorter one.';
+  const limitMessage = 'This passphrase is too long. Enter a shorter one.';
   const spaceMessage =
-      'The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.';
+      'The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.';
   Future<(ExtraWordRouteController, _Client)> mountInput(
-    WidgetTester tester,
-  ) async {
+    WidgetTester tester, {
+    bool settle = true,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.viewInsets = const FakeViewPadding(bottom: 316);
@@ -87,7 +98,11 @@ void main() {
         home: ExtraWordScreen(controller: route),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
     return (route, client);
   }
 
@@ -98,7 +113,7 @@ void main() {
   }
 
   Finder openButton() => find.byWidgetPredicate(
-    (widget) => widget is VaultButton && widget.label == 'Open',
+    (widget) => widget is VaultButton && widget.label == 'Unlock',
   );
   Future<void> reachFeedback(WidgetTester tester, String message) async {
     final text = find.text(message);
@@ -116,13 +131,254 @@ void main() {
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
   }
 
+  for (final leave in [
+    'cover',
+    'inactive',
+    'hidden',
+    'paused',
+    'detached',
+    'locked',
+    'selectionReplaced',
+    'unavailable',
+    'revoked',
+  ]) {
+    testWidgets(
+      'passphrase draft retains only transient cover/inactive and retires on $leave',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        final native = CredentialOperationActor();
+        final route = ExtraWordRouteController();
+        final client = _Client();
+        final privacy = PrivacyCoverController(native, clearInput: () {});
+        const first = PrivacyCover(1, 1, PrivacyState.open);
+        final next = switch (leave) {
+          'locked' => const PrivacyCover(2, 1, PrivacyState.locked),
+          'selectionReplaced' => const PrivacyCover(2, 2, PrivacyState.open),
+          'unavailable' => const PrivacyCover(2, 1, PrivacyState.unavailable),
+          _ => const PrivacyCover(2, 1, PrivacyState.open),
+        };
+        final survives = leave == 'cover' || leave == 'inactive';
+        native.covers.add(first);
+        final opened = route.run('draft', client);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ExtraWordScreen(controller: route),
+            ),
+          ),
+        );
+        await privacy.acknowledgeFrame(first);
+        await tester.pumpAndSettle();
+        await enter(tester, 'Passphrase', 'Example');
+        await tester.tap(find.bySemanticsLabel('Show passphrase').first);
+        await tester.pump();
+        expect(find.text('Example'), findsOneWidget);
+        await enter(tester, 'Confirm passphrase', 'Ex');
+        final fields = tester
+            .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .toList();
+        expect(fields.last.focusNode!.hasFocus, isTrue);
+        native.covers.add(next);
+        switch (leave) {
+          case 'inactive' || 'revoked':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+          case 'hidden':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.hidden,
+            );
+          case 'paused':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+          case 'detached':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.detached,
+            );
+          case 'cover' || 'locked' || 'selectionReplaced' || 'unavailable':
+            break;
+        }
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(
+          tester.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+          isNull,
+        );
+        if (leave == 'revoked') {
+          client.terminal.complete(false);
+          await tester.pump();
+        }
+        if (!survives) {
+          expect(route.inputEnabled, isFalse);
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+          if (leave != 'revoked') {
+            expect(client.cancels, 1);
+          }
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await privacy.acknowledgeFrame(next);
+        await tester.pumpAndSettle();
+        expect(client.begins, 1);
+        if (survives) {
+          expect(route.inputEnabled, isTrue);
+          expect(fields.first.controller.length, 7);
+          expect(fields.last.controller.length, 2);
+          expect(fields.last.focusNode!.hasFocus, isTrue);
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          expect(find.text('Example'), findsNothing);
+          await route.cancel();
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        } else {
+          expect(route.inputEnabled, isFalse);
+          expect(find.byType(VaultSecretTextField), findsNothing);
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            tester.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+            isNull,
+          );
+        }
+        expect(await opened, isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+        route.dispose();
+        privacy.dispose();
+        await native.dispose();
+      },
+    );
+  }
+
+  for (final leave in ['inactive', 'hidden', 'paused', 'locked']) {
+    testWidgets('VaultApp passphrase draft handles $leave', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final native = CredentialOperationActor();
+      final signer = VaultController(CustodyObservationNative());
+      final client = _Client();
+      const first = PrivacyCover(1, 1, PrivacyState.open);
+      final next = leave == 'locked'
+          ? const PrivacyCover(2, 1, PrivacyState.locked)
+          : const PrivacyCover(2, 1, PrivacyState.open);
+      addTearDown(() async {
+        signer.dispose();
+        await native.dispose();
+      });
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          credentialClient: native,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        ),
+      );
+      native.covers.add(first);
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      final opened = app.extraWords.run('app-draft', client);
+      await tester.pumpAndSettle();
+      await enter(tester, 'Passphrase', 'Example');
+      await enter(tester, 'Confirm passphrase', 'Example');
+      final fields = tester
+          .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+          .toList();
+      native.covers.add(next);
+      switch (leave) {
+        case 'inactive':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        case 'hidden':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.hidden,
+          );
+        case 'paused':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+        case 'locked':
+          break;
+      }
+      await tester.pump();
+      if (leave == 'inactive') {
+        expect(app.extraWords.inputEnabled, isTrue);
+        expect(fields.first.controller.length, 7);
+        expect(fields.last.controller.length, 7);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(app.extraWords.inputEnabled, isTrue);
+        expect(fields.first.controller.length, 7);
+        await app.extraWords.cancel();
+      } else {
+        expect(app.extraWords.inputEnabled, isFalse);
+        expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        expect(client.cancels, 1);
+      }
+      expect(await opened, isFalse);
+      app.extraWords.release();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final cover in [false, true]) {
+    testWidgets('initial focus waits for entrance, covered=$cover', (
+      tester,
+    ) async {
+      final (route, _) = await mountInput(tester, settle: false);
+      final focus = tester
+          .widget<VaultSecretTextField>(find.byType(VaultSecretTextField).first)
+          .focusNode!;
+      expect(focus.hasFocus, isFalse);
+      if (cover) route.clearForPrivacy();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(focus.hasFocus, !cover);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('Next reveals the confirmation above Open', (tester) async {
     await mountInput(tester);
     tester.view.physicalSize = const Size(360, 667);
     await tester.pumpAndSettle();
     await tester.testTextInput.receiveAction(TextInputAction.next);
     await tester.pumpAndSettle();
-    final rect = tester.getRect(find.bySemanticsLabel('Confirm extra word'));
+    final rect = tester.getRect(find.bySemanticsLabel('Confirm passphrase'));
     expect(rect.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
     expect(
       rect.top,
@@ -134,8 +390,8 @@ void main() {
     tester,
   ) async {
     final (_, client) = await mountInput(tester);
-    await enter(tester, 'Extra word', 'public fixture');
-    await enter(tester, 'Confirm extra word', 'public fixture');
+    await enter(tester, 'Passphrase', 'public fixture');
+    await enter(tester, 'Confirm passphrase', 'public fixture');
     final context = tester.element(find.byType(ExtraWordScreen));
     unawaited(
       showVaultDetailsSheet<void>(
@@ -164,8 +420,8 @@ void main() {
       client.submitGate = Completer<void>();
       client.retryFeedback = ExtraWordFeedback.mismatch;
       const fixture = 'Public 😀 fixture';
-      await enter(tester, 'Extra word', fixture);
-      await enter(tester, 'Confirm extra word', fixture);
+      await enter(tester, 'Passphrase', fixture);
+      await enter(tester, 'Confirm passphrase', fixture);
       final oldFields = tester
           .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
           .toList();
@@ -175,8 +431,8 @@ void main() {
       final frame = tester.element(find.byType(StepScaffold));
       final reveals = tester.elementList(find.byType(Reveal)).toList();
       final bounds = tester.getRect(find.byType(VaultSecretTextField).first);
-      final title = tester.getRect(find.text('Open with extra word'));
-      await tester.tap(find.bySemanticsLabel('Show extra word'));
+      final title = tester.getRect(find.text('Unlock passphrase account'));
+      await tester.tap(find.bySemanticsLabel('Show passphrase'));
       await tester.pump();
       await tester.tap(openButton());
       await tester.pump();
@@ -187,7 +443,7 @@ void main() {
         tester.getRect(find.byType(VaultRetiredSecretField).first),
         bounds,
       );
-      expect(tester.getRect(find.text('Open with extra word')), title);
+      expect(tester.getRect(find.text('Unlock passphrase account')), title);
       for (final field in tester.widgetList<VaultRetiredSecretField>(
         find.byType(VaultRetiredSecretField),
       )) {
@@ -253,8 +509,8 @@ void main() {
         ),
       );
       final (route, client) = await mountInput(tester);
-      await enter(tester, 'Extra word', 'Public fixture');
-      await enter(tester, 'Confirm extra word', 'Public fixture');
+      await enter(tester, 'Passphrase', 'Public fixture');
+      await enter(tester, 'Confirm passphrase', 'Public fixture');
       await tester.tap(openButton());
       await tester.pump();
       expect(
@@ -308,27 +564,27 @@ void main() {
           isTrue,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.text('Opening…'), findsOneWidget);
+        expect(find.text('Unlocking…'), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
-  for (final field in ['Extra word', 'Confirm extra word']) {
+  for (final field in ['Passphrase', 'Confirm passphrase']) {
     testWidgets('editing $field disables Open and keyboard Done until equal', (
       tester,
     ) async {
       final (_, client) = await mountInput(tester);
-      await enter(tester, 'Extra word', 'Public fixture');
-      await enter(tester, 'Confirm extra word', 'Public fixture');
+      await enter(tester, 'Passphrase', 'Public fixture');
+      await enter(tester, 'Confirm passphrase', 'Public fixture');
       expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
       await enter(tester, field, 'Different public fixture');
       expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
       await tester.tap(openButton());
       await enter(
         tester,
-        'Confirm extra word',
-        field == 'Extra word' ? 'Public fixture' : 'Different public fixture',
+        'Confirm passphrase',
+        field == 'Passphrase' ? 'Public fixture' : 'Different public fixture',
       );
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
@@ -345,13 +601,13 @@ void main() {
     tester,
   ) async {
     final (_, client) = await mountInput(tester);
-    await enter(tester, 'Extra word', 'Café');
-    await enter(tester, 'Confirm extra word', 'Cafe\u0301');
+    await enter(tester, 'Passphrase', 'Café');
+    await enter(tester, 'Confirm passphrase', 'Cafe\u0301');
     expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(client.submits, 0);
-    await enter(tester, 'Extra word', 'Cafe\u0301');
+    await enter(tester, 'Passphrase', 'Cafe\u0301');
     expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
     await tester.testTextInput.receiveAction(TextInputAction.next);
     await tester.pumpAndSettle();
@@ -360,7 +616,7 @@ void main() {
     expect(client.submits, 1);
   });
 
-  for (final field in ['Extra word', 'Confirm extra word']) {
+  for (final field in ['Passphrase', 'Confirm passphrase']) {
     for (final (name, value) in [
       ('257 ASCII', 'a' * 257),
       ('65 emoji', '😀' * 65),
@@ -370,8 +626,8 @@ void main() {
         (tester) async {
           final (route, client) = await mountInput(tester);
           final revision = route.revision;
-          await enter(tester, 'Extra word', 'Public fixture');
-          await enter(tester, 'Confirm extra word', 'Public fixture');
+          await enter(tester, 'Passphrase', 'Public fixture');
+          await enter(tester, 'Confirm passphrase', 'Public fixture');
           await enter(tester, field, value);
           expect(find.text(limitMessage), findsOneWidget);
           expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
@@ -393,15 +649,15 @@ void main() {
     (tester) async {
       final (_, client) = await mountInput(tester);
       client.retryFeedback = ExtraWordFeedback.mismatch;
-      await enter(tester, 'Extra word', ' Public fixture ');
-      await enter(tester, 'Confirm extra word', ' Public fixture ');
+      await enter(tester, 'Passphrase', ' Public fixture ');
+      await enter(tester, 'Confirm passphrase', ' Public fixture ');
       await reachFeedback(tester, spaceMessage);
       await tester.tap(openButton());
       await tester.pumpAndSettle();
       expect(client.submits, 1);
       await reachFeedback(
         tester,
-        'The entries do not match. Enter the extra word again.',
+        'The entries do not match. Enter the passphrase again.',
       );
       expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
     },
@@ -416,10 +672,7 @@ void main() {
           final native = CredentialOperationActor();
           final route = ExtraWordRouteController();
           final client = _Client();
-          final privacy = PrivacyCoverController(
-            native,
-            clearInput: route.clearForPrivacy,
-          );
+          final privacy = PrivacyCoverController(native, clearInput: () {});
           const tuple = PrivacyCover(1, 1, PrivacyState.open);
           native.covers.add(tuple);
           final opened = route.run('public-operation', client);
@@ -440,16 +693,16 @@ void main() {
           await tester.pump();
           expect(client.begins, 1);
           expect(find.byType(VaultSecretTextField), findsNWidgets(2));
-          await tester.tap(find.bySemanticsLabel('Extra word'));
+          await tester.tap(find.bySemanticsLabel('Passphrase'));
           tester.testTextInput.enterText('Public fixture');
           await tester.pump();
-          await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+          await tester.tap(find.bySemanticsLabel('Confirm passphrase'));
           tester.testTextInput.enterText('Public fixture');
           await tester.pump();
           expect(find.bySemanticsLabel('Public fixture'), findsNothing);
           await tester.tap(
             find.byWidgetPredicate(
-              (widget) => widget is VaultButton && widget.label == 'Open',
+              (widget) => widget is VaultButton && widget.label == 'Unlock',
             ),
           );
           await tester.pump();

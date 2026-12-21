@@ -38,11 +38,11 @@ abstract final class AppCopy {
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.passphraseExpired =>
-      'Opening timed out. Enter the extra word again to start over.',
+      'Opening timed out. Enter your passphrase again to start over.',
     AppMessage.closeHiddenVaultFirst =>
       "This option can't be used in the current vault.",
     AppMessage.passphraseUnavailable =>
-      'Opening with an extra word is unavailable on this phone.',
+      'Opening with a passphrase is unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
     AppMessage.walletChangeBusy =>
       'The wallet could not be changed. Try again.',

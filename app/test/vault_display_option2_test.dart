@@ -468,11 +468,11 @@ void main() {
         readyProfile: true,
         native: summary,
       );
-      expect(find.text('Open with extra word'), findsOneWidget);
+      expect(find.text('Unlock passphrase account'), findsOneWidget);
       expect(find.textContaining('Other vaults stay'), findsNothing);
       await tapHiddenVault(tester);
       expect(rig.app.hasPassphraseWallet, isTrue);
-      expect(find.text('Open with extra word'), findsOneWidget);
+      expect(find.text('Unlock passphrase account'), findsOneWidget);
       expect(find.text('Hidden vault'), findsNothing);
       expect(find.text('Public vault'), findsNothing);
       expect(find.text('Vault'), findsWidgets);

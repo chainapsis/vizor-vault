@@ -99,7 +99,7 @@ void main() {
               tester.getRect(vaultControl(VaultSemanticIds.settingsName)),
               profileBounds,
             );
-            expect(find.text('Open with extra word'), findsOneWidget);
+            expect(find.text('Unlock passphrase account'), findsOneWidget);
             expect(alpha(tester, find.text('Show secret passphrase')), 1);
             if (_capture.isNotEmpty) {
               await tester.runAsync(() async {
