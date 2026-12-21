@@ -183,6 +183,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
       letterSpacing: -.4,
     );
     final page = StepScaffold(
+      backFenced: _saving,
       onBack: () {
         if (!_saving) Navigator.of(context).pop();
       },

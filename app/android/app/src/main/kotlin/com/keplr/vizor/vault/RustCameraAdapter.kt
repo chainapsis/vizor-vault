@@ -115,6 +115,22 @@ internal object RustCameraAdapter {
     val activeHost: RustCameraHost? get() = host
     val hasCamera: Boolean get() = lease != null
     fun currentSnapshot(): CameraSnapshot = snapshot
+
+    // The physical host may already be detached while Rust still owns teardown.
+    private fun privacySnapshot(): CameraSnapshot? =
+        if (lease == null) snapshot else CameraSnapshot.decode(NativeBridge.cameraSnapshot(0))
+
+    val hasCleanupFault: Boolean get() {
+        val current = privacySnapshot() ?: return true
+        return current.fault == CameraFault.CLEANUP ||
+            current.phase == CameraPhase.CLEANUP_FAULT || current.phase == CameraPhase.HANDOFF_FAULT
+    }
+
+    val requiresPrivacyCover: Boolean get() = when (privacySnapshot()?.phase) {
+        null, CameraPhase.CLOSING, CameraPhase.CLOSED, CameraPhase.RELEASING,
+        CameraPhase.CLEANUP_FAULT, CameraPhase.HANDOFF_FAULT -> true
+        else -> false
+    }
     internal val closeAttemptCount: Int get() = if (BuildConfig.DEBUG) debugCloseAttempts else 0
     internal val closeFailureReportCount: Int get() = if (BuildConfig.DEBUG) debugCloseFailureReports else 0
     internal val firstCloseRetryGapMs: Long

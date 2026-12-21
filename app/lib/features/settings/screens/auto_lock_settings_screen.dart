@@ -35,7 +35,9 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
       final page = StepScaffold(
         title: 'Auto-lock',
         backFenced: preference.changing,
-        onBack: () => Navigator.of(context).pop(),
+        onBack: () {
+          if (!preference.changing) Navigator.of(context).pop();
+        },
         content: [
           Text(
             'Choose when this vault locks after you leave the app.',

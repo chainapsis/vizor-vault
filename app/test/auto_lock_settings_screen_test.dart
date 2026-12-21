@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+
 import 'dart:async';
 
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
@@ -155,6 +157,13 @@ void main() {
           await tester.pump();
           expect(app.autoLock.delay, AutoLockDelay.thirtySeconds);
           expect(app.autoLock.changing, isTrue);
+          final page = tester.widget<StepScaffold>(
+            find.byType(StepScaffold).last,
+          );
+          expect(page.backFenced, isTrue);
+          page.onBack!();
+          await tester.pump();
+          expect(immediate, findsOneWidget);
 
           // Fold while the native write is outstanding.
           const hinge = Rect.fromLTWH(420, 0, 24, 800);

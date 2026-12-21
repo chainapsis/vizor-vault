@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +11,8 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/motion/swap.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show Dock, StepScaffold;
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
@@ -32,6 +35,7 @@ class _MetadataNative {
   String avatar = '06';
   static const decomposedName = 'Cafe\u0301';
   final writes = <MethodCall>[];
+  Completer<void>? hold;
 
   String get session => List.generate(
     8,
@@ -48,6 +52,7 @@ class _MetadataNative {
       return null;
     }
     writes.add(call);
+    await hold?.future;
     final args = call.arguments! as Map<Object?, Object?>;
     if (args['session'] != session) {
       throw PlatformException(code: 'vault_cancelled');
@@ -308,7 +313,15 @@ void main() {
             native.generation++;
             WalletSelectionController.observe(native.session);
           }
+          native.hold = Completer<void>();
           await tester.tap(vaultControl(VaultSemanticIds.settingsNameSave));
+          await pumpFrames(tester);
+          final page = find.descendant(
+            of: find.byType(WalletNamePage),
+            matching: find.byType(StepScaffold),
+          );
+          expect(tester.widget<StepScaffold>(page).backFenced, isTrue);
+          native.hold!.complete();
           await pumpFrames(tester);
 
           expect(native.writes, hasLength(1));

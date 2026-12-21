@@ -244,6 +244,22 @@ class RustCameraAdapterTest {
         AdapterBridgeState.reset()
     }
 
+    @Test fun detachedHostStillFencesPrivacyUntilRustRelease() {
+        val (_, host, _) = reserve()
+        RustCameraAdapter.detach(host)
+        for (phase in listOf(CameraPhase.CLOSING, CameraPhase.CLOSED, CameraPhase.RELEASING,
+                CameraPhase.CLEANUP_FAULT, CameraPhase.HANDOFF_FAULT)) {
+            AdapterBridgeState.phase = phase
+            assertTrue(RustCameraAdapter.requiresPrivacyCover)
+            assertEquals(phase == CameraPhase.CLEANUP_FAULT || phase == CameraPhase.HANDOFF_FAULT,
+                RustCameraAdapter.hasCleanupFault)
+        }
+        AdapterBridgeState.phase = CameraPhase.ACTIVE
+        assertFalse(RustCameraAdapter.requiresPrivacyCover)
+        AdapterBridgeState.fault = CameraFault.CLEANUP
+        assertTrue(RustCameraAdapter.hasCleanupFault)
+    }
+
     @Test fun actionsRunInOrderAndOneAckWaitsUntilEveryActionCompletes() {
         val (lease, host, _) = reserve(
             CameraAction.RUN or CameraAction.PAUSE or CameraAction.TORCH, revision = 7,

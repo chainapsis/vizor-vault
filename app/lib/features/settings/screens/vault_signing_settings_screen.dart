@@ -57,6 +57,9 @@ class _VaultSigningSettingsScreenState
   Completer<void>? _savePresentation;
   int _readGeneration = 0;
 
+  bool get _backFenced =>
+      _saving || _openingUnlockMethod || widget.controller.busy;
+
   bool get _current =>
       mounted &&
       _epoch == widget.controller.walletPresentationEpoch &&
@@ -112,13 +115,12 @@ class _VaultSigningSettingsScreenState
     final settings = await widget.controller.readVaultSigningSettings();
     if (!_current || generation != _readGeneration) return;
     setState(() => _reading = false);
-    if (recoveringSave) {
-      if (settings == null && _readBecameInactive) {
-        _controllerChanged();
-        return;
-      }
-      _refreshAfterResume = false;
+    if (settings == null && _readBecameInactive) {
+      _refreshAfterResume = true;
+      _controllerChanged();
+      return;
     }
+    if (recoveringSave) _refreshAfterResume = false;
     _accept(settings, preserveDraft: preserveDraft);
   }
 
@@ -244,8 +246,10 @@ class _VaultSigningSettingsScreenState
         color: context.colors.inkSecondary,
       );
       final page = StepScaffold(
-        onBack: () => Navigator.of(context).pop(),
-        backFenced: _openingUnlockMethod,
+        onBack: () {
+          if (!_backFenced) Navigator.of(context).pop();
+        },
+        backFenced: _backFenced,
         title: 'Ask before signing',
         animateContent: _revealFirstEntry,
         // One stable region keeps metadata and policy updates from starting
