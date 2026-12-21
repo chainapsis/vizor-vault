@@ -1,6 +1,6 @@
 //! Standalone WASM engine for the Vizor Vault companion demo (Phase 2).
 //!
-//! Builds real synthetic Testnet Orchard/Ironwood and Quantum-Safe (Bonsai v7)
+//! Builds real synthetic Mainnet and Testnet Orchard/Ironwood and Quantum-Safe (Bonsai v7)
 //! PCZT signing requests bound to ANY arbitrary scanned Vault `vv-account` QR,
 //! and performs real cryptographic RedPallas & Bonsai signature verification
 //! on signed `vv-round-response` QRs returned by Vizor Vault.
@@ -43,41 +43,45 @@ use zcash_primitives::transaction::{
     v7::PqTxOut,
 };
 use zcash_protocol::{
-    consensus::{
-        BlockHeight, MainNetwork, NetworkConstants, NetworkType, NetworkUpgrade, Parameters,
-        TestNetwork,
-    },
+    consensus::{BlockHeight, Network, NetworkConstants, NetworkUpgrade, Parameters},
     memo::MemoBytes,
     value::Zatoshis,
 };
 
-const TARGET_HEIGHT: u32 = 5_000_000;
-const EXPIRY_HEIGHT: u32 = TARGET_HEIGHT + 100;
 const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x61; 32];
 const SYNTHETIC_PQ_RECIPIENT_KEY: [u8; 40] = [0x73; 40];
 
-#[derive(Clone, Copy, Debug)]
-struct SyntheticSchedule(NetworkType);
-
-impl Parameters for SyntheticSchedule {
-    fn network_type(&self) -> NetworkType {
-        self.0
-    }
-
-    fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
-        match (upgrade, self.0) {
-            (NetworkUpgrade::Nu8, _) => Some(TARGET_HEIGHT.into()),
-            (_, NetworkType::Main) => MainNetwork.activation_height(upgrade),
-            _ => TestNetwork.activation_height(upgrade),
-        }
+fn schedule(network: NetworkId) -> Network {
+    match network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
     }
 }
 
-fn schedule(network: NetworkId) -> SyntheticSchedule {
-    SyntheticSchedule(match network {
-        NetworkId::Mainnet => NetworkType::Main,
-        NetworkId::Testnet => NetworkType::Test,
-    })
+fn activation(params: Network, upgrade: NetworkUpgrade) -> Result<BlockHeight, String> {
+    params
+        .activation_height(upgrade)
+        .ok_or_else(|| format!("Missing activation for {upgrade:?}"))
+}
+
+fn orchard_ua(params: Network, address: orchard::Address) -> Result<String, String> {
+    use zcash_address::unified::{Address, Encoding, Receiver, Revision, Uitem};
+    Address::try_from_items(
+        Revision::R0,
+        vec![Uitem::Data(Receiver::Orchard(
+            address.to_raw_address_bytes(),
+        ))],
+    )
+    .map(|ua| ua.encode(&params.network_type()))
+    .map_err(|e| format!("Invalid Orchard receiver: {e:?}"))
+}
+
+#[wasm_bindgen]
+pub fn derive_unified_address_from_account(input: &[u8]) -> Result<String, String> {
+    let account = decode_account(input)?;
+    let params = schedule(account.network);
+    let fvk = decode_fvk(&account, params)?;
+    orchard_ua(params, fvk.address_at(0u32, Scope::External))
 }
 
 fn decode_account(input: &[u8]) -> Result<AccountExport, String> {
@@ -104,7 +108,7 @@ fn decode_account(input: &[u8]) -> Result<AccountExport, String> {
     }
 }
 
-fn decode_fvk(account: &AccountExport, params: SyntheticSchedule) -> Result<FullViewingKey, String> {
+fn decode_fvk(account: &AccountExport, params: Network) -> Result<FullViewingKey, String> {
     let ufvk = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk)
         .map_err(|e| format!("Failed to decode UFVK: {e}"))?;
     ufvk.orchard()
@@ -116,6 +120,7 @@ fn synthetic_funding_note(
     fvk: &FullViewingKey,
     note_zat: u64,
     seed_tag: &[u8],
+    target: BlockHeight,
 ) -> Result<(orchard::Anchor, orchard::Note, orchard::tree::MerklePath), String> {
     let mut tree =
         ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
@@ -129,7 +134,9 @@ fn synthetic_funding_note(
         h.update(seed_tag);
         h.update(counter.to_le_bytes());
         let candidate: [u8; 32] = h.finalize().into();
-        if let Some(rho) = Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&candidate)) {
+        if let Some(rho) =
+            Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&candidate))
+        {
             break rho;
         }
         counter = counter.wrapping_add(1);
@@ -143,14 +150,15 @@ fn synthetic_funding_note(
     let rseed = orchard::note::RandomSeed::from_bytes(rseed_bytes, &rho)
         .into_option()
         .ok_or_else(|| "failed to derive synthetic RandomSeed".to_string())?;
-    let note = orchard::Note::from_parts(address, value, rho, rseed, orchard::note::NoteVersion::V3)
-        .into_option()
-        .ok_or_else(|| "failed to construct synthetic Ironwood note".to_string())?;
+    let note =
+        orchard::Note::from_parts(address, value, rho, rseed, orchard::note::NoteVersion::V3)
+            .into_option()
+            .ok_or_else(|| "failed to construct synthetic Ironwood note".to_string())?;
 
     let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
     tree.append(MerkleHashOrchard::from_cmx(&cmx), Retention::Marked)
         .map_err(|e| format!("tree append: {e:?}"))?;
-    tree.checkpoint(TARGET_HEIGHT - 1)
+    tree.checkpoint(u32::from(target) - 1)
         .map_err(|e| format!("tree checkpoint: {e:?}"))?;
     let path = tree
         .witness_at_checkpoint_depth(0u64.into(), 0)
@@ -206,14 +214,8 @@ pub fn build_orchard_request(
         .map_err(|_| "failed to derive synthetic recipient FVK".to_string())?,
     );
     let recipient_addr = recipient_fvk.address_at(1000u32, Scope::External);
-    let recipient_ua = zcash_keys::address::UnifiedAddress::from_receivers(
-        Some(recipient_addr),
-        None,
-        None,
-        None,
-    )
-    .ok_or_else(|| "failed to encode recipient UA".to_string())?
-    .encode(&target_params);
+    let recipient_ua = orchard_ua(target_params, recipient_addr)?;
+    let target = activation(target_params, NetworkUpgrade::Nu7)?;
 
     let memo_bytes = if memo_text.trim().is_empty() {
         MemoBytes::empty()
@@ -227,12 +229,12 @@ pub fn build_orchard_request(
     let mut seed_tag = b"vizor-demo-wasm-note:".to_vec();
     seed_tag.extend_from_slice(account.account_commitment.as_bytes());
     seed_tag.extend_from_slice(&amount_zat.to_le_bytes());
-    let (anchor, note, path) = synthetic_funding_note(&fvk, input_zat, &seed_tag)?;
+    let (anchor, note, path) = synthetic_funding_note(&fvk, input_zat, &seed_tag, target)?;
 
-    let make_builder = |change_val: u64| -> Result<Builder<SyntheticSchedule, ()>, String> {
+    let make_builder = |change_val: u64| -> Result<Builder<Network, ()>, String> {
         let mut builder = Builder::new(
             target_params,
-            TARGET_HEIGHT.into(),
+            target,
             BuildConfig::Standard {
                 sapling_anchor: None,
                 orchard_anchor: None,
@@ -306,7 +308,11 @@ pub fn build_orchard_request(
 
     // Attach ZIP-32 spend derivation using the scanned account's seed_fingerprint.
     let coin_type = target_params.network_type().coin_type();
-    let zip32_path = vec![32 | (1 << 31), coin_type | (1 << 31), account.account_index | (1 << 31)];
+    let zip32_path = vec![
+        32 | (1 << 31),
+        coin_type | (1 << 31),
+        account.account_index | (1 << 31),
+    ];
     let with_deriv = Updater::new(finalized)
         .update_ironwood_with(|mut bundle| {
             let unsigned: Vec<usize> = bundle
@@ -333,7 +339,13 @@ pub fn build_orchard_request(
         .map_err(|e| format!("attach spend derivation: {e:?}"))?
         .finish();
 
-    let pczt_bytes = with_deriv
+    // Vault requires the recoverable memo plaintext for every reviewed output.
+    let pczt_bytes = pczt::roles::redactor::Redactor::new(with_deriv)
+        .redact_ironwood_with(|mut bundle| {
+            bundle.clear_bsk();
+            bundle.compact_resolvable_fields();
+        })
+        .finish()
         .serialize()
         .map_err(|e| format!("serialize PCZT: {e:?}"))?;
 
@@ -405,6 +417,7 @@ pub fn build_quantum_request(
         .ok_or_else(|| "Account PQ key list is empty".to_string())?;
 
     let params = schedule(account.network);
+    let target = activation(params, NetworkUpgrade::Nu8)?;
     let policy = PqKeyPolicy::first_slice();
     let input_zat = amount_zat.saturating_add(1_000_000);
     let pk0_commitment = single_key::commitment(ParameterSet::Bonsai, &pq_pk0)
@@ -427,10 +440,10 @@ pub fn build_quantum_request(
         pk0_commitment,
     );
 
-    let make_builder = |change_val: u64| -> Result<Builder<SyntheticSchedule, ()>, String> {
+    let make_builder = |change_val: u64| -> Result<Builder<Network, ()>, String> {
         let mut builder = Builder::new(
             params,
-            TARGET_HEIGHT.into(),
+            target,
             BuildConfig::Standard {
                 sapling_anchor: None,
                 orchard_anchor: None,
@@ -439,9 +452,13 @@ pub fn build_quantum_request(
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         )
-        .with_expiry_height(EXPIRY_HEIGHT.into());
+        .with_expiry_height(target + 100);
         builder
-            .add_transparent_pq_input_external::<Infallible>(&pq_pk0, outpoint.clone(), spent_coin.clone())
+            .add_transparent_pq_input_external::<Infallible>(
+                &pq_pk0,
+                outpoint.clone(),
+                spent_coin.clone(),
+            )
             .map_err(|e| format!("add PQ input: {e:?}"))?;
         builder
             .add_transparent_pq_output::<Infallible>(
@@ -495,22 +512,22 @@ pub fn build_quantum_request(
         policy.scheme.code(),
         policy.profile.code(),
     );
-    if let Some(section) = parts.pq_transparent.as_mut() {
-        if let Some(input) = section.inputs_mut().first_mut() {
-            input
-                .set_key_origin(&pq_pk0, origin.clone())
-                .map_err(|e| format!("set PQ input key origin: {e:?}"))?;
-        }
-        // Output 1 is change back to pq_pk0.
-        if let Some(change_out) = section.outputs_mut().get_mut(1) {
-            change_out
-                .set_key_origin(&pq_pk0, origin)
-                .map_err(|e| format!("set PQ change key origin: {e:?}"))?;
-        }
-    }
+    let section = parts.pq_transparent.as_mut().ok_or("Missing PQ section")?;
+    let [input] = section.inputs_mut() else {
+        return Err("Expected one PQ input".into());
+    };
+    input
+        .set_key_origin(&pq_pk0, origin.clone())
+        .map_err(|e| format!("set PQ input key origin: {e:?}"))?;
+    let [_, change] = section.outputs_mut() else {
+        return Err("Expected PQ payment and change".into());
+    };
+    change
+        .set_key_origin(&pq_pk0, origin)
+        .map_err(|e| format!("set PQ change key origin: {e:?}"))?;
 
-    let pczt_v3 = pczt::v3::Pczt::from_parts(parts, TARGET_HEIGHT.into())
-        .map_err(|e| format!("build v3 PCZT: {e:?}"))?;
+    let pczt_v3 =
+        pczt::v3::Pczt::from_parts(parts, target).map_err(|e| format!("build v3 PCZT: {e:?}"))?;
     let pczt_bytes = pczt_v3.serialize();
 
     let op_id: [u8; 32] = {
@@ -628,10 +645,20 @@ pub fn verify_round_response(
 
     // 1. Structural & cryptographic binding check.
     if resp.operation_id() != req.operation_id() {
-        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Operation ID mismatch"));
+        return Ok(fail_verify(
+            &req,
+            sig_digest_hex,
+            primary_pool,
+            "Operation ID mismatch",
+        ));
     }
     if resp.network() != req.network() {
-        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Network mismatch"));
+        return Ok(fail_verify(
+            &req,
+            sig_digest_hex,
+            primary_pool,
+            "Network mismatch",
+        ));
     }
     if resp.account_commitment() != req.account_commitment() {
         return Ok(fail_verify(
@@ -642,10 +669,20 @@ pub fn verify_round_response(
         ));
     }
     if resp.round_digest() != req.round_digest() {
-        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Round digest mismatch"));
+        return Ok(fail_verify(
+            &req,
+            sig_digest_hex,
+            primary_pool,
+            "Round digest mismatch",
+        ));
     }
     if resp.children().len() != req.children().len() {
-        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Member count mismatch"));
+        return Ok(fail_verify(
+            &req,
+            sig_digest_hex,
+            primary_pool,
+            "Member count mismatch",
+        ));
     }
 
     // 2. Cryptographic signature verification per child member.
@@ -658,7 +695,11 @@ pub fn verify_round_response(
 
         if has_pq {
             let params = schedule(req.network());
-            let mut pczt_v3 = match pczt::v3::Pczt::parse(pczt_bytes, &params, TARGET_HEIGHT.into()) {
+            let mut pczt_v3 = match pczt::v3::Pczt::parse(
+                pczt_bytes,
+                &params,
+                activation(params, NetworkUpgrade::Nu8)?,
+            ) {
                 Ok(p) => p,
                 Err(e) => {
                     return Ok(fail_verify(
@@ -928,12 +969,110 @@ mod tests {
     use orchard::keys::SpendAuthorizingKey;
     use secrecy::SecretVec;
     use vault_protocol::{
-        ActionSignature, ReviewHash, SeedFingerprint,
-        pq_keys::AccountPqKeys,
+        ActionSignature, ReviewHash, SeedFingerprint, pq_keys::AccountPqKeys,
         signing_round::SigningRoundResponseItem,
     };
     use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqSignRequest, PqSigner as _, SeedPqSigner};
     use zcash_keys::keys::UnifiedSpendingKey;
+
+    #[test]
+    fn vault_networks_and_exports() {
+        use vault_core::{
+            address_check::{AddressVerdict, verify_address},
+            signing_round_verification::{
+                SigningRoundLimits, SigningRoundPrepareError, prepare_request,
+            },
+            spend::SpendPolicy,
+        };
+        use vault_store::native_vault::VaultDraft;
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let restore = || {
+                // Public BIP-39 zero-entropy test vector.
+                let mut words = [0; 24];
+                words[23] = 102;
+                VaultDraft::restore_for_network(&words, network)
+                    .unwrap()
+                    .complete_restore()
+                    .unwrap()
+            };
+            let identity = restore().process_viewing_identity().unwrap();
+            let context = identity.signing_account();
+            let policy = |req: &SigningRoundRequest| {
+                let branch = vault_core::SupportedConsensusBranch::from_pczt(
+                    req.children()[0].request().pczt(),
+                    vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+                )
+                .unwrap();
+                SpendPolicy::provisional_exact(network, branch)
+            };
+            let limits = || SigningRoundLimits::for_signing_request().unwrap();
+            for quantum in [false, true] {
+                let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
+                let pk = keys.as_ref().map(|k| k.public_keys()[0]);
+                let export = identity.account_export().unwrap().with_pq_keys(keys);
+                let input = Message::AccountExport(export).encode().unwrap();
+                let address = derive_unified_address_from_account(&input).unwrap();
+                assert_eq!(
+                    address,
+                    context.account_context().orchard_receive_address([0; 11])
+                );
+                assert_eq!(
+                    verify_address(context.account_context(), &address, |_| true)
+                        .unwrap()
+                        .verdict(),
+                    AddressVerdict::OwnedReceive
+                );
+
+                let wrong = build_orchard_request(&input, 25_000_000, "demo", true).unwrap();
+                let wrong =
+                    SigningRoundRequest::decode(&hex::decode(wrong.request_cbor_hex).unwrap())
+                        .unwrap();
+                assert!(matches!(
+                    prepare_request(context, policy(&wrong), wrong, limits()),
+                    Err(SigningRoundPrepareError::NetworkMismatch)
+                ));
+
+                let mut requests =
+                    vec![build_orchard_request(&input, 25_000_000, "demo", false).unwrap()];
+                if quantum {
+                    requests.push(build_quantum_request(&input, 25_000_000, "").unwrap());
+                } else {
+                    assert!(build_quantum_request(&input, 25_000_000, "").is_err());
+                }
+                for built in requests {
+                    let bytes = hex::decode(built.request_cbor_hex).unwrap();
+                    let request = SigningRoundRequest::decode(&bytes).unwrap();
+                    let policy = policy(&request);
+                    assert_eq!(
+                        policy.consensus_branch,
+                        if built.pool == "quantum" {
+                            vault_core::SupportedConsensusBranch::Nu8
+                        } else {
+                            vault_core::SupportedConsensusBranch::Nu7
+                        }
+                    );
+                    let verifier =
+                        prepare_request(context, policy, request.clone(), limits()).unwrap();
+                    let prepared = identity
+                        .prepare_signing_request(policy, request, limits())
+                        .unwrap();
+                    let binding = prepared.review().binding();
+                    let operation = prepared.approve(binding).unwrap();
+                    let lease = *operation.lease_bytes();
+                    let signed = restore().finish_signing_round(operation, &lease).unwrap();
+                    let response = signed.response().encode().unwrap();
+                    verifier.verify_response(&response).unwrap();
+                    let expected = if built.pool == "quantum" {
+                        pk.as_ref()
+                    } else {
+                        None
+                    };
+                    let result = verify_round_response(&bytes, &response, expected).unwrap();
+                    assert!(result.ok && result.crypto_verified, "{:?}", result.reason);
+                }
+            }
+        }
+    }
 
     fn arbitrary_testnet_account(seed: [u8; 32], with_pq: bool) -> (Vec<u8>, Option<[u8; 40]>) {
         let params = schedule(NetworkId::Testnet);
@@ -943,19 +1082,19 @@ mod tests {
             .unwrap()
             .to_bytes();
 
-        let mut account = AccountExport::new(
-            NetworkId::Testnet,
-            0,
-            SeedFingerprint(fp),
-            ufvk,
-        )
-        .unwrap()
-        .with_display_name(Some("Arbitrary Phone".into()))
-        .unwrap();
+        let mut account = AccountExport::new(NetworkId::Testnet, 0, SeedFingerprint(fp), ufvk)
+            .unwrap()
+            .with_display_name(Some("Arbitrary Phone".into()))
+            .unwrap();
 
         let pq_pk0 = if with_pq {
             let secret = SecretVec::new(seed.to_vec());
-            let mut signer = SeedPqSigner::new(&secret, &params, TARGET_HEIGHT.into()).unwrap();
+            let mut signer = SeedPqSigner::new(
+                &secret,
+                &params,
+                activation(params, NetworkUpgrade::Nu8).unwrap(),
+            )
+            .unwrap();
             let pk0 = signer
                 .keygen_public(
                     zip32::AccountId::ZERO,
@@ -1026,7 +1165,10 @@ mod tests {
                 signature: raw.into(),
             });
         }
-        assert!(!sigs.is_empty(), "expected at least one signed Ironwood action");
+        assert!(
+            !sigs.is_empty(),
+            "expected at least one signed Ironwood action"
+        );
 
         let resp = SigningRoundResponse::new(
             &round_req,
@@ -1038,7 +1180,11 @@ mod tests {
 
         // Valid RedPallas signature MUST pass cryptographic verification.
         let ok = verify_round_response(&req_cbor, &resp_cbor, None).unwrap();
-        assert!(ok.ok && ok.crypto_verified, "expected valid RedPallas: {:?}", ok.reason);
+        assert!(
+            ok.ok && ok.crypto_verified,
+            "expected valid RedPallas: {:?}",
+            ok.reason
+        );
 
         // Tamper 1 bit of the RedPallas signature -> MUST fail closed!
         let mut bad_sigs = sigs;
@@ -1052,7 +1198,10 @@ mod tests {
         )
         .unwrap();
         let bad = verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), None).unwrap();
-        assert!(!bad.ok && !bad.crypto_verified, "tampered RedPallas must fail");
+        assert!(
+            !bad.ok && !bad.crypto_verified,
+            "tampered RedPallas must fail"
+        );
     }
 
     #[test]
@@ -1070,10 +1219,19 @@ mod tests {
         // Sign the v3/v7 PCZT using real SeedPqSigner (ZIP-333 Bonsai).
         let params = schedule(NetworkId::Testnet);
         let secret = SecretVec::new(seed.to_vec());
-        let mut pq_signer = SeedPqSigner::new(&secret, &params, TARGET_HEIGHT.into()).unwrap();
+        let mut pq_signer = SeedPqSigner::new(
+            &secret,
+            &params,
+            activation(params, NetworkUpgrade::Nu8).unwrap(),
+        )
+        .unwrap();
 
-        let mut pczt_v3 =
-            pczt::v3::Pczt::parse(&pczt_bytes, &params, TARGET_HEIGHT.into()).unwrap();
+        let mut pczt_v3 = pczt::v3::Pczt::parse(
+            &pczt_bytes,
+            &params,
+            activation(params, NetworkUpgrade::Nu8).unwrap(),
+        )
+        .unwrap();
         let mut sigs = Vec::new();
         pczt_v3
             .sign_bonsai(|request| {
@@ -1113,7 +1271,11 @@ mod tests {
 
         // Valid 7,812-byte Bonsai signature MUST pass cryptographic verification.
         let ok = verify_round_response(&req_cbor, &resp_cbor, Some(&pq_pk0)).unwrap();
-        assert!(ok.ok && ok.crypto_verified, "expected valid Bonsai: {:?}", ok.reason);
+        assert!(
+            ok.ok && ok.crypto_verified,
+            "expected valid Bonsai: {:?}",
+            ok.reason
+        );
 
         // Tamper 1 bit of the 7,812-byte Bonsai signature -> MUST fail closed!
         let mut bad_sigs = sigs;
@@ -1128,8 +1290,8 @@ mod tests {
             true,
         )
         .unwrap();
-        let bad = verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), Some(&pq_pk0))
-            .unwrap();
+        let bad =
+            verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), Some(&pq_pk0)).unwrap();
         assert!(!bad.ok && !bad.crypto_verified, "tampered Bonsai must fail");
     }
 
@@ -1161,7 +1323,9 @@ mod tests {
                 h.update(i.to_le_bytes());
                 h.update(counter.to_le_bytes());
                 let cand: [u8; 32] = h.finalize().into();
-                if let Some(r) = Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&cand)) {
+                if let Some(r) =
+                    Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&cand))
+                {
                     break r;
                 }
                 counter += 1;
@@ -1170,25 +1334,41 @@ mod tests {
             let rseed = orchard::note::RandomSeed::from_bytes(rseed_bytes, &rho)
                 .into_option()
                 .unwrap();
-            let note = orchard::Note::from_parts(addr, value, rho, rseed, orchard::note::NoteVersion::V3)
-                .into_option()
-                .unwrap();
+            let note =
+                orchard::Note::from_parts(addr, value, rho, rseed, orchard::note::NoteVersion::V3)
+                    .into_option()
+                    .unwrap();
             let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
-            tree.append(MerkleHashOrchard::from_cmx(&cmx), Retention::Marked).unwrap();
+            tree.append(MerkleHashOrchard::from_cmx(&cmx), Retention::Marked)
+                .unwrap();
             notes.push(note);
         }
-        tree.checkpoint(TARGET_HEIGHT - 1).unwrap();
-        let path0: orchard::tree::MerklePath = tree.witness_at_checkpoint_depth(0u64.into(), 0).unwrap().unwrap().into();
-        let path1: orchard::tree::MerklePath = tree.witness_at_checkpoint_depth(1u64.into(), 0).unwrap().unwrap().into();
+        tree.checkpoint(u32::from(activation(params, NetworkUpgrade::Nu8).unwrap()) - 1)
+            .unwrap();
+        let path0: orchard::tree::MerklePath = tree
+            .witness_at_checkpoint_depth(0u64.into(), 0)
+            .unwrap()
+            .unwrap()
+            .into();
+        let path1: orchard::tree::MerklePath = tree
+            .witness_at_checkpoint_depth(1u64.into(), 0)
+            .unwrap()
+            .unwrap()
+            .into();
         let anchor: orchard::Anchor = path0.root(notes[0].commitment().into()).into();
 
         let recipient_fvk = FullViewingKey::from(
-            &SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, params.network_type().coin_type(), zip32::AccountId::ZERO).unwrap(),
+            &SpendingKey::from_zip32_seed(
+                &SYNTHETIC_RECIPIENT_SEED,
+                params.network_type().coin_type(),
+                zip32::AccountId::ZERO,
+            )
+            .unwrap(),
         );
         let make_b = |change: u64| {
             let mut b = Builder::new(
                 params,
-                TARGET_HEIGHT.into(),
+                activation(params, NetworkUpgrade::Nu8).unwrap(),
                 BuildConfig::Standard {
                     sapling_anchor: None,
                     orchard_anchor: None,
@@ -1197,20 +1377,24 @@ mod tests {
                     ironwood_padding: BundlePadding::DEFAULT,
                 },
             );
-            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[0], path0.clone()).unwrap();
-            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[1], path1.clone()).unwrap();
+            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[0], path0.clone())
+                .unwrap();
+            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[1], path1.clone())
+                .unwrap();
             b.add_ironwood_output::<Infallible>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient_fvk.address_at(1u32, Scope::External),
                 Zatoshis::const_from_u64(400_000),
                 MemoBytes::empty(),
-            ).unwrap();
+            )
+            .unwrap();
             b.add_ironwood_output::<Infallible>(
                 Some(fvk.to_ovk(Scope::Internal)),
                 fvk.address_at(0u32, Scope::Internal),
                 Zatoshis::from_u64(change).unwrap(),
                 MemoBytes::empty(),
-            ).unwrap();
+            )
+            .unwrap();
             b
         };
         let rule = FeeRule::standard();
@@ -1230,13 +1414,15 @@ mod tests {
             NetworkId::Testnet,
             acct.account_commitment,
             pczt_bytes.clone(),
-        ).unwrap();
+        )
+        .unwrap();
         let round_req = SigningRoundRequest::new(
             LogicalOperationId::new([0x45; 32]),
             NetworkId::Testnet,
             acct.account_commitment,
             vec![SigningRoundRequestChild::new(0, signing_req)],
-        ).unwrap();
+        )
+        .unwrap();
         let req_cbor = round_req.encode().unwrap();
 
         let parsed = pczt::Pczt::parse(&pczt_bytes).unwrap();
@@ -1275,8 +1461,10 @@ mod tests {
             &round_req,
             ReviewHash([0x66; 32]),
             vec![SigningRoundResponseItem::new(all_sigs.clone())],
-        ).unwrap();
-        let full_res = verify_round_response(&req_cbor, &full_resp.encode().unwrap(), None).unwrap();
+        )
+        .unwrap();
+        let full_res =
+            verify_round_response(&req_cbor, &full_resp.encode().unwrap(), None).unwrap();
         assert!(full_res.ok && full_res.crypto_verified);
 
         // Partial 1-signature subset MUST fail closed!
@@ -1284,11 +1472,17 @@ mod tests {
             &round_req,
             ReviewHash([0x66; 32]),
             vec![SigningRoundResponseItem::new(vec![all_sigs[0].clone()])],
-        ).unwrap();
-        let partial_res = verify_round_response(&req_cbor, &partial_resp.encode().unwrap(), None).unwrap();
+        )
+        .unwrap();
+        let partial_res =
+            verify_round_response(&req_cbor, &partial_resp.encode().unwrap(), None).unwrap();
         assert!(!partial_res.ok && !partial_res.crypto_verified);
         assert!(
-            partial_res.reason.as_deref().unwrap_or("").contains("Signature set mismatch"),
+            partial_res
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("Signature set mismatch"),
             "unexpected reason: {:?}",
             partial_res.reason
         );

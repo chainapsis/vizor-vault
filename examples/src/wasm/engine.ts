@@ -8,6 +8,7 @@
 
 import initWasm, {
   initSync,
+  derive_unified_address_from_account,
   build_orchard_request_json,
   build_quantum_request_json,
   verify_round_response_json,
@@ -105,6 +106,11 @@ export function zecStringToZatoshis(amountZec: string): bigint {
   }
   const zat = Math.round(parsed * 1e8);
   return BigInt(Math.max(1, zat));
+}
+
+export function deriveReceiveAddress(account: AccountExport): string {
+  if (!initialized || !account.rawCbor) throw new Error('Account or WASM engine unavailable');
+  return derive_unified_address_from_account(account.rawCbor);
 }
 
 export function buildLiveOrchardRequest(params: {

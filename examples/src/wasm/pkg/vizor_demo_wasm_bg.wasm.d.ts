@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const build_orchard_request_json: (a: number, b: number, c: bigint, d: number, e: number, f: number) => [number, number, number, number];
 export const build_quantum_request_json: (a: number, b: number, c: bigint, d: number, e: number) => [number, number, number, number];
+export const derive_unified_address_from_account: (a: number, b: number) => [number, number, number, number];
 export const verify_round_response_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const rustsecp256k1_v0_14_context_create: (a: number) => number;
 export const rustsecp256k1_v0_14_context_destroy: (a: number) => void;
