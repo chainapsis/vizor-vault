@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupEraseTest {
+    @Test fun quizAloneCanConsumeTheExactReleasedFrame() {
+        val request = SetupFlowRequest("fixture", 1, 10, action = "beginQuiz")
+        assertTrue(request.matchesBackupRevision(12, 10, SetupFlag.WORDS_RELEASED))
+        assertFalse(request.matchesBackupRevision(12, 9, SetupFlag.WORDS_RELEASED))
+        assertFalse(request.matchesBackupRevision(12, 10, 0))
+        assertFalse(request.copy(action = "save").matchesBackupRevision(12, 10, SetupFlag.WORDS_RELEASED))
+    }
+
     @Test fun refusedOrUnchangedEraseStopsAndFaultsOnce() {
         for (reply in listOf(SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN, SetupOutcome.NONE)) {
             var reports = 0

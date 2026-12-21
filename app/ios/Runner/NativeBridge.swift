@@ -206,6 +206,7 @@ final class NativeBridge {
   var testRustCredentialRelay: IOSRustCredentialRelay { rustCredentialRelay }
   var testRustSettingsRelay: IOSRustSettingsRelay { rustSettingsRelay }
   var testRustPresentationRelay: IOSRustPresentationRelay { rustPresentationRelay }
+  var testAccountActivationPending: Bool { accountAuthorizationReady != nil }
   var testRustProtectedRelay: IOSRustProtectedRelay { rustProtectedRelay }
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
@@ -239,6 +240,28 @@ final class NativeBridge {
   #endif
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseDisplayOwner?
+  // The vault owns the response buffer until discard or cancellation. Never
+  // copy it into Flutter while Face ID is still returning the scene to us.
+  private var accountAuthorizationReady: ((Bool) -> Void)?
+
+  func awaitAccountActivation(_ publish: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    guard lifecycleGate.ticketIfActive() == nil else { publish(true); return }
+    accountAuthorizationReady = publish
+    let ticket = accountStorageOwner?.privateWork?.ticket
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+      guard let self, self.accountStorageOwner?.privateWork?.ticket == ticket else { return }
+      self.resolveAccountActivation(cancel: true)
+    }
+  }
+
+  func resolveAccountActivation(cancel: Bool = false) {
+    guard let ready = accountAuthorizationReady,
+          cancel || lifecycleGate.ticketIfActive() != nil else { return }
+    accountAuthorizationReady = nil
+    ready(!cancel)
+  }
+
   private var phraseAuthorizationReady: (() -> Void)?
   private var wordDisplayBorrow: IOSWordDisplayBorrow?
   private var wordDisplayEngine: ObjectIdentifier?

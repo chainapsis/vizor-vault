@@ -179,7 +179,7 @@ final class QuizDisplayController extends ChangeNotifier
       );
       if (_closed || !isCurrent()) return;
       if (reply is QuizDisplayRejected) throw reply.failure;
-      final revision = previous.revision! + (answer == null ? 0 : 1);
+      final revision = previous.revision! + (answer == null ? 0 : 2);
       if (reply is QuizChoices) {
         final frame = reply.frame;
         final round =

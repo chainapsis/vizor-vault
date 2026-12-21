@@ -8808,6 +8808,46 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(end(replayId), "ended")
   }
 
+  func testRestoreSubmissionDistinguishesTransientRefusalsFromStorage() {
+    for (reply, expected) in [(VAULT_SETUP_OUTCOME_INACTIVE, IOSVaultFailure.inactive),
+                              (VAULT_SETUP_OUTCOME_EXPIRED, .expired), (VAULT_SETUP_OUTCOME_BUSY, .busy),
+                              (VAULT_SETUP_OUTCOME_INVALID_REQUEST, .invalidInput),
+                              (VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN, .storage)] {
+      XCTAssertEqual(NativeBridge.restoreSubmission(status: 0, reply: reply), .failure(expected))
+      XCTAssertEqual(NativeBridge.restoreSubmission(status: 1, reply: reply), .failure(.storage))
+    }
+  }
+
+  func testAccountRevealWaitsForActiveSceneAfterAuthentication() throws {
+    let admission = IOSRustAdmission()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: FaultVaultSessions(), admission: admission)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    awaitPrivacyTuple(messenger)
+    installFixedSelectedReauthorization(on: coordinator, store: store,
+      slotTicket: { bridge.testRustProtectedRelay.activeTicket },
+      beforeVerificationDelivery: { bridge.lifecycleGate.didBecomeInactive() })
+    let args: [String: Any] = ["version": 1, "id": String(repeating: "c", count: 64)]
+    let delivered = expectation(description: "active account display")
+    delivered.assertForOverFulfill = true
+    onMain {
+      messenger.call("revealAccount", arguments: args) { value in
+        XCTAssertNotNil(bridge.lifecycleGate.ticketIfActive())
+        XCTAssertNotNil((value as? [String: Any])?["display"])
+        delivered.fulfill()
+      }
+    }
+    waitForVaultCondition(timeout: 5) { self.onMainValue { bridge.testAccountActivationPending } }
+    onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    wait(for: [delivered], timeout: 5)
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", args) as? [String: Any])?["status"] as? String, "closed")
+  }
+
   func testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity() throws {
     let admission = IOSRustAdmission()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(

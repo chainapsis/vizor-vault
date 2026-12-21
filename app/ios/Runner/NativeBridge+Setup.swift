@@ -159,6 +159,22 @@ extension NativeBridge {
     return (controller, concreteCommitter)
   }
 
+  static func restoreSubmission(status: UInt32, reply: UInt32) -> Result<Bool, IOSVaultFailure> {
+    guard status == 0 else { return .failure(.storage) }
+    switch reply {
+    case VAULT_SETUP_OUTCOME_COMPLETED, VAULT_SETUP_OUTCOME_NONE: return .success(true)
+    case VAULT_SETUP_OUTCOME_INVALID_WORDS: return .success(false)
+    case VAULT_SETUP_OUTCOME_STALE, VAULT_SETUP_OUTCOME_CANCELLED: return .failure(.cancelled)
+    case VAULT_SETUP_OUTCOME_INVALID_REQUEST: return .failure(.invalidInput)
+    case VAULT_SETUP_OUTCOME_INACTIVE: return .failure(.inactive)
+    case VAULT_SETUP_OUTCOME_EXPIRED: return .failure(.expired)
+    case VAULT_SETUP_OUTCOME_BUSY: return .failure(.busy)
+    case VAULT_SETUP_OUTCOME_DENIED: return .failure(.denied)
+    case VAULT_SETUP_OUTCOME_UNAVAILABLE: return .failure(.unavailable)
+    default: return .failure(.storage)
+    }
+  }
+
   func handleRecoveryInput(_ access: SetupCall, _ method: String,
       fields: [String: IOSCredentialWirePacket.Value], packet: IOSCredentialWirePacket,
       engine: FlutterBinaryMessenger, reply: @escaping (Any?) -> Void) {
@@ -178,7 +194,7 @@ extension NativeBridge {
        "operation": operation, "status": status].merging(extra) { _, new in new }
     }
     func failure(_ error: IOSVaultFailure) {
-      let code = [IOSVaultFailure.busy, .inactive, .cancelled, .expired, .denied, .unavailable].contains(error)
+      let code = [IOSVaultFailure.busy, .inactive, .cancelled, .expired, .denied, .unavailable, .invalidInput].contains(error)
         ? error.channelCode : "vault_storage"
       reply(response("failed", ["code": code]))
     }
@@ -213,13 +229,7 @@ extension NativeBridge {
           let submitRes = vault_setup_submit(parent.ticket, token.baseAddress, token.count,
             indices.baseAddress, indices.count, IOSMonotonicClock.milliseconds())
           vault.lifecycleDriver.apply(submitRes)
-          switch submitRes.reply {
-          case VAULT_SETUP_OUTCOME_COMPLETED, VAULT_SETUP_OUTCOME_NONE: return .success(true)
-          case VAULT_SETUP_OUTCOME_INVALID_WORDS: return .success(false)
-          case VAULT_SETUP_OUTCOME_INVALID_REQUEST: return .failure(.invalidInput)
-          case VAULT_SETUP_OUTCOME_STALE: return .failure(.cancelled)
-          default: return .failure(.storage)
-          }
+          return Self.restoreSubmission(status: submitRes.status, reply: submitRes.reply)
         }
       }
       guard let outcome else { failure(.storage); return }

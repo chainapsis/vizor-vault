@@ -822,45 +822,53 @@ extension NativeBridge {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value
       }
-      guard self.routing.accountRevealId == id, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { failed(.cancelled); return }
-      var conversionFailure: IOSVaultFailure = .native
-      let display = buffer?.withBytes { bytes -> IOSWalletBytes? in
-        guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
-        guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
-        guard !bytes.isEmpty, bytes.count <= IOSRustProtectedRelay.largeRevealMaxBytes else { return nil }
-        if !plain {
-          let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
-          guard stored.status == 0, stored.ticket == slotTicket, stored.reply == VAULT_PROTECTED_OUTCOME_NONE
-          else {
-            conversionFailure = IOSRustProtectedRelay.revealFailure(status: stored.status, outcome: stored.reply)
-            return nil
+      self.awaitAccountActivation { active in
+        guard active, self.routing.accountRevealId == id, root.isCurrent, workIsLive(),
+              self.accountDisplayIsSafe, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else {
+          self.vault.cancel { cleanup in
+            if case .failure = cleanup { failed(.storage) } else { failed(.cancelled) }
           }
-          let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: IOSRustProtectedRelay.largeRevealMaxBytes)
-          guard let payload = read.payload else {
-            conversionFailure = IOSRustProtectedRelay.revealFailure(status: read.status, outcome: read.outcome)
-            return nil
-          }
-          return payload
+          return
         }
-        let rendered = IOSWalletBytes(count: bytes.count)
-        rendered.pointer.update(from: bytes.baseAddress!, count: bytes.count)
-        return rendered
-      } ?? nil
-      guard let display else { self.vault.cancel { cleanup in
-        if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
-      }; return }
-      self.vault.discardResponse { cleanup in
-        if case .failure = cleanup { failed(.storage); return }
-        guard self.routing.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
-        guard self.accountDisplayIsSafe else { failed(.unavailable); return }
-        relay.sync()
-        let snap = vault_protected_reveal_snapshot(slotTicket)
-        guard snap.ticket == slotTicket, snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
-              !self.storageGate.hasCleanupFault else { failed(.storage); return }
-        self.routing.rustCredentialRelay.setActiveSlotWork(nil)
-        self.routing.accountRevealId = nil
-        self.routing.accountDisplayId = id
-        result(["version": 1, "id": id, "display": display])
+        var conversionFailure: IOSVaultFailure = .native
+        let display = buffer?.withBytes { bytes -> IOSWalletBytes? in
+          guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
+          guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
+          guard !bytes.isEmpty, bytes.count <= IOSRustProtectedRelay.largeRevealMaxBytes else { return nil }
+          if !plain {
+            let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
+            guard stored.status == 0, stored.ticket == slotTicket, stored.reply == VAULT_PROTECTED_OUTCOME_NONE
+            else {
+              conversionFailure = IOSRustProtectedRelay.revealFailure(status: stored.status, outcome: stored.reply)
+              return nil
+            }
+            let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: IOSRustProtectedRelay.largeRevealMaxBytes)
+            guard let payload = read.payload else {
+              conversionFailure = IOSRustProtectedRelay.revealFailure(status: read.status, outcome: read.outcome)
+              return nil
+            }
+            return payload
+          }
+          let rendered = IOSWalletBytes(count: bytes.count)
+          rendered.pointer.update(from: bytes.baseAddress!, count: bytes.count)
+          return rendered
+        } ?? nil
+        guard let display else { self.vault.cancel { cleanup in
+          if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
+        }; return }
+        self.vault.discardResponse { cleanup in
+          if case .failure = cleanup { failed(.storage); return }
+          guard self.routing.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
+          guard self.accountDisplayIsSafe else { failed(.unavailable); return }
+          relay.sync()
+          let snap = vault_protected_reveal_snapshot(slotTicket)
+          guard snap.ticket == slotTicket, snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
+                !self.storageGate.hasCleanupFault else { failed(.storage); return }
+          self.routing.rustCredentialRelay.setActiveSlotWork(nil)
+          self.routing.accountRevealId = nil
+          self.routing.accountDisplayId = id
+          result(["version": 1, "id": id, "display": display])
+        }
       }
     } }
   }
