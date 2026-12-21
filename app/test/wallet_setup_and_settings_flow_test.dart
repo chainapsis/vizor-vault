@@ -283,9 +283,11 @@ void main() {
         );
       }
 
-      expect(find.text('No connection detected'), findsOneWidget);
-      expectSignal(ConnectionSignal.manual);
-      expect(find.text('Vizor Vault checks'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
+      expectSignal(ConnectionSignal.observedOff);
+      expect(tester.getSize(find.byType(ConnectionSignalPanel)).height, 164);
+      expect(find.text('Vizor Vault checks'), findsNothing);
+      expect(vaultControl('vault.settings.confirm_location'), findsNothing);
       expect(find.text('You confirm'), findsOneWidget);
       expect(find.text('Check manually'), findsNothing);
       expect(vaultControl('vault.settings.confirm_airplane'), findsOneWidget);
@@ -298,7 +300,7 @@ void main() {
       );
       await connections.refresh();
       await tester.pumpAndSettle();
-      expect(find.text('No connection detected'), findsNothing);
+      expect(find.text('Not connected'), findsNothing);
       expect(find.text('Check this phone'), findsOneWidget);
       expectSignal(ConnectionSignal.manual);
       expect(find.text('Check manually'), findsNothing);

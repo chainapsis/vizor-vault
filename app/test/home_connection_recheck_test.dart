@@ -50,6 +50,7 @@ void main() {
 
   for (final sample in [
     (
+      blocks: true,
       name: 'Android Bluetooth only',
       observation: const ConnectionObservation(
         support: ConnectionSupport.observed,
@@ -62,6 +63,7 @@ void main() {
       detected: false,
     ),
     (
+      blocks: false,
       name: 'Android Location Services only',
       observation: const ConnectionObservation(
         support: ConnectionSupport.observed,
@@ -74,6 +76,7 @@ void main() {
       detected: false,
     ),
     (
+      blocks: true,
       name: 'Android all known settings active',
       observation: const ConnectionObservation(
         support: ConnectionSupport.observed,
@@ -86,6 +89,7 @@ void main() {
       detected: false,
     ),
     (
+      blocks: false,
       name: 'iOS Location Services with no detected path',
       observation: const ConnectionObservation.networkPath(
         NetworkConnectionStatus.notDetected,
@@ -95,6 +99,7 @@ void main() {
       detected: false,
     ),
     (
+      blocks: true,
       name: 'iOS detected path',
       observation: const ConnectionObservation.networkPath(
         NetworkConnectionStatus.detected,
@@ -104,6 +109,7 @@ void main() {
       detected: true,
     ),
     (
+      blocks: true,
       name: 'iOS detected path and Location Services',
       observation: const ConnectionObservation.networkPath(
         NetworkConnectionStatus.detected,
@@ -113,7 +119,7 @@ void main() {
       detected: true,
     ),
   ]) {
-    testWidgets('one remediation heading for ${sample.name}', (tester) async {
+    testWidgets('Home warning policy for ${sample.name}', (tester) async {
       configureCaptureViewport(
         tester,
         remainingScreenViewports.first,
@@ -139,6 +145,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      if (!sample.blocks) {
+        expect(rig.app.homeConnectionBlocked, isFalse);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.text("This phone isn't fully offline"), findsNothing);
+        return;
+      }
       if (find.byType(BottomSheet).evaluate().isEmpty) {
         await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
         await tester.pumpAndSettle();

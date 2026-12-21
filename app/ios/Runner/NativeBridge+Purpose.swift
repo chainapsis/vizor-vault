@@ -416,25 +416,31 @@ extension NativeBridge {
         let root = routing.accountStorageOwner
         routing.accountDisplayId = nil
         routing.accountRevealObservation = nil
-        NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
         let settled = root?.privateWork?.end(confirmed: true) ?? true
         if !settled { root?.block() }
         root?.close()
+        notifyPrivacyCoverMayBeRemovedIfSafe()
         result(["version": 1, "status": "closed"])
         return
       }
       if routing.accountRevealId == id { beginAccountCleanup(routing.sessionCall, id) }
       let root = routing.accountStorageOwner
       if routing.accountCleanup.join(id, completion: { cleanup in
-        if !self.hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
-        if case .failure = cleanup { root?.block() }
         if self.routing.accountStorageOwner === root { self.routing.accountStorageOwner = nil }
+        let confirmed: Bool
+        switch cleanup {
+        case .success: confirmed = true
+        case .failure: confirmed = false
+        }
+        let settled = root?.privateWork?.end(confirmed: confirmed) ?? confirmed
+        if !settled { root?.block() }
         root?.close()
+        self.notifyPrivacyCoverMayBeRemovedIfSafe()
         if case .failure = cleanup { result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")) }
         else { result(["version": 1, "status": "closed"]) }
       }) { return }
-      if !hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+      if !hasAccountReveal { notifyPrivacyCoverMayBeRemovedIfSafe() }
       result(["version": 1, "status": "absent"])
     case "closePassphraseWallet":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
@@ -684,11 +690,10 @@ extension NativeBridge {
       }
       cancelSlot()
       let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
+      root.close()
+      notifyPrivacyCoverMayBeRemovedIfSafe()
       result(Self.flutterError(failure: final, message: "Account reveal did not complete."))
-      if !hasAccountReveal {
-        if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
-        root.close()
-      }
     }
     let workIsLive = work.liveReceipt()
     let cleared = rustAdmission.transition {

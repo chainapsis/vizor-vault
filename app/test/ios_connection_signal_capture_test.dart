@@ -253,7 +253,10 @@ Future<void> _exercise(
       await tester.pumpAndSettle();
     }
     expectSetupObservationRows(tester, observation, preparing: false);
-    final risk = observation.homeBlockingCauses.isNotEmpty;
+    // Setup still advises turning off Location Services even when Home is usable.
+    final risk =
+        observation.homeBlockingCauses.isNotEmpty ||
+        observation.locationServices == ConnectionSetting.on;
     final primary = risk ? 'Continue anyway' : 'Continue';
     await tester.ensureVisible(find.text(primary));
     await tester.pumpAndSettle();
@@ -309,10 +312,14 @@ Future<void> _exercise(
     await tester.tap(offline);
     await tester.pumpAndSettle();
     final section = find.text('Vizor Vault checks');
+    final noPath =
+        profile.ios &&
+        observation.networkStatus == NetworkConnectionStatus.notDetected;
     final hasObserved =
-        !profile.ios ||
-        observation.networkStatus != NetworkConnectionStatus.unknown ||
-        observation.locationServices != ConnectionSetting.unknown;
+        !noPath &&
+        (!profile.ios ||
+            observation.networkStatus != NetworkConnectionStatus.unknown ||
+            observation.locationServices != ConnectionSetting.unknown);
     expect(section, hasObserved ? findsOneWidget : findsNothing);
     if (hasObserved) {
       final group = find.byType(GroupCard).first;
@@ -321,12 +328,19 @@ Future<void> _exercise(
         closeTo(tester.getTopLeft(group).dx + 4, 1),
       );
     }
-    _expectSetting(
-      tester,
-      'Location Services',
-      observation.locationServices,
-      'vault.settings.confirm_location',
-    );
+    if (noPath) {
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(find.text('Location Services'), findsNothing);
+      expect(find.text('Network connection'), findsNothing);
+      expect(find.byType(ConfirmRow), findsNWidgets(3));
+    } else {
+      _expectSetting(
+        tester,
+        'Location Services',
+        observation.locationServices,
+        'vault.settings.confirm_location',
+      );
+    }
     _expectSetting(
       tester,
       'Bluetooth',
@@ -347,12 +361,14 @@ Future<void> _exercise(
       safeWhenOn: true,
     );
     if (profile.ios) {
-      _expectPath(
-        tester,
-        observation.networkStatus,
-        'Network connection',
-        'vault.settings.confirm_network_path',
-      );
+      if (!noPath) {
+        _expectPath(
+          tester,
+          observation.networkStatus,
+          'Network connection',
+          'vault.settings.confirm_network_path',
+        );
+      }
       expect(find.text('You confirm'), findsOneWidget);
     } else {
       // Android Wi-Fi Off is not an observation of every network path.

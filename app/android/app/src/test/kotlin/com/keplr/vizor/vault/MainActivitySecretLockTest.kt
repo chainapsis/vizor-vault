@@ -182,6 +182,69 @@ class MainActivitySecretLockTest {
         fun showWindow() { controller.visible().windowFocusChanged(true) }
     }
 
+    private fun releaseInitialCover(f: Fixture) {
+        f.showWindow()
+        val engine = engineIdentity()
+        set(f.activity, "credentialFlutterEngine", engine)
+        val privacy = cover(f.activity)
+        var tuple: AppPrivacyTuple? = null
+        privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(privacy.held)
+        val ready = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java,
+            AppPrivacyTuple::class.java).apply { isAccessible = true }
+        assertEquals(AppPrivacyReadyStatus.RELEASED,
+            (ready.invoke(f.activity, engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
+        assertFalse(privacy.held)
+    }
+
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    @Suppress("DEPRECATION")
+    fun heldCoverFencesLegacyBackEvenWithoutIme() {
+        val f = Fixture()
+        releaseInitialCover(f)
+        cover(f.activity).protectForOsTransition()
+        assertTrue(cover(f.activity).held)
+        RecoveryFlutterBackShadow.forwarded = 0
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+    }
+
+    @Test fun accountClosePublishesSafetyOnlyAfterScopeRelease() {
+        val f = Fixture()
+        releaseInitialCover(f)
+        val id = "a".repeat(64)
+        val scope = f.reserveScope("ACCOUNT", id)
+        set(f.activity, "accountDisplayId", id)
+        val privacy = cover(f.activity)
+        val engine = ReflectionHelpers.getField<FlutterEngine>(f.activity, "credentialFlutterEngine")
+        var observing = false
+        var published = false
+        privacy.bind(engine) {
+            if (observing) {
+                published = true
+                assertFalse(f.root(scope).isCurrent)
+            }
+        }
+        privacy.attach(engine) {}
+        privacy.protectForOsTransition()
+        assertTrue(f.root(scope).isCurrent)
+        observing = true
+        val actions = ReflectionHelpers.getField<AndroidWalletActions>(f.activity, "walletSession")
+        var closed = false
+        actions.handleWalletAction(io.flutter.plugin.common.MethodCall("cancelAccountReveal",
+            mapOf("version" to 1, "id" to id)), object : MethodChannel.Result {
+            override fun success(result: Any?) { closed = (result as? Map<*, *>)?.get("status") == "closed" }
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Unexpected method")
+        })
+        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(closed)
+        assertTrue(published)
+        assertFalse(f.root(scope).isCurrent)
+    }
+
     private fun setImeVisible(activity: MainActivity, visible: Boolean) {
         val decor = activity.window.decorView
         val root = ReflectionHelpers.callInstanceMethod<Any>(decor, "getViewRootImpl")
@@ -194,7 +257,7 @@ class MainActivitySecretLockTest {
     @Test @Config(sdk = [32], shadows = [RecoveryFlutterBackShadow::class])
     @Suppress("DEPRECATION")
     fun recoveryBackHidesImeBeforeForwardingToFlutter() {
-        val f = Fixture(); f.showWindow()
+        val f = Fixture(); releaseInitialCover(f)
         RecoveryFlutterBackShadow.forwarded = 0
         setImeVisible(f.activity, true)
         f.activity.onBackPressed()
@@ -230,6 +293,7 @@ class MainActivitySecretLockTest {
     @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
     fun wordDisplayBackLeavesSynchronousDisposalAndNavigationToFlutter() {
         val f = Fixture()
+        releaseInitialCover(f)
         val request = WordDisplayRequest("4".repeat(64))
         val engine = Any()
         var cancellations = 0

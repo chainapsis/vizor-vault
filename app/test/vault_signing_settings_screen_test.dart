@@ -902,6 +902,9 @@ void main() {
           VaultSigningPolicy.credentialThenBiometrics,
         ]);
         expect(tester.widget<Semantics>(save).properties.enabled, isFalse);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(find.byType(VaultSigningSettingsScreen), findsOneWidget);
         await tester.tapAt(tester.getCenter(save));
         expect(rig.vault.signingSettingsChanges, hasLength(1));
         if (!cancelled) rig.vault.signingSettings = _both;
@@ -1296,6 +1299,23 @@ void main() {
     );
     failed = false;
     await tester.tap(vaultControl(VaultSemanticIds.settingsSigningRetry));
+    await tester.pumpAndSettle();
+    expect(checked(tester, VaultSemanticIds.settingsSigningBiometrics), isTrue);
+  });
+
+  testWidgets('initial read interrupted by inactivity retries on resume', (
+    tester,
+  ) async {
+    final pending = Completer<VaultSigningSettings>();
+    final (rig, _) = await mount(tester, read: () => pending.future);
+    await open(tester);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await tester.pump();
+    rig.vault.onReadSigningSettings = () async => _both;
+    pending.completeError(const NativeFailure('vault_inactive'));
+    await tester.pumpAndSettle();
+    expect(vaultControl(VaultSemanticIds.settingsSigningRetry), findsNothing);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(checked(tester, VaultSemanticIds.settingsSigningBiometrics), isTrue);
   });

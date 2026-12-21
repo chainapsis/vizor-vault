@@ -2816,7 +2816,18 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(work.pending.count, 1, "Concealment still awaits exact Flutter closure")
     XCTAssertEqual((bridgeCall(messenger, "readAccountReveal", arguments) as? FlutterError)?.code, "vault_cancelled")
+    let closed = expectation(description: "Privacy reconciliation after release")
+    let observer = NotificationCenter.default.addObserver(
+      forName: NativeBridge.accountDisplayClosed, object: nil, queue: .main
+    ) { _ in
+      closed.fulfill()
+      XCTAssertTrue(work.pending.isEmpty, "Cover must not reconcile until the exact work ends")
+      do { try coordinator.storageGate.reserveRemoval().close() }
+      catch { XCTFail("Account storage must already be released") }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
     _ = bridgeCall(messenger, "cancelAccountReveal", arguments)
+    wait(for: [closed], timeout: 1)
     XCTAssertTrue(work.pending.isEmpty)
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
@@ -8623,8 +8634,17 @@ final class VaultTests: XCTestCase {
     }
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "e", count: 64)]
     // After admission the credential step union carries only its closed failure codes.
-    XCTAssertEqual((bridgeCall(messenger, "revealQuantumSafeAccount", arguments) as? FlutterError)?.code,
-      "vault_unavailable")
+    let refused = expectation(description: "Storage is free when Flutter receives refusal")
+    onMain {
+      messenger.call("revealQuantumSafeAccount", arguments: arguments) { reply in
+        XCTAssertEqual((reply as? FlutterError)?.code, "vault_unavailable")
+        XCTAssertFalse(bridge.hasAccountReveal)
+        do { try coordinator.storageGate.reserveRemoval().close() }
+        catch { XCTFail("Refusal must release the account root before replying") }
+        refused.fulfill()
+      }
+    }
+    wait(for: [refused], timeout: 8)
     XCTAssertEqual(sessions.pqAccountQrCalls, 1)
     XCTAssertTrue(sessions.pairingExportBegins.isEmpty)
     XCTAssertEqual((bridgeCall(messenger, "readAccountReveal", arguments) as? FlutterError)?.code,

@@ -84,9 +84,9 @@ The precomputed Quantum-Safe receive address is private wallet data; it is displ
 
 An external Ironwood payment funded by Quantum-Safe coins must never be signed under a shielding-only approval; review must disclose the external recipient and amount.
 
-### One external recipient per Quantum-Safe payment
+### External recipients in Quantum-Safe payments
 
-Quantum-Safe payments are restricted to at most one external recipient across all paths (`vault_multiple_external_recipients` refusal otherwise).
+Quantum-Safe payments may pay multiple recipients within the existing output and review limits. Each payment is disclosed separately. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
 
 ### Linked Bonsai payment to TEX
 

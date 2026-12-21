@@ -75,11 +75,38 @@ final class _WalletEntry {
       _app._clearUnifiedScanFailure();
       _app.recoveryMessage = null;
       _app.passphraseMessage = null;
+      _app.walletSecurityMessage = null;
       _app._inventoryReads.resetColdEntry();
       _app._networkVerified = true;
       // The network owner still fences actions. Keep this same vault's public
       // presentation until the target inventory/context is observed atomically.
-      final observed = await _app._vault.inventory();
+      late final VaultInventory observed;
+      try {
+        observed = await _app._vault.inventory();
+      } on NativeFailure catch (failure) {
+        if (!NativeFailureInfo(failure).deferred) rethrow;
+        // Only the public target observation may be retried. Never repeat
+        // the committed network mutation or its authorization.
+        if (!_app._active && !_app._disposed) {
+          await (_app._resume ??= Completer<void>()).future;
+        }
+        if (_app._disposed ||
+            !_app._operationIsCurrent(lease) ||
+            route != _app._state.stamp) {
+          return;
+        }
+        try {
+          observed = await _app._vault.inventory();
+        } on NativeFailure catch (retry) {
+          if (!NativeFailureInfo(retry).deferred) rethrow;
+          if (!_app._disposed &&
+              _app._operationIsCurrent(lease) &&
+              route == _app._state.stamp) {
+            _app._inventoryReads.queueColdEntry();
+          }
+          return;
+        }
+      }
       if (_app._disposed ||
           !_app._operationIsCurrent(lease) ||
           route != _app._state.stamp) {

@@ -18,6 +18,7 @@ Future<void> openTheme(WidgetTester tester) async {
   await Scrollable.ensureVisible(tester.element(row), alignment: .5);
   await tester.pumpAndSettle();
   await tester.tap(row);
+  await tester.tap(row);
   await tester.pumpAndSettle();
 }
 

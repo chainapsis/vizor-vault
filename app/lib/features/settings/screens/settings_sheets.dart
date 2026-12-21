@@ -1,7 +1,9 @@
 part of 'settings_screen.dart';
 
 extension _SettingsSheets on _SettingsScreenState {
-  Future<void> _openSecurityLog() async {
+  Future<void> _openSecurityLog() => _present<void>(_readSecurityLog);
+
+  Future<void> _readSecurityLog() async {
     if (!controller.canReadSecurityLog) return;
     final epoch = controller.walletPresentationEpoch;
     try {
@@ -11,7 +13,7 @@ extension _SettingsSheets on _SettingsScreenState {
           !controller.canReadSecurityLog) {
         return;
       }
-      await _push(
+      await _pushRoute(
         SecurityLogScreen(
           controller: controller,
           session: session,
@@ -24,7 +26,7 @@ extension _SettingsSheets on _SettingsScreenState {
           epoch == controller.walletPresentationEpoch &&
           controller.canReadSecurityLog) {
         var retry = false;
-        await _push(
+        await _pushRoute(
           ListenableBuilder(
             listenable: controller,
             builder: (routeContext, _) =>
@@ -44,13 +46,13 @@ extension _SettingsSheets on _SettingsScreenState {
             mounted &&
             epoch == controller.walletPresentationEpoch &&
             controller.canReadSecurityLog) {
-          await _openSecurityLog();
+          await _readSecurityLog();
         }
       }
     }
   }
 
-  Future<void> _showTheme() async {
+  Future<void> _showTheme() => _present<void>(() async {
     await showVaultSheet<void>(
       context,
       builder: (sheetContext, close) => VaultSheetContents(
@@ -65,7 +67,7 @@ extension _SettingsSheets on _SettingsScreenState {
       ),
     );
     if (mounted) _themeFocus.requestFocus();
-  }
+  });
 
   _ProfileSummary _currentProfile() {
     if (_retainingNetworkProfile) return _networkProfile!.profile;
@@ -75,7 +77,7 @@ extension _SettingsSheets on _SettingsScreenState {
   Future<T?> _showBoundSheet<T>({
     required String title,
     required WidgetBuilder content,
-  }) async {
+  }) => _present<T>(() async {
     final token = controller.walletDisplayContextToken;
     final owner = controller;
     final navigator = Navigator.of(context);
@@ -113,7 +115,7 @@ extension _SettingsSheets on _SettingsScreenState {
     } finally {
       owner.removeListener(retire);
     }
-  }
+  });
 
   Future<void> _showUnavailable() => _showBoundSheet<void>(
     title: 'Not available in this vault',

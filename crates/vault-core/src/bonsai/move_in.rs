@@ -58,8 +58,6 @@ pub(super) fn checked_inputs(account: &PqAccount, pczt: &Pczt) -> Result<Spent, 
     // Refuses a claim to any later key.
     let (mut outputs, claims) = outputs(pczt, account, RECEIVING_KEY)?;
     keep(pczt, &keys, &mut outputs, &claims)?;
-    // After proving transparent returns, only unclaimed PQ outputs are external.
-    super::require_single_external(&outputs)?;
     let inputs = keys
         .into_iter()
         .zip(digests(pczt)?)

@@ -11,11 +11,20 @@ class _OfflineCheck extends StatefulWidget {
 class _OfflineCheckState extends State<_OfflineCheck> {
   final _confirmed = <DeviceCheckId>{};
 
-  DeviceCheckProjection get _projection => DeviceCheckProjection(
-    observation: widget.connections?.observation,
-    support:
-        widget.connections?.service.support ?? ConnectionSupport.staticOnly,
-  );
+  bool get _noPath {
+    final data = widget.connections?.observation;
+    return data?.support == ConnectionSupport.iosPath &&
+        data?.networkStatus == NetworkConnectionStatus.notDetected;
+  }
+
+  DeviceCheckProjection get _projection => _noPath
+      ? DeviceCheckProjection.iosOfflineChecklist()
+      : DeviceCheckProjection(
+          observation: widget.connections?.observation,
+          support:
+              widget.connections?.service.support ??
+              ConnectionSupport.staticOnly,
+        );
 
   @override
   void initState() {
@@ -48,9 +57,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
     final data = widget.connections?.observation;
     final checks = _projection;
     final blocking = data?.homeBlockingCauses.isNotEmpty ?? false;
-    final noPath =
-        data?.support == ConnectionSupport.iosPath &&
-        data?.networkStatus == NetworkConnectionStatus.notDetected;
+    final noPath = _noPath;
     final complete =
         checks.manual.isEmpty &&
         checks.observed.isNotEmpty &&
@@ -58,7 +65,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
     final heading = blocking
         ? 'This phone is not offline'
         : noPath
-        ? 'No connection detected'
+        ? 'Not connected'
         : complete
         ? 'Connection settings checked'
         : 'Check this phone';
@@ -76,7 +83,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       onBack: done,
       hero: Column(
         children: [
-          if (!blocking && !complete)
+          if (!blocking && !complete && !noPath)
             Container(
               key: const ValueKey('offline-check-manual-mark'),
               width: 48,
@@ -95,9 +102,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
             ConnectionSignalPanel(
               signal: blocking
                   ? ConnectionSignal.active
-                  : complete
-                  ? ConnectionSignal.observedOff
-                  : ConnectionSignal.manual,
+                  : ConnectionSignal.observedOff,
             ),
           const SizedBox(height: 24),
           Swap(

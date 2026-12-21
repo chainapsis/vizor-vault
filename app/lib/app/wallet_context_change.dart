@@ -111,6 +111,7 @@ final class _WalletContextChange {
     // or hidden, and selection retirement still clears it unconditionally.
     _app.accountAvatars.invalidate(preservePresentation: true);
     passphraseMessage = null;
+    _app.networkSwitchFailed = false;
     _app._newPrivateRoute();
     _notify();
     try {

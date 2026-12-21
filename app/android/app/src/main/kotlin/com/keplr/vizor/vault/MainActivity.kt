@@ -402,7 +402,7 @@ open class MainActivity : FlutterActivity() {
     private var accountChannel: MethodChannel? = null
     private val securityLogObserver by lazy { AndroidWalletSecurityLogObserver(this) }
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
+    private val custodyFault get() = RustCameraAdapter.hasCleanupFault || scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
     internal val nativeOperationActive get() = otherNativeOperationActive ||
         sessionSelection.driver.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
@@ -546,7 +546,7 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (dismissImeForSystemBack()) return
-        if (setupFlow?.isSaving == true) return
+        if (appPrivacyCover.held || setupFlow?.isSaving == true) return
         super.onBackPressed()
     }
     private fun dismissImeForSystemBack(): Boolean {
@@ -595,7 +595,8 @@ open class MainActivity : FlutterActivity() {
             nativeWindowFocused && screenIsInteractive() &&
                 (isForeground && !sessionSelection.isDraining() || canRetryFailedLock())
         }, {
-            setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
+            !RustCameraAdapter.requiresPrivacyCover && setupFlow?.quizDisplayActive != true &&
+                wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
                 val parent = setupFlow
