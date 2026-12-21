@@ -1,9 +1,9 @@
 {
-  "name": "vizor-vault-companion-demo",
+  "name": "vizor-vault-demo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Level 1 Offline Companion Demo for Vizor Vault (App Store review & public trial)",
+  "description": "Level 1 Demo for Vizor Vault (App Store review & public trial)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

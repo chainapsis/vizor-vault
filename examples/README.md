@@ -1,4 +1,4 @@
-# Vizor Vault — Offline Companion Demo
+# Vizor Vault — Demo
 
 A standalone, zero-sync, 100% offline browser playground for testing Vizor Vault’s air-gapped QR protocol (`vv-account`, `vv-round-request`, `vv-round-response`) with a single MacBook/desktop browser and an iPhone running Vizor Vault — designed for App Store Guideline 2.1 review and public trial.
 
@@ -8,7 +8,7 @@ A standalone, zero-sync, 100% offline browser playground for testing Vizor Vault
 ## Local Development & Build
 
 ```bash
-cd examples/companion-demo
+cd examples
 npm install
 npm run dev      # Local dev server (http://localhost:5173)
 npm test         # Run protocol, UR fountain, and verification unit tests
