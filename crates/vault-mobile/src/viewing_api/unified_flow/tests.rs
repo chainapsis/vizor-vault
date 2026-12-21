@@ -60,7 +60,8 @@ fn start(address_only: bool) -> (u64, VaultLifecycleResult) {
     (ticket, result)
 }
 
-fn fragment(ticket: u64, text: &str) -> VaultLifecycleResult {
+fn fragment(ticket: u64, input: impl AsRef<[u8]>) -> VaultLifecycleResult {
+    let text = input.as_ref();
     // SAFETY: The owned string remains readable for this call.
     strip_camera(unsafe { crate::vault_flow_fragment(ticket, text.as_ptr(), text.len()) })
 }
@@ -91,7 +92,7 @@ fn snapshot(ticket: u64) -> VaultFlowSnapshot {
     crate::vault_unified_flow_snapshot(ticket)
 }
 
-fn request_candidate(ticket: u64) -> String {
+fn request_candidate(ticket: u64) -> Zeroizing<Vec<u8>> {
     let fragments = abi_unified_fragments(80);
     assert!(fragments.len() > 1);
     let first = fragments[0].clone();
@@ -305,14 +306,14 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (ticket, _) = start(false);
-    let retired = fragment(ticket, "ur:vv-sign-request/public");
+    let unsupported = fragment(ticket, &[8, 1, 16, 5][..]);
     assert_eq!(
-        retired.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        unsupported.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE
     );
     assert_eq!(
         snapshot(ticket).refusal,
-        VaultNativeStatus::RetiredRequest as u32
+        VaultNativeStatus::UnsupportedRequest as u32
     );
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
@@ -528,9 +529,10 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let faults = crate::vault_work_faults();
-    // Classification accepts this single-part request shape, but round intake
-    // refuses it as invalid input. It is the old hand-written test fixture.
-    let malformed = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt";
+    // CRC-valid single shard with an invalid two-byte protobuf body.
+    let malformed = &[
+        8, 1, 16, 4, 24, 2, 37, 255, 18, 217, 65, 40, 1, 48, 0, 58, 2, 0, 0, 69, 139, 222, 173, 133,
+    ][..];
     let (ticket, started) = start(false);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     let scanned = fragment(ticket, malformed);
@@ -1036,7 +1038,7 @@ fn scan_flow_fixture_matches_rust() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let mut cases = Vec::new();
-    let mut case = |name: &str, fragment_text: &str, facts: u32| {
+    let mut case = |name: &str, fragment_text: &[u8], facts: u32| {
         let (ticket, started) = start(facts & VAULT_FACT_ADDRESS_ONLY != 0);
         assert_eq!(started.status, VaultNativeStatus::Ok);
         let scanned = fragment(ticket, fragment_text);
@@ -1068,17 +1070,21 @@ fn scan_flow_fixture_matches_rust() {
             finish_open_for_fixture(ticket);
         }
     };
-    case("guidance_unsupported", "unrelated", 0);
-    case("guidance_payment_link", "zcash:u1publicfixture?amount=1", 0);
+    case("guidance_unsupported", b"unrelated", 0);
+    case(
+        "guidance_payment_link",
+        b"zcash:u1publicfixture?amount=1",
+        0,
+    );
     let fragments = abi_unified_fragments(80);
     case("request_candidate", &fragments[0], 0);
     case("purpose_rejected", &fragments[0], VAULT_FACT_ADDRESS_ONLY);
-    case("retired_request", "ur:vv-sign-request/public", 0);
-    case("address_candidate", &own_address(), 0);
+    case("unsupported_version", &[8, 2, 16, 4][..], 0);
+    case("address_candidate", own_address().as_bytes(), 0);
     let single_part = crate::round_api::intake_tests::abi_unified_single_fragment();
     let expected = format!(
         "{{\n  \"version\": 1,\n  \"singlePartRequest\": {:?},\n  \"events\": {{\"unifiedScanStart\": {}, \"cameraQuiet\": {}, \"cameraClosed\": {}, \"selected\": {}, \"workFailed\": {}, \"selectionSeen\": {}, \"cancel\": {}, \"cancelledHidden\": {}, \"selectedRetired\": {}, \"effectsDone\": {}}},\n  \"effects\": {{\"cameraClose\": {}, \"cameraChanged\": {}, \"cover\": {}, \"retire\": {}, \"changed\": {}}},\n  \"facts\": {{\"foreground\": {}, \"addressOnly\": {}, \"deliberate\": {}}},\n  \"phases\": {{\"scanning\": {}, \"stopping\": {}, \"candidate\": {}, \"handoff\": {}, \"passive\": {}, \"closing\": {}, \"drained\": {}, \"closed\": {}}},\n  \"codes\": {{\"unsupportedQr\": {}, \"paymentLink\": {}, \"scanPurposeRequestNotAllowed\": {}}},\n  \"flags\": {{\"consumed\": {}, \"mailboxScanning\": {}, \"mailboxReady\": {}, \"mailboxError\": {}, \"mailboxRevoked\": {}, \"mailboxRetired\": {}, \"mailboxFault\": {}}},\n  \"cases\": [\n{}\n  ]\n}}\n",
-        single_part,
+        single_part.as_slice(),
         LIFECYCLE_UNIFIED_SCAN_START,
         LIFECYCLE_UNIFIED_CAMERA_QUIET,
         LIFECYCLE_UNIFIED_CAMERA_CLOSED,
@@ -1373,24 +1379,24 @@ fn cancelled_flow_failure_is_not_an_error_event() {
 }
 
 #[test]
-fn unknown_protocol_and_uppercase_retired_headers_close_with_their_refusal() {
+fn unsupported_protocol_version_is_refused_in_both_scan_modes() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     for address_only in [false, true] {
         let (ticket, _) = start(address_only);
-        let retired = fragment(ticket, "UR:VV-SIGN-REQUEST/public");
+        let unsupported = fragment(ticket, &[8, 2, 16, 4][..]);
         assert_eq!(
-            retired.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+            unsupported.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
             LIFECYCLE_EFFECT_UNIFIED_RETIRE
         );
         assert_eq!(
             snapshot(ticket).refusal,
-            VaultNativeStatus::RetiredRequest as u32
+            VaultNativeStatus::UnsupportedVersion as u32
         );
         assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     }
     let (ticket, _) = start(false);
-    let unknown = fragment(ticket, "ur:vv-future/a");
+    let unknown = fragment(ticket, &[8, 1, 16, 127][..]);
     assert_eq!(
         unknown.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE
@@ -1546,7 +1552,7 @@ fn credential_result_carries_pending_unified_and_camera_effects() {
     );
 }
 
-fn refusal_frames(wrong_network: bool, size: usize) -> Vec<String> {
+fn refusal_frames(wrong_network: bool, size: usize) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     use vault_core::NetworkId;
     let network = match (wrong_network, selected_network()) {
         (true, NetworkId::Mainnet) => NetworkId::Testnet,
@@ -1560,7 +1566,7 @@ fn refusal_frames(wrong_network: bool, size: usize) -> Vec<String> {
     )
 }
 
-fn adopt_first(ticket: u64, first: &str) -> VaultNativeStatus {
+fn adopt_first(ticket: u64, first: &[u8]) -> VaultNativeStatus {
     use crate::viewing_api::camera;
     assert_eq!(
         fragment(ticket, first).reply,
@@ -1836,4 +1842,59 @@ fn deliberate_cancel_requires_live_foreground_at_cancel_and_transfer_completion(
         );
         finish_close(ticket, false, false);
     }
+}
+
+#[test]
+fn binary_frame_version_kind_and_purpose_refusals_skip_cover_and_work_faults() {
+    use crate::viewing_api::camera;
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+
+    let request_frame = refusal_frames(false, vault_protocol::MAX_FRAGMENT_DATA_BYTES)
+        .into_iter()
+        .next()
+        .unwrap();
+    let cases: &[(&[u8], bool, VaultNativeStatus, u32)] = &[
+        (
+            &[8, 2, 16, 4],
+            false,
+            VaultNativeStatus::UnsupportedVersion,
+            FLOW_CODE_NONE,
+        ),
+        (
+            &[8, 1, 16, 1, 24, 1],
+            false,
+            VaultNativeStatus::UnsupportedRequest,
+            FLOW_CODE_NONE,
+        ),
+        (
+            &[8, 1, 16, 5, 24, 1],
+            false,
+            VaultNativeStatus::UnsupportedRequest,
+            FLOW_CODE_NONE,
+        ),
+        (
+            request_frame.as_slice(),
+            true,
+            VaultNativeStatus::Ok,
+            FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
+        ),
+    ];
+
+    for &(frame, address_only, expected_refusal, expected_guidance) in cases {
+        let (ticket, _) = start(address_only);
+        let result = fragment(ticket, frame);
+        assert_eq!(result.reply, camera::VAULT_CAMERA_FRAME_TERMINAL);
+        assert_eq!(
+            result.scan_commands(),
+            LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, UNIFIED_PHASE_CLOSING);
+        assert_eq!(snap.refusal, expected_refusal as u32);
+        assert_eq!(snap.guidance, expected_guidance);
+        assert_eq!(finish_close(ticket, false, false), 0);
+        assert_eq!(crate::vault_work_faults(), 0);
+    }
+    assert_next_request_adopts();
 }

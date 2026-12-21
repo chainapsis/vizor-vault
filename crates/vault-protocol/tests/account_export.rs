@@ -1,8 +1,9 @@
-use minicbor::Encoder;
+#[path = "support/protobuf.rs"]
+mod proto;
 use std::{fs, path::Path, time::Duration};
 use vault_protocol::{
-    AccountExport, Error, Message, NetworkId, ReceiveStatus, SeedFingerprint, UrFragmentEncoder,
-    UrMessageType, UrReassembler,
+    AccountExport, Error, Message, MessageKind, NetworkId, QrFrameEncoder, QrReassembler,
+    ReceiveStatus, SeedFingerprint,
     pq_keys::{ACCOUNT_QR_PQ_KEYS, AccountPqKeys, MAX_PQ_KEYS, PQ_PUBLIC_KEY_BYTES},
 };
 
@@ -20,7 +21,7 @@ fn account_body(network: NetworkId, named: bool) -> Vec<u8> {
 }
 
 fn decode(bytes: &[u8]) -> Result<Message, Error> {
-    Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes)
+    Message::decode_for_kind(MessageKind::Account, bytes)
 }
 
 #[test]
@@ -60,16 +61,14 @@ fn account_index_is_checked_on_import_and_reencoding() {
         Message::AccountExport(export).encode(),
         Err(Error::InvalidAccountIndex(1))
     ));
-    let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
-    bytes[offset + 1] = 1;
+    bytes.splice(2..2, [24, 1]);
     assert!(matches!(decode(&bytes), Err(Error::InvalidAccountIndex(1))));
 }
 
 #[test]
 fn single_account_producers_match_the_receiver_data_limit() {
-    // The review's structural fixture: an 893-byte UFVK, 64-byte name and ten
-    // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
-    for ufvk_bytes in [892usize, 893] {
+    // The Protobuf body reserves 633 bytes for all fields except the UFVK.
+    for ufvk_bytes in [903usize, 904] {
         let message = Message::AccountExport(
             AccountExport::new(
                 NetworkId::Testnet,
@@ -83,37 +82,35 @@ fn single_account_producers_match_the_receiver_data_limit() {
             .with_pq_keys(Some(keys(10))),
         );
         let body = message.encode().unwrap();
-        assert_eq!(body.len(), ufvk_bytes + 644);
+        assert_eq!(body.len(), ufvk_bytes + 633);
         assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
         for producer in [
-            UrFragmentEncoder::for_account(&message),
-            UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600),
-            UrFragmentEncoder::new(&message, 600),
+            QrFrameEncoder::for_account(&message),
+            QrFrameEncoder::from_encoded_message(MessageKind::Account, &body, 600),
+            QrFrameEncoder::new(&message, 600),
         ] {
-            if body.len() == 1537 {
-                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1537)));
+            if ufvk_bytes == 904 {
+                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1538)));
             } else {
                 let mut encoder = producer.unwrap();
                 assert_eq!(encoder.fragment_count(), 1);
-                let frame = encoder.next_fragment().unwrap();
-                let (kind, data) = ur::decode(&frame).unwrap();
-                assert_eq!(kind, ur::ur::Kind::SinglePart);
-                assert_eq!(data.len(), 1536);
+                let frame = encoder.next_frame().unwrap();
+                assert_eq!(vault_protocol::frame_kind(&frame), MessageKind::Account);
                 assert!(matches!(
-                    UrReassembler::new_untimed().receive(&frame, Duration::ZERO),
+                    QrReassembler::new_untimed().receive(&frame, Duration::ZERO),
                     Ok(ReceiveStatus::Complete(_))
                 ));
             }
         }
         for count in [2usize, 4, 8] {
             let mut encoder =
-                UrFragmentEncoder::for_account_multipart(&message, body.len().div_ceil(count))
+                QrFrameEncoder::for_account_multipart(&message, body.len().div_ceil(count))
                     .unwrap();
             assert_eq!(encoder.fragment_count(), count);
-            let mut receiver = UrReassembler::new_untimed();
+            let mut receiver = QrReassembler::new_untimed();
             let mut complete = None;
             for _ in 0..count {
-                let frame = encoder.next_fragment().unwrap();
+                let frame = encoder.next_frame().unwrap();
                 if let ReceiveStatus::Complete(decoded) =
                     receiver.receive(&frame, Duration::ZERO).unwrap()
                 {
@@ -151,33 +148,22 @@ fn accounts_encode_exactly_as_recorded() {
     }
 }
 
-/// Earlier versions sent a wallet-start height as key 22.
 #[test]
-fn an_account_qr_with_a_start_height_is_the_same_account() {
-    let former = fixture("mainnet-named-former-start-height");
-    let current = fixture("mainnet-named");
-    let frame = ur::encode(&former, UrMessageType::Account.as_str());
-    let mut receiver = UrReassembler::new_for(UrMessageType::Account);
-    let ReceiveStatus::Complete(Message::AccountExport(account)) =
-        receiver.receive(&frame, Duration::ZERO).unwrap()
-    else {
-        panic!("the fixture is one account QR")
-    };
-    let Message::AccountExport(expected) = decode(&current).unwrap() else {
-        panic!("the fixture is an account")
-    };
-    assert_eq!(account, expected);
-    assert_eq!(account.account_commitment, expected.account_commitment);
-    assert_eq!(account.display_name, expected.display_name);
-    assert_eq!(Message::AccountExport(account).encode().unwrap(), current);
+fn undeclared_account_information_is_rejected_at_the_qr_boundary() {
+    assert!(decode(&fixture("mainnet-named-former-start-height")).is_err());
+    let mut body = fixture("mainnet-named");
+    proto::field(&mut body, 22, b"x");
+    assert!(QrFrameEncoder::from_encoded_message(MessageKind::Account, &body, 600).is_err());
+}
 
-    // Its key 22, whatever it holds, is now unknown information.
-    let mut unusual = current;
-    unusual[0] += 1;
-    unusual.extend_from_slice(&[22, 0x61, b'x']);
-    assert_eq!(decode(&unusual), decode(&former));
-    unusual.push(0);
-    assert_eq!(decode(&unusual), Err(Error::TrailingCbor));
+fn receive(frame: &[u8]) -> Message {
+    let ReceiveStatus::Complete(msg) = QrReassembler::new_for(MessageKind::Account)
+        .receive(frame, Duration::ZERO)
+        .unwrap()
+    else {
+        panic!("single frame did not complete")
+    };
+    msg
 }
 
 fn account(message: Message) -> AccountExport {
@@ -201,9 +187,8 @@ fn keys(count: usize) -> AccountPqKeys {
 // an independent negative control for a missing signature.
 fn paired_fixture() -> Vec<u8> {
     let mut body = fixture("testnet-quantum-storage");
-    assert_eq!(decode(&body), Err(Error::CborShape));
-    body[0] += 1;
-    body.extend([0x18, 24, 0x58, 64]);
+    assert_eq!(decode(&body), Err(Error::InvalidProtobuf));
+    body.extend([0xc2, 1, 64]);
     body.extend([0x42; 64]);
     body
 }
@@ -215,17 +200,15 @@ fn binding_is_required_in_both_directions_and_has_exact_width() {
     assert!(unsigned.binding_signature().is_none());
     assert_eq!(
         Message::AccountExport(base.with_pq_keys(Some(unsigned))).encode(),
-        Err(Error::CborShape)
+        Err(Error::InvalidProtobuf)
     );
     let mut orphan = fixture("testnet");
-    orphan[0] += 1;
-    orphan.extend([0x18, 24, 0x58, 64]);
+    orphan.extend([0xc2, 1, 64]);
     orphan.extend([0x42; 64]);
-    assert_eq!(decode(&orphan), Err(Error::CborShape));
+    assert_eq!(decode(&orphan), Err(Error::InvalidProtobuf));
     for len in [63, 65] {
         let mut body = fixture("testnet-quantum-storage");
-        body[0] += 1;
-        body.extend([0x18, 24, 0x58, len]);
+        body.extend([0xc2, 1, len]);
         body.extend(vec![0x42; usize::from(len)]);
         assert_eq!(
             decode(&body),
@@ -251,8 +234,11 @@ fn binding_digest_covers_the_canonical_value_without_either_field_tag() {
 fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
     let with_keys = paired_fixture();
     let current = fixture("testnet");
-    let frame = ur::encode(&with_keys, UrMessageType::Account.as_str());
-    let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+    let frame = QrFrameEncoder::for_account(&decode(&with_keys).unwrap())
+        .unwrap()
+        .next_frame()
+        .unwrap();
+    let mut receiver = QrReassembler::new_for(MessageKind::Account);
     let ReceiveStatus::Complete(Message::AccountExport(received)) =
         receiver.receive(&frame, Duration::ZERO).unwrap()
     else {
@@ -301,11 +287,13 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
         for count in [1, usize::from(ACCOUNT_QR_PQ_KEYS), MAX_PQ_KEYS] {
             let with = named.clone().with_pq_keys(Some(keys(count)));
             let bytes = Message::AccountExport(with.clone()).encode().unwrap();
-            // Key 23 and its map header, then a 2-byte header for each key.
-            assert_eq!(bytes.len(), without.len() + 10 + 42 * count + 68);
-            assert_eq!(bytes[0], without[0] + 2);
-            assert_eq!(&bytes[1..without.len()], &without[1..]);
-            assert_eq!(bytes[without.len()], 23);
+            let nested = 2 + 42 * count;
+            assert_eq!(
+                bytes.len(),
+                without.len() + 2 + proto::varint(nested as u64).len() + nested + 67
+            );
+            assert!(bytes.starts_with(&without));
+            assert_eq!(&bytes[without.len()..][..2], &[0xba, 1]);
             let decoded = account(decode(&bytes).unwrap());
             // Equality ignores the keys, so the bytes and the keys are compared too.
             assert_eq!(decoded, with);
@@ -315,10 +303,9 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
             );
             assert_eq!(Message::AccountExport(decoded).encode().unwrap(), bytes);
             let mut encoder =
-                UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &bytes, 100)
-                    .unwrap();
+                QrFrameEncoder::from_encoded_message(MessageKind::Account, &bytes, 100).unwrap();
             assert_eq!(
-                ur::decode(&encoder.next_fragment().unwrap()).unwrap().1,
+                receive(&encoder.next_frame().unwrap()).encode().unwrap(),
                 bytes
             );
         }
@@ -327,7 +314,7 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
     for count in [0, MAX_PQ_KEYS + 1] {
         assert_eq!(
             AccountPqKeys::new(vec![[1; PQ_PUBLIC_KEY_BYTES]; count]),
-            Err(Error::CborShape)
+            Err(Error::InvalidProtobuf)
         );
     }
     assert_eq!(format!("{:?}", keys(2)), "AccountPqKeys { count: 2, .. }");
@@ -336,26 +323,22 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
 /// The testnet account with `value` written as its key 23.
 fn with_key_23(value: &[u8]) -> Vec<u8> {
     let mut body = fixture("testnet");
-    body[0] += 2;
-    body.push(23);
-    body.extend_from_slice(value);
-    body.extend([0x18, 24, 0x58, 64]);
-    body.extend([0x42; 64]);
+    proto::field(&mut body, 23, value);
+    proto::field(&mut body, 24, &[0x42; 64]);
     body
 }
-
-/// A key 23 value written without this crate's encoder.
 fn value(fields: &[(u8, u64)], keys: &[&[u8]]) -> Vec<u8> {
-    let mut e = Encoder::new(Vec::new());
-    e.map(fields.len() as u64 + 1).unwrap();
-    for (key, value) in fields {
-        e.u8(*key).unwrap().u64(*value).unwrap();
+    let mut out = vec![];
+    for &(id, n) in fields {
+        if n != 0 {
+            out.push(id << 3);
+            out.extend(proto::varint(n));
+        }
     }
-    e.u8(4).unwrap().array(keys.len() as u64).unwrap();
     for key in keys {
-        e.bytes(key).unwrap();
+        proto::field(&mut out, 4, key);
     }
-    e.into_writer()
+    out
 }
 
 #[test]
@@ -366,29 +349,28 @@ fn quantum_storage_keys_are_validated_strictly() {
     assert_eq!(decoded.pq_keys.as_ref().unwrap().public_keys().len(), 2);
     for (fields, error) in [
         // Another scheme, profile or first index.
-        ([(1, 2), (2, 0), (3, 0)], Error::CborShape),
-        ([(1, 0), (2, 0), (3, 0)], Error::CborShape),
-        ([(1, 1), (2, 1), (3, 0)], Error::CborShape),
-        ([(1, 1), (2, 0), (3, 1)], Error::CborShape),
-        ([(1, 1), (2, 0), (3, 1 << 32)], Error::CborDecode),
+        ([(1, 2), (2, 0), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 0), (2, 0), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 1), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 0), (3, 1)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 0), (3, 1 << 32)], Error::InvalidProtobuf),
         // Another key in a field's place.
-        ([(0, 1), (2, 0), (3, 0)], Error::CborShape),
+        ([(0, 1), (2, 0), (3, 0)], Error::InvalidProtobuf),
     ] {
         assert_eq!(decode(&with_key_23(&value(&fields, &[key]))), Err(error));
     }
     // A missing or an extra field.
     assert_eq!(
-        decode(&with_key_23(&value(&good[..2], &[key]))),
-        Err(Error::CborShape)
+        decode(&with_key_23(&value(&good[1..], &[key]))),
+        Err(Error::InvalidProtobuf)
     );
     let mut extra = value(&good, &[key]);
-    extra[0] += 1;
-    extra.extend([5, 0]);
-    assert_eq!(decode(&with_key_23(&extra)), Err(Error::CborShape));
+    extra.extend([40, 1]);
+    assert_eq!(decode(&with_key_23(&extra)), Err(Error::InvalidProtobuf));
     // From none to more keys than a request may ask for.
     assert_eq!(
         decode(&with_key_23(&value(&good, &[]))),
-        Err(Error::CborShape)
+        Err(Error::InvalidProtobuf)
     );
     decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS]))).unwrap();
     assert_eq!(
@@ -403,42 +385,17 @@ fn quantum_storage_keys_are_validated_strictly() {
             })
         );
     }
-    // A key as text, and values that are not the map.
-    let mut text = Encoder::new(Vec::new());
-    text.map(4).unwrap();
-    for (key, value) in good {
-        text.u8(key).unwrap().u8(value as u8).unwrap();
+    // Wrong wire type, duplicate scheme, reversed fields and explicit default.
+    for prefix in [
+        vec![8, 1, 32, 0],
+        vec![8, 1, 8, 1],
+        vec![16, 1, 8, 1],
+        vec![8, 1, 16, 0],
+    ] {
+        let mut malformed = prefix;
+        proto::field(&mut malformed, 4, key);
+        assert!(decode(&with_key_23(&malformed)).is_err());
     }
-    text.u8(4)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .str(&"k".repeat(40))
-        .unwrap();
-    assert_eq!(
-        decode(&with_key_23(&text.into_writer())),
-        Err(Error::CborDecode)
-    );
-    for other in [&[0x01][..], &[0x61, b'x'], &[0x80], &[0xa0], &[0xf6]] {
-        assert!(decode(&with_key_23(other)).is_err(), "{other:?}");
-    }
-    // Canonical order still comes first.
-    let mut reordered = Encoder::new(Vec::new());
-    reordered.map(4).unwrap();
-    reordered.u8(2).unwrap().u8(0).unwrap();
-    reordered.u8(1).unwrap().u8(1).unwrap();
-    reordered.u8(3).unwrap().u8(0).unwrap();
-    reordered
-        .u8(4)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .bytes(key)
-        .unwrap();
-    assert_eq!(
-        decode(&with_key_23(&reordered.into_writer())),
-        Err(Error::NonCanonicalCbor)
-    );
 }
 
 #[test]
@@ -450,55 +407,64 @@ fn all_account_densities_carry_the_same_canonical_body() {
 
 fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
     let message = decode(&bytes).unwrap();
-    let mut default = UrFragmentEncoder::for_account(&message).unwrap();
-    let single = default.next_fragment().unwrap();
-    assert_eq!(single, ur::encode(&bytes, UrMessageType::Account.as_str()));
+    let mut default = QrFrameEncoder::for_account(&message).unwrap();
+    let single = default.next_frame().unwrap();
+    assert!(receive(&single).encode().unwrap() == bytes);
 
-    let collect = |mut encoder: UrFragmentEncoder| {
+    let collect = |mut encoder: QrFrameEncoder| {
         (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
+            .map(|_| encoder.next_frame().unwrap())
             .collect::<Vec<_>>()
     };
     let half = bytes.len().div_ceil(2);
     let levels = [half, half.div_ceil(2)].map(|piece_size| {
-        collect(UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap())
+        collect(QrFrameEncoder::for_account_multipart(&message, piece_size).unwrap())
     });
     assert_eq!(levels[0].len(), 2);
     assert_eq!(levels[1].len(), 4);
     for (level, target) in levels.iter().enumerate() {
         let other = &levels[1 - level];
         for partial in 1..other.len() {
-            let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+            let mut receiver = QrReassembler::new_for(MessageKind::Account);
             for frame in &other[..partial] {
                 assert!(matches!(
                     receiver.receive(frame, Duration::ZERO).unwrap(),
                     ReceiveStatus::Incomplete { .. }
                 ));
             }
+            let retained = partial * 8 / other.len();
             for (index, frame) in target.iter().enumerate() {
+                let end = (index + 1) * 8 / target.len();
                 let result = receiver.receive(frame, Duration::ZERO).unwrap();
-                if index + 1 == target.len() {
+                if end == 8 {
                     let ReceiveStatus::Complete(actual) = result else {
                         panic!("account did not complete")
                     };
-                    assert_eq!(actual.encode().unwrap(), bytes);
+                    assert!(actual.encode().unwrap() == bytes);
+                } else if end <= retained {
+                    assert_eq!(
+                        result,
+                        ReceiveStatus::Duplicate {
+                            unique_fragments: retained,
+                            expected_fragments: 8
+                        }
+                    );
                 } else {
                     assert_eq!(
                         result,
                         ReceiveStatus::Incomplete {
-                            unique_fragments: index + 1,
-                            expected_fragments: target.len() as u32,
+                            unique_fragments: end,
+                            expected_fragments: 8
                         }
                     );
                 }
             }
         }
-        let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+        let mut receiver = QrReassembler::new_for(MessageKind::Account);
         receiver.receive(&target[0], Duration::ZERO).unwrap();
-        let ReceiveStatus::Complete(completed) = receiver.receive(&single, Duration::ZERO).unwrap()
-        else {
-            panic!("single-frame account must complete");
-        };
-        assert_eq!(completed, message);
+        assert_eq!(
+            receiver.receive(&single, Duration::ZERO),
+            Err(Error::MixedSession)
+        );
     }
 }

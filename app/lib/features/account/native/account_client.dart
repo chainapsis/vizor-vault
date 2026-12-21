@@ -50,31 +50,73 @@ class AccountDisplay {
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
-        raw is! Uint8List ||
-        raw.isEmpty ||
-        raw.length > 96 * 1024) {
+        raw is! Uint8List) {
       throw const NativeFailure('invalid_account_display');
     }
-    // Engine-owned typed data can be read-only. Erase only our bounded copy;
-    // platform codec and garbage-collected strings have no erasure guarantee.
-    final payload = Uint8List.fromList(raw);
+    return AccountDisplay.fromNative(raw, receiveAddress: receiveAddress);
+  }
+
+  /// The platform owns the incoming buffer. Copy only the packed matrices
+  /// which survive this call, and erase them on any parse failure.
+  factory AccountDisplay.fromNative(
+    Uint8List raw, {
+    bool receiveAddress = false,
+  }) {
+    if (raw.length < 4 || raw.length > 96 * 1024) {
+      throw const NativeFailure('invalid_account_display');
+    }
+    final issued = <QrFrame>[];
     try {
-      final decoded = jsonDecode(utf8.decode(payload));
-      if (decoded is! Map<String, dynamic>) {
+      final length = ByteData.sublistView(raw).getUint32(0);
+      var offset = 4 + length;
+      if (length == 0 || length > 1024 || offset >= raw.length) {
         throw const NativeFailure('invalid_account_display');
       }
-      return receiveAddress
-          ? AccountDisplay.fromReceiveAddress(decoded)
-          : AccountDisplay.fromNative(decoded);
+      final source = jsonDecode(
+        utf8.decode(Uint8List.sublistView(raw, 4, offset)),
+      );
+      if (source is! Map<String, dynamic>) {
+        throw const NativeFailure('invalid_account_display');
+      }
+      QrFrame readFrame(Object? size) {
+        if (size is! int) throw const NativeFailure('invalid_account_display');
+        final end = offset + QrFrame.byteLength(size);
+        if (end > raw.length) {
+          throw const NativeFailure('invalid_account_display');
+        }
+        final frame = QrFrame.fromNativeBytes(size, raw.sublist(offset, end));
+        issued.add(frame);
+        offset = end;
+        return frame;
+      }
+
+      final display = receiveAddress
+          ? AccountDisplay._receive(source, readFrame)
+          : AccountDisplay._account(source, readFrame);
+      if (offset != raw.length) {
+        throw const NativeFailure('invalid_account_display');
+      }
+      return display;
     } catch (_) {
+      for (final frame in issued) {
+        frame.close();
+      }
       throw const NativeFailure('invalid_account_display');
-    } finally {
-      payload.fillRange(0, payload.length, 0);
     }
   }
 
-  factory AccountDisplay.fromReceiveAddress(Map<String, dynamic> source) {
-    const keys = {'ok', 'kind', 'network', 'address', 'frame', 'quantumSafe'};
+  factory AccountDisplay._receive(
+    Map<String, dynamic> source,
+    QrFrame Function(Object?) readFrame,
+  ) {
+    const keys = {
+      'ok',
+      'kind',
+      'network',
+      'address',
+      'frameSize',
+      'quantumSafe',
+    };
     final address = source['address'];
     final quantumSafe = source['quantumSafe'];
     final quantumSafeAddress = quantumSafe is Map<String, dynamic>
@@ -93,97 +135,75 @@ class AccountDisplay {
             .hasMatch(address.substring(prefix.length)) ||
         quantumSafe is! Map<String, dynamic> ||
         quantumSafe.length != 2 ||
-        !quantumSafe.containsKey('frame') ||
+        !quantumSafe.containsKey('frameSize') ||
         // Rust encodes this address. Dart bounds its length, not its alphabet.
         quantumSafeAddress is! String ||
         quantumSafeAddress.length < 8 ||
         quantumSafeAddress.length > 128) {
       throw const NativeFailure('invalid_account_display');
     }
-    final frame = QrFrame.fromNative(source['frame']);
-    try {
-      return AccountDisplay._(
-        List.unmodifiable([frame]),
-        const [],
-        receiveAddress: address,
-        quantumSafe: QuantumSafeReceiveAddress._(
-          quantumSafeAddress,
-          List.unmodifiable([QrFrame.fromNative(quantumSafe['frame'])]),
-        ),
-      );
-    } catch (_) {
-      frame.close();
-      rethrow;
-    }
+    return AccountDisplay._(
+      List.unmodifiable([readFrame(source['frameSize'])]),
+      const [],
+      receiveAddress: address,
+      quantumSafe: QuantumSafeReceiveAddress._(
+        quantumSafeAddress,
+        List.unmodifiable([readFrame(quantumSafe['frameSize'])]),
+      ),
+    );
   }
 
-  factory AccountDisplay.fromNative(Map<String, dynamic> source) {
-    final frames = <QrFrame>[];
-    final coarser = <List<QrFrame>>[];
-    try {
-      const keys = {
-        'ok',
-        'kind',
-        'protocolVersion',
-        'network',
-        'accountIndex',
-        'frames',
-      };
-      final rawFrames = source['frames'];
-      final rawCoarser = source['coarserFrames'];
-      // Present, and true, only when the QR carries Quantum-Safe keys.
-      final quantumStorage = source.containsKey('quantumStorage');
-      if (!keys.every(source.containsKey) ||
-          source.keys.any(
-            (key) =>
-                !keys.contains(key) &&
-                key != 'coarserFrames' &&
-                key != 'quantumStorage',
-          ) ||
-          (quantumStorage && source['quantumStorage'] != true) ||
-          source['ok'] != true ||
-          source['kind'] != 'account' ||
-          source['protocolVersion'] is! int ||
-          source['protocolVersion'] != 1 ||
-          source['network'] != kSignerNetwork ||
-          source['accountIndex'] is! int ||
-          source['accountIndex'] != 0 ||
-          rawFrames is! List ||
-          rawFrames.length != 2 ||
-          rawCoarser is! List ||
-          rawCoarser.length != 2) {
-        throw const NativeFailure('invalid_account_display');
-      }
-      for (final value in rawFrames) {
-        frames.add(QrFrame.fromNative(value));
-      }
-      for (var level = 0; level < rawCoarser.length; level++) {
-        final values = rawCoarser[level];
-        if (values is! List || values.length != (4 << level)) {
-          throw const NativeFailure('invalid_account_display');
-        }
-        final levelFrames = <QrFrame>[];
-        coarser.add(levelFrames);
-        for (final value in values) {
-          levelFrames.add(QrFrame.fromNative(value));
-        }
-      }
-      return AccountDisplay._(
-        List.unmodifiable(frames),
-        List.unmodifiable(
-          coarser.map((value) => List<QrFrame>.unmodifiable(value)),
-        ),
-
-        carriesQuantumStorage: quantumStorage,
-      );
-    } catch (_) {
-      for (final level in [frames, ...coarser]) {
-        for (final frame in level) {
-          frame.close();
-        }
-      }
+  factory AccountDisplay._account(
+    Map<String, dynamic> source,
+    QrFrame Function(Object?) readFrame,
+  ) {
+    const keys = {
+      'ok',
+      'kind',
+      'protocolVersion',
+      'network',
+      'accountIndex',
+      'frameSizes',
+    };
+    final rawFrames = source['frameSizes'];
+    final rawCoarser = source['coarserFrameSizes'];
+    // Present, and true, only when the QR carries Quantum-Safe keys.
+    final quantumStorage = source.containsKey('quantumStorage');
+    if (!keys.every(source.containsKey) ||
+        source.keys.any(
+          (key) =>
+              !keys.contains(key) &&
+              key != 'coarserFrameSizes' &&
+              key != 'quantumStorage',
+        ) ||
+        (quantumStorage && source['quantumStorage'] != true) ||
+        source['ok'] != true ||
+        source['kind'] != 'account' ||
+        source['protocolVersion'] is! int ||
+        source['protocolVersion'] != 1 ||
+        source['network'] != kSignerNetwork ||
+        source['accountIndex'] is! int ||
+        source['accountIndex'] != 0 ||
+        rawFrames is! List ||
+        rawFrames.length != 2 ||
+        rawCoarser is! List ||
+        rawCoarser.length != 2) {
       throw const NativeFailure('invalid_account_display');
     }
+    final frames = List<QrFrame>.unmodifiable(rawFrames.map(readFrame));
+    final coarser = <List<QrFrame>>[];
+    for (var level = 0; level < rawCoarser.length; level++) {
+      final values = rawCoarser[level];
+      if (values is! List || values.length != (4 << level)) {
+        throw const NativeFailure('invalid_account_display');
+      }
+      coarser.add(List<QrFrame>.unmodifiable(values.map(readFrame)));
+    }
+    return AccountDisplay._(
+      frames,
+      List.unmodifiable(coarser),
+      carriesQuantumStorage: quantumStorage,
+    );
   }
 
   void close() {

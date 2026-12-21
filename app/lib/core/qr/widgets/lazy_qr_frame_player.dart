@@ -73,8 +73,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   static const _minimumFrameCount = 1;
   static const _maximumFrameCount = ResponseLimits.maximumPlaybackFrames;
 
-  /// A response's repair frames stay within the UR sequence numbers.
-  static const _maximumRepairFrameCount = ResponseLimits.maximumSequenceNumber;
+  /// The native slot budget includes parity frames.
+  static const _maximumRepairFrameCount = ResponseLimits.maximumResponseSlots;
 
   QrFrame? _frame;
   Timer? _timer;
@@ -125,7 +125,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
-      _position = 0;
+      final source = widget.source;
+      _position = replacedSource && source is DensityFrameSource
+          ? source.positionAfterChange(oldWidget.source, _position)
+          : 0;
       _playing = true;
       _failed = false;
       _unavailableReported = false;
@@ -185,7 +188,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         _frameCount < _minimumFrameCount ||
         _frameCount > widget.maximumFrameCount ||
         _repairFrameCount < 0 ||
-        _repairFrameCount > _maximumRepairFrameCount ||
+        _repairFrameCount > _maximumRepairFrameCount - _frameCount ||
+        _position < 0 ||
+        _position >= _frameCount + _repairFrameCount ||
         _sourceClosed()) {
       _failed = true;
       _reportUnavailable(const NativeFailure('invalid_shared_spend_frame'));

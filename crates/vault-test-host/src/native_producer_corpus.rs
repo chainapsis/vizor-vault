@@ -74,7 +74,7 @@ macro_rules! corpus {
             account_export: include_bytes!(concat!(
                 "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
-                "/account-export.cbor"
+                "/account-export.pb"
             )),
             compact: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
@@ -94,12 +94,12 @@ macro_rules! corpus {
             request: include_bytes!(concat!(
                 "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
-                "/request.cbor"
+                "/request.pb"
             )),
             response: include_bytes!(concat!(
                 "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
-                "/response.cbor"
+                "/response.pb"
             )),
             signed: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
@@ -225,12 +225,12 @@ fn load_staged_case(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
     };
     CorpusBytes {
         source_manifest: read("manifest.json"),
-        account_export: read("account-export.cbor"),
+        account_export: read("account-export.pb"),
         compact: read("compact.pczt"),
         original: read("original.pczt"),
         proven_original: read("proven-original.pczt"),
-        request: read("request.cbor"),
-        response: read("response.cbor"),
+        request: read("request.pb"),
+        response: read("response.pb"),
         signed: read("signed.pczt"),
         signed_proven: read("signed-proven.pczt"),
         final_transaction: read("final.tx"),
@@ -298,8 +298,8 @@ fn validate_case_with_policy(
         .map_err(|_| anyhow::anyhow!("derive public native account failed"))?;
     let expected_account = account;
     vault_core::signing_account::SigningAccountContext::from_account_export(&expected_account)?;
-    let Message::AccountExport(captured_account) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+    let Message::AccountExport(captured_account) = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         case.account_export_bytes(),
     )?
     else {

@@ -377,7 +377,7 @@ struct JsonResourceUsage {
     signer_pczt_bytes: u32,
     total_actions: u32,
     required_signatures: u32,
-    review_cbor_bytes: u32,
+    review_protobuf_bytes: u32,
 }
 }
 struct HexBytes<'a>(&'a [u8]);
@@ -656,7 +656,7 @@ struct RoundResourceUsageJson {
     signer_pczt_bytes: u32,
     total_actions: u32,
     required_signatures: u32,
-    review_cbor_bytes: u32,
+    review_protobuf_bytes: u32,
 }
 
 #[derive(Serialize)]
@@ -744,7 +744,7 @@ impl<'a> RoundMemberJson<'a> {
                 signer_pczt_bytes: review.resource_usage.signer_pczt_bytes,
                 total_actions: review.resource_usage.total_actions,
                 required_signatures: review.resource_usage.required_signatures,
-                review_cbor_bytes: review.resource_usage.review_cbor_bytes,
+                review_protobuf_bytes: review.resource_usage.review_protobuf_bytes,
             },
         }
     }
@@ -1562,7 +1562,8 @@ fn strict_round_review_json(
             || member.resource_usage.total_actions != expected.resource_usage.total_actions
             || member.resource_usage.required_signatures
                 != expected.resource_usage.required_signatures
-            || member.resource_usage.review_cbor_bytes != expected.resource_usage.review_cbor_bytes
+            || member.resource_usage.review_protobuf_bytes
+                != expected.resource_usage.review_protobuf_bytes
             || !matches!(member.scope.kind, JsonScopeKind::Single)
             || !matches!(member.transaction_version, 5..=7)
             || !is_lower_hex(&member.request_id, Some(32))
@@ -1578,7 +1579,7 @@ fn strict_round_review_json(
             || usize::try_from(member.resource_usage.required_signatures).ok()
                 != Some(member.required_signatures.len())
             || member.resource_usage.signer_pczt_bytes == 0
-            || member.resource_usage.review_cbor_bytes == 0
+            || member.resource_usage.review_protobuf_bytes == 0
             || member.inputs.iter().any(|input| {
                 !is_lower_hex(&input.nullifier, Some(32))
                     || !is_lower_hex(&input.randomized_key, Some(32))

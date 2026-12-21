@@ -137,7 +137,7 @@ struct RoundReviewData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundRequestIdentity {
-    family: vault_protocol::UrMessageType,
+    family: vault_protocol::MessageKind,
     operation_id: LogicalOperationId,
     network: NetworkId,
     account_commitment: AccountCommitment,
@@ -147,7 +147,7 @@ struct RoundRequestIdentity {
 impl RoundRequestIdentity {
     fn from_request(request: &SigningRoundRequest) -> Result<Self, VaultNativeStatus> {
         Ok(Self {
-            family: vault_protocol::UrMessageType::RoundRequest,
+            family: vault_protocol::MessageKind::RoundRequest,
             operation_id: request.operation_id(),
             network: request.network(),
             account_commitment: request.account_commitment(),
@@ -365,20 +365,13 @@ struct RoundScanProgress {
     expected: u32,
 }
 
-fn completed_progress(previous: RoundScanProgress) -> Result<RoundScanProgress, VaultNativeStatus> {
-    if previous.expected == 0 {
-        Ok(RoundScanProgress {
-            unique: 1,
-            expected: 1,
-        })
-    } else {
-        Ok(RoundScanProgress {
-            unique: previous
-                .unique
-                .checked_add(1)
-                .ok_or(VaultNativeStatus::ResourceLimit)?,
-            expected: previous.expected,
-        })
+fn completed_progress(previous: RoundScanProgress) -> RoundScanProgress {
+    // Recovery verifies all K shards, including when the final QR supplied
+    // multiple rows. A one-frame request has no prior pending event.
+    let total = previous.expected.max(1);
+    RoundScanProgress {
+        unique: total,
+        expected: total,
     }
 }
 

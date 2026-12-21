@@ -10,8 +10,8 @@ mod review_binding;
 use review_binding::independent_review_binding;
 
 use vault_protocol::{
-    ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, ReviewHash, SigningResponse,
-    UrFragmentEncoder,
+    ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, QrFrameEncoder, ReviewHash,
+    SigningResponse,
     signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
 };
 
@@ -547,7 +547,7 @@ impl PreparedRoundState {
             .encode_sensitive()
             .map_err(|_| SigningRoundProjectionError::Protocol)?
             .len();
-        let encoder = UrFragmentEncoder::for_signing_round_response(&response, fragment_data_bytes)
+        let encoder = QrFrameEncoder::for_signing_round_response(&response, fragment_data_bytes)
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
         Ok(SigningRoundResponseProjection {
             limit: response.limit(),
@@ -841,7 +841,7 @@ fn current_review_budget(
                             .ok_or(SigningRoundPrepareError::Arithmetic)?,
                     )
                     .and_then(|n| {
-                        n.checked_add(m.review().resource_usage.review_cbor_bytes as usize)
+                        n.checked_add(m.review().resource_usage.review_protobuf_bytes as usize)
                     })
                     .ok_or(SigningRoundPrepareError::Arithmetic)?;
                 (count, bytes, m.required_signatures().len())

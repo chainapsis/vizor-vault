@@ -5,7 +5,7 @@ use std::{env, fs::File, io::Read, path::Path, process::ExitCode};
 use anyhow::{Context, Result, ensure};
 use vault_test_host::dynamic_voting_response::verify_dynamic_voting_response;
 
-const USAGE: &str = "usage: verify_dynamic_voting_response <pairing.cbor> <request.cbor> <response.cbor> <original-0.pczt> [<original-1.pczt>]";
+const USAGE: &str = "usage: verify_dynamic_voting_response <pairing.pb> <request.pb> <response.pb> <original-0.pczt> [<original-1.pczt>]";
 
 fn main() -> ExitCode {
     match run() {

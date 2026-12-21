@@ -262,7 +262,7 @@ def main():
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
     evidence_file = data_path / "Documents/vault-app-e2e-evidence.json"
     evidence_file.unlink(missing_ok=True)
-    (data_path / "Documents/vault-app-e2e-signed-response.cbor").unlink(missing_ok=True)
+    (data_path / "Documents/vault-app-e2e-signed-response.pb").unlink(missing_ok=True)
     result = current / "AppFlow.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
@@ -297,16 +297,16 @@ def main():
     addresses = after / "vault-app-e2e/receive-qr-decoded.json"
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
     shutil.copyfile(addresses, current / "receive-qr-decoded.json")
-    signed_response = data_path / "Documents/vault-app-e2e-signed-response.cbor"
+    signed_response = data_path / "Documents/vault-app-e2e-signed-response.pb"
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pairing_qr = current / "pairing-context-qr"
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", pairing_qr], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
-    pairing_cbor = pairing_qr / "account-export.cbor"
+    pairing_protobuf = pairing_qr / "account-export.pb"
     if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
-            not 1 <= pairing_cbor.stat().st_size <= 2048:
+            not 1 <= pairing_protobuf.stat().st_size <= 2048:
         raise RuntimeError("Strict account-context fixture exceeds its source bounds")
     captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
     if set(captures) != {"schema", "frameCount", "sampleCount"} or \
@@ -327,7 +327,7 @@ def main():
         (pairing_qr / f"capture-{index - 1:03}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr, "--account-captures"], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-         pairing_qr / "decoded-frames.json", pairing_cbor], timeout=180)
+         pairing_qr / "decoded-frames.json", pairing_protobuf], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -352,7 +352,7 @@ def main():
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
-                           "fresh account reveal and actual QR pixels decoded to the canonical protected account-export CBOR before hide",
+                           "fresh account reveal and actual QR pixels decoded to the canonical protected account-export PROTOBUF before hide",
                            "no request review, signing operation or signing response in the basic lane"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",

@@ -11,7 +11,7 @@ fn main() -> Result<()> {
     let args = env::args().collect::<Vec<_>>();
     ensure!(
         args.len() == 3,
-        "usage: finalize_native_corpus_response <case> <response.cbor>"
+        "usage: finalize_native_corpus_response <case> <response.pb>"
     );
     let case = NativeCorpusCase::parse(&args[1])?;
     let response = read_captured_response(Path::new(&args[2]))?;

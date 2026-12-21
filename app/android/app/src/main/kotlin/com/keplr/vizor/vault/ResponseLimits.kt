@@ -3,7 +3,7 @@ package com.keplr.vizor.vault
 
 object ResponseLimits {
     const val maximumEnvelopeBytes = 131072
-    const val maximumFrames = 219
+    const val maximumFrames = 149
     const val maximumMembers = 64
     const val maximumMetadataBytes = 4096
     const val maximumReviewBytes = 551994

@@ -9,7 +9,7 @@ final class UnifiedScanTests: XCTestCase {
   private let commandHandle = String(repeating: "2", count: 64)
   private let commandSelected = String(repeating: "3", count: 64)
   // Classification accepts this hand-written shape, but round intake refuses it.
-  private let malformedSinglePartRequest = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt"
+  private let malformedSinglePartRequest: [UInt8] = [8, 1, 16, 4, 24, 2, 37, 255, 18, 217, 65, 40, 1, 48, 0, 58, 2, 0, 0, 69, 139, 222, 173, 133]
 
   private func command(_ extra: [String: Any] = [:]) -> [String: Any] {
     ["version": 1, "id": id, "handle": commandHandle, "generation": Int64(7)]
@@ -78,8 +78,8 @@ final class UnifiedScanTests: XCTestCase {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
     let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let singlePart = try XCTUnwrap(root["singlePartRequest"] as? String)
-    XCTAssertTrue(singlePart.hasPrefix("ur:vv-round-request/"))
+    let singlePart = try XCTUnwrap(root["singlePartRequest"] as? [UInt8])
+    XCTAssertTrue(singlePart.starts(with: [8, 1, 16, 4]))
     let events = try XCTUnwrap(root["events"] as? [String: Int])
     XCTAssertEqual(events["unifiedScanStart"], Int(VAULT_LIFECYCLE_UNIFIED_SCAN_START))
     XCTAssertEqual(events["cameraQuiet"], Int(VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET))
@@ -206,7 +206,7 @@ final class UnifiedScanTests: XCTestCase {
     var response: [String: Any] = [:]
     let replied = expectation(description: "unified address frame")
     onMain {
-      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: frame) { data, claim in
+      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: IOSQrPayload(bytes: Array(frame.utf8))) { data, claim in
         bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
@@ -363,7 +363,7 @@ final class UnifiedScanTests: XCTestCase {
     let replied = expectation(description: "malformed request classified as candidate")
     onMain {
       fixture.bridge.submitScanFrame(cameraId: started.lease.cameraId, consumerEpoch: started.lease.consumerEpoch, handle: started.handle,
-        fragment: malformedSinglePartRequest) { data, claim in
+        fragment: IOSQrPayload(bytes: malformedSinglePartRequest)) { data, claim in
         fixture.bridge.finishScanFrame(cameraId: started.lease.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
@@ -405,7 +405,7 @@ final class UnifiedScanTests: XCTestCase {
     let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
       forResource: "prepared-round-frames", withExtension: "json"))
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
-    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [[UInt8]]])?["ordinary"])
     XCTAssertGreaterThan(frames.count, 1)
     try assertUnifiedRequestThroughBridge(frames: frames)
   }
@@ -499,7 +499,7 @@ final class UnifiedScanTests: XCTestCase {
       self.onMain { messenger.outbound = { outbound.append($0) } }
       let progress: [String: Any] = [
         "version": 1, "kind": "sharedSpend", "id": testId, "phase": "scanProgress",
-        "result": ["uniqueFragments": 2, "expectedFragments": expected],
+        "result": ["uniqueFragments": 4, "expectedFragments": expected],
       ]
       self.onMain { bridge.handleSigningRoundEvent(progress) }
       XCTAssertEqual(outbound.map(\.method), ["selectedScanStateChanged"])
@@ -518,20 +518,20 @@ final class UnifiedScanTests: XCTestCase {
     })
   }
 
-  private func singlePartRequestFixture() throws -> String {
+  private func singlePartRequestFixture() throws -> [UInt8] {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
     let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let value = try XCTUnwrap(root["singlePartRequest"] as? String)
-    XCTAssertTrue(value.hasPrefix("ur:vv-round-request/"))
+    let value = try XCTUnwrap(root["singlePartRequest"] as? [UInt8])
+    XCTAssertTrue(value.starts(with: [8, 1, 16, 4]))
     return value
   }
 
-  private func ordinaryMultipartFrames() throws -> [String] {
+  private func ordinaryMultipartFrames() throws -> [[UInt8]] {
     let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
       forResource: "prepared-round-frames", withExtension: "json"))
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
-    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [[UInt8]]])?["ordinary"])
     XCTAssertGreaterThan(frames.count, 1)
     return frames
   }
@@ -618,7 +618,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   private func assertUnifiedRequestThroughBridge(
-    frames: [String], acknowledgeSelection: Bool = true, cleanupMethod: String? = nil,
+    frames: [[UInt8]], acknowledgeSelection: Bool = true, cleanupMethod: String? = nil,
     selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
     readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
     afterHidden: ((NativeBridge, NativeBridgeTestMessenger) throws -> Void)? = nil
@@ -678,7 +678,7 @@ final class UnifiedScanTests: XCTestCase {
     var firstResponse: [String: Any] = [:]
     let firstReplied = expectation(description: "first unified frame")
     onMain {
-      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: frames[0]) { data, claim in
+      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: IOSQrPayload(bytes: frames[0])) { data, claim in
         bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
         firstResponse = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         firstReplied.fulfill()
@@ -721,7 +721,7 @@ final class UnifiedScanTests: XCTestCase {
         let replied = expectation(description: "request frame \(index)")
         onMain {
           bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: selectedHandle,
-            fragment: frames[index]) { data, claim in
+            fragment: IOSQrPayload(bytes: frames[index])) { data, claim in
             bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
             response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             replied.fulfill()
@@ -900,7 +900,7 @@ final class UnifiedScanTests: XCTestCase {
     let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
       forResource: "prepared-round-frames", withExtension: "json"))
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
-    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [[UInt8]]])?["ordinary"])
     XCTAssertGreaterThan(frames.count, 1)
     let fixture = try makeUnifiedBridgeFixture()
     let opened = try startOpenUnifiedScan(fixture, scanId: id)
@@ -914,7 +914,7 @@ final class UnifiedScanTests: XCTestCase {
     let replied = expectation(description: "unified partial request candidate")
     onMain {
       bridge.submitScanFrame(cameraId: opened.lease.cameraId, consumerEpoch: opened.lease.consumerEpoch, handle: opened.handle,
-        fragment: frames[0]) { data, claim in
+        fragment: IOSQrPayload(bytes: frames[0])) { data, claim in
         bridge.finishScanFrame(cameraId: opened.lease.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
@@ -1508,15 +1508,15 @@ final class CameraHostDeviceTests: XCTestCase {
     return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
   }
 
-  private func singlePartRequest() throws -> String {
-    try XCTUnwrap(try scanFlow()["singlePartRequest"] as? String)
+  private func singlePartRequest() throws -> [UInt8] {
+    try XCTUnwrap(try scanFlow()["singlePartRequest"] as? [UInt8])
   }
 
-  private func ordinaryFrames() throws -> [String] {
+  private func ordinaryFrames() throws -> [[UInt8]] {
     let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
       forResource: "prepared-round-frames", withExtension: "json"))
     let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
-    let frames = try XCTUnwrap((root["frames"] as? [String: [String]])?["ordinary"])
+    let frames = try XCTUnwrap((root["frames"] as? [String: [[UInt8]]])?["ordinary"])
     XCTAssertEqual(frames.count, 8)
     return frames
   }
@@ -1650,7 +1650,7 @@ final class CameraHostDeviceTests: XCTestCase {
     }
   }
 
-  private func inject(_ h: CameraHostHandle, _ fragment: String) {
+  private func inject(_ h: CameraHostHandle, _ fragment: [UInt8]) {
     cameraOnMain { h.host.testInjectMetadataFragment(fragment) }
   }
 
@@ -1706,7 +1706,7 @@ final class CameraHostDeviceTests: XCTestCase {
     let h = try reserveHost(f, handle: sourceHandle)
     startHost(f, h)
     let address = try addressFixture()
-    inject(h, address)
+    inject(h, Array(address.utf8))
     waitForOutbound(f, "unified address candidate") { call in
       call.method == "unifiedScanEvent" &&
         (call.arguments as? [String: Any])?["id"] as? String == id &&
@@ -1729,7 +1729,7 @@ final class CameraHostDeviceTests: XCTestCase {
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
     let address = try addressFixture()
-    inject(h, address)
+    inject(h, Array(address.utf8))
     let accepted = waitForCameraResult(f, h)
     XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
     XCTAssertEqual(accepted["status"] as? String, "addressAccepted", "\(accepted)")
@@ -2039,8 +2039,8 @@ final class CameraHostDeviceTests: XCTestCase {
     ])
     XCTAssertEqual(state["phase"] as? String, "scanReady", "\(state)")
     let progress = state["progress"] as? [String: Any]
-    XCTAssertEqual((progress?["uniqueFragments"] as? NSNumber)?.intValue, frames.count)
-    XCTAssertEqual((progress?["expectedFragments"] as? NSNumber)?.intValue, frames.count)
+    XCTAssertEqual((progress?["uniqueFragments"] as? NSNumber)?.intValue, frames.count * 2)
+    XCTAssertEqual((progress?["expectedFragments"] as? NSNumber)?.intValue, frames.count * 2)
     let revision = try XCTUnwrap(state["revision"] as? NSNumber)
     let consumed = accountMap(f, "consumeSelectedScanState", [
       "version": 1, "id": id, "handle": selectedHandle, "revision": revision.intValue,
@@ -2066,7 +2066,7 @@ final class CameraHostDeviceTests: XCTestCase {
   }
 
   func testCameraUnicodeFoldThenGoodScan() throws {
-    for text in ["UR:\u{212A}", "UR:\u{0130}"] { try refusedUnicodeThenGoodScan(text) }
+    for text in ["\u{212A}", "\u{0130}"] { try refusedUnicodeThenGoodScan(text) }
   }
 
   private func refusedUnicodeThenGoodScan(_ text: String) throws {
@@ -2077,7 +2077,7 @@ final class CameraHostDeviceTests: XCTestCase {
     let handle = try XCTUnwrap(started["handle"] as? String)
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
-    inject(h, text)
+    inject(h, Array(text.utf8))
     let refused = waitForCameraResult(f, h)
     XCTAssertEqual(refused["ok"] as? Bool, false, "\(refused)")
     XCTAssertEqual(refused["error"] as? String, "camera_invalid_frame", "\(refused)")

@@ -178,7 +178,7 @@ pub unsafe extern "C" fn vault_flow_code_named(bytes: *const u8, len: usize) -> 
 fn unified_refusal_status(status: u32) -> bool {
     matches!(
         status,
-        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 34 | 35
+        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 34
     )
 }
 
@@ -201,7 +201,6 @@ fn unified_refusal_status_for_name(name: &str) -> u32 {
         VaultNativeStatus::MixedPurpose,
         VaultNativeStatus::ExpiryOutOfRange,
         VaultNativeStatus::MultipleExternalRecipients,
-        VaultNativeStatus::RetiredRequest,
     ] {
         if status.refusal_name() == Some(name) {
             return status as u32;
@@ -232,7 +231,7 @@ pub const FLOW_REPORT_REVOKED: u32 = 4;
 /// with `extra` as the optional native refusal status.
 pub const FLOW_REPORT_FLOW_FAILURE: u32 = 6;
 
-const MAX_FRAGMENT_BYTES: usize = vault_protocol::MAX_UR_FRAGMENT_BYTES;
+const MAX_FRAGMENT_BYTES: usize = crate::MAX_ADDRESS_SCAN_INPUT_BYTES;
 
 #[derive(Default)]
 struct Mailbox {
@@ -1128,7 +1127,7 @@ pub(crate) fn undelivered(owner: &mut ViewingOwner) {
 /// classification and camera-fenced events native uses. Returns the ticket in
 /// whatever phase the event flow reached.
 #[cfg(test)]
-pub(crate) fn test_begin_unified(fragment: Option<&str>) -> u64 {
+pub(crate) fn test_begin_unified(fragment: Option<&[u8]>) -> u64 {
     crate::viewing_api::camera::test_clear_round_fixture_camera();
     let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
     assert_ne!(ticket, 0);

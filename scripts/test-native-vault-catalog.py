@@ -18,10 +18,10 @@ class TestnetCatalogTests(unittest.TestCase):
         self.assertIs(catalog["synthetic_only"], True)
         self.assertIs(catalog["historical_fixture"], True)
         names = (
-            "account-export.cbor",
+            "account-export.pb",
             "receive-addresses.json",
             "request-frames.json",
-            "request.cbor",
+            "request.pb",
         )
         self.assertEqual(set(catalog["files"]), set(names))
         entries = [(name, catalog["files"][name]) for name in names]

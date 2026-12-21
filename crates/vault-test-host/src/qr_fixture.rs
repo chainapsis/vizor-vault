@@ -3,21 +3,21 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use qrcode::{Color, EcLevel, QrCode, render::svg};
+use qrcode::{Color, QrCode, render::svg};
 use serde_json::json;
-use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMessageType};
+use vault_protocol::{AccountExport, Message, MessageKind, NetworkId, QrFrameEncoder};
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
 );
 const ACCOUNT: &[u8] =
-    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor");
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.pb");
 const CURRENT_ACCOUNT: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.pb"
 );
 const VAULT_REQUEST: &[u8] =
-    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor");
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
 const ACCOUNT_PRIMARY_FRAME_COUNT: usize = 2;
 const ACCOUNT_FRAME_INTERVAL_MS: usize = 500;
@@ -32,7 +32,7 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
         destination,
         REQUEST,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "SigningRoundRequest",
     )
 }
@@ -42,10 +42,10 @@ pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         include_bytes!(
-            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
         ),
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "SigningRoundRequest",
     )
 }
@@ -55,7 +55,7 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
         destination,
         ACCOUNT,
         ACCOUNT_FRAGMENT_DATA_BYTES,
-        UrMessageType::Account,
+        MessageKind::Account,
         "AccountExport",
     )
 }
@@ -66,7 +66,7 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
-        destination.join("compiled-account-export.cbor"),
+        destination.join("compiled-account-export.pb"),
         synthetic_vault_compiled_account()?.2,
     )?;
     Ok(())
@@ -77,16 +77,16 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 /// oracle, not a producer-seed shortcut or a live-account export.
 pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
     let bytes = synthetic_vault_account_context()?;
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
+    let message = Message::decode_for_kind(MessageKind::Account, &bytes)?;
     let fragment_bytes = bytes.len().div_ceil(ACCOUNT_PRIMARY_FRAME_COUNT);
-    let mut encoder = UrFragmentEncoder::for_account_multipart(&message, fragment_bytes)?;
+    let mut encoder = QrFrameEncoder::for_account_multipart(&message, fragment_bytes)?;
     ensure!(
         encoder.fragment_count() == ACCOUNT_PRIMARY_FRAME_COUNT,
         "protected account fixture must match the native primary cycle"
     );
     let mut frames = Vec::with_capacity(ACCOUNT_PRIMARY_FRAME_COUNT);
     for _ in 0..ACCOUNT_PRIMARY_FRAME_COUNT {
-        frames.push(encoder.next_fragment()?.to_ascii_uppercase());
+        frames.push(encoder.next_frame()?);
     }
     write_frames(
         destination,
@@ -95,7 +95,7 @@ pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
         "AccountExport",
         ACCOUNT_FRAME_INTERVAL_MS,
     )?;
-    fs::write(destination.join("account-export.cbor"), bytes)?;
+    fs::write(destination.join("account-export.pb"), bytes)?;
     Ok(())
 }
 
@@ -106,16 +106,16 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
     for (name, relative, frozen) in [
         (
             "ordinary-send",
-            "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor",
+            "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.pb",
             include_bytes!(
-                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.pb"
             )
             .as_slice(),
         ),
         (
             "native-vault",
-            "fixtures/native-vault/account-export.cbor",
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor").as_slice(),
+            "fixtures/native-vault/account-export.pb",
+            include_bytes!("../../../fixtures/native-vault/account-export.pb").as_slice(),
         ),
     ] {
         let bytes = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
@@ -123,7 +123,7 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
         } else {
             crate::current_account::encoded(frozen)
         };
-        let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
+        let message = Message::decode_for_kind(MessageKind::Account, &bytes)?;
         let Message::AccountExport(account) = &message else {
             anyhow::bail!("expected canonical account export");
         };
@@ -131,12 +131,12 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             message.encode()? == bytes,
             "account vector is not canonical"
         );
-        let mut single = UrFragmentEncoder::for_account(&message)?;
+        let mut single = QrFrameEncoder::for_account(&message)?;
         ensure!(
             single.fragment_count() == 1,
             "account exceeds single vector cap"
         );
-        let single_ur = single.next_fragment()?;
+        let frame = single.next_frame()?;
         cases.push(json!({
             "name": name,
             "envelope_hex": hex::encode(&bytes),
@@ -145,8 +145,8 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             "account_index": account.account_index,
             "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),
             "account_commitment": hex::encode(account.account_commitment.as_bytes()),
-            "ur_type": UrMessageType::Account.as_str(),
-            "single_ur": single_ur,
+            "kind": MessageKind::Account as u32,
+            "frame": frame.as_slice(),
         }));
     }
     fs::write(
@@ -163,7 +163,7 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
 pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
     let staged;
     let request = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.cbor"))?;
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.pb"))?;
         staged.as_slice()
     } else {
         VAULT_REQUEST
@@ -172,7 +172,7 @@ pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
         destination,
         request,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "SigningRoundRequest",
     )
 }
@@ -190,7 +190,7 @@ pub fn write_native_producer_request_fixture(
         destination,
         profile.request_bytes(),
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "NativeProducerSigningRequest",
     )?;
     fs::write(destination.join("review.json"), review)?;
@@ -206,8 +206,8 @@ pub fn write_native_producer_response_fixture(
     write_message(
         destination,
         bytes,
-        400,
-        UrMessageType::RoundResponse,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+        MessageKind::RoundResponse,
         "NativeProducerSigningResponse",
     )?;
     write_response_matrices(destination, bytes, "native producer response")
@@ -219,7 +219,7 @@ pub fn verify_native_producer_response_frames(
     original: &[u8],
 ) -> Result<()> {
     crate::native_producer_spend_fixture::verify_response(profile, original)?;
-    verify_frames(path, original, 12, UrMessageType::RoundResponse)
+    verify_frames(path, original, 12, MessageKind::RoundResponse)
 }
 
 /// Write immutable account/request inputs and the independently derived
@@ -239,21 +239,21 @@ pub fn write_native_corpus_request_fixture(
     let source_manifest = case.source_manifest();
     create_fresh_directory(destination)?;
     fs::write(destination.join("source-manifest.json"), source_manifest)?;
-    fs::write(destination.join("account-export.cbor"), account_export)?;
-    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("account-export.pb"), account_export)?;
+    fs::write(destination.join("request.pb"), request)?;
     fs::write(destination.join("expected-review.json"), &review)?;
     write_message(
         &destination.join("account-qr"),
         account_export,
         256,
-        UrMessageType::Account,
+        MessageKind::Account,
         "AccountExport",
     )?;
     write_message(
         &destination.join("request-qr"),
         request,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "NativeCorpusSigningRequest",
     )?;
     fs::write(
@@ -266,9 +266,9 @@ pub fn write_native_corpus_request_fixture(
             "request": file_commitment(request),
             "expected_review": file_commitment(&review),
             "source_manifest": file_commitment(source_manifest),
-            "account_ur_type": UrMessageType::Account.as_str(),
-            "request_ur_type": UrMessageType::RoundRequest.as_str(),
-            "expected_response_ur_type": UrMessageType::RoundResponse.as_str(),
+            "account_kind": MessageKind::Account as u8,
+            "request_kind": MessageKind::RoundRequest as u8,
+            "expected_response_kind": MessageKind::RoundResponse as u8,
             "proof_or_finalization_verified": false,
         }))?,
     )?;
@@ -284,13 +284,13 @@ pub fn write_native_corpus_response_fixture(
 ) -> Result<()> {
     let signature_count = crate::native_producer_corpus::verify_case_response(case, response)?;
     create_fresh_directory(destination)?;
-    fs::write(destination.join("response.cbor"), response)?;
+    fs::write(destination.join("response.pb"), response)?;
     let qr = destination.join("response-qr");
     write_message(
         &qr,
         response,
-        400,
-        UrMessageType::RoundResponse,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+        MessageKind::RoundResponse,
         "NativeCorpusSigningResponse",
     )?;
     write_response_matrices(&qr, response, "native corpus response")?;
@@ -314,7 +314,7 @@ pub fn verify_native_corpus_response_frames(
     response: &[u8],
 ) -> Result<()> {
     crate::native_producer_corpus::verify_case_response(case, response)?;
-    verify_frames(path, response, 12, UrMessageType::RoundResponse)
+    verify_frames(path, response, 12, MessageKind::RoundResponse)
 }
 
 /// Verify platform-decoded account frames against the exact immutable account
@@ -327,7 +327,7 @@ pub fn verify_native_corpus_account_frames(
     ensure!(fixture.case == case, "native corpus case identity differs");
     let account_export = case.account_export_bytes();
     let Message::AccountExport(envelope) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), account_export)?
+        Message::decode_for_kind(MessageKind::Account, account_export)?
     else {
         anyhow::bail!("expected native corpus account export");
     };
@@ -337,7 +337,7 @@ pub fn verify_native_corpus_account_frames(
     );
     // validate_case binds these exact O+S+T bytes to the public seed and
     // cryptographically verifies the current round response.
-    verify_frames(path, account_export, 6, UrMessageType::Account)
+    verify_frames(path, account_export, 6, MessageKind::Account)
 }
 
 /// Write the exact public account export, signing request and full
@@ -361,26 +361,26 @@ pub fn write_native_immediate_request_fixture(
         destination.join("cases.json"),
         crate::native_immediate_corpus::cases_bytes(),
     )?;
-    fs::write(destination.join("account-export.cbor"), &account_export)?;
-    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("account-export.pb"), &account_export)?;
+    fs::write(destination.join("request.pb"), request)?;
     fs::write(destination.join("expected-review.json"), &review)?;
     write_message(
         &destination.join("account-qr"),
         &account_export,
         256,
-        UrMessageType::Account,
+        MessageKind::Account,
         "ImmediateAccountExport",
     )?;
     write_message_with_cadence(
         &destination.join("request-qr"),
         request,
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "ImmediateSigningRequest",
         IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
     )?;
-    let request_primary_frame_count = UrFragmentEncoder::new(
-        &Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), request)
+    let request_primary_frame_count = QrFrameEncoder::new(
+        &Message::decode_for_kind(MessageKind::RoundRequest, request)
             .context("decode native Immediate request")?,
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
     )?
@@ -410,9 +410,9 @@ pub fn write_native_immediate_request_fixture(
             "expected_review": file_commitment(&review),
             "source_index": file_commitment(crate::native_immediate_corpus::index_bytes()),
             "cases": file_commitment(crate::native_immediate_corpus::cases_bytes()),
-            "account_ur_type": UrMessageType::Account.as_str(),
-            "request_ur_type": UrMessageType::RoundRequest.as_str(),
-            "expected_response_ur_type": UrMessageType::RoundResponse.as_str(),
+            "account_kind": MessageKind::Account as u8,
+            "request_kind": MessageKind::RoundRequest as u8,
+            "expected_response_kind": MessageKind::RoundResponse as u8,
             "request_transport": {
                 "fragment_data_bytes": IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
                 "primary_frame_interval_ms": IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
@@ -453,13 +453,13 @@ pub fn write_native_immediate_response_fixture(
 ) -> Result<()> {
     let signature_count = crate::native_immediate_corpus::verify_case_response(case, response)?;
     create_fresh_directory(destination)?;
-    fs::write(destination.join("response.cbor"), response)?;
+    fs::write(destination.join("response.pb"), response)?;
     let qr = destination.join("response-qr");
     write_message(
         &qr,
         response,
-        400,
-        UrMessageType::RoundResponse,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+        MessageKind::RoundResponse,
         "ImmediateSigningResponse",
     )?;
     write_response_matrices(&qr, response, "native Immediate response")?;
@@ -483,7 +483,7 @@ pub fn verify_native_immediate_response_frames(
     response: &[u8],
 ) -> Result<()> {
     crate::native_immediate_corpus::verify_case_response(case, response)?;
-    verify_frames(path, response, 12, UrMessageType::RoundResponse)
+    verify_frames(path, response, 12, MessageKind::RoundResponse)
 }
 
 pub fn verify_native_immediate_account_frames(
@@ -492,7 +492,7 @@ pub fn verify_native_immediate_account_frames(
 ) -> Result<()> {
     let account_export = case.account_export_bytes()?;
     let Message::AccountExport(envelope) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_export)?
+        Message::decode_for_kind(MessageKind::Account, &account_export)?
     else {
         anyhow::bail!("expected native Immediate account export");
     };
@@ -505,7 +505,7 @@ pub fn verify_native_immediate_account_frames(
 
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 1536, "response exceeds display input bound");
-    let message = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), bytes)?;
+    let message = Message::decode_for_kind(MessageKind::RoundResponse, bytes)?;
     ensure!(
         matches!(message, Message::SigningRoundResponse(_)),
         "expected signing response"
@@ -515,33 +515,36 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
         destination,
         bytes,
         256,
-        UrMessageType::RoundResponse,
+        MessageKind::RoundResponse,
         "SigningRoundResponse",
     )
 }
 
-/// Pieces of 400 bytes. A receiver accepts any size.
+/// Match the native response display and its QR geometry.
 pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(bytes)?;
     write_message(
         destination,
         bytes,
-        400,
-        UrMessageType::RoundResponse,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+        MessageKind::RoundResponse,
         "SigningRoundResponse",
     )?;
     write_response_matrices(destination, bytes, "shared response")
 }
 
 fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Result<()> {
-    let message = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), bytes)?;
-    let mut encoder = UrFragmentEncoder::new(&message, 400)?;
+    let message = Message::decode_for_kind(MessageKind::RoundResponse, bytes)?;
+    let mut encoder = QrFrameEncoder::new(
+        &message,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )?;
     let count = encoder.fragment_count();
     ensure!(count <= 12, "{label} exceeds native frame bound");
     let frames = (0..count)
         .map(|index| {
-            let fragment = encoder.next_fragment()?;
-            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+            let fragment = encoder.next_frame()?;
+            let code = crate::binary_qr::render(&fragment)?;
             let size = code.width();
             ensure!(size <= 117, "{label} exceeds native matrix bound");
             let modules: String = code
@@ -561,7 +564,7 @@ fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Res
 
 pub fn verify_shared_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(original)?;
-    verify_frames(path, original, 12, UrMessageType::RoundResponse)
+    verify_frames(path, original, 12, MessageKind::RoundResponse)
 }
 
 /// Verify the macOS-decoded QR frames against the exact synthetic account
@@ -572,7 +575,7 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
         !original.is_empty() && original.len() <= 2 * 1024,
         "account export exceeds bound"
     );
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), original)
+    let message = Message::decode_for_kind(MessageKind::Account, original)
         .context("decode account export")?;
     ensure!(
         message.encode()? == original,
@@ -587,12 +590,12 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
     let base_bytes = base.encode().context("encode canonical base account")?;
     ensure!(
         matches!(
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &base_bytes)?,
+            Message::decode_for_kind(MessageKind::Account, &base_bytes)?,
             Message::AccountExport(_)
         ),
         "account export is not canonical"
     );
-    verify_frames(path, original, 8, UrMessageType::Account)?;
+    verify_frames(path, original, 8, MessageKind::Account)?;
     println!(
         "Verified every native account QR frame and exact canonical account identity (synthetic host only)."
     );
@@ -606,7 +609,7 @@ pub fn verify_vault_account_context_frames(path: &Path, expected: &[u8]) -> Resu
     let known = synthetic_vault_account_context()?;
     ensure!(
         expected == known,
-        "expected account CBOR differs from the public entropy-zero protected-vault context"
+        "expected account PROTOBUF differs from the public entropy-zero protected-vault context"
     );
     verify_account_export_frames(path, &known)
 }
@@ -669,13 +672,12 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
     let staged;
     let canonical = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        staged = fs::read(Path::new(&root).join("fixtures/native-vault/account-export.cbor"))?;
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/account-export.pb"))?;
         staged.as_slice()
     } else {
         CURRENT_ACCOUNT
     };
-    let Message::AccountExport(frozen) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), canonical)?
+    let Message::AccountExport(frozen) = Message::decode_for_kind(MessageKind::Account, canonical)?
     else {
         anyhow::bail!("protected-vault fixture is not an account message");
     };
@@ -690,8 +692,7 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         "public BIP39 projection differs from the canonical current fixture"
     );
     let bytes = Message::AccountExport(compiled.clone()).encode()?;
-    let Message::AccountExport(decoded) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?
+    let Message::AccountExport(decoded) = Message::decode_for_kind(MessageKind::Account, &bytes)?
     else {
         anyhow::bail!("compiled protected-vault fixture is not an account message");
     };
@@ -730,14 +731,14 @@ fn write_message(
     destination: &Path,
     bytes: &[u8],
     fragment_bytes: usize,
-    ur_type: UrMessageType,
+    message_kind: MessageKind,
     kind: &str,
 ) -> Result<()> {
     write_message_with_cadence(
         destination,
         bytes,
         fragment_bytes,
-        ur_type,
+        message_kind,
         kind,
         DEFAULT_FRAME_INTERVAL_MS,
     )
@@ -747,24 +748,24 @@ fn write_message_with_cadence(
     destination: &Path,
     bytes: &[u8],
     fragment_bytes: usize,
-    ur_type: UrMessageType,
+    message_kind: MessageKind,
     kind: &str,
     frame_interval_ms: usize,
 ) -> Result<()> {
-    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
-        .context("decode frozen synthetic message")?;
-    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
+    let message =
+        Message::decode_for_kind(message_kind, bytes).context("decode frozen synthetic message")?;
+    let mut encoder = QrFrameEncoder::new(&message, fragment_bytes)?;
     let count = encoder.fragment_count();
     let mut frames = Vec::with_capacity(count);
     for _ in 0..count {
-        frames.push(encoder.next_fragment()?);
+        frames.push(encoder.next_frame()?);
     }
     write_frames(destination, frames, fragment_bytes, kind, frame_interval_ms)
 }
 
 fn write_frames(
     destination: &Path,
-    frames: Vec<String>,
+    frames: Vec<zeroize::Zeroizing<Vec<u8>>>,
     fragment_bytes: usize,
     kind: &str,
     frame_interval_ms: usize,
@@ -773,7 +774,7 @@ fn write_frames(
     let mut images = Vec::with_capacity(count);
     fs::create_dir_all(destination)?;
     for (index, fragment) in frames.iter().enumerate() {
-        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+        let code = crate::binary_qr::render(fragment)?;
         let image = code
             .render::<svg::Color>()
             .dark_color(svg::Color("#000000"))
@@ -788,7 +789,7 @@ fn write_frames(
     }
     fs::write(
         destination.join("frames.json"),
-        serde_json::to_vec_pretty(&json!({
+        serde_json::to_vec(&json!({
             "synthetic": true, "message": kind, "maxFragmentDataBytes": fragment_bytes,
             "cadenceMs": frame_interval_ms, "quietZoneModules": QUIET, "moduleScale": SCALE,
             "frames": frames,
@@ -822,11 +823,11 @@ draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.l
 }
 
 pub fn verify_account_frames(path: &Path) -> Result<()> {
-    verify_frames(path, ACCOUNT, 1, UrMessageType::Account)
+    verify_frames(path, ACCOUNT, 1, MessageKind::Account)
 }
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
-    verify_frames(path, VAULT_REQUEST, 128, UrMessageType::RoundRequest)
+    verify_frames(path, VAULT_REQUEST, 128, MessageKind::RoundRequest)
 }
 
 pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
@@ -836,45 +837,45 @@ pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     );
     ensure!(
         matches!(
-            Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), original)?,
+            Message::decode_for_kind(MessageKind::RoundResponse, original)?,
             Message::SigningRoundResponse(_)
         ),
         "expected signing response"
     );
-    verify_frames(path, original, 6, UrMessageType::RoundResponse)
+    verify_frames(path, original, 6, MessageKind::RoundResponse)
 }
 
 fn verify_frames(
     path: &Path,
     original: &[u8],
     maximum_frames: usize,
-    ur_type: UrMessageType,
+    message_kind: MessageKind,
 ) -> Result<()> {
     use std::{io::Read, time::Duration};
-    use vault_protocol::{ReceiveStatus, UrReassembler};
-    let mut bytes = Vec::new();
+    use vault_protocol::{QrReassembler, ReceiveStatus};
+    #[derive(serde::Deserialize)]
+    struct FrameReport {
+        frames: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    }
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     fs::File::open(path)?
         .take(96 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 96 * 1024, "frame report exceeds bound");
-    let report: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let frames = report["frames"]
-        .as_array()
-        .context("missing decoded frames")?;
+    let FrameReport { frames } =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid frame report"))?;
     ensure!(
         !frames.is_empty() && frames.len() <= maximum_frames,
         "invalid frame count"
     );
-    let mut receiver = UrReassembler::new_for(ur_type);
+    let mut receiver = QrReassembler::new_for(message_kind);
     let mut complete = false;
     for (index, frame) in frames.iter().enumerate() {
-        let frame = frame.as_str().context("invalid decoded fragment")?;
-        ensure!(frame.len() <= 2048, "decoded fragment exceeds bound");
-        // Native matrices encode uppercase QR text. Raster verification checks
-        // that exact text; UR reassembly consumes its case-insensitive form.
-        if let ReceiveStatus::Complete(message) =
-            receiver.receive(&frame.to_ascii_lowercase(), Duration::ZERO)?
-        {
+        ensure!(
+            frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES,
+            "decoded fragment exceeds bound"
+        );
+        if let ReceiveStatus::Complete(message) = receiver.receive(frame, Duration::ZERO)? {
             ensure!(
                 index + 1 == frames.len(),
                 "unexpected frames after completion"
@@ -888,7 +889,7 @@ fn verify_frames(
     }
     ensure!(complete, "QR did not complete");
     println!(
-        "Verified QR frames against the exact original public CBOR; companion and camera remain unverified."
+        "Verified QR frames against the exact original public PROTOBUF; companion and camera remain unverified."
     );
     Ok(())
 }

@@ -1,9 +1,5 @@
 #![cfg(feature = "test-authorization")]
 //! Existing public signing-round corpus; no real wallet or native custody.
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 use vault_core::{
@@ -12,15 +8,10 @@ use vault_core::{
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
-    Message, NetworkId, RequestId, ReviewHash, SigningRequest, UrMessageType,
+    Message, MessageKind, NetworkId, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
-
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod retained_response_facts;
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-mod retained_round_facts;
 
 fn case(network: bool, shape: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,9 +20,9 @@ fn case(network: bool, shape: &str) -> PathBuf {
         .join(shape)
 }
 fn context(path: &Path) -> SigningAccountContext {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &current_account::encoded(&std::fs::read(path.join("account-export.cbor")).unwrap()),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
+        &std::fs::read(path.join("account-export.pb")).unwrap(),
     )
     .unwrap() else {
         unreachable!()
@@ -39,11 +30,8 @@ fn context(path: &Path) -> SigningAccountContext {
     SigningAccountContext::from_account_export(&export).unwrap()
 }
 fn read_round(path: &Path, index: usize) -> SigningRoundRequest {
-    let body = std::fs::read(path.join(format!("rounds/{index:03}-request.cbor"))).unwrap();
-    assert!(SigningRoundRequest::decode(&body).is_err());
-    let mut id = [0x81; 32];
-    id[0] = index as u8;
-    let frozen = retained_round_facts::request(&body, id);
+    let body = std::fs::read(path.join(format!("rounds/{index:03}-request.pb"))).unwrap();
+    let frozen = SigningRoundRequest::decode(&body).unwrap();
     assert_eq!(
         frozen.account_commitment(),
         context(path).account_export().account_commitment
@@ -56,16 +44,9 @@ fn current_response(
     prepared: &vault_core::signing_round_verification::PreparedCustodyFreeRound,
     index: usize,
 ) -> Vec<u8> {
-    let bytes = std::fs::read(path.join(format!("rounds/{index:03}-response.cbor"))).unwrap();
-    let facts = retained_response_facts::structural_response(&bytes, request);
-    assert!(facts.sapling_proof_keys().is_empty());
-    let response = SigningRoundResponse::new(
-        request,
-        ReviewHash::new(*prepared.review().binding().as_bytes()),
-        facts.children().to_vec(),
-    )
-    .unwrap();
-    let bytes = response.encode().unwrap();
+    let bytes = std::fs::read(path.join(format!("rounds/{index:03}-response.pb"))).unwrap();
+    let response = SigningRoundResponse::decode(&bytes).unwrap();
+    assert!(response.sapling_proof_keys().is_empty());
     response
         .verify_binding(
             request,
@@ -77,35 +58,45 @@ fn current_response(
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 64).unwrap()
 }
-fn replace_field(body: &[u8], target: u8, replacement: &[u8]) -> Vec<u8> {
-    let mut d = minicbor::Decoder::new(body);
-    let count = d.map().unwrap().unwrap();
-    let mut out = minicbor::Encoder::new(Vec::new());
-    out.map(count).unwrap();
-    let mut result = out.into_writer();
-    for _ in 0..count {
-        let start = d.position();
-        let key = d.u8().unwrap();
-        let key_end = d.position();
-        d.skip().unwrap();
-        result.extend_from_slice(&body[start..key_end]);
-        result.extend_from_slice(if key == target {
-            replacement
-        } else {
-            &body[key_end..d.position()]
-        });
+fn mutate_request(body: &[u8], field: u8, byte: usize, bit: u8, empty: bool) -> Vec<u8> {
+    use vault_protocol::protobuf::{Reader, encode};
+    let mut d = Reader::new(body);
+    let mut operation = d.bytes(2).unwrap().to_vec();
+    let mut network = d.number(3).unwrap();
+    let mut account = d.bytes(4).unwrap().to_vec();
+    let children = d.repeated(9, 64).unwrap();
+    d.finish().unwrap();
+    match field {
+        2 => {
+            let i = byte % operation.len();
+            operation[i] ^= 1 << bit;
+        }
+        3 => network = if network == 1 { 2 } else { 1 },
+        4 => {
+            let i = byte % account.len();
+            account[i] ^= 1 << bit;
+        }
+        _ => (),
     }
-    result
-}
-fn bytes(value: &[u8]) -> Vec<u8> {
-    let mut e = minicbor::Encoder::new(Vec::new());
-    e.bytes(value).unwrap();
-    e.into_writer()
-}
-fn uint(value: u32) -> Vec<u8> {
-    let mut e = minicbor::Encoder::new(Vec::new());
-    e.u32(value).unwrap();
-    e.into_writer()
+    let extra = [byte as u8; 32];
+    let value = if empty { &[][..] } else { &extra[..] };
+    encode(body.len() + 64, |w| {
+        w.bytes(2, &operation)?;
+        w.number(3, network)?;
+        w.bytes(4, &account)?;
+        if (5..=8).contains(&field) {
+            w.bytes(field.into(), value)?;
+        }
+        for child in &children {
+            w.bytes(9, child)?;
+        }
+        if field == 10 {
+            w.bytes(10, value)?;
+        }
+        Ok(())
+    })
+    .unwrap()
+    .to_vec()
 }
 
 proptest! {
@@ -118,20 +109,7 @@ proptest! {
         let path = case(mainnet, "base-ordinary-ironwood");
         let original = read_round(&path, 0);
         let body = original.encode().unwrap();
-        let mut d = minicbor::Decoder::new(&body);
-        let count = d.map().unwrap().unwrap();
-        let mut replacement = Vec::new();
-        for _ in 0..count {
-            let key = d.u8().unwrap();
-            let start = d.position();
-            d.skip().unwrap();
-            if key == field {
-                let mut f = minicbor::Decoder::new(&body[start..d.position()]);
-                replacement = if field == 3 { uint(if mainnet { 2 } else { 1 }) }
-                    else { let mut v = f.bytes().unwrap().to_vec(); let i = byte % v.len(); v[i] ^= 1 << bit; bytes(&v) };
-            }
-        }
-        let mutated = replace_field(&body, field, &replacement);
+        let mutated = mutate_request(&body,field,byte,bit,false);
         let decoded=SigningRoundRequest::decode(&mutated);
         if field==2 {
             let changed=decoded.unwrap();
@@ -145,22 +123,12 @@ proptest! {
     #[test]
     fn removed_authority_fields_are_refused_even_with_self_consistent_current_members(
         mainnet in any::<bool>(), field in prop::sample::select(vec![5u8,6,7,8,10]),
-        byte in any::<u8>(), null in any::<bool>(),
+        byte in any::<u8>(), empty in any::<bool>(),
     ) {
         let path=case(mainnet,"base-independent-two-round");
         let request=read_round(&path,1);
         let body=request.encode().unwrap();
-        let mut d=minicbor::Decoder::new(&body); let count=d.map().unwrap().unwrap();
-        let mut fields=Vec::new();
-        for _ in 0..count {
-            let start=d.position();let key=d.u8().unwrap();d.skip().unwrap();
-            fields.push((key,body[start..d.position()].to_vec()));
-        }
-        let mut e=minicbor::Encoder::new(Vec::new());e.u8(field).unwrap();
-        if null { e.null().unwrap(); } else { e.bytes(&[byte;32]).unwrap(); }
-        fields.push((field,e.into_writer()));fields.sort_by_key(|(key,_)|*key);
-        let mut e=minicbor::Encoder::new(Vec::new()); e.map(count+1).unwrap();
-        let mut changed=e.into_writer();for (_,value) in fields { changed.extend(value); }
+        let changed=mutate_request(&body,field,byte.into(),0,empty);
         prop_assert!(SigningRoundRequest::decode(&changed).is_err());
     }
 }

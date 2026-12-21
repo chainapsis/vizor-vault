@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
@@ -58,9 +59,9 @@ class _FakeSource implements QrFrameSource {
 
 QrFrame _frame(int marker) {
   const size = 21;
-  final modules = List.filled(size * size, '0');
-  modules[marker] = '1';
-  return QrFrame.fromNative({'size': size, 'modules': modules.join()});
+  final modules = Uint8List(QrFrame.byteLength(size));
+  modules[marker >> 3] = 0x80 >> (marker & 7);
+  return QrFrame.fromNativeBytes(size, modules);
 }
 
 final _plate = find.byWidgetPredicate(
@@ -1024,9 +1025,7 @@ void main() {
             'id': id,
             'phase': 'response',
             'displayId': displayId,
-            'frameCount': 3,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
+            ...responseSchedule(3),
           };
         }
         if (call.method == 'sharedSpendResponseFrame') {

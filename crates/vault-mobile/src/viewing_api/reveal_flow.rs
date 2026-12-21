@@ -87,7 +87,7 @@ pub const VAULT_REVEAL_STEP_RENDER_PANIC: u32 = 4;
 
 /// Canonical plain account-QR finish cap shared across platforms.
 pub const ACCOUNT_REVEAL_MAX_BYTES: usize = vault_protocol::MAX_FRAGMENT_DATA_BYTES;
-/// Cap for receive-address and Quantum-Safe account display JSON payloads.
+/// Cap for receive-address and Quantum-Safe account display packets.
 pub const DISPLAY_REVEAL_MAX_BYTES: usize = 96 * 1024;
 
 /// Public snapshot of a protected reveal flow. Contains only non-secret scalars.
@@ -823,7 +823,7 @@ pub extern "C" fn vault_protected_reveal_step(
 
 /// Publishes the rendered reveal payload into the owner's zeroizing buffer,
 /// checking the exact binding, 1,536-byte account-QR cap (or 96 KiB for
-/// receive-address / Quantum-Safe display JSON), and original deadline.
+/// receive-address / Quantum-Safe display packet), and original deadline.
 /// Never stores bytes if cancelled, inactive, backgrounded, locked, or expired.
 ///
 /// # Safety

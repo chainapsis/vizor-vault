@@ -1,4 +1,4 @@
-"""Independent deterministic CBOR length oracle for public synthetic shapes.
+"""Independent Protobuf length oracle for public synthetic shapes.
 
 All fixed fields, transaction bodies and signature slots are inert placeholders.
 Only lengths leave this module. No wallet, keys, QR encoder or file inputs.
@@ -10,63 +10,56 @@ import struct
 from sizing import Child
 
 
-def _head(major, value):
-    if 0 <= value < 24:
-        return bytes([major << 5 | value])
-    for code, fmt in enumerate(("B", "H", "I"), start=24):
-        if 0 <= value < 1 << (8 * struct.calcsize(fmt)):
-            return bytes([major << 5 | code]) + struct.pack(">" + fmt, value)
-    raise ValueError("unsupported integer")
+def _varint(value):
+    output = bytearray()
+    while value >= 128:
+        output.append(128 | (value & 127))
+        value >>= 7
+    output.append(value)
+    return bytes(output)
 
 
-def _encode(value):
-    if type(value) is int:
-        return _head(0, value)
-    if isinstance(value, bytes):
-        return _head(2, len(value)) + value
-    if isinstance(value, list):
-        return _head(4, len(value)) + b"".join(map(_encode, value))
-    if isinstance(value, dict):
-        return _head(5, len(value)) + b"".join(
-            _encode(k) + _encode(value[k]) for k in sorted(value)
-        )
-    raise TypeError("unsupported CBOR type")
+def _bytes(field, data):
+    return _varint(field * 8 + 2) + _varint(len(data)) + data
 
 
-def ordinary_lengths(children, extra=None):
-    # Permit one-past controls, but bound fixture allocations independently.
+def _uint(field, value):
+    return _varint(field * 8) + _varint(value) if value else b""
+
+
+def wire_lengths(children):
     if (len(children) > 257 or sum(c.size for c in children) > 64 * 65536
             or sum(len(c.actions) for c in children) > 4096):
         raise ValueError("fixture size")
-    members, signatures = [], []
+    base = _bytes(2, bytes(32)) + _uint(3, 2) + _bytes(4, bytes(32))
+    request = bytearray(base)
+    response = bytearray(base + _bytes(7, bytes(32)) + _bytes(8, bytes(32)))
     scopes = set()
     for i, child in enumerate(children):
-        members.append({1: i, 2: (i + 1).to_bytes(32, "big"), 3: bytes(child.size),
-                        4: (i + 1 + len(children)).to_bytes(32, "big")})
-        signatures.append([[p, index, bytes(7812 if p == 5 else 64)] for p, index in child.actions])
+        tx = (_uint(1, i) + _bytes(2, bytes(32))
+              + _bytes(3, bytes(child.size)) + _bytes(4, bytes(32)))
+        request.extend(_bytes(9, tx))
+        pools = b"".join(_varint(p) for p, _ in child.actions)
+        indices = b"".join(_varint(i) for _, i in child.actions)
+        signatures = b"".join(_bytes(3, bytes(7812 if p == 5 else 64))
+                               for p, _ in child.actions)
+        response.extend(_bytes(10, _bytes(1, pools) + _bytes(2, indices) + signatures))
         scopes.update(child.scopes)
-    request = {2: bytes(32), 3: 2, 4: bytes(32), 9: members}
-    response = {2: bytes(32), 3: 2, 4: bytes(32), 7: bytes(32), 8: bytes(32),
-                10: signatures}
-    if scopes:
-        response[11] = [[scope, bytes(64)] for scope in sorted(scopes)]
-    if extra is not None:
-        if not 0 <= extra <= 1024:
-            raise ValueError("information size")
-        request[21] = bytes(extra)
-        response[21] = bytes(extra)
-    return len(_encode(request)), len(_encode(response))
+    for scope in sorted(scopes):
+        response.extend(_bytes(11, _uint(1, scope) + _bytes(2, bytes(64))))
+    return len(request), len(response)
 
 
-def frame_length(family, size, count, sequence, crc):
-    """Count minimal bytewords from an encoded fountain part, including CRC."""
-    if not 1 <= size <= 131072 or not 1 <= count <= 256:
+def frame_length(kind, size, k, packing, first):
+    """Serialize all required fields, including zero index and fixed32 CRCs."""
+    import zlib
+    if not 1 <= size <= 131072 or not 1 <= k <= 256 or not 1 <= packing <= k:
         raise ValueError("fixture size")
-    if count == 1:
-        return len(f"ur:{family}/") + 2 * (size + 4)
-    data = bytes(-(-size // count))
-    part = _encode([sequence, count, size, crc, data])
-    return len(f"ur:{family}/{sequence}-{count}/") + 2 * (len(part) + 4)
+    payload = bytes(2 * ((size + 2 * k - 1) // (2 * k)) * packing)
+    frame = (_uint(1, 1) + _uint(2, kind) + _uint(3, size)
+             + bytes([37]) + struct.pack("<I", zlib.crc32(bytes(size)))
+             + _uint(5, k) + bytes([48]) + _varint(first) + _bytes(7, payload))
+    return len(frame + bytes([69]) + struct.pack("<I", zlib.crc32(frame)))
 
 
 def exhaustive(children, narrow, eligible):
@@ -81,8 +74,13 @@ def exhaustive(children, narrow, eligible):
     allowed = set()
     for start in range(n):
         for end in range(start + 1, n + 1):
-            request, response = ordinary_lengths(children[start:end])
-            if (request <= (76800 if narrow else 131072) and response <= 57570
+            group = children[start:end]
+            request, response = wire_lengths(group)
+            actions = [p for child in group for p, _ in child.actions]
+            coins = actions.count(5)
+            if (sum(c.size for c in group) <= 130843 and len(actions) <= 817
+                    and coins <= 16 and response <= (131072 if coins else 57570)
+                    and request <= (107520 if narrow else 131072)
                     and eligible(start, end)):
                 allowed.add((start, end))
     best = None
@@ -104,8 +102,8 @@ def packed_signatures(count):
 def cases():
     # Explicit skew, tie, graph with a hole, and disconnected start.
     for sizes, denied in (
-            ((45000, 45000, 15000, 15000), set()),
-            ((30000,) * 3, set()),
+            ((60000, 60000, 20000, 20000), set()),
+            ((40000,) * 3, set()),
             ((1,) * 4, {(0, 4), (0, 2), (0, 1)}),
             ((1,) * 4, {(0, i) for i in range(1, 5)})):
         yield tuple(Child(size) for size in sizes), True, denied

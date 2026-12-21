@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs';
-import { UrReassembler } from '../src/protocol/ur';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  PoolId,
+  MessageKind,
   NetworkId,
-  decodeAccountExportCbor,
-  hexToBytes,
-  decodeSigningRoundRequestCbor,
-  decodeSigningRoundResponseCbor,
+  PoolId,
+  QrFrameReassembler,
   bytesToHex,
-  encodeSigningRoundRequestCbor,
+  decodeAccountExportProtobuf,
+  decodeSigningRoundRequestProtobuf,
+  decodeSigningRoundResponseProtobuf,
+  encodeSigningRoundRequestProtobuf,
+  hexToBytes,
 } from '../src/protocol/protocol';
 import { buildSimulatedResponse, loadSampleTestnetAccount } from '../src/protocol/sample';
 import {
@@ -32,7 +33,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     const account = loadSampleTestnetAccount();
     const address = deriveReceiveAddress({ ...account, sampleUnifiedAddress: undefined });
     expect(address).toMatch(/^utest1/);
-    expect(() => deriveReceiveAddress({ ...account, rawCbor: undefined })).toThrow();
+    expect(() => deriveReceiveAddress({ ...account, rawProtobuf: undefined })).toThrow();
   });
 
   it('encodes the opposite network for the refusal scenario', () => {
@@ -49,19 +50,25 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
   // Public zero-entropy BIP-39 test vector. The WASM request (0.25 ZEC)
   // was reassembled and signed by vault-store, then framed by vault-protocol.
   it.each(['mainnet-ironwood', 'testnet-quantum'])('verifies %s QR frames in Step 3', (name) => {
-    const vector = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
-    const account = decodeAccountExportCbor(hexToBytes(vector.account));
+    const vector = JSON.parse(
+      readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')
+    );
+    const account = decodeAccountExportProtobuf(hexToBytes(vector.account));
     expect(deriveReceiveAddress(account)).toBe(vector.addr);
-    const assemble = (frames: string[]) => {
-      const rx = new UrReassembler();
-      for (const frame of frames) {
-        const progress = rx.receive(frame);
+    const assemble = (frames: string[], kind: MessageKind) => {
+      const rx = new QrFrameReassembler([kind]);
+      for (const frameHex of frames) {
+        const progress = rx.receive(hexToBytes(frameHex));
         if (progress.status === 'complete' && progress.payload) return progress.payload;
       }
       throw new Error('Incomplete QR sequence');
     };
-    const request = decodeSigningRoundRequestCbor(assemble(vector.req));
-    const response = decodeSigningRoundResponseCbor(assemble(vector.resp));
+    const request = decodeSigningRoundRequestProtobuf(
+      assemble(vector.req, MessageKind.RoundRequest)
+    );
+    const response = decodeSigningRoundResponseProtobuf(
+      assemble(vector.resp, MessageKind.RoundResponse)
+    );
     const result = verifyLiveRoundResponse(request, response, account.pqKeys?.publicKeys[0]);
     expect(result.cryptoVerified, result.reason).toBe(true);
   });
@@ -82,8 +89,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     expect(built.recipientAddress.startsWith('utest1')).toBe(true);
     expect(built.request.children).toHaveLength(1);
     expect(built.request.children[0].pczt.length).toBeGreaterThan(500);
-    // Exact canonical CBOR round-trip
-    expect(encodeSigningRoundRequestCbor(built.request).length).toBeGreaterThan(500);
+    expect(encodeSigningRoundRequestProtobuf(built.request).length).toBeGreaterThan(500);
   });
 
   it('rejects simulated / forged RedPallas signatures fail-closed in cryptographic verification', () => {
@@ -94,7 +100,6 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
       memo: 'Tamper check',
       wrongNetwork: false,
     });
-    // The Ironwood builder shuffles the 2 actions (1 real spend + 1 dummy); check whichever index is the real spend.
     let hitRedPallas = false;
     for (const actionIndex of [0, 1]) {
       const forgedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
@@ -118,7 +123,6 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
       memo: 'Coordinate set check',
       wrongNetwork: false,
     });
-    // Build a response with a wrong action index (e.g., actionIndex 99 instead of required spend).
     const mismatchedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
     mismatchedResp.children[0][0].actionIndex = 99;
     const result = verifyLiveRoundResponse(built.request, mismatchedResp);

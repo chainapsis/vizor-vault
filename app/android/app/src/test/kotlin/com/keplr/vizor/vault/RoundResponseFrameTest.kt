@@ -7,7 +7,7 @@ import org.junit.Test
 
 class RoundResponseFrameTest {
     private val operation = "44".repeat(32)
-    private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), 4, 4000, 12, listOf(20, 40), 440)
+    private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), 4, 10000, 12, listOf(24), 12)
     private fun packet(index: Int = 0, count: Int = 12, side: Int = 21) =
         ByteBuffer.allocate(16 + (side * side + 7) / 8).putInt(0).putInt(index).putInt(count).putInt(side)
             .put(ByteArray((side * side + 7) / 8) { 0x80.toByte() }).array()
@@ -18,8 +18,8 @@ class RoundResponseFrameTest {
     private fun facts() = mapOf<String, Any?>("ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to operation, "requestDigest" to metadata.requestDigest,
         "aggregateReviewHash" to metadata.aggregateReviewHash,
-        "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117,
-        "coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 440)
+        "itemCount" to 4, "canonicalBytes" to 10000, "frameCount" to 12, "maxSide" to 117,
+        "coarserFrameCounts" to listOf(24), "repairFrameCount" to 12)
 
     @Test fun metadataNeedsEachFactAndItsOwnOperation() {
         val facts = facts()

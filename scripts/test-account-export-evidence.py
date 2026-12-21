@@ -12,9 +12,9 @@ EVIDENCE = runpy.run_path(str(Path(__file__).with_name("account-export-evidence.
 
 class AccountEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.identity = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
+        self.identity = (ROOT / "fixtures/native-vault/account-export.pb").read_bytes()
         self.name = "Moonlit Envoy"
-        self.actual = b"\xa6" + self.identity[1:] + b"\x15\x6d" + self.name.encode()
+        self.actual = self.identity + b"\xaa\x01\x0d" + self.name.encode()
 
     def test_six_exact_keys_and_independent_name_preserve_identity(self):
         self.assertEqual(EVIDENCE["verify_named_export"](self.actual, self.identity, self.name), self.identity)
@@ -24,11 +24,11 @@ class AccountEvidenceTests(unittest.TestCase):
 
     def test_wrong_identity_name_duplicate_unknown_and_noncanonical_keys_refuse(self):
         foreign = bytearray(self.actual)
-        foreign[foreign.index(bytes([4, 0x58, 0x20])) + 3] ^= 1
-        variants = [bytes(foreign), self.identity, self.actual + b"\x15\x61a",
-                    b"\xa7" + self.actual[1:] + b"\x15\x61a",
-                    self.actual[:-15] + b"\x16\x6d" + self.name.encode(),
-                    self.actual[:-15] + b"\x18\x15\x6d" + self.name.encode()]
+        foreign[foreign.index(bytes([34, 32])) + 2] ^= 1
+        variants = [bytes(foreign), self.identity, self.actual + b"\xaa\x01\x01a",
+                    self.identity + b"\xb2\x01\x0d" + self.name.encode(),
+                    self.identity + b"\xaa\x81\x00\x0d" + self.name.encode(),
+                    self.identity + b"\xaa\x01\x8d\x00" + self.name.encode()]
         for actual in variants:
             with self.subTest(actual=actual[-20:]), self.assertRaises((AssertionError, ValueError)):
                 EVIDENCE["verify_named_export"](actual, self.identity, self.name)

@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::cell::Cell;
 
 use vault_core::signing_round_verification::SigningRoundLimits;
-use vault_protocol::MAX_UR_FRAGMENT_BYTES;
+use vault_protocol::MAX_QR_FRAME_BYTES;
 use zeroize::Zeroizing;
 
 use crate::{

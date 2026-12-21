@@ -96,16 +96,8 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                     return VaultRoundScanResult::error(status);
                 }
             };
-            let Ok(fragment) = std::str::from_utf8(candidate.as_slice()) else {
-                viewing_api::unified_flow::round_adopt_failed(
-                    ticket,
-                    VaultNativeStatus::InvalidInput,
-                );
-                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
-            };
-            if !vault_protocol::ur_message_type(fragment).is_request()
-                || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
-            {
+            let fragment = candidate.as_slice();
+            if !vault_protocol::frame_kind(fragment).is_request() {
                 let status = crate::unsupported_request_status(fragment);
                 viewing_api::unified_flow::round_adopt_failed(ticket, status);
                 return VaultRoundScanResult::error(status);
@@ -196,8 +188,8 @@ pub unsafe extern "C" fn vault_round_scan_frame(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
-                return VaultRoundScanResult::error(if len > MAX_UR_FRAGMENT_BYTES {
+            if fragment.is_null() || len == 0 || len > MAX_QR_FRAME_BYTES {
+                return VaultRoundScanResult::error(if len > MAX_QR_FRAME_BYTES {
                     VaultNativeStatus::ResourceLimit
                 } else {
                     VaultNativeStatus::InvalidInput
@@ -207,11 +199,11 @@ pub unsafe extern "C" fn vault_round_scan_frame(
             // contract keeps this region valid and unchanged without concurrent
             // mutation.
             let bytes = unsafe { std::slice::from_raw_parts(fragment, len) };
-            let Ok(fragment) = std::str::from_utf8(bytes) else {
+            if !vault_protocol::is_protocol_frame(bytes) {
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
-            };
+            }
             let scan_handle = RoundScanHandle::from_token(scan);
-            match round_api::scan_frame(&scan_handle, fragment) {
+            match round_api::scan_frame(&scan_handle, bytes) {
                 Ok(value) => scan_frame_result(scan_handle, value),
                 Err(status) => VaultRoundScanResult::error(status),
             }

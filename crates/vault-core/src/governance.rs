@@ -11,10 +11,10 @@ pub use validation::{
     GovernanceReview, GovernanceValidationError, ValidatedVotingDelegation, validate_delegation,
 };
 
-use minicbor::{Decoder, Encoder};
 use orchard::note::{RandomSeed, Rho};
 use pasta_curves::{group::ff::PrimeField, pallas};
 use thiserror::Error;
+use vault_protocol::protobuf::{self, Reader};
 use zeroize::{Zeroize, Zeroizing};
 
 pub fn context_key() -> &'static str {
@@ -129,23 +129,6 @@ impl Drop for GovernanceContext {
 #[path = "governance/cleanup_tests.rs"]
 mod cleanup_tests;
 
-struct ContextWriter(Zeroizing<Vec<u8>>);
-impl minicbor::encode::Write for ContextWriter {
-    type Error = GovernanceError;
-    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
-        let next = self
-            .0
-            .len()
-            .checked_add(incoming.len())
-            .ok_or(GovernanceError::TooLarge)?;
-        if next > MAX_CONTEXT_BYTES || next > self.0.capacity() {
-            return Err(GovernanceError::TooLarge);
-        }
-        self.0.extend_from_slice(incoming);
-        Ok(())
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum GovernanceError {
     #[error("governance context exceeds its byte limit")]
@@ -233,38 +216,28 @@ impl GovernanceContext {
 
     pub fn encode(&self) -> Result<Vec<u8>, GovernanceError> {
         self.validate()?;
-        let mut e = Encoder::new(ContextWriter(Zeroizing::new(Vec::with_capacity(
-            MAX_CONTEXT_BYTES,
-        ))));
-        e.array(6)
-            .and_then(|e| e.bytes(&self.round_id))
-            .and_then(|e| e.str(&self.round_name))
-            .and_then(|e| e.u32(self.snapshot_height))
-            .and_then(|e| e.array(self.real_notes.len() as u64))
-            .map_err(|_| GovernanceError::Encoding)?;
-        for n in &self.real_notes {
-            e.array(5)
-                .and_then(|e| e.u8(n.scope))
-                .and_then(|e| e.bytes(&n.diversifier))
-                .and_then(|e| e.u64(n.value_zat))
-                .and_then(|e| e.bytes(&n.rho))
-                .and_then(|e| e.bytes(&n.rseed))
-                .map_err(|_| GovernanceError::Encoding)?;
-        }
-        e.array(self.padding.len() as u64)
-            .map_err(|_| GovernanceError::Encoding)?;
-        for n in &self.padding {
-            e.array(2)
-                .and_then(|e| e.bytes(&n.rho))
-                .and_then(|e| e.bytes(&n.rseed))
-                .map_err(|_| GovernanceError::Encoding)?;
-        }
-        e.bytes(&self.van_blinding)
-            .map_err(|_| GovernanceError::Encoding)?;
-        let mut bytes = e.into_writer().0;
-        if bytes.len() > MAX_CONTEXT_BYTES {
-            return Err(GovernanceError::TooLarge);
-        }
+        let mut bytes = protobuf::encode(MAX_CONTEXT_BYTES, |w| {
+            w.bytes(1, &self.round_id)?;
+            w.bytes(2, self.round_name.as_bytes())?;
+            w.uint(3, self.snapshot_height.into())?;
+            for n in &self.real_notes {
+                w.nested(4, |w| {
+                    w.uint(1, n.scope.into())?;
+                    w.bytes(2, &n.diversifier)?;
+                    w.uint(3, n.value_zat)?;
+                    w.bytes(4, &n.rho)?;
+                    w.bytes(5, &n.rseed)
+                })?;
+            }
+            for n in &self.padding {
+                w.nested(5, |w| {
+                    w.bytes(1, &n.rho)?;
+                    w.bytes(2, &n.rseed)
+                })?;
+            }
+            w.bytes(6, &self.van_blinding)
+        })
+        .map_err(|_| GovernanceError::TooLarge)?;
         Ok(std::mem::take(&mut *bytes))
     }
 
@@ -282,24 +255,26 @@ impl GovernanceContext {
             padding: Vec::new(),
             van_blinding: [0; 32],
         };
-        let mut d = Decoder::new(bytes);
-        array(&mut d, 6)?;
-        result.round_id = fixed(&mut d)?;
-        let round_name = d.str().map_err(|_| GovernanceError::Encoding)?;
+        let mut d = Reader::new(bytes);
+        result.round_id = d.fixed(1)?;
+        let round_name = d.string(2)?;
         if round_name.len() > MAX_ROUND_NAME_BYTES {
             return Err(GovernanceError::RoundName);
         }
         result.round_name = round_name.to_owned();
-        result.snapshot_height = d.u32().map_err(|_| GovernanceError::Encoding)?;
-        let n = d
-            .array()
-            .map_err(|_| GovernanceError::Encoding)?
-            .ok_or(GovernanceError::Encoding)?;
-        if !(1..=NOTE_SLOTS as u64).contains(&n) {
+        result.snapshot_height = d
+            .uint(3)?
+            .try_into()
+            .map_err(|_| GovernanceError::Encoding)?;
+        // Collection counts come exclusively from the bounded slice of nested
+        // messages. No length supplied by the host becomes an allocation size.
+        let real = d.repeated(4, NOTE_SLOTS)?;
+        if real.is_empty() {
             return Err(GovernanceError::NoteLayout);
         }
-        result.real_notes.reserve_exact(n as usize);
-        for _ in 0..n {
+        result.real_notes.reserve_exact(real.len());
+        for raw in real {
+            let mut n = Reader::new(raw);
             let mut note = RealNoteOpening {
                 scope: 0,
                 diversifier: [0; 11],
@@ -307,31 +282,32 @@ impl GovernanceContext {
                 rho: [0; 32],
                 rseed: [0; 32],
             };
-            array(&mut d, 5)?;
-            note.scope = d.u8().map_err(|_| GovernanceError::Encoding)?;
-            note.diversifier = fixed(&mut d)?;
-            note.value_zat = d.u64().map_err(|_| GovernanceError::Encoding)?;
-            note.rho = fixed(&mut d)?;
-            note.rseed = fixed(&mut d)?;
+            note.scope = n
+                .uint(1)?
+                .try_into()
+                .map_err(|_| GovernanceError::NoteLayout)?;
+            note.diversifier = n.fixed(2)?;
+            note.value_zat = n.uint(3)?;
+            note.rho = n.fixed(4)?;
+            note.rseed = n.fixed(5)?;
+            n.finish()?;
             result.real_notes.push(note);
         }
-        let p = NOTE_SLOTS - n as usize;
-        array(&mut d, p as u64)?;
-        result.padding.reserve_exact(p);
-        for _ in 0..p {
+        let padding = d.repeated(5, NOTE_SLOTS - result.real_notes.len())?;
+        result.padding.reserve_exact(padding.len());
+        for raw in padding {
+            let mut n = Reader::new(raw);
             let mut note = PaddingOpening {
                 rho: [0; 32],
                 rseed: [0; 32],
             };
-            array(&mut d, 2)?;
-            note.rho = fixed(&mut d)?;
-            note.rseed = fixed(&mut d)?;
+            note.rho = n.fixed(1)?;
+            note.rseed = n.fixed(2)?;
+            n.finish()?;
             result.padding.push(note);
         }
-        result.van_blinding = fixed(&mut d)?;
-        if d.position() != bytes.len() {
-            return Err(GovernanceError::Encoding);
-        }
+        result.van_blinding = d.fixed(6)?;
+        d.finish()?;
         let canonical = Zeroizing::new(result.encode()?);
         if canonical.as_slice() != bytes {
             return Err(GovernanceError::Noncanonical);
@@ -341,18 +317,12 @@ impl GovernanceContext {
     }
 }
 
-fn array(d: &mut Decoder<'_>, len: u64) -> Result<(), GovernanceError> {
-    if d.array().map_err(|_| GovernanceError::Encoding)? != Some(len) {
-        return Err(GovernanceError::Encoding);
+impl From<vault_protocol::Error> for GovernanceError {
+    fn from(_: vault_protocol::Error) -> Self {
+        Self::Encoding
     }
-    Ok(())
 }
-fn fixed<const N: usize>(d: &mut Decoder<'_>) -> Result<[u8; N], GovernanceError> {
-    d.bytes()
-        .map_err(|_| GovernanceError::Encoding)?
-        .try_into()
-        .map_err(|_| GovernanceError::Encoding)
-}
+
 fn field(bytes: [u8; 32]) -> Result<pallas::Base, GovernanceError> {
     Option::from(pallas::Base::from_repr(bytes)).ok_or(GovernanceError::Field)
 }

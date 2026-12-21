@@ -528,8 +528,8 @@ fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
         if !hidden && let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {
             let path = std::path::PathBuf::from(path);
             let path = match purposes {
-                [Some(1), Some(1), Some(1)] => path.with_extension("receive.cbor"),
-                [Some(0), Some(0), Some(0)] => path.with_extension("refund.cbor"),
+                [Some(1), Some(1), Some(1)] => path.with_extension("receive.pb"),
+                [Some(0), Some(0), Some(0)] => path.with_extension("refund.pb"),
                 _ => path,
             };
             std::fs::write(path, round.encode().unwrap()).unwrap();

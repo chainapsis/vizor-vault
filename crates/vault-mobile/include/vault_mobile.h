@@ -338,7 +338,6 @@ enum {
   VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
   VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
   VAULT_STATUS_MULTIPLE_EXTERNAL_RECIPIENTS = 34,
-  VAULT_STATUS_RETIRED_REQUEST = 35,
 };
 /* END generated VaultNativeStatus */
 
@@ -1178,7 +1177,7 @@ enum {
 #define VAULT_LIMIT_PASSWORD_MIN_BYTES 8u
 #define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
 #define VAULT_LIMIT_PASSPHRASE_BYTES 256u
-#define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_LIMIT_QR_FRAME_BYTES 1568u
 #define VAULT_WALLET_COMMAND_COMMIT 33u
 #define VAULT_WALLET_COMMAND_OBSERVE 34u
 #define VAULT_WALLET_COMMAND_ROOT_RECORD 35u
@@ -1207,7 +1206,7 @@ enum {
 #define VAULT_WALLET_ROOT_FACT_KEYCHAIN 1u
 #define VAULT_WALLET_ROOT_FACT_WRAPPED_KEY 2u
 /* END generated constants */
-uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
+uint32_t vault_qr_frame_kind(const uint8_t *fragment, size_t len);
 
 /* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
 typedef struct VaultNetworkAuthorizationResult {
@@ -1624,7 +1623,7 @@ uint32_t vault_custody_abort(VaultNativeToken token);
  * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 300-second deadline, native network epoch and viewing identity. Finish
- * returns canonical account CBOR (kind 1), or a fresh plain Orchard receive
+ * returns canonical account PROTOBUF (kind 1), or a fresh plain Orchard receive
  * address and the prepared PQ key-0 address, each with its matching local QR
  * matrix (kind 2). Kind 1 requires fresh account credential verification; kind
  * 2 uses viewing data only. This API accepts no seed,
@@ -1635,7 +1634,10 @@ VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
 /* Native QR renderer for the exact protocol-v1 account map; returns bounded
- * metadata and modules without publishing account CBOR through Dart. */
+ * presentation data without publishing account Protobuf through Dart.
+ * Account and receive displays start with a u32 BE JSON metadata length
+ * (1..1024), followed by metadata and byte-aligned MSB-first QR matrices
+ * in declared order. Unused low bits are zero. Total at most 96 KiB. */
 VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical
@@ -1848,10 +1850,10 @@ VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
 
-/* S8d frame policy owner. vault_camera_frame accepts one decoded QR text for
+/* S8d frame policy owner. vault_camera_frame accepts one decoded QR payload for
  * the exact live camera id and consumer epoch. The reply is authoritative for
- * this call: it applies the one bounded fragment (4096 bytes), UTF-8/ASCII and
- * uppercase-UR normalization, purpose-specific non-ASCII/oversize decisions,
+ * this call. The binary frame limit is VAULT_LIMIT_QR_FRAME_BYTES. Plain address
+ * text is classified separately (4096 bytes). Rust owns validation,
  * consecutive duplicate suppression, epoch-gated flow intake, fatal-frame
  * classification and a single-flight delivery claim. No live phase read
  * replaces the reply. Ignored/paused/busy/duplicate/skip decisions carry
@@ -2177,7 +2179,7 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * native work at the total limit ends CLEANUP_UNCERTAIN with Lock and a free
  * slot. A held action is not acknowledged before it runs. CANCEL reports
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
- * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
+ * is capped at 1,536 bytes; receive-address and Quantum-Safe displays are
  * capped at 96 KiB. */
 VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
     uint32_t intent, uint64_t now_ms, uint32_t facts);

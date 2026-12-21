@@ -1,4 +1,45 @@
 import Foundation
+import CoreImage
+
+/// Owned raw bytes for a single QR frame or a plain receive address.
+final class IOSQrPayload {
+  private var bytes: [UInt8]
+
+  init(bytes: [UInt8]) { self.bytes = bytes }
+  deinit { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
+
+  func withBytes<T>(_ read: (UnsafeBufferPointer<UInt8>) -> T) -> T {
+    bytes.withUnsafeBufferPointer(read)
+  }
+
+  static func read(_ descriptor: CIQRCodeDescriptor?, text: @autoclosure () -> String?) -> IOSQrPayload? {
+    if let descriptor {
+      let data = descriptor.errorCorrectedPayload
+      let version = descriptor.symbolVersion
+      guard (1...40).contains(version), let first = data.first else { return nil }
+      if first >> 4 == 4 {
+        // A single QR byte segment starts after mode (4 bits) and count
+        // (8 bits at versions 1–9, 16 otherwise). Its final nibble is followed
+        // by the four-bit terminator. Never interpret the payload as UTF-8.
+        let start = version < 10 ? 1 : 2
+        guard data.count > start else { return nil }
+        let count = version < 10
+          ? Int(first & 15) << 4 | Int(data[1] >> 4)
+          : Int(first & 15) << 12 | Int(data[1]) << 4 | Int(data[2] >> 4)
+        guard count > 0, count < data.count - start else { return nil }
+        func byte(_ i: Int) -> UInt8 { data[start + i] << 4 | data[start + i + 1] >> 4 }
+        if byte(0) == 0x08 {
+          guard data[start + count] & 15 == 0 else { return nil }
+          return IOSQrPayload(bytes: (0..<count).map(byte))
+        }
+      }
+    }
+    // Plain receive addresses can use mixed QR segments.
+    guard let address = text(), !address.isEmpty, address.utf8.first != 8 else { return nil }
+    return IOSQrPayload(bytes: Array(address.utf8))
+  }
+}
+
 
 enum IOSQrFrameValidator {
   static func isValidHandle(_ handle: String) -> Bool {
@@ -214,10 +255,10 @@ private final class IOSQrFrameRelease {
 }
 
 /// Thin coordinator over Rust's S8d `vault_camera_frame` / `vault_camera_frame_delivered`.
-/// Rust owns 4096-byte bounds, ASCII/UTF-8/UR normalization, purpose-specific
+/// Rust owns 4096-byte bounds, ASCII/UTF-8 validation, purpose-specific
 /// non-ASCII policy, duplicate suppression, fatal classification and claims.
 final class IOSQrFrameCoordinator {
-  typealias Submit = (String, @escaping (Data, UInt64) -> Void) -> Void
+  typealias Submit = (IOSQrPayload, @escaping (Data, UInt64) -> Void) -> Void
   typealias Deliver = (UInt64, Bool) -> Void
   typealias Emit = (Data, @escaping () -> Void) -> Void
   typealias Stop = () -> Void
@@ -250,7 +291,7 @@ final class IOSQrFrameCoordinator {
     self.stopSharedSpend = stopSharedSpend; self.stopUnified = stopUnified
   }
 
-  func receive(_ scanned: String, release: @escaping () -> Void = {}) {
+  func receive(_ scanned: IOSQrPayload, release: @escaping () -> Void = {}) {
     guard active, !inFlight else { release(); return }
     let releaseOnce = IOSQrFrameRelease(release)
     currentRelease = releaseOnce

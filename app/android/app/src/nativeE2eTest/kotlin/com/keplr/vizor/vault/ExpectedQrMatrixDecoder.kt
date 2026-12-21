@@ -4,10 +4,21 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import zxingcpp.BarcodeReader
 
-/** Decodes the expected public native matrix, never a displayed screenshot. */
-internal fun fixtureLowercaseUr(text: String): String =
-    if (text.startsWith("UR:")) text.lowercase(java.util.Locale.ROOT) else text
+/** Mirrors the scanner's binary bridge for synthetic screenshot and matrix fixtures. */
+internal fun decodedFixture(bytes: ByteArray): ByteArray? {
+    return try { cameraFrameBytes(bytes) } finally { bytes.fill(0) }
+}
 
+internal fun matrixFixtureFrame(line: String): ByteArray {
+    check(line.startsWith('[') && line.endsWith(']'))
+    val fields = line.substring(1, line.length - 1).split(',')
+    check(fields.size in 1..1568)
+    return ByteArray(fields.size) { index ->
+        fields[index].trim().toInt().also { check(it in 0..255) }.toByte()
+    }
+}
+
+/** Decodes the expected public native matrix, never a displayed screenshot. */
 internal object ExpectedQrMatrixDecoder {
     fun validate(size: Int, modules: String) {
         check(size in 21..177 && modules.length == size * size)
@@ -15,13 +26,12 @@ internal object ExpectedQrMatrixDecoder {
         check('1' in modules)
     }
 
-    fun requireUr(decoded: String): String {
-        val fragment = fixtureLowercaseUr(decoded)
-        check(fragment.startsWith("ur:"))
+    fun requireFrame(fragment: ByteArray): ByteArray {
+        check(fragment.size in 4..1568 && fragment.take(4) == listOf<Byte>(8, 1, 16, 5))
         return fragment
     }
 
-    fun decode(size: Int, modules: String): String {
+    fun decode(size: Int, modules: String): ByteArray {
         validate(size, modules)
         val quiet = 4
         val scale = 4
@@ -44,7 +54,7 @@ internal object ExpectedQrMatrixDecoder {
             val results = BarcodeReader(options).read(bitmap, Rect(0, 0, edge, edge), 0)
             check(results.size == 1)
             check(results.single().format == BarcodeReader.Format.QR_CODE)
-            return requireUr(checkNotNull(results.single().text))
+            return requireFrame(checkNotNull(results.single().bytes?.let(::decodedFixture)))
         } finally {
             bitmap?.recycle()
             pixels.fill(0)

@@ -49,9 +49,6 @@ mod branch_admission;
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[cfg(test)]
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 
 mod display;
 mod experimental_policy;
@@ -191,8 +188,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
-use vault_protocol::{Message, NetworkId, UrMessageType};
+use serde::Deserialize;
+use vault_protocol::{Message, MessageKind, NetworkId};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -263,68 +260,44 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
     )
 }
 
-/// Classifies a bounded ASCII typed-UR header without reading its body.
-/// All payments use round headers. Unknown protocol-namespace types return 8
-/// for Vault update guidance (UnsupportedVersion, status 23). Retired signing
-/// types return 9 for Wallet update guidance (RetiredRequest, status 35).
-/// Other unknown or malformed headers return zero.
+/// Classify the bounded QR frame header. Code 8 indicates an unsupported
+/// frame version or kind. No payload is read or accepted by this operation.
 ///
 /// # Safety
 /// `data` must remain valid, readable, and unchanged for `len` bytes during
 /// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn vault_qr_frame_kind(data: *const u8, len: usize) -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
         if data.is_null() || len == 0 {
-            return vault_protocol::UrMessageType::Unknown as u32;
+            return vault_protocol::MessageKind::Unknown as u32;
         }
         // SAFETY: The caller keeps `len` readable bytes alive. Only the bounded
         // header is inspected; this classifier never reads or copies the body.
         let bytes = unsafe {
-            std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES))
+            std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_FRAME_HEADER_BYTES))
         };
-        native_ur_message_type(bytes)
+        native_qr_frame_kind(bytes)
     }))
-    .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
+    .unwrap_or(vault_protocol::MessageKind::Unknown as u32)
 }
 
-// Native message types that `UrMessageType` does not have.
-pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
-pub(crate) const UR_RETIRED_PROTOCOL: u32 = 9;
+// Text classification includes overlong addresses so the UI can explain rejections.
+pub(crate) const MAX_ADDRESS_SCAN_INPUT_BYTES: usize = 4096;
 
-pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
-    if is_retired_signing_header(bytes) {
-        return UR_RETIRED_PROTOCOL;
-    }
-    match vault_protocol::ur_message_type_bytes(bytes) {
-        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
-            UR_UNSUPPORTED_PROTOCOL
-        }
+// Native message types that `MessageKind` does not have.
+pub(crate) const QR_UNSUPPORTED_PROTOCOL: u32 = 8;
+
+pub(crate) fn native_qr_frame_kind(bytes: &[u8]) -> u32 {
+    match vault_protocol::frame_kind(bytes) {
+        MessageKind::Unknown if vault_protocol::is_protocol_frame(bytes) => QR_UNSUPPORTED_PROTOCOL,
         kind => kind as u32,
     }
 }
 
-/// Only a Vizor Wallet older than this Vault still shows these flat types. A QR
-/// may carry its header in either ASCII case. No body is parsed or admitted.
-fn is_retired_signing_header(bytes: &[u8]) -> bool {
-    [
-        b"ur:vv-sign-request/".as_slice(),
-        b"ur:vv-sign-response/",
-        b"ur:vv-batch-request/",
-        b"ur:vv-batch-response/",
-    ]
-    .into_iter()
-    .any(|retired| {
-        bytes
-            .get(..retired.len())
-            .is_some_and(|header| header.eq_ignore_ascii_case(retired))
-    })
-}
-
-pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
-    match native_ur_message_type(fragment.as_bytes()) {
-        UR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
-        UR_RETIRED_PROTOCOL => VaultNativeStatus::RetiredRequest,
+pub(crate) fn unsupported_request_status(fragment: &[u8]) -> VaultNativeStatus {
+    match native_qr_frame_kind(fragment) {
+        QR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
         _ => VaultNativeStatus::UnsupportedRequest,
     }
 }
@@ -514,14 +487,6 @@ fn fill_random_handle(handle: &mut [u8; HANDLE_BYTES]) -> Result<(), StableError
         return Err(StableError::InternalError);
     }
     Ok(())
-}
-
-fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| StableError::InternalError)?;
-    if bytes.len() > MAX_OUTPUT_BYTES {
-        return Err(StableError::InternalError);
-    }
-    Ok(bytes)
 }
 
 /// An owned response allocated by Rust. Release it exactly once with

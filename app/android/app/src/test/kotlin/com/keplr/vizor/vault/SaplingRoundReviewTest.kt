@@ -13,8 +13,8 @@ import org.robolectric.annotation.Config
 class SaplingRoundReviewTest {
     @Test fun rejectsHistoricalSaplingReviewWithoutConversion() {
         val bytes = File("../../../fixtures/app/sapling-self-only-native-review.json").readBytes()
-        assertEquals(9518, bytes.size)
-        assertEquals("12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca",
+        assertEquals(9522, bytes.size)
+        assertEquals("f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab",
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
         val source = IndependentNativeReviews.decode(bytes)
         assertEquals(2, source["schema_version"])
@@ -22,7 +22,7 @@ class SaplingRoundReviewTest {
     }
 
     @Test fun actualRustSaplingReviewLeavesInputSourcesToRust() {
-        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
+        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 419)
         payment.assertSapling()
         assertTrue(payment.acceptsMutation())
         for ((index, input) in payment.inputs.withIndex()) {
@@ -39,7 +39,7 @@ class SaplingRoundReviewTest {
     }
 
     @Test fun actualRustSaplingReviewLeavesPoolProofsToRust() {
-        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
+        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 419)
         payment.assertSapling()
         assertEquals(listOf("ironwood", "ironwood", "sapling", "sapling"), payment.outputs.map { it["pool"] })
         assertEquals(listOf("owned_internal", "owned_internal", "owned_external_payment", "owned_internal"),

@@ -98,9 +98,11 @@ void main() {
     final source = currentAccountDisplayFixture();
     final account = AccountDisplay.fromNative(source);
     account.close();
-    source['network'] = foreignNetwork;
+    final foreign = currentAccountDisplayFixture(
+      (m) => m['network'] = foreignNetwork,
+    );
     expect(
-      () => AccountDisplay.fromNative(source),
+      () => AccountDisplay.fromNative(foreign),
       throwsA(isA<NativeFailure>()),
     );
   });

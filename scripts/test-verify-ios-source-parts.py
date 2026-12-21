@@ -2,6 +2,7 @@
 """Focused regressions for the iOS source-part boundary verifier."""
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -36,9 +37,9 @@ def write_frozen_root(root, files):
     (root / "protocol-v1-manifest.json").write_text(json.dumps({
         "schema": "vizor.vault-protocol-fixtures.v1",
         "protocolNamespace": "vv",
-        "urTypes": {
-            "account": "vv-account", "roundRequest": "vv-round-request",
-            "roundResponse": "vv-round-response",
+        "kinds": {
+            "account": 1, "roundRequest": 4,
+            "roundResponse": 5,
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
@@ -247,6 +248,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             environment["VAULT_PROTOCOL_V1_STAGED_ROOT"] = str(staged_root)
         with patch.dict(os.environ, environment, clear=True), \
                 patch("subprocess.run", side_effect=fake_command), \
+                patch("sys.stdout", new_callable=io.StringIO), \
                 patch("shutil.copyfile", side_effect=record_copy):
             runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
         return root / "Runner.app/vault-app-e2e", copied_sources, commands
@@ -281,7 +283,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 "runtime-inputs/request-qr/frames.json": b"frozen request frames",
                 "runtime-inputs/request-qr/receive-qr-decoded.json": b"frozen receive addresses",
                 "runtime-inputs/signing-round-v1/index.json": b"frozen signing index",
-                "runtime-inputs/signing-round-v1/case/rounds/000-request.cbor": b"request",
+                "runtime-inputs/signing-round-v1/case/rounds/000-request.pb": b"request",
             })
             packaged, _, commands = self.run_packaging(
                 root / "build", mode="signing-round-v1", staged_root=staged)
@@ -289,7 +291,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 (packaged / "signing-round-v1/index.json").read_bytes(),
                 b"frozen signing index")
             self.assertEqual(
-                (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
+                (packaged / "signing-round-v1/case/rounds/000-request.pb").read_bytes(),
                 b"request")
             self.assertEqual(commands, [[
                 "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
@@ -306,7 +308,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             current = json.loads(path.read_text())
             for key, name in [("signRequest", "vv-sign-request"), ("batchResponse", "vv-batch-response")]:
                 value = copy.deepcopy(current)
-                value["urTypes"][key] = name
+                value["kinds"][key] = name
                 path.write_text(json.dumps(value))
                 with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "manifest identity"):
                     self.run_packaging(root / "build", staged_root=staged)
@@ -436,13 +438,13 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
             self.assertEqual(manifest, expected)
             inventory = sorted(str(path.relative_to(fixture)) for path in fixture.rglob("*") if path.is_file())
             self.assertEqual(inventory, sorted([
-                "manifest.json", "request.cbor", "expected-review-oracle.json",
+                "manifest.json", "request.pb", "expected-review-oracle.json",
                 *(record["frames"] for record in expected["cases"]),
             ]))
-            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor").read_bytes()
+            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb").read_bytes()
             self.assertEqual(hashlib.sha256(current_account).hexdigest(), expected["sourceAccountExportSha256"])
-            request = (fixture / "request.cbor").read_bytes()
-            self.assertEqual(len(request), 66025)
+            request = (fixture / "request.pb").read_bytes()
+            self.assertEqual(len(request), 65963)
             self.assertEqual(hashlib.sha256(request).hexdigest(), expected["requestSha256"])
             for record, count in zip(expected["cases"], (256, 257, 83)):
                 raw = (fixture / record["frames"]).read_bytes()
@@ -450,11 +452,11 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 carrier = json.loads(raw)
                 self.assertEqual(carrier["primarySourceParts"], count)
                 self.assertEqual(carrier["fragmentDataBytes"], record["fragmentDataBytes"])
-                self.assertEqual(carrier["urType"], "vv-round-request")
+                self.assertEqual(carrier["kind"], 4)
                 self.assertEqual(len(carrier["frames"]), count)
                 for frame in carrier["frames"]:
-                    self.assertTrue(frame.startswith("ur:vv-round-request/"))
-                    self.assertLessEqual(len(frame.encode("ascii")), 4096)
+                    self.assertEqual(frame[:4], [8, 1, 16, 4])
+                    self.assertLessEqual(len(bytes(frame)), 1568)
             review_bytes = (fixture / "expected-review-oracle.json").read_bytes()
             self.assertEqual(hashlib.sha256(review_bytes).hexdigest(), expected["reviewOracleSha256"])
             review = json.loads(review_bytes)

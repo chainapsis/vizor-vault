@@ -562,7 +562,6 @@ pub(super) fn unified_failure_name(status: u32) -> &'static str {
         30 => "mixed_purpose",
         31 => "expiry_out_of_range",
         34 => "multiple_external_recipients",
-        35 => "retired_request",
         _ => "native",
     }
 }

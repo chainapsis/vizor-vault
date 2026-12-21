@@ -2,11 +2,10 @@
 //! a general signer. No caller supplies a seed, commitment or receiver list.
 
 use super::{Admission, Error, Mode, Pin, Projection, Result};
+use crate::binary_qr;
 use crate::fixture::SYNTHETIC_VAULT_SEED;
-use qrcode::{EcLevel, QrCode};
 use vault_protocol::{
-    MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES, NetworkId, UrMessageType,
-    signing_limits::MAX_SIDE,
+    MAX_FRAGMENT_DATA_BYTES, MAX_QR_FRAME_BYTES, NetworkId, signing_limits::MAX_SIDE,
 };
 use vault_store::native_vault::VaultDraft;
 
@@ -90,44 +89,29 @@ impl SyntheticExport {
     }
 
     fn cycle(&self, frames: usize) -> Result<Density> {
-        // Same length and QR character class as the product label. Never
-        // emit a synthetic candidate under the product account namespace.
-        const LABEL: &str = "vv-fixture";
-        let piece = self.body.len().div_ceil(frames);
-        if LABEL.len() != UrMessageType::Account.as_str().len()
-            || piece == 0
-            || piece > MAX_FRAGMENT_DATA_BYTES
-        {
-            return Err(Error::Limit);
-        }
-        let mut encoder = ur::Encoder::new(&self.body, piece, LABEL).map_err(|_| Error::Format)?;
-        if encoder.fragment_count() != frames {
-            return Err(Error::Limit);
-        }
-        let mut decoder = ur::Decoder::default();
+        // Reserve a fixture-only kind. This synthetic profile is never
+        // admitted by the production decoder or sent to a phone.
+        let parts =
+            binary_qr::originals(127, &self.body, 8, 8 / frames).map_err(|_| Error::Limit)?;
         let mut density = Density {
             frames,
             max_fragment_bytes: 0,
             max_side: 0,
         };
-        for index in 0..frames {
-            let part = encoder.next_part().map_err(|_| Error::Format)?;
-            if part.len() > MAX_UR_FRAGMENT_BYTES {
+        for part in &parts {
+            if part.len() > MAX_QR_FRAME_BYTES
+                || self.body.len().div_ceil(frames) > MAX_FRAGMENT_DATA_BYTES
+            {
                 return Err(Error::Limit);
             }
-            let qr = QrCode::with_error_correction_level(part.to_ascii_uppercase(), EcLevel::M)
-                .map_err(|_| Error::Limit)?;
+            let qr = binary_qr::render(part).map_err(|_| Error::Limit)?;
             if qr.width() > MAX_SIDE {
                 return Err(Error::Limit);
             }
             density.max_fragment_bytes = density.max_fragment_bytes.max(part.len());
             density.max_side = density.max_side.max(qr.width());
-            decoder.receive(&part).map_err(|_| Error::Format)?;
-            if decoder.complete() != (index + 1 == frames) {
-                return Err(Error::Format);
-            }
         }
-        if decoder.message().map_err(|_| Error::Format)?.as_deref() != Some(self.body()) {
+        if binary_qr::reconstruct(&parts).map_err(|_| Error::Format)? != self.body() {
             return Err(Error::Format);
         }
         Ok(density)

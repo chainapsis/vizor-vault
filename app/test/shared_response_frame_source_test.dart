@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
@@ -44,7 +45,7 @@ void main() {
   Completer<Object?>? heldFrame;
   Object? frameFailure;
   var frameCalls = 0;
-  var coarse = false;
+  var primaryCount = 2;
   final requestedSlots = <int>[];
 
   Map<String, Object> frame(int index) => {
@@ -52,11 +53,7 @@ void main() {
     'id': id,
     'displayId': displayId,
     'index': index,
-    'count': !coarse || index < 2 || index >= 14
-        ? 2
-        : index < 6
-        ? 4
-        : 8,
+    'count': responseFrameCountForSlot(primaryCount, index),
     'size': 21,
     'modules': packedQr(('1' * (21 * 21))),
   };
@@ -68,7 +65,7 @@ void main() {
 
   setUp(() {
     frameCalls = 0;
-    coarse = false;
+    primaryCount = 2;
     requestedSlots.clear();
     heldFrame = null;
     frameFailure = null;
@@ -81,10 +78,7 @@ void main() {
           'id': id,
           'phase': 'response',
           'displayId': displayId,
-          'frameCount': 2,
-          'coarserFrameCounts': coarse ? [4, 8] : <int>[],
-          // Two slots for each unique fragment the cycles leave a receiver.
-          'repairFrameCount': coarse ? 498 : 510,
+          ...responseSchedule(primaryCount),
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
@@ -134,7 +128,6 @@ void main() {
   test(
     'density replacement erases old matrices and waits for the old native load',
     () async {
-      coarse = true;
       final primary = await source();
       final issued = await primary.load(0);
       final hold = Completer<Object?>();
@@ -153,51 +146,47 @@ void main() {
       expect(requestedSlots, [0, 1]);
       expect(medium.canAdvanceDensity, isFalse);
       expect(medium.advanceDensity(), isNull);
-      expect(medium.response.coarserFrameCounts, [4, 8]);
+      expect(medium.response.coarserFrameCounts, [4]);
       heldFrame = null;
       hold.complete(frame(1));
       await retired;
       final finalFrame = await ready;
-      expect(requestedSlots, [0, 1, 2]);
+      expect(requestedSlots, [0, 1, 4]);
       expect(identical(medium.response, primary.response), isTrue);
       medium.close();
       expect(finalFrame.isClosed, isTrue);
     },
   );
 
-  test(
-    'the first cycle continues after every cycle and only it has repair frames',
-    () async {
-      // Two frames, optional coarser cycles and the tail share 512 slots.
-      for (final (hasCoarser, repairFrames, tailSlot) in [
-        (false, 510, 2),
-        (true, 498, 14),
-      ]) {
-        coarse = hasCoarser;
-        requestedSlots.clear();
-        final primary = await source();
-        expect(primary.repairFrameCount, repairFrames);
-        for (final position in [2, 3, 1 + repairFrames]) {
-          (await primary.load(position)).close();
-        }
-        expect(requestedSlots, [
-          tailSlot,
-          tailSlot + 1,
-          tailSlot + repairFrames - 1,
-        ]);
-        await expectLater(
-          primary.load(2 + repairFrames),
-          throwsA(isA<NativeFailure>()),
-        );
-        if (!hasCoarser) continue;
-        requestedSlots.clear();
-        final medium = (await source()).advanceDensity()!;
-        expect(medium.repairFrameCount, 0);
-        await expectLater(medium.load(4), throwsA(isA<NativeFailure>()));
-        expect(requestedSlots, isEmpty);
-      }
-    },
-  );
+  test('each density has originals followed by matching repairs', () async {
+    final primary = await source();
+    expect(primary.repairFrameCount, 2);
+    for (var i = 0; i < 4; i++) {
+      (await primary.load(i)).close();
+    }
+    await expectLater(primary.load(4), throwsA(isA<NativeFailure>()));
+    final medium = primary.advanceDensity()!;
+    expect(medium.positionAfterChange(primary, 1), 2);
+    expect(medium.positionAfterChange(primary, 3), 6);
+    expect(medium.repairFrameCount, 4);
+    for (var i = 0; i < 8; i++) {
+      (await medium.load(i)).close();
+    }
+    await expectLater(medium.load(8), throwsA(isA<NativeFailure>()));
+    expect(requestedSlots, List.generate(12, (i) => i));
+    medium.close();
+  });
+
+  test('large displays keep primary repairs without another density', () async {
+    primaryCount = 65;
+    final primary = await source();
+    expect(primary.canAdvanceDensity, isFalse);
+    expect(primary.repairFrameCount, 65);
+    (await primary.load(129)).close();
+    await expectLater(primary.load(130), throwsA(isA<NativeFailure>()));
+    expect(requestedSlots, [129]);
+    primary.close();
+  });
 
   test('keeps issued frames caller-owned and erases all on close', () async {
     final response = await source();

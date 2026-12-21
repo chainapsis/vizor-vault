@@ -1,7 +1,7 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use vault_protocol::{
-    Message, UrFragmentEncoder,
+    Message, QrFrameEncoder,
     signing_round::{SigningRoundResponse, SigningRoundResponseItem},
 };
 
@@ -16,11 +16,11 @@ fn public_mainnet_pairing() -> AccountExport {
     draft.complete_restore().unwrap().account_export().unwrap()
 }
 
-fn response_frames(response: &SigningRoundResponse) -> Vec<String> {
+fn response_frames(response: &SigningRoundResponse) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let mut encoder =
-        UrFragmentEncoder::for_signing_round_response(response, RESPONSE_FRAGMENT_BYTES).unwrap();
+        QrFrameEncoder::for_signing_round_response(response, RESPONSE_FRAGMENT_BYTES).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
@@ -33,7 +33,7 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
         Message::AccountExport(source.pairing.clone())
             .encode()
             .unwrap(),
-        include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/account-export.cbor")
+        include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/account-export.pb")
             .as_slice()
     );
     let commitment = hex::encode(source.pairing.account_commitment.as_bytes());
@@ -118,7 +118,7 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
         oracle["verifiedIntermediates"],
         serde_json::json!(expected_intermediates)
     );
-    assert_eq!(source.request.encode().unwrap().len(), 66_025);
+    assert_eq!(source.request.encode().unwrap().len(), 65_963);
     let members = oracle["members"].as_array().unwrap();
     assert_eq!(members.len(), 39);
     for (index, ((ordinal, review), (hash_ordinal, hash))) in prepared
@@ -184,7 +184,7 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
     let exact = exact.unwrap();
     assert_eq!(exact.metadata.actual_members, 40);
     assert_eq!(exact.metadata.actual_signatures, 96);
-    assert_eq!(exact.metadata.request_bytes, 67_468);
+    assert_eq!(exact.metadata.request_bytes, 67_404);
     assert_eq!(exact.metadata.combined_pczt_bytes, 64_296);
     assert!(exact.metadata.combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES);
     assert!(exact.metadata.request_bytes <= MAX_SIGNING_ENVELOPE_BYTES);
@@ -217,7 +217,7 @@ fn exact_shapes_use_ufvk_only_and_verify_actual_signatures() {
     assert!(generated.target.metadata.request_bytes <= MAX_SIGNING_ENVELOPE_BYTES);
     assert_eq!(
         generated.target.metadata.response_projected_primary_frames,
-        12
+        8
     );
     assert_eq!(generated.comparative.metadata.actual_members, 8);
     assert_eq!(generated.comparative.metadata.actual_signatures, 24);
@@ -308,7 +308,7 @@ fn private_account_input_rejects_network_permissions_and_corruption() {
     let pairing = public_mainnet_pairing();
     let bytes = Message::AccountExport(pairing).encode().unwrap();
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("pairing.cbor");
+    let path = temp.path().join("pairing.pb");
     fs::write(&path, &bytes).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(read_private_account_export(&path, NetworkId::Mainnet).is_ok());
