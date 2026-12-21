@@ -173,11 +173,19 @@ class VaultResult extends StatelessWidget {
       assurance: assurance,
       onClose: onClose,
       handlesSystemBack: handlesSystemBack,
-      supplement: supplement,
-      actions: [
-        if (supportDetails != null || actions.isNotEmpty)
-          VaultSupportActions(details: supportDetails, actions: actions),
-      ],
+      supplement: supportDetails == null
+          ? supplement
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (supplement != null) ...[
+                  supplement!,
+                  const SizedBox(height: VaultSpace.md),
+                ],
+                VaultSupportDetails(details: supportDetails!),
+              ],
+            ),
+      actions: actions,
     );
   }
 

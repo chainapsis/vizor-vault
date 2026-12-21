@@ -201,16 +201,19 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       widget.controller,
       [
         if (editing)
-          VaultSecretTextField(
-            key: ValueKey((inputs.revision, 'primary')),
-            label: 'Extra word',
-            identifier: 'vault.extraWord.primary',
-            showPasswordSuggestions: false,
-            controller: inputs.first,
-            enabled: true,
-            focusNode: inputs.firstFocus,
-            textInputAction: TextInputAction.next,
-            onSubmitted: inputs.confirmationFocus.requestFocus,
+          StepFieldReveal(
+            focus: inputs.firstFocus,
+            child: VaultSecretTextField(
+              key: ValueKey((inputs.revision, 'primary')),
+              label: 'Extra word',
+              identifier: 'vault.extraWord.primary',
+              showPasswordSuggestions: false,
+              controller: inputs.first,
+              enabled: true,
+              focusNode: inputs.firstFocus,
+              textInputAction: TextInputAction.next,
+              onSubmitted: inputs.confirmationFocus.requestFocus,
+            ),
           )
         else
           VaultRetiredSecretField(
@@ -219,15 +222,18 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           ),
         const SizedBox(height: 10),
         if (editing)
-          VaultSecretTextField(
-            key: ValueKey((inputs.revision, 'confirmation')),
-            label: 'Confirm extra word',
-            identifier: 'vault.extraWord.confirmation',
-            showPasswordSuggestions: false,
-            controller: inputs.confirmation,
-            enabled: true,
-            focusNode: inputs.confirmationFocus,
-            onSubmitted: _submit,
+          StepFieldReveal(
+            focus: inputs.confirmationFocus,
+            child: VaultSecretTextField(
+              key: ValueKey((inputs.revision, 'confirmation')),
+              label: 'Confirm extra word',
+              identifier: 'vault.extraWord.confirmation',
+              showPasswordSuggestions: false,
+              controller: inputs.confirmation,
+              enabled: true,
+              focusNode: inputs.confirmationFocus,
+              onSubmitted: _submit,
+            ),
           )
         else
           VaultRetiredSecretField(

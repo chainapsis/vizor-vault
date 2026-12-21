@@ -207,6 +207,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (_keyboard.position.value != 0) return;
     _keyboard.position.removeListener(_vaultKeyboardMoved);
     if (!mounted) return;
+    // The built-in keyboard has its own viewport. Never reuse its scroll
+    // position as the resting geometry for the system IME.
+    _restOffset = _lastProgress = _anchorProgress = _anchorOffset = 0;
+    _scrollDirection = 0;
+    _pairedSeenKeyboard = false;
+    _pairedLastDestination = null;
+    _pairedScrollMotion.reset();
+    _passwordFitMotion.reset();
+    _passwordScroll.layoutOffset = null;
+    if (_passwordScroll.hasClients) _passwordScroll.jumpTo(0);
     // Reuse the form's post-frame autofocus once the system field is mounted.
     setState(() {
       _leavingVaultKeyboard = false;
@@ -1056,7 +1066,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         (frame.isSetup ? 8 : 16) + 16 + (frame.combinedPassword ? 24 : 0);
     final missing = math.max(0.0, required - endpoint);
     final compression = (missing / capacity).clamp(0.0, 1.0);
-    final overlap = frame.isSetup ? 0.0 : (missing - capacity).clamp(0.0, 52.0);
+    final clearOfNavigation =
+        (width + 48 - VaultLogoMetal.promptSize) / 2 >= 68;
+    final overlap = frame.isSetup || !clearOfNavigation
+        ? 0.0
+        : (missing - capacity).clamp(0.0, 52.0);
     final logo = frame.isSetup
         ? 0.0
         : ((missing - capacity - overlap) / 20).clamp(0.0, 1.0);
@@ -1126,7 +1140,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               (_passwordEndpointOverlap - _passwordOverlap);
     var end = field.bottom;
     var bottomClearance = 12.0;
-    final message = frame.signing == null
+    final message = frame.signing == null && _statusText.isNotEmpty
         ? _passwordContentRect(_passwordMessage)
         : null;
     if (message != null &&
@@ -1152,7 +1166,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (progress == 0) {
       // Hardware and floating keyboards have no docked motion. Still reveal
       // the focused group after focus, window or text-scale changes.
-      target = current.clamp(target, math.max(target, field.top));
+      if (inset == 0 && target == 0) {
+        _restOffset = 0;
+      } else {
+        target = current.clamp(target, math.max(target, field.top));
+      }
     } else if (frame.isSetup && !_setupHeadingPinned) {
       final title = _passwordContentRect(_passwordTitle);
       if (title != null && target > title.top && target < title.bottom) {
@@ -1196,6 +1214,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                     fraction.clamp(0.0, 1.0);
     } else {
       _passwordScroll.layoutOffset = null;
+    }
+    // With enlarged text, interpolating only the two endpoints can clip
+    // the focused card while the header is still compressing.
+    final offset = _passwordScroll.layoutOffset;
+    if (offset != null && progress > 0 && progress < 1) {
+      final minimum = field.bottom + 12 - constraints.viewportMainAxisExtent;
+      _passwordScroll.layoutOffset = math.max(
+        offset,
+        math.min(field.top, minimum),
+      );
     }
     final edit = _editOffset(
       field,
@@ -1340,7 +1368,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         restingEnd - constraints.viewportMainAxisExtent + 12,
       );
       _restOffset = clearPartialSetupTitle(
-        current.clamp(minimum, math.max(minimum, field.top)),
+        minimum == 0 ? 0 : current.clamp(minimum, math.max(minimum, field.top)),
         0,
       );
     }
@@ -1372,6 +1400,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       constraints.viewportMainAxisExtent,
     );
     if (edit != null && targetInset == 0) _restOffset = edit;
+    if (inset == 0 &&
+        targetInset == 0 &&
+        rules.bottom + 12 <= constraints.viewportMainAxisExtent &&
+        (message == null ||
+            message.bottom + 12 <= constraints.viewportMainAxisExtent)) {
+      _restOffset = 0;
+    }
     final offset =
         edit ??
         _pairedScrollMotion.resolve(
@@ -1639,7 +1674,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _passwordGaps = fit.gaps;
       _passwordLogo = fit.logo;
       // Never let a scrolled local heading intersect the navigation control.
-      _passwordOverlap = _builtIn == true ? 0 : fit.overlap;
+      _passwordOverlap = fit.overlap;
     }
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
@@ -1977,6 +2012,11 @@ class _InsetLayoutValue<T> {
         : ((inset - _anchorInset) / travel).clamp(0.0, 1.0);
     _lastInset = inset;
     return _value = lerp(_from as T, _target as T, t);
+  }
+
+  void reset() {
+    _value = _from = _target = null;
+    _lastInset = _anchorInset = _targetInset = 0;
   }
 
   void retain(T value, double inset) {

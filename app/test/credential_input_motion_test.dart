@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +21,8 @@ import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
 import 'support/credential_operation_actor.dart';
+import 'support/design_capture.dart';
+import 'support/keyboard_geometry_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
 const _operation =
@@ -238,6 +242,53 @@ void main() {
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
+
+  testWidgets(
+    'mini keeps the unlock logo through keyboard handoff and dismissal',
+    (tester) async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await tester.runAsync(() async {
+        await loadCaptureFonts();
+        await loadIosCaptureFonts(useSdkTestFont: true);
+      });
+      await mount(tester);
+      await tester.pumpAndSettle();
+      void visible() {
+        final logo = find.byType(VaultLogoMetal);
+        expect(
+          tester
+              .element(logo)
+              .findAncestorWidgetOfExactType<Opacity>()!
+              .opacity,
+          1,
+        );
+        expect(Scrollable.of(tester.element(logo)).position.pixels, 0);
+        expect(tester.getTopLeft(logo).dy, greaterThanOrEqualTo(50));
+      }
+
+      visible();
+      await tester.tap(_key('system'));
+      await tester.pumpAndSettle();
+      for (final inset in [316.0, 0.0, 316.0]) {
+        if (inset == 0) {
+          await tester.tap(
+            find.bySemanticsIdentifier('vault.keyboard.dismiss'),
+          );
+        } else if (!tester.testTextInput.hasAnyClients) {
+          await tester.tap(find.byType(VaultSecretTextField));
+        }
+        await announceKeyboardFrame(
+          tester,
+          startInset: tester.view.viewInsets.bottom,
+          endInset: inset,
+        );
+        await tester.pump();
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pumpAndSettle();
+        visible();
+      }
+    },
+  );
 
   testWidgets('the system keyboard arrives after the Vault keyboard leaves', (
     tester,

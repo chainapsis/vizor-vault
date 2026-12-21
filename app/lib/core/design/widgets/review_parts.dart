@@ -433,11 +433,13 @@ class DetailsLink extends StatelessWidget {
     required this.onPressed,
     this.subtitle,
     this.identifier,
+    this.expanded,
   });
 
   final String label;
   final String? subtitle;
   final String? identifier;
+  final bool? expanded;
   final VoidCallback onPressed;
 
   @override
@@ -449,7 +451,7 @@ class DetailsLink extends StatelessWidget {
         semanticLabel: label,
         onPressed: onPressed,
         builder: (context, pressed) => ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
@@ -468,10 +470,17 @@ class DetailsLink extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(
-                      VaultIcons.chevronRight,
-                      size: 22,
-                      color: pressed ? c.inkSecondary : c.inkTertiary,
+                    RotatedBox(
+                      quarterTurns: expanded == null
+                          ? 0
+                          : expanded!
+                          ? 3
+                          : 1,
+                      child: Icon(
+                        VaultIcons.chevronRight,
+                        size: 22,
+                        color: pressed ? c.inkSecondary : c.inkTertiary,
+                      ),
                     ),
                   ],
                 ),
