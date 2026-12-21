@@ -465,7 +465,7 @@ void main() {
         await tester.tap(support);
         await tester.pumpAndSettle();
         expect(find.textContaining('Network: '), findsOneWidget);
-        await tester.binding.handlePopRoute();
+        await tester.tap(support);
         await tester.pumpAndSettle();
         expect(close.hitTestable(), findsOneWidget);
       }

@@ -108,6 +108,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
+  static const retryWalletPasscode = 'Enter wallet passcode';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
 
@@ -260,7 +261,8 @@ abstract final class ScreenCopy {
   static const close = 'Close';
   static const continueAction = 'Continue';
   static const details = 'Details';
-  static const fullRecoverySteps = 'Full recovery steps';
+  static const wordsExposed = 'Words exposed';
+  static const removeThisVault = 'Remove this vault';
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
   static const experimentalFeatureIsOff = 'Experimental feature is off';
@@ -353,40 +355,35 @@ abstract final class ScreenCopy {
   static const closeCheckStillFailed =
       'The check still couldn’t finish safely.\nReopen Vizor Vault before continuing.';
   static const restoredWordsRemainExposed =
-      'Restoring the same secret passphrase does not make it secret again.';
+      'Do not reuse exposed recovery words.';
   static const keepUntilRestoredVerified =
-      'Keep this phone and your backup until the restored account is verified.';
+      'Recover access on another offline phone.';
   static String numberedStep(int number, String title) => '$number. $title';
-  static const keepRecoveryWordsOffline =
-      'Keep your secret passphrase off connected devices';
-  static const recoveryGuideDetail =
-      'Enter your secret passphrase only on a prepared offline signer. Never send it through QR or type it into Vizor Wallet. A device fault does not by itself prove that your secret passphrase was exposed.';
-  static const reviewPhoneProblem = 'Review a phone or wallet data problem';
+  static const keepRecoveryWordsOffline = 'Keep recovery words offline';
+  static const reviewPhoneProblem = 'Phone problem';
   static const recoveryWordsMayBeExposed = 'Secret passphrase may be exposed';
   static const danger = 'Danger';
   static const removeWalletFromPhone = 'Remove vault from this phone';
   static const backToWalletCheck = 'Back to wallet check';
-  static const freshWalletStep = 'Create a fresh wallet';
-  static const freshWalletStepDetail =
-      'Use a different secret passphrase on another prepared offline signer.';
-  static const connectFreshAccountStep = 'Connect and verify the new account';
+  static const freshWalletStep = 'Create a new wallet';
+  static const freshWalletStepDetail = 'Generate new words offline.';
+  static const connectFreshAccountStep = 'Connect to Vizor Wallet';
   static const connectFreshAccountStepDetail =
-      'Use the new signer’s account QR to connect it to Vizor Wallet, then verify its receiving address on that signer before sending funds.';
-  static const moveFundsStep = 'Move funds with Vizor Wallet';
+      'Scan the new QR and check the address on the offline phone.';
+  static const moveFundsStep = 'Move your funds';
   static const moveFundsStepDetail =
-      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until Vizor Wallet confirms the move to the fresh wallet.';
-  static const retireOldSignerStep = 'Retire the old signer last';
+      'Send to the new address and approve with the old wallet.';
+  static const retireOldSignerStep = 'Confirm the transfer';
   static const retireOldSignerStepDetail =
-      'Confirm the transfer in Vizor Wallet before removing old custody. This guide does not erase a vault.';
-  static const keepRecoveryBackupStep = 'Keep your secret passphrase';
+      'Remove the old wallet only after the funds arrive.';
+  static const keepRecoveryBackupStep = 'Keep this phone intact';
   static const keepRecoveryBackupStepDetail =
-      'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
-  static const restoreOfflineStep = 'Restore on another offline phone';
-  static const restoreOfflineStepDetail =
-      'Prepare another offline phone, then enter your existing secret passphrase directly in its recovery screen.';
-  static const verifyRecoveryStep = 'Verify before using it';
+      'Don’t erase app data or reinstall Vizor Vault.';
+  static const restoreOfflineStep = 'Restore on another phone';
+  static const restoreOfflineStepDetail = 'Use your recovery words offline.';
+  static const verifyRecoveryStep = 'Verify the restored wallet';
   static const verifyRecoveryStepDetail =
-      'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';
+      'Match the account and address before retiring this phone.';
 
   // Wallet retirement.
   static const removingWallet = 'Removing vault…';
@@ -701,10 +698,8 @@ abstract final class ScreenCopy {
   // Support details.
   static const walletAccessCheckLimit =
       'Checking wallet access does not show your secret passphrase or sign a transaction.';
-  static String vaultInspectionError(String code) => supportCode(code);
   static String vaultInspectionDiagnostic(String phase, String reason) =>
       'Vault inspection diagnostic: $phase / $reason';
-  static String phraseErrorCode(String code) => supportCode(code);
   static String phraseDiagnostic(String phase, String reason) =>
       'Phrase diagnostic: $phase / $reason';
   static String storageInspectionDiagnostic(String phase, String reason) =>

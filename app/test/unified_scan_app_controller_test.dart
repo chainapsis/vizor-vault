@@ -1033,7 +1033,7 @@ void main() {
       expect(find.text('Try again'), findsOneWidget);
       expect(find.text('Details for support'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Code: invalid_selected_scan_state'), findsOneWidget);
       expect(find.text('Signing phase: signing-admission'), findsOneWidget);
       expect(find.text('Failure reason: inactive'), findsOneWidget);

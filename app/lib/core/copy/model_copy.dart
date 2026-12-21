@@ -162,8 +162,13 @@ abstract final class ModelCopy {
       'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable when problem.isEntryCancelled =>
       'Unlock was cancelled. Try again to open a vault.',
-    VaultProblemKind.unavailable =>
+    VaultProblemKind.unavailable
+        when problem.isPasscodeInactiveRefusal ||
+            problem.inspectionCode == VaultInspectionCode.channelInactive ||
+            problem.inspectionCode == VaultInspectionCode.channelBusy =>
       'Return to this app and check wallet access again.',
+    VaultProblemKind.unavailable =>
+      'Vizor Vault couldn’t verify your wallet data. Keep the app installed.',
     VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
     VaultProblemKind.corrupt =>
       'Keep your secret passphrase before continuing.',

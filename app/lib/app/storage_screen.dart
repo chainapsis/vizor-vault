@@ -22,18 +22,20 @@ class StorageScreen extends StatelessWidget {
       );
     }
     final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
-    final explained =
+    final transientEntry =
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeScreenshotRefusal ||
         problem.isPasscodeInactiveRefusal ||
         problem.isEntryExpired ||
-        problem.isEntryCancelled ||
+        problem.isEntryCancelled;
+    final explained =
+        transientEntry ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
     final support = explained ? null : VaultProblemDetails.content(problem);
     final result = VaultResult(
-      variant: recoveryPrimary
+      variant: recoveryPrimary || (!explained && support != null)
           ? VaultResultVariant.recoveryBlocked
           : VaultResultVariant.retry,
       handlesSystemBack: false,
@@ -44,6 +46,8 @@ class StorageScreen extends StatelessWidget {
         key: const ValueKey('storage-primary-action-dock'),
         label: recoveryPrimary
             ? ShellCopy.reviewRecoverySteps
+            : problem.isEntryExpired || problem.isEntryCancelled
+            ? ScreenCopy.retryWalletPasscode
             : ShellCopy.checkAgain,
         identifier: recoveryPrimary
             ? VaultSemanticIds.recoverySteps
@@ -57,7 +61,7 @@ class StorageScreen extends StatelessWidget {
             : controller.inspectStorage,
       ),
       secondaryActions: [
-        if (!recoveryPrimary)
+        if (!recoveryPrimary && !transientEntry)
           VaultResultAction(
             label: ShellCopy.reviewRecoverySteps,
             identifier: VaultSemanticIds.recoverySteps,
@@ -78,7 +82,7 @@ class StorageScreen extends StatelessWidget {
         fixedHeight:
             VaultTaskMinimum.barAndDock +
             (support == null ? 0 : 56) +
-            (recoveryPrimary ? 0 : 56),
+            (recoveryPrimary || transientEntry ? 0 : 56),
       ),
       child: result,
     );
