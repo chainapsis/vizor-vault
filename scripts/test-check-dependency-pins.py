@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Exercise real Cargo metadata and pub files without editing the checkout."""
+from copy import deepcopy
+from pathlib import Path
+import runpy
+import unittest
+
+pins = runpy.run_path(str(Path(__file__).with_name("check-dependency-pins.py")))
+check = pins["check"]
+
+
+class DependencyPins(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.packages, cls.manifest, cls.lock = pins["inputs"]()
+
+    def test_current_pins(self):
+        check(self.packages, self.manifest, self.lock)
+
+    def change_cargo(self, crate, name, req):
+        packages = deepcopy(self.packages)
+        package = next(p for p in packages if p["name"] == crate)
+        dep = next(d for d in package["dependencies"] if d["name"] == name)
+        dep["req"] = req
+        with self.assertRaisesRegex(ValueError, name):
+            check(packages, self.manifest, self.lock)
+
+    def test_exact_secp_versions(self):
+        for crate in ("vault-core", "vault-store", "vault-test-host"):
+            for req in ("=99.0.0", "^0.33.1"):
+                with self.subTest(crate=crate, req=req):
+                    self.change_cargo(crate, "secp256k1", req)
+
+    def test_grapheme_pair(self):
+        self.change_cargo("vault-store", "unicode-segmentation", "=1.13.0")
+        with self.assertRaisesRegex(ValueError, "characters"):
+            check(self.packages, self.manifest.replace("characters: 1.4.1", "characters: 1.4.2"), self.lock)
+
+    def test_build_lock_drift(self):
+        for name in ("flutter_scene", "hooks"):
+            with self.subTest(name=name):
+                before, after = self.lock.split(f"\n  {name}:\n")
+                drift = after.replace('    version: "', '    version: "9', 1)
+                with self.assertRaisesRegex(ValueError, name):
+                    check(self.packages, self.manifest, before + f"\n  {name}:\n" + drift)
+
+    def test_missing_duplicate_and_range(self):
+        for replacement in ("  missing: ", "  hooks: 2.2.0\n  hooks: ", "  hooks: ^"):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "hooks"):
+                check(self.packages, self.manifest.replace("  hooks: ", replacement), self.lock)
+
+
+if __name__ == "__main__":
+    unittest.main()

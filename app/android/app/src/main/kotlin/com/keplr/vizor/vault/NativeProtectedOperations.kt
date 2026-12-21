@@ -12,10 +12,11 @@ internal data class RevealReadResult(val status: Int, val outcome: Int, val revi
         fun decode(packet: ByteArray?): RevealReadResult {
             val p = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
             try {
-                if (p.size < 12) throw VaultFailure(VaultFailureCode.NATIVE)
-                val b = p.packetReader()
-                val s = b.int; val o = b.int; val r = b.int
-                return RevealReadResult(s, o, r, ByteArray(b.remaining()).also(b::get))
+                val size = RevealReadResultPacket.BYTE_SIZE
+                if (p.size < size) throw VaultFailure(VaultFailureCode.NATIVE)
+                val header = RevealReadResultPacket.decode(p.copyOfRange(0, size))
+                    ?: throw VaultFailure(VaultFailureCode.NATIVE)
+                return RevealReadResult(header.status, header.outcome, header.revision, p.copyOfRange(size, p.size))
             } finally { p.fill(0) }
         }
     }

@@ -30,14 +30,14 @@ const _: () = {
 #[test]
 fn sentinel_credentialsnapshot() {
     let value = crate::VaultCredentialSnapshot {
-        ticket: 1234605616436508416,
-        action: 270544961,
+        ticket: 10457977653291284224,
+        action: 2418028609,
         revision: 270544962,
-        outcome: 270544963,
+        outcome: 2418028611,
         flags: 270544964,
         retry_delay_ms: 1234605616436508421,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5]);
 }
 
 impl crate::VaultCredentialPrompt {
@@ -68,12 +68,12 @@ const _: () = {
 fn sentinel_credentialprompt() {
     let value = crate::VaultCredentialPrompt {
         purpose: 270544960,
-        method: 270544961,
+        method: 2418028609,
         feedback: 270544962,
-        reserved: 270544963,
-        delay_ms: 1234605616436508420,
+        reserved: 2418028611,
+        delay_ms: 10457977653291284228,
     };
-    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 17, 34, 51, 68, 85, 102, 119, 4]);
+    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 145, 34, 51, 68, 85, 102, 119, 4]);
 }
 
 impl crate::VaultSettingsSnapshot {
@@ -112,16 +112,16 @@ const _: () = {
 #[test]
 fn sentinel_settingssnapshot() {
     let value = crate::VaultSettingsSnapshot {
-        ticket: 1234605616436508416,
-        operation: 270544961,
+        ticket: 10457977653291284224,
+        operation: 2418028609,
         action: 270544962,
-        target: 270544963,
+        target: 2418028611,
         revision: 270544964,
-        outcome: 270544965,
+        outcome: 2418028613,
         flags: 270544966,
         retry_delay_ms: 1234605616436508423,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7]);
 }
 
 impl crate::VaultSettingsPrompt {
@@ -152,12 +152,12 @@ const _: () = {
 fn sentinel_settingsprompt() {
     let value = crate::VaultSettingsPrompt {
         method: 270544960,
-        feedback: 270544961,
+        feedback: 2418028609,
         reserved: 270544962,
-        reserved2: 270544963,
-        delay_ms: 1234605616436508420,
+        reserved2: 2418028611,
+        delay_ms: 10457977653291284228,
     };
-    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 17, 34, 51, 68, 85, 102, 119, 4]);
+    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 145, 34, 51, 68, 85, 102, 119, 4]);
 }
 
 impl crate::VaultPresentationWriteSnapshot {
@@ -190,14 +190,14 @@ const _: () = {
 #[test]
 fn sentinel_presentationwritesnapshot() {
     let value = crate::VaultPresentationWriteSnapshot {
-        ticket: 1234605616436508416,
-        action: 270544961,
+        ticket: 10457977653291284224,
+        action: 2418028609,
         revision: 270544962,
-        outcome: 270544963,
+        outcome: 2418028611,
         flags: 270544964,
         retry_delay_ms: 1234605616436508421,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5]);
 }
 
 impl crate::VaultSetupSnapshot {
@@ -272,28 +272,28 @@ const _: () = {
 #[test]
 fn sentinel_setupsnapshot() {
     let value = crate::VaultSetupSnapshot {
-        ticket: 1234605616436508416,
-        phase: 270544961,
+        ticket: 10457977653291284224,
+        phase: 2418028609,
         action: 270544962,
-        revision: 270544963,
+        revision: 2418028611,
         outcome: 270544964,
-        mode: 270544965,
+        mode: 2418028613,
         method: 270544966,
-        feedback: 270544967,
+        feedback: 2418028615,
         round: 270544968,
-        tries_left: 270544969,
+        tries_left: 2418028617,
         quiz_end: 270544970,
-        cleanup: 270544971,
+        cleanup: 2418028619,
         refusal: 270544972,
-        flags: 270544973,
+        flags: 2418028621,
         saving_revision: 270544974,
-        reserved: 270544975,
-        retry_delay_ms: 1234605616436508432,
-        public_phase: 270544977,
+        reserved: 2418028623,
+        retry_delay_ms: 10457977653291284240,
+        public_phase: 2418028625,
         public_revision: 270544978,
-        permitted_actions: 270544979,
+        permitted_actions: 2418028627,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 16, 32, 48, 71, 16, 32, 48, 72, 16, 32, 48, 73, 16, 32, 48, 74, 16, 32, 48, 75, 16, 32, 48, 76, 16, 32, 48, 77, 16, 32, 48, 78, 16, 32, 48, 79, 0, 0, 0, 0, 17, 34, 51, 68, 85, 102, 119, 16, 16, 32, 48, 81, 16, 32, 48, 82, 16, 32, 48, 83]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 144, 32, 48, 71, 16, 32, 48, 72, 144, 32, 48, 73, 16, 32, 48, 74, 144, 32, 48, 75, 16, 32, 48, 76, 144, 32, 48, 77, 16, 32, 48, 78, 144, 32, 48, 79, 0, 0, 0, 0, 145, 34, 51, 68, 85, 102, 119, 16, 144, 32, 48, 81, 16, 32, 48, 82, 144, 32, 48, 83]);
 }
 
 impl crate::VaultExtraWordSnapshot {
@@ -338,18 +338,18 @@ const _: () = {
 #[test]
 fn sentinel_extrawordsnapshot() {
     let value = crate::VaultExtraWordSnapshot {
-        ticket: 1234605616436508416,
-        phase: 270544961,
+        ticket: 10457977653291284224,
+        phase: 2418028609,
         action: 270544962,
-        revision: 270544963,
+        revision: 2418028611,
         outcome: 270544964,
-        feedback: 270544965,
+        feedback: 2418028613,
         flags: 270544966,
         close_ticket: 1234605616436508423,
-        reserved: 1234605616436508424,
+        reserved: 10457977653291284232,
         retry_delay_ms: 1234605616436508425,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 17, 34, 51, 68, 85, 102, 119, 8, 17, 34, 51, 68, 85, 102, 119, 9]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 145, 34, 51, 68, 85, 102, 119, 8, 17, 34, 51, 68, 85, 102, 119, 9]);
 }
 
 impl crate::VaultAdditionSnapshot {
@@ -388,16 +388,16 @@ const _: () = {
 #[test]
 fn sentinel_additionsnapshot() {
     let value = crate::VaultAdditionSnapshot {
-        ticket: 1234605616436508416,
-        phase: 270544961,
+        ticket: 10457977653291284224,
+        phase: 2418028609,
         action: 270544962,
-        revision: 270544963,
+        revision: 2418028611,
         outcome: 270544964,
-        flags: 270544965,
+        flags: 2418028613,
         reserved: 270544966,
         retry_delay_ms: 1234605616436508423,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7]);
 }
 
 impl crate::VaultPermissionSnapshot {
@@ -424,12 +424,12 @@ const _: () = {
 #[test]
 fn sentinel_permissionsnapshot() {
     let value = crate::VaultPermissionSnapshot {
-        ticket: 1234605616436508416,
-        phase: 270544961,
+        ticket: 10457977653291284224,
+        phase: 2418028609,
         request_code: 270544962,
-        outcome: 270544963,
+        outcome: 2418028611,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67]);
 }
 
 impl crate::VaultSessionSnapshotResult {
@@ -469,15 +469,15 @@ const _: () = {
 fn sentinel_sessionsnapshotresult() {
     let value = crate::VaultSessionSnapshotResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        selection: 270544961,
+        selection: 2418028609,
         hidden: 270544962,
-        fault: 270544963,
-        revision: 1234605616436508420,
+        fault: 2418028611,
+        revision: 10457977653291284228,
         generation: 1234605616436508421,
         kind: 270544966,
-        flags: 270544967,
+        flags: 2418028615,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 17, 34, 51, 68, 85, 102, 119, 4, 17, 34, 51, 68, 85, 102, 119, 5, 16, 32, 48, 70, 16, 32, 48, 71]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 145, 34, 51, 68, 85, 102, 119, 4, 17, 34, 51, 68, 85, 102, 119, 5, 16, 32, 48, 70, 144, 32, 48, 71]);
 }
 
 impl crate::VaultWalletContextCheckResult {
@@ -508,12 +508,12 @@ const _: () = {
 fn sentinel_walletcontextcheckresult() {
     let value = crate::VaultWalletContextCheckResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        required: 270544961,
+        required: 2418028609,
         kind: 270544962,
-        reserved: 270544963,
-        generation: 1234605616436508420,
+        reserved: 2418028611,
+        generation: 10457977653291284228,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 17, 34, 51, 68, 85, 102, 119, 4]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 145, 34, 51, 68, 85, 102, 119, 4]);
 }
 
 impl crate::VaultPrivacyCoverResult {
@@ -550,14 +550,14 @@ const _: () = {
 fn sentinel_privacycoverresult() {
     let value = crate::VaultPrivacyCoverResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        reply: 270544961,
-        owner: 1234605616436508418,
+        reply: 2418028609,
+        owner: 10457977653291284226,
         cover_epoch: 1234605616436508419,
-        selection_epoch: 1234605616436508420,
-        state: 270544965,
+        selection_epoch: 10457977653291284228,
+        state: 2418028613,
         flags: 270544966,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 17, 34, 51, 68, 85, 102, 119, 2, 17, 34, 51, 68, 85, 102, 119, 3, 17, 34, 51, 68, 85, 102, 119, 4, 16, 32, 48, 69, 16, 32, 48, 70]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 145, 34, 51, 68, 85, 102, 119, 2, 17, 34, 51, 68, 85, 102, 119, 3, 145, 34, 51, 68, 85, 102, 119, 4, 144, 32, 48, 69, 16, 32, 48, 70]);
 }
 
 impl crate::VaultSessionTransitionResult {
@@ -591,13 +591,13 @@ const _: () = {
 fn sentinel_sessiontransitionresult() {
     let value = crate::VaultSessionTransitionResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        flags: 270544961,
-        ticket: 1234605616436508418,
+        flags: 2418028609,
+        ticket: 10457977653291284226,
         revision: 1234605616436508419,
-        generation: 1234605616436508420,
+        generation: 10457977653291284228,
         wallet_epoch: 1234605616436508421,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 17, 34, 51, 68, 85, 102, 119, 2, 17, 34, 51, 68, 85, 102, 119, 3, 17, 34, 51, 68, 85, 102, 119, 4, 17, 34, 51, 68, 85, 102, 119, 5]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 145, 34, 51, 68, 85, 102, 119, 2, 17, 34, 51, 68, 85, 102, 119, 3, 145, 34, 51, 68, 85, 102, 119, 4, 17, 34, 51, 68, 85, 102, 119, 5]);
 }
 
 impl crate::VaultFlowSnapshot {
@@ -644,17 +644,17 @@ const _: () = {
 fn sentinel_flowsnapshot() {
     let value = crate::VaultFlowSnapshot {
         status: 270544960,
-        kind: 270544961,
+        kind: 2418028609,
         phase: 270544962,
-        revision: 270544963,
+        revision: 2418028611,
         unique_fragments: 270544964,
-        expected_fragments: 270544965,
+        expected_fragments: 2418028613,
         guidance: 270544966,
-        detected_network: 270544967,
+        detected_network: 2418028615,
         refusal: 270544968,
-        flags: 270544969,
+        flags: 2418028617,
     };
-    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 16, 32, 48, 71, 16, 32, 48, 72, 16, 32, 48, 73]);
+    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 144, 32, 48, 71, 16, 32, 48, 72, 144, 32, 48, 73]);
 }
 
 impl crate::VaultPolicyResult {
@@ -679,10 +679,10 @@ const _: () = {
 fn sentinel_policyresult() {
     let value = crate::VaultPolicyResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        value: 270544961,
+        value: 2418028609,
         flags: 270544962,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66]);
 }
 
 impl crate::VaultAppearanceTicket {
@@ -708,9 +708,9 @@ fn sentinel_appearanceticket() {
     let value = crate::VaultAppearanceTicket {
         status: crate::VaultNativeStatus::InvalidInput,
         ticket: 1234605616436508417,
-        deadline_ms: 1234605616436508418,
+        deadline_ms: 10457977653291284226,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 17, 34, 51, 68, 85, 102, 119, 1, 17, 34, 51, 68, 85, 102, 119, 2]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 17, 34, 51, 68, 85, 102, 119, 1, 145, 34, 51, 68, 85, 102, 119, 2]);
 }
 
 impl crate::VaultAppearanceResult {
@@ -738,11 +738,11 @@ const _: () = {
 fn sentinel_appearanceresult() {
     let value = crate::VaultAppearanceResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        outcome: 270544961,
+        outcome: 2418028609,
         theme: 270544962,
-        apply: 270544963,
+        apply: 2418028611,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67]);
 }
 
 impl crate::VaultRetirementResult {
@@ -767,10 +767,95 @@ const _: () = {
 fn sentinel_retirementresult() {
     let value = crate::VaultRetirementResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        outcome: 270544961,
+        outcome: 2418028609,
         reserved: 270544962,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66]);
+}
+
+impl crate::VaultNetworkSwitchResult {
+    pub(crate) fn android_packet(&self) -> zeroize::Zeroizing<[u8; 40]> {
+        let mut out = zeroize::Zeroizing::new([0; 40]);
+        let value: crate::VaultNativeStatus = self.status;
+        out[0..4].copy_from_slice(&(value as u32).to_be_bytes());
+        out[4..36].copy_from_slice(&self.token.bytes);
+        let value: u32 = self.requires_read;
+        out[36..40].copy_from_slice(&value.to_be_bytes());
+        out
+    }
+}
+const _: () = {
+    assert!(std::mem::offset_of!(crate::VaultNetworkSwitchResult, status) == 0);
+    assert!(std::mem::offset_of!(crate::VaultNetworkSwitchResult, token) == 4);
+    assert!(std::mem::offset_of!(crate::VaultNetworkSwitchResult, requires_read) == 36);
+    assert!(std::mem::size_of::<crate::VaultNetworkSwitchResult>() == 40);
+};
+#[test]
+fn sentinel_networkswitchresult() {
+    let value = crate::VaultNetworkSwitchResult {
+        status: crate::VaultNativeStatus::InvalidInput,
+        token: crate::VaultNativeToken { bytes: [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159] },
+        requires_read: 270544962,
+    };
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 16, 32, 48, 66]);
+}
+
+impl crate::VaultPassphraseContextStateResult {
+    pub(crate) fn android_packet(&self) -> [u8; 16] {
+        let mut out = [0; 16];
+        let value: crate::VaultNativeStatus = self.status;
+        out[0..4].copy_from_slice(&(value as u32).to_be_bytes());
+        let value: u32 = self.kind;
+        out[4..8].copy_from_slice(&value.to_be_bytes());
+        let value: u64 = self.generation;
+        out[8..16].copy_from_slice(&value.to_be_bytes());
+        out
+    }
+}
+const _: () = {
+    assert!(std::mem::offset_of!(crate::VaultPassphraseContextStateResult, status) == 0);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseContextStateResult, kind) == 4);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseContextStateResult, generation) == 8);
+    assert!(std::mem::size_of::<crate::VaultPassphraseContextStateResult>() == 16);
+};
+#[test]
+fn sentinel_passphrasecontextstateresult() {
+    let value = crate::VaultPassphraseContextStateResult {
+        status: crate::VaultNativeStatus::InvalidInput,
+        kind: 2418028609,
+        generation: 10457977653291284226,
+    };
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 145, 34, 51, 68, 85, 102, 119, 2]);
+}
+
+impl crate::VaultRevealReadResult {
+    pub(crate) fn android_packet(&self) -> [u8; 12] {
+        let mut out = [0; 12];
+        let value: crate::VaultNativeStatus = self.status;
+        out[0..4].copy_from_slice(&(value as u32).to_be_bytes());
+        let value: u32 = self.outcome;
+        out[4..8].copy_from_slice(&value.to_be_bytes());
+        let value: u32 = self.revision;
+        out[8..12].copy_from_slice(&value.to_be_bytes());
+        out
+    }
+}
+const _: () = {
+    assert!(std::mem::offset_of!(crate::VaultRevealReadResult, status) == 0);
+    assert!(std::mem::offset_of!(crate::VaultRevealReadResult, outcome) == 4);
+    assert!(std::mem::offset_of!(crate::VaultRevealReadResult, revision) == 8);
+    assert!(std::mem::offset_of!(crate::VaultRevealReadResult, bytes_written) == 12usize.next_multiple_of(std::mem::align_of::<usize>()));
+    assert!(std::mem::size_of::<crate::VaultRevealReadResult>() == 12usize.next_multiple_of(std::mem::align_of::<usize>()) + std::mem::size_of::<usize>());
+};
+#[test]
+fn sentinel_revealreadresult() {
+    let value = crate::VaultRevealReadResult {
+        status: crate::VaultNativeStatus::InvalidInput,
+        outcome: 2418028609,
+        revision: 270544962,
+        bytes_written: 0,
+    };
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66]);
 }
 
 impl crate::VaultNetworkStateResult {
@@ -795,10 +880,10 @@ const _: () = {
 fn sentinel_networkstateresult() {
     let value = crate::VaultNetworkStateResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        network: 270544961,
-        epoch: 1234605616436508418,
+        network: 2418028609,
+        epoch: 10457977653291284226,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 17, 34, 51, 68, 85, 102, 119, 2]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 145, 34, 51, 68, 85, 102, 119, 2]);
 }
 
 impl crate::VaultLifecycleResult {
@@ -835,14 +920,14 @@ const _: () = {
 fn sentinel_lifecycleresult() {
     let value = crate::VaultLifecycleResult {
         status: crate::VaultNativeStatus::InvalidInput,
-        effects: 270544961,
+        effects: 2418028609,
         dirty_owners: 270544962,
-        reply: 270544963,
+        reply: 2418028611,
         flags: 270544964,
         ticket: 1234605616436508421,
-        wake_ms: 1234605616436508422,
+        wake_ms: 10457977653291284230,
     };
-    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5, 17, 34, 51, 68, 85, 102, 119, 6]);
+    assert_eq!(value.android_packet().as_slice(), &[0, 0, 0, 1, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5, 145, 34, 51, 68, 85, 102, 119, 6]);
 }
 
 impl crate::VaultProtectedSnapshot {
@@ -885,17 +970,17 @@ const _: () = {
 #[test]
 fn sentinel_protectedsnapshot() {
     let value = crate::VaultProtectedSnapshot {
-        ticket: 1234605616436508416,
-        intent: 270544961,
+        ticket: 10457977653291284224,
+        intent: 2418028609,
         phase: 270544962,
-        action: 270544963,
+        action: 2418028611,
         revision: 270544964,
-        outcome: 270544965,
+        outcome: 2418028613,
         flags: 270544966,
         deadline_ms: 1234605616436508423,
-        retry_delay_ms: 1234605616436508424,
+        retry_delay_ms: 10457977653291284232,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 17, 34, 51, 68, 85, 102, 119, 8]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 145, 34, 51, 68, 85, 102, 119, 8]);
 }
 
 impl crate::VaultSwitchSnapshot {
@@ -937,17 +1022,17 @@ const _: () = {
 #[test]
 fn sentinel_switchsnapshot() {
     let value = crate::VaultSwitchSnapshot {
-        ticket: 1234605616436508416,
-        target: 270544961,
+        ticket: 10457977653291284224,
+        target: 2418028609,
         phase: 270544962,
-        action: 270544963,
+        action: 2418028611,
         revision: 270544964,
-        outcome: 270544965,
+        outcome: 2418028613,
         flags: 270544966,
         deadline_ms: 1234605616436508423,
-        retry_delay_ms: 1234605616436508424,
+        retry_delay_ms: 10457977653291284232,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 17, 34, 51, 68, 85, 102, 119, 8]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 145, 34, 51, 68, 85, 102, 119, 8]);
 }
 
 impl crate::VaultRevealSnapshot {
@@ -989,17 +1074,17 @@ const _: () = {
 #[test]
 fn sentinel_revealsnapshot() {
     let value = crate::VaultRevealSnapshot {
-        ticket: 1234605616436508416,
-        intent: 270544961,
+        ticket: 10457977653291284224,
+        intent: 2418028609,
         phase: 270544962,
-        action: 270544963,
+        action: 2418028611,
         revision: 270544964,
-        outcome: 270544965,
+        outcome: 2418028613,
         flags: 270544966,
         deadline_ms: 1234605616436508423,
-        retry_delay_ms: 1234605616436508424,
+        retry_delay_ms: 10457977653291284232,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 17, 34, 51, 68, 85, 102, 119, 8]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 17, 34, 51, 68, 85, 102, 119, 7, 145, 34, 51, 68, 85, 102, 119, 8]);
 }
 
 impl crate::VaultCameraSnapshot {
@@ -1038,16 +1123,16 @@ const _: () = {
 #[test]
 fn sentinel_camerasnapshot() {
     let value = crate::VaultCameraSnapshot {
-        ticket: 1234605616436508416,
+        ticket: 10457977653291284224,
         consumer_epoch: 1234605616436508417,
         phase: 270544962,
-        purpose: 270544963,
+        purpose: 2418028611,
         actions: 270544964,
-        refusal: 270544965,
+        refusal: 2418028613,
         revision: 270544966,
-        fault: 270544967,
+        fault: 2418028615,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 17, 34, 51, 68, 85, 102, 119, 1, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 16, 32, 48, 71]);
+    assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 17, 34, 51, 68, 85, 102, 119, 1, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 144, 32, 48, 71]);
 }
 
 impl crate::VaultCameraFrameResult {
@@ -1105,19 +1190,19 @@ const _: () = {
 fn sentinel_cameraframeresult() {
     let value = crate::VaultCameraFrameResult {
         status: 270544960,
-        effects: 270544961,
+        effects: 2418028609,
         dirty_owners: 270544962,
-        reply: 270544963,
+        reply: 2418028611,
         flags: 270544964,
         ticket: 1234605616436508421,
-        wake_ms: 1234605616436508422,
-        outcome: 270544967,
+        wake_ms: 10457977653291284230,
+        outcome: 2418028615,
         error: 270544968,
-        error_status: 270544969,
+        error_status: 2418028617,
         purpose: 270544970,
         claim: 1234605616436508427,
         unique_fragments: 270544972,
-        expected_fragments: 270544973,
+        expected_fragments: 2418028621,
     };
-    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5, 17, 34, 51, 68, 85, 102, 119, 6, 16, 32, 48, 71, 16, 32, 48, 72, 16, 32, 48, 73, 16, 32, 48, 74, 17, 34, 51, 68, 85, 102, 119, 11, 16, 32, 48, 76, 16, 32, 48, 77]);
+    assert_eq!(value.android_packet().as_slice(), &[16, 32, 48, 64, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 17, 34, 51, 68, 85, 102, 119, 5, 145, 34, 51, 68, 85, 102, 119, 6, 144, 32, 48, 71, 16, 32, 48, 72, 144, 32, 48, 73, 16, 32, 48, 74, 17, 34, 51, 68, 85, 102, 119, 11, 16, 32, 48, 76, 144, 32, 48, 77]);
 }

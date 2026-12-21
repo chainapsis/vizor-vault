@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
 /** Nonsecret selected-slot cache. No file alias or account list can leak another wallet. */
@@ -39,7 +38,7 @@ internal class WalletPresentation(
             if (length > 128) throw VaultFailure(VaultFailureCode.CORRUPT)
             val name = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes, 2, length)).toString()
+                .decode(bytes.packetReader(2, length)).toString()
             val month = if (bytes[133] == 1.toByte()) String(bytes, 134, 7, Charsets.US_ASCII) else null
             val session = bytes.copyOfRange(141, 149)
             if (session.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.CORRUPT)
@@ -73,7 +72,7 @@ internal class WalletPresentation(
                 Charsets.UTF_8.newDecoder()
                     .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                     .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                    .decode(java.nio.ByteBuffer.wrap(bytes, 10, bytes.size - 10)).toString()
+                    .decode(bytes.packetReader(10)).toString()
             } catch (_: java.nio.charset.CharacterCodingException) {
                 throw VaultFailure(VaultFailureCode.CORRUPT)
             }

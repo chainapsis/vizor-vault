@@ -1220,9 +1220,22 @@ def packet_assertions(packet):
     checks = [f'_Static_assert(sizeof({name}) == {packet["c_size"]}, "{name}");']
     native = wire = 0
     seen = set()
+    if name == "VaultNetworkSwitchResult":
+        expected = ["status", *(f"token[{i}]" for i in range(32)), "requires_read"]
+        assert [field["name"] for field in packet["fields"]] == expected
+        checks.append('_Static_assert(sizeof(VaultNativeToken) == 32, "token");')
+    if name == "VaultRevealReadResult":
+        assert len(data) == 12
+        checks.append('_Static_assert(offsetof(VaultRevealReadResult, bytes_written) == 16, "C-only length");')
+        checks.append('_Static_assert(sizeof(((VaultRevealReadResult*)0)->bytes_written) == sizeof(size_t), "length");')
     for field in packet["fields"]:
         key, width, offset = field["name"], field["width"], field["offset"]
-        assert width in (4, 8) and offset >= wire and offset + width <= len(data)
+        if name == "VaultNetworkSwitchResult" and key.startswith("token["):
+            assert width == 1 and offset == wire
+            key = key.replace("token[", "token.bytes[")
+        else:
+            assert width in (4, 8)
+        assert offset >= wire and offset + width <= len(data)
         assert not any(data[wire:offset]) and field["value"] not in seen
         seen.add(field["value"])
         wire = offset + width
@@ -1238,7 +1251,8 @@ def packet_assertions(packet):
 def check_packet_layouts():
     path = ROOT / "fixtures/hash-domains-v1/adapter-contracts/packet-sentinels.json"
     packets = json.loads(path.read_text())["packets"]
-    assert len({p["name"] for p in packets}) == len(packets) >= 25
+    assert len({p["name"] for p in packets}) == len(packets) >= 28
+    assert {"NetworkSwitchResult", "PassphraseContextStateResult", "RevealReadResult"} <= {p["name"] for p in packets}
     lines = ['#include <stddef.h>', '#include "vault_mobile.h"']
     for packet in packets:
         lines.extend(packet_assertions(packet))

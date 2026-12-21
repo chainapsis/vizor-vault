@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 
@@ -158,7 +157,7 @@ internal sealed class SigningRoundPackets(
     protected fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
         jsonDecoder?.invoke(bytes) ?: run {
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(bytes.packetReader()).toString()
         @Suppress("UNCHECKED_CAST")
         val result = jsonValue(JSONObject(text), 0) as? Map<String, Any?>
         result ?: fail(VaultFailureCode.NATIVE)
