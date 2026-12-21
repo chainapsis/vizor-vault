@@ -19,27 +19,27 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = 'adfcc041a80def21e0540ae48a28d0260ccf9234d52fa92c58174cf468e80c02'
+MANIFEST_SHA256 = '2620e45b1c07564c130c57b1ce0b4de1dc257a10f3584905d66ec7312f747ae6'
 REVIEW_ORACLE_SHA256 = 'afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363'
 CASES = (('at-source-limit',
   256,
   258,
-  148657,
-  'dade2fb4657ea5d8aabb8a1eae1eeea1988b3ea2bf46c240128d53e460bda75f',
+  252696,
+  'd358c6a3a413cdb0e0be60bd5bc4a50b2fd11e4627b732065b6acc133da99a4d',
   'review',
   False),
  ('over-source-limit',
   257,
   258,
-  149238,
-  '059205d118220da44aa72e3e05e5750853d531dc0af09bc250419dca6a219fcc',
+  253341,
+  'e1c3c60e4dedc916294132564649c57afbdda2450499b94cb140e4e977f6a737',
   'transport_limit',
   True),
  ('recovery-request',
   83,
   800,
-  137375,
-  'a49dead460807a4da141d81066920f9432bbc1b780ef565c40d67ea6733e1d87',
+  237525,
+  'cdea987b4f9efaa3e10d662d16001709ce1ad9fbf231e4f83e93dd2bcac4bb56',
   'review',
   False))
 
@@ -88,16 +88,16 @@ def validate_fixture_root(root):
     if inventory != expected_inventory or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Source-part fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 4 * 1024)
-    if len(manifest_data) != 2086 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 2038 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Source-part manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
         "requestBytes", "requestSha256", "requiredSignatures", "reviewOracleSha256",
         "sameCanonicalRequestForEveryCarrier", "schema", "scope", "sourceBuilder",
-        "sourceAccountExportSha256", "sourcePartLimit", "syntheticOnly", "urTypes",
+        "sourceAccountExportSha256", "sourcePartLimit", "syntheticOnly", "kinds",
     }
-    ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
+    kinds = manifest.get("kinds") if isinstance(manifest, dict) else None
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 256
@@ -112,18 +112,9 @@ def validate_fixture_root(root):
             or manifest.get("accountCommitment") != "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
-    if (not isinstance(ur_types, dict)
-            or set(ur_types) != {"account", "roundRequest", "roundResponse"}
-            or not isinstance(ur_types["account"], str)):
-        raise RuntimeError("Invalid source-part QR family manifest")
-    namespace = ur_types["account"].removesuffix("-account")
-    if (not 2 <= len(namespace) <= 8
-            or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
-                   for character in namespace)
-            or ur_types["account"] != f"{namespace}-account"
-            or ur_types["roundRequest"] != f"{namespace}-round-request"
-            or ur_types["roundResponse"] != f"{namespace}-round-response"):
-        raise RuntimeError("Invalid source-part request/response QR family pair")
+    if (kinds != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in kinds.values())):
+        raise RuntimeError("Invalid QR message kinds")
     records = manifest.get("cases")
     if not isinstance(records, list) or len(records) != len(CASES):
         raise RuntimeError("Invalid source-part case list")
@@ -140,18 +131,17 @@ def validate_fixture_root(root):
             raise RuntimeError(f"Source-part carrier changed for {name}")
         carrier = json.loads(frame_data)
         if (not isinstance(carrier, dict)
-                or set(carrier) != {"fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly", "urType"}
+                or set(carrier) != {"fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly", "kind"}
                 or carrier.get("schema") != "seal.source-part-carrier.v1"
                 or carrier.get("syntheticOnly") is not True
-                or carrier.get("urType") != ur_types["roundRequest"]
+                or carrier.get("kind") != kinds["roundRequest"]
                 or carrier.get("fragmentDataBytes") != fragment_bytes
                 or carrier.get("primarySourceParts") != count
                 or not isinstance(carrier.get("frames"), list) or len(carrier["frames"]) != count):
             raise RuntimeError(f"Invalid source-part carrier for {name}")
         for frame in carrier["frames"]:
-            if (not isinstance(frame, str)
-                    or not frame.startswith("VQ:08011004")
-                    or not 1 <= len(frame.encode("ascii")) <= 4096):
+            if (not isinstance(frame, list) or len(frame) > 1568 or frame[:4] != [8, 1, 16, 4]
+                    or any(type(b) is not int or not 0 <= b <= 255 for b in frame)):
                 raise RuntimeError(f"Invalid public QR fragment for {name}")
     request = regular_bytes(root / "request.pb", 128 * 1024)
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:

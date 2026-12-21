@@ -7,7 +7,7 @@ use super::*;
 use sha2::Digest as _;
 use std::path::Path;
 use vault_protocol::{
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, QrFrameEncoder, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 
@@ -220,7 +220,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|frame| frame.as_str().unwrap())
+        .map(|frame| serde_json::from_value::<Vec<u8>>(frame.clone()).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(manifest["schema"], "seal.source-part-boundary-fixtures.v2");
     assert_eq!(
@@ -235,8 +235,8 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     assert_eq!(manifest["sameCanonicalRequestForEveryCarrier"], true);
     assert_eq!(frame_set["schema"], "seal.source-part-carrier.v1");
     assert_eq!(
-        frame_set["urType"],
-        vault_protocol::UrMessageType::RoundRequest.as_str()
+        frame_set["kind"],
+        vault_protocol::MessageKind::RoundRequest as u32
     );
     assert_eq!(
         frame_set["primarySourceParts"],
@@ -260,7 +260,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
             .account_commitment
     );
     let mut reassembler =
-        vault_protocol::UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+        vault_protocol::QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     let mut completed = None;
     for (index, frame) in frames.iter().enumerate() {
         let status = reassembler
@@ -275,7 +275,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     };
     assert_eq!(*completed, request);
 
-    let first_fragment = frames[0];
+    let first_fragment = &frames[0];
     assert_eq!(
         manifest["cases"][0]["framesSha256"],
         hex::encode(sha2::Sha256::digest(FRAMES))
@@ -2608,7 +2608,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
 fn assert_decode_boundary_retains_predecessor(
     fixture: fn() -> (
         RoundScanBegin,
-        Vec<String>,
+        Vec<zeroize::Zeroizing<Vec<u8>>>,
         RoundResponseHandle,
         RoundTerminalCancelToken,
     ),
@@ -2734,7 +2734,7 @@ fn malformed_transport_and_concurrent_begin_retire_only_the_exact_scan() {
         Err(VaultNativeStatus::Pending)
     ));
     assert!(matches!(
-        scan_frame(&begun.scan, "VQ:0801100400"),
+        scan_frame(&begun.scan, &[8, 1, 16, 4, 0][..]),
         Err(VaultNativeStatus::InvalidInput)
     ));
     assert!(matches!(
@@ -2753,7 +2753,7 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
     )
     .unwrap();
     assert!(matches!(
-        scan_frame(&begun.scan, "ur:future-request/invalid"),
+        scan_frame(&begun.scan, b"not a frame"),
         Err(VaultNativeStatus::UnsupportedRequest)
     ));
     assert!(matches!(
@@ -2838,13 +2838,16 @@ fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     for (fragment, expected) in [
-        ("VQ:0801100400", VaultNativeStatus::InvalidInput),
+        (&[8, 1, 16, 4, 0][..], VaultNativeStatus::InvalidInput),
         (
-            "VQ:08011004180225ff12d941280130003a020000458bdead85",
+            &[
+                8, 1, 16, 4, 24, 2, 37, 255, 18, 217, 65, 40, 1, 48, 0, 58, 2, 0, 0, 69, 139, 222,
+                173, 133,
+            ][..],
             VaultNativeStatus::InvalidInput,
         ),
-        ("VQ:08021004", VaultNativeStatus::UnsupportedVersion),
-        ("VQ:080110ff", VaultNativeStatus::UnsupportedVersion),
+        (&[8, 2, 16, 4][..], VaultNativeStatus::UnsupportedVersion),
+        (&[8, 1, 16, 255][..], VaultNativeStatus::UnsupportedVersion),
     ] {
         let begun = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),

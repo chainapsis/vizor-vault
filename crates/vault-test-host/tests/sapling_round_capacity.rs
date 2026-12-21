@@ -205,7 +205,7 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         projection.canonical_bytes(),
         completed.canonical_response().len()
     );
-    let encoder = vault_protocol::UrFragmentEncoder::for_signing_round_response(
+    let encoder = vault_protocol::QrFrameEncoder::for_signing_round_response(
         response,
         policy::RESPONSE_FRAGMENT_BYTES,
     )

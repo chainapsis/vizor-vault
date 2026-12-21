@@ -4,7 +4,7 @@ use std::{
 };
 
 use pczt::Pczt;
-use vault_protocol::{Message, UrMessageType};
+use vault_protocol::{Message, MessageKind};
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -50,7 +50,7 @@ fn frozen_account_and_signing_envelopes_are_canonical_protobuf() {
     for path in paths {
         let bytes = fs::read(&path).unwrap();
         let kind = if path.file_name().unwrap() == "account-export.pb" {
-            UrMessageType::Account
+            MessageKind::Account
         } else if path
             .file_name()
             .unwrap()
@@ -58,7 +58,7 @@ fn frozen_account_and_signing_envelopes_are_canonical_protobuf() {
             .unwrap()
             .ends_with("-request.pb")
         {
-            UrMessageType::RoundRequest
+            MessageKind::RoundRequest
         } else {
             assert!(
                 path.file_name()
@@ -67,9 +67,9 @@ fn frozen_account_and_signing_envelopes_are_canonical_protobuf() {
                     .unwrap()
                     .ends_with("-response.pb")
             );
-            UrMessageType::RoundResponse
+            MessageKind::RoundResponse
         };
-        let decoded = Message::decode_for_ur_type(kind.as_str(), &bytes).unwrap();
+        let decoded = Message::decode_for_kind(kind, &bytes).unwrap();
         assert_eq!(decoded.encode().unwrap(), bytes, "{}", path.display());
     }
 }

@@ -33,10 +33,8 @@ pub fn verify_response_for_network(
             include_bytes!("../../../fixtures/native-vault-v2/mainnet/mainnet-proven.pczt"),
         ),
     };
-    let Message::AccountExport(account) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        account_bytes,
-    )?
+    let Message::AccountExport(account) =
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, account_bytes)?
     else {
         anyhow::bail!("account fixture")
     };

@@ -51,7 +51,10 @@ pub(crate) fn fragment_for_epoch(
     epoch: Option<u64>,
 ) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
-    if bytes.len() > MAX_FRAGMENT_BYTES {
+    if bytes.len() > MAX_FRAGMENT_BYTES
+        || (vault_protocol::is_protocol_frame(bytes)
+            && bytes.len() > vault_protocol::MAX_QR_FRAME_BYTES)
+    {
         return fragment_too_large(ticket);
     }
     let mut result = VaultLifecycleResult::new(0, 0);
@@ -121,61 +124,25 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS;
-    let ascii = bytes.iter().all(u8::is_ascii);
-    let bounded = bytes.len() <= MAX_FRAGMENT_BYTES;
-    let message_type = crate::native_ur_message_type(bytes);
-    if message_type == crate::UR_UNSUPPORTED_PROTOCOL {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedVersion,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    let round_request = vault_protocol::UrMessageType::RoundRequest as u32;
-    let is_request = ascii && bounded && message_type == round_request;
-    if ascii && bounded && message_type == round_request && address_only {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::Ok,
-            false,
-            FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
-        ));
-        result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if ascii
-        && bounded
-        && message_type != round_request
-        && message_type != vault_protocol::UrMessageType::Unknown as u32
-    {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if ascii
-        && bounded
-        && message_type == vault_protocol::UrMessageType::Unknown as u32
-        && bytes
-            .get(..3)
-            .is_some_and(|b| b.eq_ignore_ascii_case(b"VQ:"))
-    {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
+    let is_request = match crate::native_qr_frame_kind(bytes) {
+        kind if kind == vault_protocol::MessageKind::Unknown as u32 => false,
+        kind if kind == vault_protocol::MessageKind::RoundRequest as u32 && !address_only => true,
+        kind => {
+            let (status, code) = match kind {
+                crate::QR_UNSUPPORTED_PROTOCOL => {
+                    (VaultNativeStatus::UnsupportedVersion, FLOW_CODE_NONE)
+                }
+                request if request == vault_protocol::MessageKind::RoundRequest as u32 => (
+                    VaultNativeStatus::Ok,
+                    FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
+                ),
+                _ => (VaultNativeStatus::UnsupportedRequest, FLOW_CODE_NONE),
+            };
+            result.merge_scan(close_flow(&mut owner, status, false, code));
+            result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
+            return result;
+        }
+    };
     if is_request {
         if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
             flow.candidate = Some(Zeroizing::new(bytes.to_vec()));
@@ -191,7 +158,7 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     // Address classification for every other ASCII input.
-    if ascii {
+    if bytes.is_ascii() {
         let classified = address_api::classify_bytes(bytes);
         if classified.status != VaultNativeStatus::Ok {
             result.merge_scan(close_flow(
@@ -277,7 +244,7 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     // Non-ASCII text never selects; printable-invalid input may guide.
-    if bounded && bytes.iter().any(|byte| !(0x21..=0x7e).contains(byte)) {
+    if bytes.iter().any(|byte| !(0x21..=0x7e).contains(byte)) {
         result.merge_scan(set_guidance(
             &mut owner,
             ticket,

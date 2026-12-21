@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest, UrMessageType,
+    Message, MessageKind, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -336,8 +336,8 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
             Some("00".repeat(32).as_str())
         );
 
-        let Message::AccountExport(export) = Message::decode_for_ur_type(
-            UrMessageType::Account.as_str(),
+        let Message::AccountExport(export) = Message::decode_for_kind(
+            MessageKind::Account,
             &read_bound(&root, &manifest, "account"),
         )
         .unwrap() else {
@@ -424,8 +424,8 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
         &read_bound(&root, &manifest, "account.pb"),
     )
     .unwrap() else {

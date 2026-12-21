@@ -1755,7 +1755,7 @@ final class AppFlowUITests: XCTestCase {
     let expected = try XCTUnwrap(cases[profile])
     XCTAssertEqual(expected["schema"] as? String, "vault.recoverable-voting-app-review.v1")
     XCTAssertEqual(expected["sourceIndexSha256"] as? String,
-      "bf32bfd31141802155377beb1131bb9c96580aeb1642b6d70c4d5a0ca955a58a")
+      "ee3ddfdf970db582c8960e84bed465a2d514509879ac316d474e530259d11d5a")
     let delegated = try XCTUnwrap(expected["delegatedAmountZat"] as? Int64)
     let raw = try XCTUnwrap(expected["rawAmountZat"] as? Int64)
     let members = try XCTUnwrap(expected["memberCount"] as? Int)
@@ -2817,7 +2817,7 @@ final class AppFlowUITests: XCTestCase {
           Set(handoff.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network",
             "profile", "pocCommit", "pocTree", "companionCommit", "companionTree",
             "pairingSha256", "requestBytes", "requestSha256", "framesBytes", "framesSha256",
-            "frameCount", "urType", "fragmentBytes", "intervalMs", "expectedReview",
+            "frameCount", "kind", "fragmentBytes", "intervalMs", "expectedReview",
             "expectedReviewSha256"]),
           handoff["schema"] as? String == "vault.current-shared-app-handoff.v1",
           handoff["syntheticOnly"] as? Bool == true,
@@ -2839,7 +2839,7 @@ final class AppFlowUITests: XCTestCase {
           handoff["companionCommit"] as? String == marker["companionCommit"] as? String,
           handoff["companionTree"] as? String == marker["companionTree"] as? String,
           handoff["profile"] as? String == marker["profile"] as? String,
-          handoff["urType"] as? String == "bytes",
+          handoff["kind"] as? Int == 4,
           isCurrentSharedDigest(handoff["pairingSha256"]),
           isCurrentSharedDigest(handoff["requestSha256"]),
           isCurrentSharedDigest(handoff["framesSha256"]),

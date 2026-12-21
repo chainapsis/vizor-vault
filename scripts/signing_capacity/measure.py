@@ -61,7 +61,7 @@ def payment(n, linked=False):
                    responseParts=s.primary, responseShards=s.k, maxFrameBytes=max_frame,
                    primaryMs=s.primary * qr.INTERVAL_MS, slots=s.slots,
                    attempts=2 * s.slots, spareAttempts=qr.ATTEMPTS - 2 * s.slots,
-                   twoLoopTextBound=2 * s.slots * (3 + 2 * max_frame))
+                   twoLoopCostBound=2 * s.slots * qr.frame_cost(max_frame))
         if row["narrow"]:
             row["narrowParts"] = qr.request_schedule(request, qr.MOBILE).primary
     return row
@@ -108,7 +108,7 @@ def main():
         "scope": "synthetic wire lengths, cut masks and slot arithmetic only",
         "python": platform.python_version(),
         "transport": dict(bytes=qr.BODY, parts=qr.PARTS, unique=qr.UNIQUE,
-                          attempts=qr.ATTEMPTS, text=qr.TEXT, qrBytes=qr.QR_LIMIT,
+                          attempts=qr.ATTEMPTS, cost=qr.COST_LIMIT, qrBytes=qr.QR_LIMIT,
                           intervalMs=qr.INTERVAL_MS, dataGuard=qr.DATA_LIMIT,
                           frameGuard=qr.FRAME_LIMIT, mobile=qr.MOBILE, wide=qr.WIDE,
                           coarseLimit=qr.COARSE_LIMIT),

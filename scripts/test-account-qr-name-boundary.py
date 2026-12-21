@@ -25,7 +25,7 @@ def scanned(paths):
 class NameBoundary(unittest.TestCase):
     def test_account_name_reference_matches_the_wire_key(self):
         protocol = ROOT / 'crates/vault-protocol/PROTOCOL.md'
-        _, _, section = protocol.read_text().partition('### `vv-account`')
+        _, _, section = protocol.read_text().partition('### Account')
         schema = section.partition('\n#')[0]
         self.assertRegex(schema, r'(?m)^\| 21 \| text \| account name\b')
 
@@ -35,7 +35,7 @@ class NameBoundary(unittest.TestCase):
         architecture = ' '.join((ROOT / 'docs/ARCHITECTURE.md').read_text().split())
         self.assertIn(
             'Vault includes the [account name (key 21)]'
-            '(../crates/vault-protocol/PROTOCOL.md#vv-account) in every account QR',
+            '(../crates/vault-protocol/PROTOCOL.md#account) in every account QR',
             architecture,
         )
 

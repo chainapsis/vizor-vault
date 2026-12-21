@@ -333,19 +333,19 @@ abstract class GenerateE2eAssets : DefaultTask() {
             val appFaultRoot = faultSource.asFile
             val manifest = JsonSlurper().parse(appFaultRoot.resolve("manifest.json")) as Map<*, *>
             check(manifest.keys == setOf("schema", "synthetic", "publicTestMaterialOnly",
-                "requestUrType", "responseUrType", "fragmentDataBytes", "cases"))
+                "requestKind", "responseKind", "fragmentDataBytes", "cases"))
             check(manifest["schema"] == "vizor.signer-fault-fixtures.v1")
             check(manifest["synthetic"] == true && manifest["publicTestMaterialOnly"] == true)
-            val requestType = "vv-round-request"
-            val types = mapOf("account" to "vv-account", "roundRequest" to requestType,
-                "roundResponse" to "vv-round-response")
-            check(manifest["requestUrType"] == requestType && manifest["responseUrType"] == types["roundResponse"])
+            val requestType = 4
+            val types = mapOf("account" to 1, "roundRequest" to requestType,
+                "roundResponse" to 5)
+            check(manifest["requestKind"] == requestType && manifest["responseKind"] == types["roundResponse"])
             check(manifest["fragmentDataBytes"] == 200)
             val signing = signingRoundSource.get().asFile
-            check((JsonSlurper().parse(signing.resolve("index.json")) as Map<*, *>)["urTypes"] == types)
+            check((JsonSlurper().parse(signing.resolve("index.json")) as Map<*, *>)["kinds"] == types)
             project.providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let { staged ->
                 val published = JsonSlurper().parse(project.file(staged).resolve("protocol-v1-manifest.json")) as Map<*, *>
-                check(published["protocolNamespace"] == "vv" && published["urTypes"] == types)
+                check(published["protocolNamespace"] == "vv" && published["kinds"] == types)
             }
             val selected = mapOf(
                 "valid-current-request" to "accepted", "wrong-account-request" to "binding_mismatch",
@@ -357,9 +357,9 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 .joinToString("") { "%02x".format(it) }
             selected.forEach { (name, expected) ->
                 val item = cases.single { it["name"] == name }
-                check(item.keys == setOf("name", "expectation", "urType", "wireType", "payloadBytes",
+                check(item.keys == setOf("name", "expectation", "kind", "wireType", "payloadBytes",
                     "payloadSha256", "frameCount", "maximumFrameBytes", "framesJsonBytes", "framesSha256"))
-                check(item["expectation"] == expected && item["urType"] == requestType)
+                check(item["expectation"] == expected && item["kind"] == requestType)
                 check(item["wireType"] == if (name == "malformed-envelope") "raw-envelope" else "SigningRoundRequest")
                 val dir = appFaultRoot.resolve("signer/$name")
                 val payload = dir.resolve("payload.pb")
@@ -372,13 +372,12 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 }
                 val encoded = frames.readBytes()
                 check(item["framesJsonBytes"] == encoded.size && item["framesSha256"] == digest(encoded))
-                val parts = (JsonSlurper().parse(encoded) as List<*>).map { it as String }
+                val parts = (JsonSlurper().parse(encoded) as List<*>).map { it as List<*> }
                 check(parts.size in 2..128 && parts.size == item["frameCount"])
-                check(parts.maxOf { it.length } == item["maximumFrameBytes"])
+                check(parts.maxOf { it.size } == item["maximumFrameBytes"])
                 parts.forEach { part ->
-                    check(part.length <= 2048 && part.all { it.code in 33..126 })
-                    check(part.startsWith("VQ:08011004") && part.length % 2 == 1 &&
-                        part.drop(3).all { it in '0'..'9' || it in 'a'..'f' })
+                    check(part.size <= 1568 && part.all { it is Int && it in 0..255 })
+                    check(part.take(4) == listOf(8, 1, 16, 4))
                 }
             }
             files.sync {

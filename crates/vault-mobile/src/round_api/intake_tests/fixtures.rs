@@ -12,18 +12,18 @@ pub(super) fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
 }
 
-pub(super) fn fragments(request: &SigningRoundRequest) -> Vec<String> {
+pub(super) fn fragments(request: &SigningRoundRequest) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     fragments_with_size(request, 80)
 }
 
 pub(super) fn fragments_with_size(
     request: &SigningRoundRequest,
     fragment_data_bytes: usize,
-) -> Vec<String> {
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let mut encoder =
-        UrFragmentEncoder::for_signing_round_request(request, fragment_data_bytes).unwrap();
+        QrFrameEncoder::for_signing_round_request(request, fragment_data_bytes).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 

@@ -5,7 +5,7 @@ use super::{Admission, Error, Mode, Pin, Projection, Result};
 use crate::binary_qr;
 use crate::fixture::SYNTHETIC_VAULT_SEED;
 use vault_protocol::{
-    MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES, NetworkId, signing_limits::MAX_SIDE,
+    MAX_FRAGMENT_DATA_BYTES, MAX_QR_FRAME_BYTES, NetworkId, signing_limits::MAX_SIDE,
 };
 use vault_store::native_vault::VaultDraft;
 
@@ -99,7 +99,7 @@ impl SyntheticExport {
             max_side: 0,
         };
         for part in &parts {
-            if part.len() > MAX_UR_FRAGMENT_BYTES
+            if part.len() > MAX_QR_FRAME_BYTES
                 || self.body.len().div_ceil(frames) > MAX_FRAGMENT_DATA_BYTES
             {
                 return Err(Error::Limit);
@@ -108,7 +108,7 @@ impl SyntheticExport {
             if qr.width() > MAX_SIDE {
                 return Err(Error::Limit);
             }
-            density.max_fragment_bytes = density.max_fragment_bytes.max((part.len() - 3) / 2);
+            density.max_fragment_bytes = density.max_fragment_bytes.max(part.len());
             density.max_side = density.max_side.max(qr.width());
         }
         if binary_qr::reconstruct(&parts).map_err(|_| Error::Format)? != self.body() {

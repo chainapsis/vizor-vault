@@ -9,7 +9,7 @@ use crate::pq_transparent_api::AFTER_PQ_DERIVATION;
 use serde_json::Value;
 use vault_core::bonsai::PqError;
 use vault_protocol::{
-    AccountExport, UrMessageType,
+    AccountExport, MessageKind,
     pq_keys::{ACCOUNT_QR_PQ_KEYS, AccountPqKeys},
 };
 use vault_store::{
@@ -153,7 +153,7 @@ fn derived(passphrase: Option<&str>) -> AccountPqKeys {
 /// The account a QR carries, from the bytes whose display was shown.
 fn decoded(bytes: &[u8]) -> AccountExport {
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes).unwrap()
+        Message::decode_for_kind(MessageKind::Account, bytes).unwrap()
     else {
         panic!("an account")
     };

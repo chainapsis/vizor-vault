@@ -2,18 +2,20 @@
 
 use super::*;
 
-pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
+pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>) {
     let (_selection, request, begun) = begin_base();
     (begun, fragments(&request))
 }
 
-pub(crate) fn abi_unified_fragments(fragment_data_bytes: usize) -> Vec<String> {
+pub(crate) fn abi_unified_fragments(
+    fragment_data_bytes: usize,
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     fragments_with_size(&request, fragment_data_bytes)
 }
 
-pub(crate) fn abi_unified_single_fragment() -> String {
+pub(crate) fn abi_unified_single_fragment() -> zeroize::Zeroizing<Vec<u8>> {
     let selection = install_base_selection();
     let child = SigningRequest::new(
         RequestId::new([0xa1; 32]),
@@ -34,12 +36,14 @@ pub(crate) fn abi_unified_single_fragment() -> String {
     fragments.into_iter().next().unwrap()
 }
 
-pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn abi_begin_fragments_and_record()
+-> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
     let (selection, request, begun) = begin_base();
     (begun, fragments(&request), selection.payload.to_vec())
 }
 
-pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn abi_begin_app_fragments_and_record()
+-> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
     let selection = install_base_selection();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
     let begun = scan_begin(
@@ -54,8 +58,11 @@ pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<Strin
     )
 }
 
-pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
--> (RoundScanBegin, [Vec<String>; 2], Vec<u8>) {
+pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record() -> (
+    RoundScanBegin,
+    [Vec<zeroize::Zeroizing<Vec<u8>>>; 2],
+    Vec<u8>,
+) {
     let selection = install_base_selection();
     let first = app_fixture_request("base-owned-transparent-two-round", 0);
     let second = app_fixture_request("base-owned-transparent-two-round", 1);
@@ -74,7 +81,8 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
     )
 }
 
-pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn abi_begin_nonfinal_fragments_and_record()
+-> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
     let selection = install_base_selection();
     let request = independent_rounds().first;
     let begun = scan_begin(
@@ -127,7 +135,7 @@ pub(crate) fn abi_release_redisplay_pause() {
 
 pub(crate) fn abi_next_request_successor() -> (
     RoundScanBegin,
-    Vec<String>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
     RoundResponseHandle,
     RoundTerminalCancelToken,
 ) {
@@ -152,7 +160,7 @@ pub(crate) fn abi_next_request_successor() -> (
 
 pub(crate) fn abi_next_request_replay() -> (
     RoundScanBegin,
-    Vec<String>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
     RoundResponseHandle,
     RoundTerminalCancelToken,
 ) {
@@ -176,7 +184,7 @@ pub(crate) fn abi_next_request_replay() -> (
 
 pub(crate) fn abi_next_request_replacement() -> (
     RoundScanBegin,
-    Vec<String>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
     RoundResponseHandle,
     RoundTerminalCancelToken,
 ) {

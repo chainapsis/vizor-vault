@@ -8,8 +8,8 @@ fn profile() -> QrTransportProfile {
         frame_interval: Duration::from_millis(200),
         max_source_parts: 128,
         max_transport_bytes: 70 * 1024,
-        max_fragment_utf8_bytes: 4096,
-        max_renderable_qr_utf8_bytes: 2331,
+        max_frame_bytes: 4096,
+        max_renderable_qr_bytes: 2331,
         max_unique_fragments: 256,
         max_ingest_attempts: 512,
         max_cumulative_fragment_bytes: 512 * 1024,
@@ -45,17 +45,17 @@ fn transport_budget_admits_request_without_charging_proved_pczt() {
 
 #[test]
 fn fragment_and_accumulator_limits_are_independent() {
-    assert!(profile().check_fragment_utf8(4096).is_ok());
+    assert!(profile().check_frame_size(4096).is_ok());
     assert_eq!(
-        profile().check_fragment_utf8(4097),
-        Err(ResourcePolicyError::FragmentUtf8Limit {
+        profile().check_frame_size(4097),
+        Err(ResourcePolicyError::FrameSizeLimit {
             required: 4097,
             maximum: 4096,
         })
     );
-    assert!(profile().check_renderable_qr_utf8(2331).is_ok());
+    assert!(profile().check_renderable_qr_size(2331).is_ok());
     assert_eq!(
-        profile().check_renderable_qr_utf8(2332),
+        profile().check_renderable_qr_size(2332),
         Err(ResourcePolicyError::RenderableQrLimit {
             required: 2332,
             maximum: 2331,

@@ -36,9 +36,9 @@ def write_frozen_root(root, files):
     (root / "protocol-v1-manifest.json").write_text(json.dumps({
         "schema": "vizor.vault-protocol-fixtures.v1",
         "protocolNamespace": "vv",
-        "urTypes": {
-            "account": "vv-account", "roundRequest": "vv-round-request",
-            "roundResponse": "vv-round-response",
+        "kinds": {
+            "account": 1, "roundRequest": 4,
+            "roundResponse": 5,
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
@@ -306,7 +306,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             current = json.loads(path.read_text())
             for key, name in [("signRequest", "vv-sign-request"), ("batchResponse", "vv-batch-response")]:
                 value = copy.deepcopy(current)
-                value["urTypes"][key] = name
+                value["kinds"][key] = name
                 path.write_text(json.dumps(value))
                 with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "manifest identity"):
                     self.run_packaging(root / "build", staged_root=staged)
@@ -450,11 +450,11 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 carrier = json.loads(raw)
                 self.assertEqual(carrier["primarySourceParts"], count)
                 self.assertEqual(carrier["fragmentDataBytes"], record["fragmentDataBytes"])
-                self.assertEqual(carrier["urType"], "vv-round-request")
+                self.assertEqual(carrier["kind"], 4)
                 self.assertEqual(len(carrier["frames"]), count)
                 for frame in carrier["frames"]:
-                    self.assertTrue(frame.startswith("VQ:08011004"))
-                    self.assertLessEqual(len(frame.encode("ascii")), 4096)
+                    self.assertEqual(frame[:4], [8, 1, 16, 4])
+                    self.assertLessEqual(len(bytes(frame)), 1568)
             review_bytes = (fixture / "expected-review-oracle.json").read_bytes()
             self.assertEqual(hashlib.sha256(review_bytes).hexdigest(), expected["reviewOracleSha256"])
             review = json.loads(review_bytes)

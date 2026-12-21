@@ -6,7 +6,7 @@ use crate::{
     viewing_api::{auto_lock::AUTO_LOCK_DELAYS_SECONDS, privacy},
     wallet_api,
 };
-use vault_protocol::{NetworkId, UrMessageType};
+use vault_protocol::{MessageKind, NetworkId};
 use vault_store::multi_wallet::{ActivityKind, CredentialMethod};
 
 struct Enum {
@@ -20,16 +20,16 @@ struct Enum {
 fn enums() -> [Enum; 9] {
     [
         Enum {
-            swift: Some(("VaultUrMessageType", "UInt32")),
-            kotlin: Some(("VaultUrMessageType", "nativeValue", "Int")),
+            swift: Some(("VaultMessageKind", "UInt32")),
+            kotlin: Some(("VaultMessageKind", "nativeValue", "Int")),
             rows: vec![
-                ("UNKNOWN", UrMessageType::Unknown as u64),
-                ("ACCOUNT", UrMessageType::Account as u64),
-                ("ROUND_REQUEST", UrMessageType::RoundRequest as u64),
-                ("ROUND_RESPONSE", UrMessageType::RoundResponse as u64),
+                ("UNKNOWN", MessageKind::Unknown as u64),
+                ("ACCOUNT", MessageKind::Account as u64),
+                ("ROUND_REQUEST", MessageKind::RoundRequest as u64),
+                ("ROUND_RESPONSE", MessageKind::RoundResponse as u64),
                 (
                     "UNSUPPORTED_PROTOCOL",
-                    crate::UR_UNSUPPORTED_PROTOCOL.into(),
+                    crate::QR_UNSUPPORTED_PROTOCOL.into(),
                 ),
             ],
         },

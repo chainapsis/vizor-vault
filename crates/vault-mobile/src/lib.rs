@@ -190,7 +190,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use vault_protocol::{Message, NetworkId, UrMessageType};
+use vault_protocol::{Message, MessageKind, NetworkId};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -261,43 +261,44 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
     )
 }
 
-/// Classify the bounded QR bridge header. Code 8 indicates an unsupported
+/// Classify the bounded QR frame header. Code 8 indicates an unsupported
 /// frame version or kind. No payload is read or accepted by this operation.
 ///
 /// # Safety
 /// `data` must remain valid, readable, and unchanged for `len` bytes during
 /// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn vault_qr_frame_kind(data: *const u8, len: usize) -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
         if data.is_null() || len == 0 {
-            return vault_protocol::UrMessageType::Unknown as u32;
+            return vault_protocol::MessageKind::Unknown as u32;
         }
         // SAFETY: The caller keeps `len` readable bytes alive. Only the bounded
         // header is inspected; this classifier never reads or copies the body.
         let bytes = unsafe {
-            std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES))
+            std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_FRAME_HEADER_BYTES))
         };
-        native_ur_message_type(bytes)
+        native_qr_frame_kind(bytes)
     }))
-    .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
+    .unwrap_or(vault_protocol::MessageKind::Unknown as u32)
 }
 
-// Native message types that `UrMessageType` does not have.
-pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
+// Text classification includes overlong addresses so the UI can explain rejections.
+pub(crate) const MAX_ADDRESS_SCAN_INPUT_BYTES: usize = 4096;
 
-pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
-    match vault_protocol::ur_message_type_bytes(bytes) {
-        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
-            UR_UNSUPPORTED_PROTOCOL
-        }
+// Native message types that `MessageKind` does not have.
+pub(crate) const QR_UNSUPPORTED_PROTOCOL: u32 = 8;
+
+pub(crate) fn native_qr_frame_kind(bytes: &[u8]) -> u32 {
+    match vault_protocol::frame_kind(bytes) {
+        MessageKind::Unknown if vault_protocol::is_protocol_frame(bytes) => QR_UNSUPPORTED_PROTOCOL,
         kind => kind as u32,
     }
 }
 
-pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
-    match native_ur_message_type(fragment.as_bytes()) {
-        UR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
+pub(crate) fn unsupported_request_status(fragment: &[u8]) -> VaultNativeStatus {
+    match native_qr_frame_kind(fragment) {
+        QR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
         _ => VaultNativeStatus::UnsupportedRequest,
     }
 }

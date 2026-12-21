@@ -36,8 +36,8 @@ fn generated_fixture_pins_exact_boundaries_and_economic_review() {
         "exact unchanged test-immediate-17 producer request"
     );
 
-    let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
+    let Message::SigningRoundRequest(round) = Message::decode_for_kind(
+        vault_protocol::MessageKind::RoundRequest,
         &fs::read(destination.join("pczt-at-limit/payload.pb")).unwrap(),
     )
     .unwrap() else {
@@ -71,8 +71,8 @@ fn generation_is_deterministic_and_never_replaces_a_destination() {
 #[test]
 fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
     let source = NativeImmediateCase::TestnetSeventeen;
-    let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
+    let Message::SigningRoundRequest(round) = Message::decode_for_kind(
+        vault_protocol::MessageKind::RoundRequest,
         source.request_bytes(),
     )
     .unwrap() else {
@@ -89,7 +89,7 @@ fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
     .unwrap();
     let recovery_frames =
         frames_for_raw_envelope(source.request_bytes(), RECOVERY_FRAGMENT_BYTES).unwrap();
-    let mut owner = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut owner = QrReassembler::new_for(MessageKind::RoundRequest);
     let mut terminal = None;
     for (index, frame) in oversized_frames.iter().enumerate() {
         match owner.receive(frame, Duration::from_millis(index as u64)) {

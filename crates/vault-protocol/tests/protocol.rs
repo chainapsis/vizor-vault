@@ -35,8 +35,8 @@ fn response(request: &SigningRequest) -> SigningResponse {
 mod qr_frame;
 use qr_frame::fragment;
 
-fn receive_all(fragments: impl IntoIterator<Item = String>) -> Message {
-    let mut reassembler = UrReassembler::new();
+fn receive_all(fragments: impl IntoIterator<Item = zeroize::Zeroizing<Vec<u8>>>) -> Message {
+    let mut reassembler = QrReassembler::new();
     let mut complete = None;
     for (index, fragment) in fragments.into_iter().enumerate() {
         match reassembler
@@ -52,13 +52,13 @@ fn receive_all(fragments: impl IntoIterator<Item = String>) -> Message {
 
 #[test]
 fn reject_removed_versions_and_text_frames_for_every_family() {
-    for kind in UrMessageType::ALL {
+    for kind in MessageKind::ALL {
         for version in [1, 2] {
-            assert!(Message::decode_for_ur_type(kind.as_str(), &[8, version]).is_err());
+            assert!(Message::decode_for_kind(kind, &[8, version]).is_err());
         }
-        let legacy = format!("ur:{}/deadbeef", kind.as_str());
+        let legacy = b"VQ:08011004";
         assert_eq!(
-            UrReassembler::new_for(kind).receive(&legacy, Duration::ZERO),
+            QrReassembler::new_for(kind).receive(legacy, Duration::ZERO),
             Err(Error::UnsupportedRequest)
         );
     }
@@ -76,7 +76,7 @@ fn only_canonical_bounded_protobuf_is_accepted() {
     ] {
         let mut body = valid.clone();
         body.splice(..2, replacement);
-        assert!(Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body).is_err());
+        assert!(Message::decode_for_kind(MessageKind::RoundRequest, &body).is_err());
     }
 }
 
@@ -84,8 +84,7 @@ fn only_canonical_bounded_protobuf_is_accepted() {
 fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     let message = request(7, 257);
     let encoded = message.encode().unwrap();
-    let decoded =
-        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &encoded).unwrap();
+    let decoded = Message::decode_for_kind(MessageKind::RoundRequest, &encoded).unwrap();
     assert_eq!(decoded, message);
     let Message::SigningRoundRequest(decoded) = decoded else {
         panic!("wrong family")
@@ -95,7 +94,7 @@ fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     let mut tampered = encoded;
     *tampered.last_mut().unwrap() ^= 1;
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &tampered),
+        Message::decode_for_kind(MessageKind::RoundRequest, &tampered),
         Err(Error::RequestDigestMismatch),
     );
 }
@@ -112,7 +111,7 @@ fn account_export_commitment_is_recomputed_on_decode() {
     let mut encoded = Message::AccountExport(account).encode().unwrap();
     *encoded.last_mut().unwrap() ^= 1;
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded),
+        Message::decode_for_kind(MessageKind::Account, &encoded),
         Err(Error::AccountCommitmentMismatch),
     );
 }
@@ -190,13 +189,13 @@ fn protobuf_round_trips_single_and_reordered_multi_part_messages() {
         )
         .unwrap(),
     );
-    let single = encode_ur_fragments(&account).unwrap();
+    let single = encode_qr_frames(&account).unwrap();
     assert_eq!(single.len(), 1);
-    assert_eq!(ur_message_type(&single[0]), UrMessageType::Account);
+    assert_eq!(frame_kind(&single[0]), MessageKind::Account);
     assert_eq!(receive_all(single), account);
 
     let message = request(11, 3000);
-    let mut fragments = encode_ur_fragments(&message).unwrap();
+    let mut fragments = encode_qr_frames(&message).unwrap();
     assert!(fragments.len() > 1);
     fragments.reverse();
     assert_eq!(receive_all(fragments), message);
@@ -213,9 +212,9 @@ fn request_only_receiver_rejects_response_families_before_decode() {
             signature: [0x88; 64].into(),
         }],
     );
-    let fragment = encode_ur_fragments(&response).unwrap().remove(0);
+    let fragment = encode_qr_frames(&response).unwrap().remove(0);
     assert_eq!(
-        UrReassembler::new_requests().receive(&fragment, Duration::ZERO),
+        QrReassembler::new_requests().receive(&fragment, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
 }
@@ -223,8 +222,8 @@ fn request_only_receiver_rejects_response_families_before_decode() {
 #[test]
 fn duplicate_is_accepted_without_advancing_unique_count() {
     let message = request(12, 3000);
-    let fragments = encode_ur_fragments(&message).unwrap();
-    let mut decoder = UrReassembler::new();
+    let fragments = encode_qr_frames(&message).unwrap();
+    let mut decoder = QrReassembler::new();
     assert!(matches!(
         decoder.receive(&fragments[0], Duration::ZERO).unwrap(),
         ReceiveStatus::Incomplete {
@@ -246,9 +245,9 @@ fn duplicate_is_accepted_without_advancing_unique_count() {
 #[test]
 fn mixed_sessions_fail_and_the_receiver_can_restart() {
     let first_message = request(20, 3000);
-    let first = encode_ur_fragments(&first_message).unwrap();
-    let second = encode_ur_fragments(&request(21, 3000)).unwrap();
-    let mut decoder = UrReassembler::new();
+    let first = encode_qr_frames(&first_message).unwrap();
+    let second = encode_qr_frames(&request(21, 3000)).unwrap();
+    let mut decoder = QrReassembler::new();
     decoder.receive(&first[0], Duration::ZERO).unwrap();
     assert_eq!(
         decoder.receive(&second[1], Duration::from_secs(1)),
@@ -269,9 +268,9 @@ fn mixed_sessions_fail_and_the_receiver_can_restart() {
 
 #[test]
 fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
-    let first = fragment(UrMessageType::RoundRequest, 0, 2, 4, 7, &[1, 2]);
-    let second = fragment(UrMessageType::RoundRequest, 1, 2, 4, 7, &[3, 4]);
-    let mut decoder = UrReassembler::new();
+    let first = fragment(MessageKind::RoundRequest, 0, 2, 4, 7, &[1, 2]);
+    let second = fragment(MessageKind::RoundRequest, 1, 2, 4, 7, &[3, 4]);
+    let mut decoder = QrReassembler::new();
     assert!(matches!(
         decoder.receive(&first, Duration::ZERO).unwrap(),
         ReceiveStatus::Incomplete { .. }
@@ -283,7 +282,7 @@ fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
 
     let accepted = request(23, 3000);
     let mut completed = None;
-    for (index, fragment) in encode_ur_fragments(&accepted).unwrap().iter().enumerate() {
+    for (index, fragment) in encode_qr_frames(&accepted).unwrap().iter().enumerate() {
         if let ReceiveStatus::Complete(message) = decoder
             .receive(fragment, Duration::from_secs(index as u64 + 2))
             .unwrap()
@@ -296,10 +295,10 @@ fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
 
 #[test]
 fn cancellation_discards_pending_session() {
-    let first = encode_ur_fragments(&request(25, 3000)).unwrap();
+    let first = encode_qr_frames(&request(25, 3000)).unwrap();
     let second_message = request(26, 3000);
-    let second = encode_ur_fragments(&second_message).unwrap();
-    let mut decoder = UrReassembler::new();
+    let second = encode_qr_frames(&second_message).unwrap();
+    let mut decoder = QrReassembler::new();
     decoder.receive(&first[0], Duration::ZERO).unwrap();
     decoder.cancel();
     let mut complete = None;
@@ -317,9 +316,9 @@ fn cancellation_discards_pending_session() {
 #[test]
 fn same_metadata_cannot_replace_a_source_or_repair_shard() {
     for first in [0, 2] {
-        let original = fragment(UrMessageType::RoundRequest, first, 2, 4, 7, &[1, 2]);
-        let conflicting = fragment(UrMessageType::RoundRequest, first, 2, 4, 7, &[1, 3]);
-        let mut decoder = UrReassembler::new();
+        let original = fragment(MessageKind::RoundRequest, first, 2, 4, 7, &[1, 2]);
+        let conflicting = fragment(MessageKind::RoundRequest, first, 2, 4, 7, &[1, 3]);
+        let mut decoder = QrReassembler::new();
         assert!(matches!(
             decoder.receive(&original, Duration::ZERO),
             Ok(ReceiveStatus::Incomplete { .. })
@@ -338,10 +337,10 @@ fn same_metadata_cannot_replace_a_source_or_repair_shard() {
 #[test]
 fn different_densities_cannot_disagree_about_an_overlapping_shard() {
     for first in [0, 4] {
-        let wide = fragment(UrMessageType::RoundRequest, first, 4, 8, 7, &[1, 2, 3, 4]);
-        let narrow = fragment(UrMessageType::RoundRequest, first + 1, 4, 8, 7, &[3, 4]);
-        let corrupt = fragment(UrMessageType::RoundRequest, first + 1, 4, 8, 7, &[3, 5]);
-        let mut decoder = UrReassembler::new();
+        let wide = fragment(MessageKind::RoundRequest, first, 4, 8, 7, &[1, 2, 3, 4]);
+        let narrow = fragment(MessageKind::RoundRequest, first + 1, 4, 8, 7, &[3, 4]);
+        let corrupt = fragment(MessageKind::RoundRequest, first + 1, 4, 8, 7, &[3, 5]);
+        let mut decoder = QrReassembler::new();
         decoder.receive(&wide, Duration::ZERO).unwrap();
         assert!(matches!(
             decoder.receive(&narrow, Duration::ZERO),
@@ -359,10 +358,10 @@ fn different_densities_cannot_disagree_about_an_overlapping_shard() {
 
 #[test]
 fn multipart_headers_and_piece_lengths_are_canonical() {
-    let valid = fragment(UrMessageType::RoundRequest, 0, 3, 7, 7, &[0xaa; 4]);
-    let mut raw = qr_frame_bytes(&valid).unwrap().to_vec();
+    let valid = fragment(MessageKind::RoundRequest, 0, 3, 7, 7, &[0xaa; 4]);
+    let mut raw = valid.clone();
     raw.truncate(raw.len() - 5);
-    let mut decoder = UrReassembler::new();
+    let mut decoder = QrReassembler::new();
     assert!(matches!(
         decoder.receive(&valid, Duration::ZERO),
         Ok(ReceiveStatus::Incomplete { .. })
@@ -374,32 +373,32 @@ fn multipart_headers_and_piece_lengths_are_canonical() {
         bytes.splice(5..6, invalid);
         assert_eq!(
             decoder.receive(&qr_frame::sealed(bytes), Duration::ZERO),
-            Err(Error::InvalidUrFraming)
+            Err(Error::InvalidQrFrame)
         );
     }
     for (first, n) in [(0, 3), (0, 5), (2, 8), (5, 8), (6, 4)] {
-        let invalid = fragment(UrMessageType::RoundRequest, first, 3, 7, 7, &vec![0xaa; n]);
+        let invalid = fragment(MessageKind::RoundRequest, first, 3, 7, 7, &vec![0xaa; n]);
         assert_eq!(
             decoder.receive(&invalid, Duration::ZERO),
-            Err(Error::InvalidUrFraming)
+            Err(Error::InvalidQrFrame)
         );
     }
 }
 
 #[test]
 fn framing_limits_are_enforced_for_typed_families() {
-    let mut decoder = UrReassembler::new();
+    let mut decoder = QrReassembler::new();
     assert_eq!(
-        decoder.receive("not-a-ur", Duration::ZERO),
+        decoder.receive(b"not-a-ur", Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
     assert_eq!(
-        decoder.receive("ur:bytes/deadbeef", Duration::ZERO),
+        decoder.receive(b"ur:bytes/deadbeef", Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
 
     let over_count = fragment(
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         1,
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1,
         1,
@@ -413,21 +412,21 @@ fn framing_limits_are_enforced_for_typed_families() {
         )),
     );
 
-    let oversized = "x".repeat(MAX_UR_FRAGMENT_BYTES + 1);
+    let oversized = vec![0; MAX_QR_FRAME_BYTES + 1];
     assert_eq!(
         decoder.receive(&oversized, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
     assert!(matches!(
-        UrFragmentEncoder::new(&request(1, MAX_PCZT_BYTES), 2),
+        QrFrameEncoder::new(&request(1, MAX_PCZT_BYTES), 2),
         Err(Error::FragmentCountLimit(value)) if value > MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS
     ));
 }
 
 #[test]
 fn timeout_and_clock_regression_reset_pending_sessions() {
-    let fragments = encode_ur_fragments(&request(40, 3000)).unwrap();
-    let mut decoder = UrReassembler::new();
+    let fragments = encode_qr_frames(&request(40, 3000)).unwrap();
+    let mut decoder = QrReassembler::new();
     decoder.receive(&fragments[0], Duration::ZERO).unwrap();
     assert_eq!(
         decoder.receive(&fragments[1], SESSION_TIMEOUT),
@@ -445,8 +444,8 @@ fn timeout_and_clock_regression_reset_pending_sessions() {
 
 #[test]
 fn untimed_session_keeps_clock_and_ingest_guards() {
-    let fragments = encode_ur_fragments(&request(42, 3000)).unwrap();
-    let mut decoder = UrReassembler::new_untimed();
+    let fragments = encode_qr_frames(&request(42, 3000)).unwrap();
+    let mut decoder = QrReassembler::new_untimed();
     let started = Duration::from_secs(10);
     decoder.receive(&fragments[0], started).unwrap();
     assert!(matches!(
@@ -466,13 +465,11 @@ fn untimed_session_keeps_clock_and_ingest_guards() {
 
 #[test]
 fn malformed_frame_checksum_is_rejected() {
-    let mut fragment = encode_ur_fragments(&request(60, 3000)).unwrap()[0].clone();
-    let replacement = if fragment.ends_with('a') { 'b' } else { 'a' };
-    fragment.pop();
-    fragment.push(replacement);
+    let mut fragment = encode_qr_frames(&request(60, 3000)).unwrap()[0].clone();
+    *fragment.last_mut().unwrap() ^= 1;
     assert_eq!(
-        UrReassembler::new().receive(&fragment, Duration::ZERO),
-        Err(Error::InvalidUrFraming),
+        QrReassembler::new().receive(&fragment, Duration::ZERO),
+        Err(Error::InvalidQrFrame),
     );
 }
 
@@ -500,18 +497,16 @@ fn closed_protobuf_schema_refuses_unknown_information_and_family_confusion() {
         .unwrap(),
     );
     let original = with_information(request.encode().unwrap(), 22);
-    assert!(Message::decode_for_ur_type(request.ur_type(), &original).is_err());
+    assert!(Message::decode_for_kind(request.message_type(), &original).is_err());
     assert!(
-        UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &original, 128)
-            .is_err()
+        QrFrameEncoder::from_encoded_message(MessageKind::RoundRequest, &original, 128).is_err()
     );
-    for wrong in UrMessageType::ALL
+    for wrong in MessageKind::ALL
         .into_iter()
-        .filter(|kind| *kind != UrMessageType::RoundRequest)
+        .filter(|kind| *kind != MessageKind::RoundRequest)
     {
         assert!(
-            UrFragmentEncoder::from_encoded_message(wrong, &request.encode().unwrap(), 128)
-                .is_err()
+            QrFrameEncoder::from_encoded_message(wrong, &request.encode().unwrap(), 128).is_err()
         );
     }
     let account = Message::AccountExport(
@@ -525,10 +520,9 @@ fn closed_protobuf_schema_refuses_unknown_information_and_family_confusion() {
     );
     // Account field 24 now carries the binding, so an unpaired value fails.
     let orphan = with_information(account.encode().unwrap(), 24);
-    assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &orphan, 32).is_err());
+    assert!(QrFrameEncoder::from_encoded_message(MessageKind::Account, &orphan, 32).is_err());
     let account_original = with_information(account.encode().unwrap(), 25);
     assert!(
-        UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
-            .is_err()
+        QrFrameEncoder::from_encoded_message(MessageKind::Account, &account_original, 32).is_err()
     );
 }

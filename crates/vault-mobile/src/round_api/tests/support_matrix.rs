@@ -976,11 +976,11 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         )
         .unwrap()
     };
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 882).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_response(&response, 882).unwrap();
     let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
     let mut assembled = None;
     for i in 0..142 {
-        let fragment = encoder.next_fragment().unwrap();
+        let fragment = encoder.next_frame().unwrap();
         let qr = vault_test_host::binary_qr::render(&fragment).unwrap();
         let frame = response_frame(&handle, i).unwrap();
         let packed = frame.modules();

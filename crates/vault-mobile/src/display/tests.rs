@@ -92,7 +92,7 @@ fn owned_display_color_allocations_are_erased_after_account_rendering() {
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[test]
 fn owned_display_colors_are_erased_when_qr_geometry_is_rejected() {
-    let input = vault_protocol::qr_frame_text(&[0; 1250]).unwrap();
+    let input = [0; 1250];
     let (result, observed) = observe_display(|| signing_round_qr_frame(&input));
     assert!(matches!(result, Err(StableError::TransportLimit)));
     assert_eq!(observed.colors, 1);
@@ -344,17 +344,17 @@ fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
 /// Every fragment of one primary playback, checked against the frame that its slot
 /// shows: the original cycle, then the repair tail after the coarser cycles.
 fn primary_playback(
-    encoder: &UrFragmentEncoder,
+    encoder: &QrFrameEncoder,
     geometry: SigningRoundResponseGeometry,
     frame: &dyn Fn(usize) -> Result<SigningRoundQrFrame, StableError>,
-) -> Vec<String> {
+) -> Vec<Zeroizing<Vec<u8>>> {
     let count = geometry.fragment_count;
     let slots = 0..2 * count;
     let sequences = 1..=2 * count as u32;
-    let playback: Vec<String> = slots
+    let playback: Vec<Zeroizing<Vec<u8>>> = slots
         .zip(sequences)
         .map(|(slot, sequence)| {
-            let fragment = encoder.fragment_with_sequence(sequence).unwrap();
+            let fragment = encoder.frame_with_sequence(sequence).unwrap();
             let shown = frame(slot).unwrap();
             let drawn = signing_round_qr_frame(&fragment).unwrap();
             assert!(*shown.modules == *drawn.modules, "slot {slot}");
@@ -370,7 +370,7 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
     let response = one_signature_response();
     let geometry = signing_round_response_geometry(&response).unwrap();
     let encoder =
-        UrFragmentEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
+        QrFrameEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
             .unwrap();
     let playback = primary_playback(&encoder, geometry, &|slot| {
         signing_round_response_frame(&response, geometry, slot)
@@ -381,7 +381,7 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
     assert!(
         playback
             .iter()
-            .all(|frame| vault_protocol::ur_message_type(frame) == UrMessageType::RoundResponse)
+            .all(|frame| vault_protocol::frame_kind(frame) == MessageKind::RoundResponse)
     );
 }
 struct Misses(u64);
@@ -398,10 +398,10 @@ impl Misses {
 /// Frames received from `start` in a looping playback until the receiver completes,
 /// skipping those that `missed` drops.
 fn frames_until_complete<T>(
-    playback: &[String],
+    playback: &[Zeroizing<Vec<u8>>],
     start: usize,
     mut missed: impl FnMut(usize) -> bool,
-    mut receive: impl FnMut(&str) -> Option<T>,
+    mut receive: impl FnMut(&[u8]) -> Option<T>,
 ) -> (usize, T) {
     for shown in 1..=4 * playback.len() {
         let index = (start + shown - 1) % playback.len();
@@ -425,32 +425,34 @@ fn the_wallet_receivers_complete_from_repair_frames() {
     let pq = one_signature_response();
     let pq_geometry = signing_round_response_geometry(&pq).unwrap();
     let pq_encoder =
-        UrFragmentEncoder::for_signing_round_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
+        QrFrameEncoder::for_signing_round_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
     let pq_playback = primary_playback(&pq_encoder, pq_geometry, &|slot| {
         signing_round_response_frame(&pq, pq_geometry, slot)
     });
     let round = signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
     let round_geometry = signing_round_response_geometry(&round).unwrap();
     let round_encoder =
-        UrFragmentEncoder::for_signing_round_response(&round, SPEND_RESPONSE_FRAGMENT_BYTES)
-            .unwrap();
+        QrFrameEncoder::for_signing_round_response(&round, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
     let round_playback = primary_playback(&round_encoder, round_geometry, &|slot| {
         signing_round_response_frame(&round, round_geometry, slot)
     });
 
     // The receivers that Vizor Wallet uses, one per scan.
-    let pq_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
-        let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
-        frames_until_complete(playback, start, missed, |fragment| {
-            match receiver.receive(fragment, Duration::ZERO).unwrap() {
-                SigningRoundResponseReceiveStatus::Complete(value) => {
-                    Some(value.encode().unwrap().to_vec())
+    let pq_scan =
+        |playback: &[Zeroizing<Vec<u8>>], start, missed: &mut dyn FnMut(usize) -> bool| {
+            let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
+            frames_until_complete(playback, start, missed, |fragment| {
+                match receiver.receive(fragment, Duration::ZERO).unwrap() {
+                    SigningRoundResponseReceiveStatus::Complete(value) => {
+                        Some(value.encode().unwrap().to_vec())
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        })
-    };
-    let round_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
+            })
+        };
+    let round_scan = |playback: &[Zeroizing<Vec<u8>>],
+                      start,
+                      missed: &mut dyn FnMut(usize) -> bool| {
         let mut receiver = SigningRoundResponseReassembler::new_untimed();
         frames_until_complete(playback, start, missed, |fragment| {
             match receiver.receive(fragment, Duration::ZERO).unwrap() {
@@ -461,8 +463,9 @@ fn the_wallet_receivers_complete_from_repair_frames() {
     };
     let pq_bytes = pq.encode().unwrap().to_vec();
     let round_bytes = round.encode().unwrap();
-    type Scan<'a> = &'a dyn Fn(&[String], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
-    let cases: [(&[String], Scan<'_>, &[u8], usize); 2] = [
+    type Scan<'a> =
+        &'a dyn Fn(&[Zeroizing<Vec<u8>>], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
+    let cases: [(&[Zeroizing<Vec<u8>>], Scan<'_>, &[u8], usize); 2] = [
         (
             &pq_playback,
             &pq_scan,
@@ -514,7 +517,7 @@ fn the_wallet_receivers_complete_from_repair_frames() {
 
 #[test]
 fn the_widest_possible_repair_frame_fits_the_side_limit() {
-    let frame = vault_protocol::qr_frame_text(&[0; 882 + 32]).unwrap();
+    let frame = [0; 882 + 32];
     assert!(signing_round_qr_frame(&frame).unwrap().side <= MAX_SIDE);
 }
 
@@ -712,13 +715,11 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
     {
         assert_eq!(frames.len(), expected_count, "density {level}");
         let piece_size = encoded.len().div_ceil(expected_count);
-        let mut encoder = UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
+        let mut encoder = QrFrameEncoder::for_account_multipart(&message, piece_size).unwrap();
         assert_eq!(encoder.fragment_count(), expected_count);
         for frame in frames {
-            let fragment = encoder.next_fragment().unwrap();
-            let draw = |text: &str| QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
-            let qr = ur_qr_code(&fragment).unwrap();
-            assert!(qr.width() < draw(&fragment).width());
+            let fragment = encoder.next_frame().unwrap();
+            let qr = binary_qr_code(&fragment).unwrap();
             assert!(qr.width() <= MAX_SIDE);
             assert_eq!(frame["size"], qr.width());
             let modules = frame["modules"].as_str().unwrap();
@@ -782,7 +783,7 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
 fn account_rejects_undeclared_wallet_height() {
     let mut body = public_account_message(NetworkId::Mainnet).encode().unwrap();
     body.extend_from_slice(&vault_protocol::protobuf::encode(8, |w| w.number(22, 419200)).unwrap());
-    assert!(Message::decode_for_ur_type(UrMessageType::Account.as_str(), &body).is_err());
+    assert!(Message::decode_for_kind(MessageKind::Account, &body).is_err());
 }
 
 #[test]
@@ -1034,7 +1035,7 @@ fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_net
             };
             let before_commitment = account.account_commitment;
             assert_eq!(
-                Message::decode_for_ur_type(UrMessageType::Account.as_str(), &before)
+                Message::decode_for_kind(MessageKind::Account, &before)
                     .unwrap()
                     .encode()
                     .unwrap(),
@@ -1077,7 +1078,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
     assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
     let encoded = crate::current_account::encoded(ACCOUNT);
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &encoded).unwrap()
     else {
         panic!()
     };
@@ -1130,7 +1131,7 @@ fn response_geometry_matches_rendered_primary_and_widest_repair() {
         let actual = owner.geometry(bytes, response.limit()).unwrap();
         let frames = owner.encoder.fragment_count();
         let render = |sequence| {
-            let text = Zeroizing::new(owner.encoder.fragment_with_sequence(sequence).unwrap());
+            let text = Zeroizing::new(owner.encoder.frame_with_sequence(sequence).unwrap());
             signing_round_qr_frame(&text).unwrap()
         };
         let mut widest = 0;

@@ -12,7 +12,7 @@ impl RoundReassembler {
     }
     pub(super) fn receive(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
         self.0

@@ -797,9 +797,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
 
   #if DEBUG
   /// Test entry at the metadata output: same flag checks and same coordinator path.
-  func testInjectMetadataFragment(_ fragment: String) {
+  func testInjectMetadataFragment(_ fragment: [UInt8]) {
     precondition(Thread.isMainThread)
-    admitMetadataFragment(IOSQrPayload(bridge: fragment))
+    admitMetadataFragment(IOSQrPayload(bytes: fragment))
   }
   #endif
 

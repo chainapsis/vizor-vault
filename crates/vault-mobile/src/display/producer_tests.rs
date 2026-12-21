@@ -90,9 +90,8 @@ fn check_round(name: &str, request: SigningRoundRequest, review: &Value) {
         assert!(pczt::Pczt::parse(child.request().pczt()).is_ok());
     }
     let frames = [420, 882].map(|piece| {
-        let encoder = UrFragmentEncoder::for_signing_round_request(&decoded, piece).unwrap();
-        let frame =
-            vault_protocol::qr_frame_bytes(&encoder.fragment_with_sequence(1).unwrap()).unwrap();
+        let encoder = QrFrameEncoder::for_signing_round_request(&decoded, piece).unwrap();
+        let frame = encoder.frame_with_sequence(1).unwrap();
         // Read Frame.message_length independently of the encoder's splitting algorithm.
         assert_eq!(frame[4], 24);
         let mut length = 0usize;

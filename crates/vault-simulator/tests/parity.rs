@@ -10,7 +10,7 @@ use vault_core::{
     signing_account::SigningAccountContext,
 };
 use vault_protocol::{
-    ReviewHash, UrFragmentEncoder,
+    QrFrameEncoder, ReviewHash,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
 #[path = "../../test-support/current_account.rs"]
@@ -80,20 +80,20 @@ fn vote(index: usize, network: &str, account: &str, refusal: Option<&str>) {
     let fixture = &recoverable::FIXTURES[index];
     assert!(fixture.pairing != fixtures::FIXTURES[index].pairing);
     let request = recoverable::request(fixture);
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 420).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 420).unwrap();
     let n = encoder.fragment_count();
     assert!(n > 2);
-    let mut primary: Vec<_> = (0..n).map(|_| encoder.next_fragment().unwrap()).collect();
+    let mut primary: Vec<_> = (0..n).map(|_| encoder.next_frame().unwrap()).collect();
     primary.reverse();
     primary.pop(); // Lose primary number one and deliver a duplicate.
     primary.insert(0, primary[0].clone());
-    for (i, ur) in primary.iter().enumerate() {
-        let progress = peer.send(json!({"op":"feed","ur":ur}));
+    for (i, frame) in primary.iter().enumerate() {
+        let progress = peer.send(json!({"op":"feed","frame":frame}));
         assert_eq!(progress["event"], "progress");
         assert_eq!(progress["unique"], i.max(1) * encoder.packing());
     }
     for _ in 0..n {
-        let reviewed = peer.send(json!({"op":"feed","ur":encoder.next_fragment().unwrap()}));
+        let reviewed = peer.send(json!({"op":"feed","frame":encoder.next_frame().unwrap()}));
         if reviewed["event"] == "progress" {
             continue;
         }
@@ -124,7 +124,10 @@ fn vote(index: usize, network: &str, account: &str, refusal: Option<&str>) {
                 frame["code"]
             );
             if let SigningRoundResponseReceiveStatus::Complete(response) = decoder
-                .receive(frame["ur"].as_str().unwrap(), Duration::ZERO)
+                .receive(
+                    &serde_json::from_value::<Vec<u8>>(frame["frame"].clone()).unwrap(),
+                    Duration::ZERO,
+                )
                 .unwrap()
             {
                 assert_eq!(slot, count);
@@ -155,16 +158,20 @@ fn typed_refusals() {
             json!({"op":"verify_address","payload":"invalid"}),
             "InvalidInput",
         ),
-        (json!({"op":"feed","ur":"ur:unknown/abcd"}), "InvalidInput"),
+        (json!({"op":"feed","frame":[1,2,3]}), "InvalidInput"),
         (
-            json!({"op":"feed","ur":"VQ:08011005"}),
+            json!({"op":"feed","frame":[8,1,16,5]}),
             "UnsupportedRequest",
         ),
         (
-            json!({"op":"feed","ur":"x".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES+1)}),
+            json!({"op":"feed","frame":vec![8u8;vault_protocol::MAX_QR_FRAME_BYTES+1]}),
             "ResourceLimit",
         ),
-        (json!({"op":"feed","ur":"é"}), "InvalidInput"),
+        (json!({"op":"feed","frame":[255,0]}), "InvalidInput"),
+        (
+            json!({"op":"feed","frame":[8,1,16,127]}),
+            "UnsupportedVersion",
+        ),
     ] {
         let mut peer = Peer::open("testnet", "base");
         let reply = peer.send(command);

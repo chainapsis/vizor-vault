@@ -54,7 +54,7 @@ internal class ScriptedUnifiedNative(
     var cancelPending = false
     var hidden = false
     var replayCase: org.json.JSONObject? = null
-    var lastFragment: String? = null
+    var lastFragment: ByteArray? = null
     var nextGuidance = false
     var lastFlowFailure: Pair<Int, Int>? = null
     var coordinator: AndroidUnifiedScanCoordinator? = null
@@ -208,7 +208,7 @@ internal class ScriptedUnifiedNative(
         val replay = replayCase
         if (replay != null) {
             loadReplaySnapshot()
-            lastFragment = bytes.toString(Charsets.UTF_8)
+            lastFragment = bytes.copyOf()
             val recorded = replay.getJSONObject("fragmentResult")
             return LifecycleResult(effects = recorded.getInt("effects"), status = recorded.getInt("status"),
                 reply = recorded.getInt("reply"), flags = recorded.getInt("flags"))
@@ -525,8 +525,8 @@ class UnifiedScanCoordinatorTest {
         }
         fun command(method: String = "adoptUnifiedScan") =
             UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
-        fun frame(text: String = "VQ:08011004"): Boolean {
-            val accepted = coordinator.frame(checkNotNull(physical), text.encodeToByteArray())
+        fun frame(bytes: ByteArray = byteArrayOf(8, 1, 16, 4)): Boolean {
+            val accepted = coordinator.frame(checkNotNull(physical), bytes.copyOf())
             if (accepted && replayCase == null) coordinator.cameraFenced(alias)
             return accepted
         }
@@ -568,7 +568,8 @@ class UnifiedScanCoordinatorTest {
         val facts = root.getJSONObject("facts")
         assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
-        assertTrue(root.getString("singlePartRequest").startsWith("VQ:08011004"))
+        val first = root.getJSONArray("singlePartRequest")
+        assertEquals(listOf(8, 1, 16, 4), List(4) { first.getInt(it) })
         assertEquals(6, root.getJSONArray("cases").length())
     }
 
@@ -581,10 +582,12 @@ class UnifiedScanCoordinatorTest {
             val name = case.getString("name")
             val f = Fixture(replayCase = case)
             assertEquals(name, "scanning", f.start()["phase"])
-            val accepted = f.frame(case.getString("fragment"))
+            val raw = case.getJSONArray("fragment")
+            val fragment = ByteArray(raw.length()) { raw.getInt(it).toByte() }
+            val accepted = f.frame(fragment)
             val recorded = case.getJSONObject("fragmentResult")
             assertEquals(name, recorded.getInt("status") == 0 && recorded.getInt("reply") == CameraFrame.TERMINAL, accepted)
-            assertEquals(name, case.getString("fragment"), f.native.lastFragment)
+            assertTrue(name, fragment.contentEquals(f.native.lastFragment))
             val snap = case.getJSONObject("snapshot")
             val state = f.native.state(0)
             assertEquals(name, snap.getInt("phase"), state and 0xff)
@@ -671,7 +674,7 @@ class UnifiedScanCoordinatorTest {
     @Test fun guidanceFrameKeepsTheScannerOpenThroughTheBridge() {
         val f = Fixture(); f.start()
         f.native.nextGuidance = true
-        assertFalse("Guidance is not a terminal candidate", f.frame("unrelated"))
+        assertFalse("Guidance is not a terminal candidate", f.frame("unrelated".encodeToByteArray()))
         assertTrue(f.events.any { it["phase"] == "unsupported" })
         assertEquals(FlowCode.UNSUPPORTED_QR, f.native.guidance)
         assertTrue(f.coordinator.allowsCamera(f.alias))

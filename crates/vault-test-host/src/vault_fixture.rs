@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Result, ensure};
 use serde_json::json;
-use vault_protocol::{Message, NetworkId, UrFragmentEncoder};
+use vault_protocol::{Message, NetworkId, QrFrameEncoder};
 
 use crate::{
     fixture::{build_vault_fixture, build_vault_fixture_for_network, sha256},
@@ -35,17 +35,14 @@ fn generator_sources() -> serde_json::Value {
 }
 
 fn request_frames(request: &[u8]) -> Result<Vec<u8>> {
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
-        request,
-    )?;
+    let message = Message::decode_for_kind(vault_protocol::MessageKind::RoundRequest, request)?;
     ensure!(message.encode()? == request, "request is not canonical");
-    let mut encoder = UrFragmentEncoder::new(&message, REQUEST_FRAGMENT_DATA_BYTES)?;
+    let mut encoder = QrFrameEncoder::new(&message, REQUEST_FRAGMENT_DATA_BYTES)?;
     let count = encoder.fragment_count();
     let frames = (0..count)
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(serde_json::to_vec_pretty(&json!({
+    Ok(serde_json::to_vec(&json!({
         "synthetic": true,
         "message": "SigningRoundRequest",
         "maxFragmentDataBytes": REQUEST_FRAGMENT_DATA_BYTES,
@@ -219,25 +216,21 @@ mod tests {
             "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-response.pb"
         ));
-        let Message::AccountExport(account) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
-            account_bytes,
-        )
-        .unwrap() else {
+        let Message::AccountExport(account) =
+            Message::decode_for_kind(vault_protocol::MessageKind::Account, account_bytes).unwrap()
+        else {
             panic!("expected account export");
         };
-        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            request_bytes,
-        )
-        .unwrap() else {
+        let Message::SigningRoundRequest(round) =
+            Message::decode_for_kind(vault_protocol::MessageKind::RoundRequest, request_bytes)
+                .unwrap()
+        else {
             panic!("expected signing request");
         };
-        let Message::SigningRoundResponse(round_response) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundResponse.as_str(),
-            response_bytes,
-        )
-        .unwrap() else {
+        let Message::SigningRoundResponse(round_response) =
+            Message::decode_for_kind(vault_protocol::MessageKind::RoundResponse, response_bytes)
+                .unwrap()
+        else {
             panic!("expected signing response");
         };
         let request = round.children()[0].request();

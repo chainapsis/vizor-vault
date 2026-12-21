@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct NormalizedFrame {
     pub(super) bytes: Zeroizing<Vec<u8>>,
     pub(super) hash: [u8; 32],
+    pub(super) binary: bool,
     pub(super) empty: bool,
     pub(super) valid_utf8: bool,
     pub(super) non_ascii: bool,
@@ -10,18 +11,22 @@ pub(super) struct NormalizedFrame {
 }
 
 pub(super) fn normalize_frame(raw: &[u8]) -> NormalizedFrame {
-    let valid_utf8 = std::str::from_utf8(raw).is_ok();
-    let mut bytes = Zeroizing::new(raw.to_vec());
-    if raw.get(..3).is_some_and(|b| b.eq_ignore_ascii_case(b"VQ:")) {
-        bytes.make_ascii_lowercase();
-    }
+    let binary = vault_protocol::is_protocol_frame(raw);
+    let valid_utf8 = binary || std::str::from_utf8(raw).is_ok();
+    let bytes = Zeroizing::new(raw.to_vec());
     let empty = bytes.is_empty();
-    let non_ascii = bytes.iter().any(|byte| !byte.is_ascii());
-    let bounded = bytes.len() <= vault_protocol::MAX_UR_FRAGMENT_BYTES;
+    let non_ascii = !binary && !raw.is_ascii();
+    let bounded = bytes.len()
+        <= if binary {
+            vault_protocol::MAX_QR_FRAME_BYTES
+        } else {
+            crate::MAX_ADDRESS_SCAN_INPUT_BYTES
+        };
     let hash: [u8; 32] = Sha256::digest(bytes.as_slice()).into();
     NormalizedFrame {
         bytes,
         hash,
+        binary,
         empty,
         valid_utf8,
         non_ascii,
@@ -40,7 +45,7 @@ pub(super) enum FrameAction {
 pub(super) fn decide_frame(purpose: u32, frame: &NormalizedFrame) -> FrameAction {
     match purpose {
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => {
-            if frame.empty || !frame.valid_utf8 || frame.non_ascii {
+            if !frame.binary {
                 FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
             } else if !frame.bounded {
                 FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
@@ -62,7 +67,8 @@ pub(super) fn decide_frame(purpose: u32, frame: &NormalizedFrame) -> FrameAction
             }
         }
         VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => {
-            if frame.empty || !frame.valid_utf8 || frame.non_ascii || !frame.bounded {
+            if frame.binary || frame.empty || !frame.valid_utf8 || frame.non_ascii || !frame.bounded
+            {
                 FrameAction::Ignore
             } else {
                 FrameAction::Submit
@@ -334,19 +340,8 @@ pub(super) fn frame_inner(
         }
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => {
             let scan = round_scan.expect("validated round scan");
-            let text = match std::str::from_utf8(frame.bytes.as_slice()) {
-                Ok(text) => text,
-                Err(_) => {
-                    let mut result = frame_failure(
-                        VaultNativeStatus::Ok,
-                        VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME,
-                        claim.purpose,
-                    );
-                    result.claim = claim.token;
-                    return result;
-                }
-            };
-            match crate::round_api::scan_frame_for_epoch(&scan, text, Some(consumer_epoch)) {
+            match crate::round_api::scan_frame_for_epoch(&scan, &frame.bytes, Some(consumer_epoch))
+            {
                 Ok(result) => {
                     let (outcome, unique, expected, consumed) = match result.status {
                         crate::round_api::RoundScanFrameStatus::Refused { reply } => (
@@ -473,7 +468,7 @@ pub unsafe extern "C" fn vault_camera_frame_duplicate(
             || consumer_epoch == 0
             || bytes.is_null()
             || len == 0
-            || len > vault_protocol::MAX_UR_FRAGMENT_BYTES
+            || len > crate::MAX_ADDRESS_SCAN_INPUT_BYTES
         {
             return 0;
         }

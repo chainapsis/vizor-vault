@@ -172,13 +172,13 @@ fn combined_pczt_and_child_count_boundaries() {
                 assert_eq!(result, Err(Error::ResourceLimit), "{}", row.id);
             }
             let encoder =
-                UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &bytes, 600);
+                QrFrameEncoder::from_encoded_message(MessageKind::RoundRequest, &bytes, 600);
             if row.expected_decode == "complete" {
                 let mut encoder = encoder.unwrap();
                 let count = encoder.fragment_count();
                 let mut receiver = SigningRoundRequestReassembler::new_untimed();
                 for n in 1..=count {
-                    let frame = encoder.next_fragment().unwrap();
+                    let frame = encoder.next_frame().unwrap();
                     match receiver.receive(&frame, Duration::ZERO).unwrap() {
                         SigningRoundRequestReceiveStatus::Complete(request) => {
                             assert_eq!(n, count);
@@ -201,8 +201,8 @@ fn single_fragment_payload_at_and_over_limit() {
             .map(|len| request_bytes(&[len]))
             .find(|body| body.len() == size)
             .unwrap();
-        let mut encoder = UrFragmentEncoder::from_encoded_message(
-            UrMessageType::RoundRequest,
+        let mut encoder = QrFrameEncoder::from_encoded_message(
+            MessageKind::RoundRequest,
             &body,
             MAX_FRAGMENT_DATA_BYTES,
         )
@@ -211,7 +211,7 @@ fn single_fragment_payload_at_and_over_limit() {
         assert_eq!(count, size.div_ceil(MAX_FRAGMENT_DATA_BYTES));
         let mut receiver = SigningRoundRequestReassembler::new_untimed();
         for n in 1..=count {
-            let frame = encoder.next_fragment().unwrap();
+            let frame = encoder.next_frame().unwrap();
             let state = receiver.receive(&frame, Duration::ZERO).unwrap();
             assert_eq!(
                 matches!(state, SigningRoundRequestReceiveStatus::Complete(_)),

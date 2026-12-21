@@ -1172,7 +1172,7 @@ internal object VaultLimits {
     const val PASSWORD_MIN_BYTES = 8
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
-    const val UR_FRAGMENT_BYTES = 4096
+    const val QR_FRAME_BYTES = 1568
 }
 
 internal object WalletCommand {
@@ -1219,7 +1219,7 @@ internal object WalletRootFact {
 
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 
-internal enum class VaultUrMessageType(val nativeValue: Int) {
+internal enum class VaultMessageKind(val nativeValue: Int) {
     UNKNOWN(0),
     ACCOUNT(1),
     ROUND_REQUEST(4),

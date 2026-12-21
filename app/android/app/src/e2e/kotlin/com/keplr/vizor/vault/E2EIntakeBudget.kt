@@ -12,16 +12,16 @@ internal class E2EIntakeBudgetInput private constructor(
     val recovery: Boolean,
     val expected: JSONObject,
     val sourceParts: Int?,
-    private val fragments: List<String>,
+    private val fragments: List<ByteArray>,
     private val schedule: List<Int>,
 ) {
     val attempts get() = schedule.size
-    val nativeLengthProbe get() = !recovery && failureId == "decoded-ascii-limit"
-    fun frame(index: Int): String = fragments[schedule[index]]
+    val nativeLengthProbe get() = !recovery && failureId == "decoded-frame-limit"
+    fun frame(index: Int): ByteArray = fragments[schedule[index]]
 
     companion object {
         val failureIds = listOf(
-            "ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-ascii-limit",
+            "ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-frame-limit",
         )
 
         fun parse(assets: AssetManager, id: String): E2EIntakeBudgetInput {
@@ -47,12 +47,13 @@ internal class E2EIntakeBudgetInput private constructor(
             val seeds = carrier.getJSONArray("fragments")
             check(seeds.length() in 1..(ResponseLimits.requestUniqueFragments + 1))
             val fragments = List(seeds.length()) { index ->
-                seeds.getString(index).also { frame ->
-                    check(frame.isNotEmpty() && frame.all { it.code < 128 })
-                    if (!recovery && failureId == "decoded-ascii-limit") {
-                        val prefix = "VQ:08011004"
-                        check(frame == prefix + "x".repeat(4097 - prefix.length))
-                    } else check(frame.length <= 4096 && E2ECameraFixturePolicy.fragmentError(frame) == null)
+                val probe = !recovery && failureId == "decoded-frame-limit"
+                val maximum = VaultLimits.QR_FRAME_BYTES + if (probe) 1 else 0
+                seeds.frameBytes(index, maximum).also { frame ->
+                    if (probe) {
+                        check(frame.size == maximum && frame.take(4) == listOf<Byte>(8, 1, 16, 4) &&
+                            frame.drop(4).all { it == (-1).toByte() })
+                    } else check(E2ECameraFixturePolicy.fragmentError(frame) == null)
                 }
             }
             val indexes = carrier.getJSONArray("schedule")
@@ -62,7 +63,7 @@ internal class E2EIntakeBudgetInput private constructor(
             }
             val expectedAttempts = if (recovery) expected.getInt("sourceParts") else expected.getInt("deliveredAttempts")
             check(schedule.size == expectedAttempts)
-            check(schedule.zipWithNext().all { (a, b) -> fragments[a] != fragments[b] })
+            check(schedule.zipWithNext().all { (a, b) -> !fragments[a].contentEquals(fragments[b]) })
             val sourceParts = if (carrier.isNull("sourceParts")) null else carrier.getInt("sourceParts")
             check(sourceParts == if (expected.isNull("sourceParts")) null else expected.getInt("sourceParts"))
             return E2EIntakeBudgetInput(id, failureId, recovery, expected, sourceParts, fragments, schedule)
@@ -82,7 +83,7 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
     private var handle: String? = null
     private var responses = 0
     private var accepted = 0
-    private var acceptedBytes = 0
+    private var acceptedCost = 0
     private var unique = 0
     private var terminal: String? = null
 
@@ -102,15 +103,15 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
             check(!value.getBoolean("ok") && value.getString("error") == error)
             check(value.keys().asSequence().toSet() == setOf("ok", "handle", "error"))
             check(accepted == input.expected.getInt("acceptedAttempts"))
-            check(acceptedBytes == input.expected.getInt("acceptedCumulativeBytes"))
-            check(input.frame(index).length == input.expected.getInt("rejectedFrameBytes"))
+            check(acceptedCost == input.expected.getInt("acceptedCumulativeCost"))
+            check(input.frame(index).size == input.expected.getInt("rejectedFrameBytes"))
             check(unique == input.expected.getInt("uniqueBeforeRejection"))
             terminal = error
             return
         }
         check(value.getBoolean("ok"))
         accepted++
-        acceptedBytes += input.frame(index).length
+        acceptedCost += input.frame(index).frameCost()
         if (input.recovery && last) {
             check(value.getString("status") == "preflightComplete")
             check(value.getInt("uniqueFragments") == 0 && value.getInt("expectedFragments") == 0)
@@ -127,7 +128,7 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
         check(responses == input.attempts && terminal != null)
         return JSONObject().put("id", input.id).put("ownerHandle", handle)
             .put("nativeResponses", responses).put("acceptedAttempts", accepted)
-            .put("acceptedCumulativeBytes", acceptedBytes).put("uniqueBeforeTerminal", unique)
+            .put("acceptedCumulativeCost", acceptedCost).put("uniqueBeforeTerminal", unique)
             .put("nativeTerminal", terminal).put("nativeResponsesValidated", true)
             .put("nativeLengthProbe", input.nativeLengthProbe)
     }

@@ -1,6 +1,6 @@
 [
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -88,13 +88,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 583,
@@ -181,13 +181,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -274,13 +274,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 583,
@@ -347,13 +347,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -420,13 +420,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 583,
@@ -493,13 +493,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -566,13 +566,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 583,
@@ -639,13 +639,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -712,13 +712,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 583,
@@ -785,13 +785,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -858,13 +858,13 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   },
   {
-    "account_ur_type": "vv-account",
+    "account_kind": 1,
     "files": {
       "account.pb": {
         "bytes": 587,
@@ -934,8 +934,8 @@
       "response": "retained valid signatures rebound to current validator review and round hashes",
       "source": "removed unreleased kind-15 wrapper"
     },
-    "request_ur_type": "vv-round-request",
-    "response_ur_type": "vv-round-response",
+    "request_kind": 4,
+    "response_kind": 5,
     "synthetic_only": true,
     "tex_source_restriction": false
   }

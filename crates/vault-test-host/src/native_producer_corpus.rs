@@ -298,8 +298,8 @@ fn validate_case_with_policy(
         .map_err(|_| anyhow::anyhow!("derive public native account failed"))?;
     let expected_account = account;
     vault_core::signing_account::SigningAccountContext::from_account_export(&expected_account)?;
-    let Message::AccountExport(captured_account) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+    let Message::AccountExport(captured_account) = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         case.account_export_bytes(),
     )?
     else {

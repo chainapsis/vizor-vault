@@ -26,7 +26,7 @@ use vault_core::{
     transparent_inputs::validate_transparent_inputs,
 };
 use vault_protocol::{
-    Message, NetworkId, PoolId, ReviewHash, SigningRequest, UrFragmentEncoder,
+    Message, NetworkId, PoolId, QrFrameEncoder, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
@@ -356,17 +356,13 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         let right_case = right.join(&relative);
         let left_pairing_bytes = fs::read(left_case.join("account-export.pb"))?;
         let right_pairing_bytes = fs::read(right_case.join("account-export.pb"))?;
-        let Message::AccountExport(left_pairing) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
-            &left_pairing_bytes,
-        )?
+        let Message::AccountExport(left_pairing) =
+            Message::decode_for_kind(vault_protocol::MessageKind::Account, &left_pairing_bytes)?
         else {
             bail!("left fixture pairing kind")
         };
-        let Message::AccountExport(right_pairing) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
-            &right_pairing_bytes,
-        )?
+        let Message::AccountExport(right_pairing) =
+            Message::decode_for_kind(vault_protocol::MessageKind::Account, &right_pairing_bytes)?
         else {
             bail!("right fixture pairing kind")
         };
@@ -776,10 +772,8 @@ pub fn verify_captured_signing_round_response_at(
     );
     let base = root.join("testnet").join(case.directory);
     let pairing_bytes = fs::read(base.join("account-export.pb"))?;
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        &pairing_bytes,
-    )?
+    let Message::AccountExport(pairing) =
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &pairing_bytes)?
     else {
         bail!("pairing kind")
     };

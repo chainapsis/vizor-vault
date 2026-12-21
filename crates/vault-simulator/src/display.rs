@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 #[derive(Deserialize, Copy, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Render {
-    Text,
+    Bytes,
     Png,
     Both,
 }
@@ -49,16 +49,17 @@ impl Matrix<'_> {
             return Err(Status::Internal);
         }
         let mut frame = json!({"event":"frame","slot":slot,"side":self.size});
-        if matches!(render, Render::Text | Render::Both) {
-            let mut raw = Zeroizing::new(Vec::with_capacity(vault_protocol::MAX_UR_FRAGMENT_BYTES));
+        if matches!(render, Render::Bytes | Render::Both) {
+            let mut raw = Zeroizing::new(Vec::with_capacity(vault_protocol::MAX_QR_FRAME_BYTES));
             rqrr::Grid::new(self)
                 .decode_to(&mut *raw)
                 .map_err(|_| Status::Internal)?;
-            let ur = vault_protocol::qr_frame_text(&raw).map_err(|_| Status::Internal)?;
-            if !vault_protocol::is_protocol_ur_type(&ur) {
+            if !vault_protocol::is_protocol_frame(&raw)
+                || raw.len() > vault_protocol::MAX_QR_FRAME_BYTES
+            {
                 return Err(Status::Internal);
             }
-            frame["ur"] = Value::String(ur);
+            frame["frame"] = json!(raw.as_slice());
         }
         if matches!(render, Render::Png | Render::Both) {
             frame["png"] = Value::String(self.png().map_err(|_| Status::Internal)?);
@@ -299,7 +300,7 @@ mod tests {
         }
         .frame(0, Render::Both)
         .unwrap();
-        assert!(frame["ur"] == vault_protocol::qr_frame_text(&input).unwrap());
+        assert!(frame["frame"] == json!(&input));
         assert!(serde_json::to_vec(&frame).unwrap().len() + 64 < crate::LINE);
         let png = STANDARD.decode(frame["png"].as_str().unwrap()).unwrap();
         let mut reader = png::Decoder::new(png.as_slice()).read_info().unwrap();

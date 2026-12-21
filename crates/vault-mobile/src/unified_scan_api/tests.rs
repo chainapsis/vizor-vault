@@ -39,7 +39,7 @@ fn neutral_token() -> Option<VaultNativeToken> {
 /// Starts a unified flow through the product entry and adopts the address
 /// candidate Rust classified. The ticket is ended so the test can start again.
 fn adopt_address(address: &str) -> Result<VaultNativeToken, VaultNativeStatus> {
-    let ticket = unified_flow::test_begin_unified(Some(address));
+    let ticket = unified_flow::test_begin_unified(Some(address.as_bytes()));
     let status = crate::vault_unified_scan_adopt_address(ticket);
     if status != VaultNativeStatus::Ok {
         unified_flow::test_cancel_and_end(ticket);
@@ -232,7 +232,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
     );
 
     // A cancelled candidate releases the neutral session and cannot transfer.
-    let cancelled = unified_flow::test_begin_unified(Some(&address));
+    let cancelled = unified_flow::test_begin_unified(Some(address.as_bytes()));
     let cancel = crate::vault_lifecycle_event(
         viewing_api::unified_flow::LIFECYCLE_UNIFIED_CANCEL,
         3,
@@ -249,7 +249,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
     unified_flow::test_cancel_and_end(cancelled);
 
     // Stale viewing selection refuses transfer and releases the neutral owner.
-    let stale = unified_flow::test_begin_unified(Some(&address));
+    let stale = unified_flow::test_begin_unified(Some(address.as_bytes()));
     viewing_api::owner().lock().unwrap().selection.generation += 1;
     let result = crate::vault_unified_scan_adopt_address(stale);
     assert_eq!(result, VaultNativeStatus::ViewingStale);

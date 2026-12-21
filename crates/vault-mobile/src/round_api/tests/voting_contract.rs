@@ -107,9 +107,9 @@ fn capture_voting_with_authority_faults(
             .account_commitment
     );
     let identity = RoundRequestIdentity::from_request(&request).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200).unwrap();
     let fragments: Vec<_> = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect();
     assert!(fragments.len() > 1);
     // The app's neutral-camera adoption path, then camera-stop and hidden ACK.

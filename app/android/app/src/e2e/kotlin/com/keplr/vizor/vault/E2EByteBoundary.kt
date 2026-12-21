@@ -8,7 +8,7 @@ import java.security.MessageDigest
 internal class E2EByteBoundaryInput private constructor(
     val id: String,
     val expected: JSONObject,
-    val frames: List<String>,
+    val frames: List<ByteArray>,
     val expectedReview: ByteArray?,
 ) {
     val reviews get() = expected.getString("expectedPacketCategory") == "review"
@@ -44,11 +44,11 @@ internal class E2EByteBoundaryInput private constructor(
             check(array.length() in 1..ResponseLimits.requestSourceParts)
             val delivered = expected.getInt("deliveredAttempts")
             check(delivered == if (id == "envelope-over-limit") 1 else array.length())
-            val frames = List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..4096 && frame.all { it.code < 128 } && E2ECameraFixturePolicy.fragmentError(frame) == null)
+            val frames = List(array.length()) { index -> array.frameBytes(index).also { frame ->
+                check(E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
-            check(frames.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
-            check(frames.sumOf(String::length) == expected.getInt("cumulativeFrameBytes"))
+            check(frames.map { it.toList() }.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
+            check(frames.sumOf(ByteArray::size) == expected.getInt("cumulativeFrameBytes"))
             val review = if (expected.getString("expectedPacketCategory") == "review") {
                 val path = expected.getString("expectedReview")
                 check(path == "$name/expected-review.json")
@@ -74,7 +74,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
     private var handle: String? = null
     private var responses = 0
     private var accepted = 0
-    private var acceptedBytes = 0
+    private var acceptedCost = 0
     private var terminal: String? = null
 
     @Synchronized fun begin(owner: String) {
@@ -95,7 +95,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         } else {
             check(value.getBoolean("ok"))
             accepted++
-            acceptedBytes += input.frames[index].length
+            acceptedCost += input.frames[index].frameCost()
             if (last) {
                 check(value.getString("status") == "preflightComplete")
                 check(value.getInt("uniqueFragments") == 0 && value.getInt("expectedFragments") == 0)
@@ -107,7 +107,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         }
         if (last) {
             check(accepted == input.expected.getInt("acceptedAttempts"))
-            check(acceptedBytes == input.expected.getInt("acceptedCumulativeBytes"))
+            check(acceptedCost == input.expected.getInt("acceptedCumulativeCost"))
         }
     }
 
@@ -115,7 +115,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         check(responses == input.attempts && terminal != null)
         return JSONObject().put("id", input.id).put("ownerHandle", handle)
             .put("nativeResponses", responses).put("acceptedAttempts", accepted)
-            .put("acceptedCumulativeBytes", acceptedBytes).put("nativeTerminal", terminal)
+            .put("acceptedCumulativeCost", acceptedCost).put("nativeTerminal", terminal)
             .put("nativeResponsesValidated", true)
     }
 }

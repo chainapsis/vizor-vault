@@ -31,7 +31,7 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
         let body = message.encode_sensitive().unwrap();
         assert_eq!(body.len(), limit);
         assert_eq!(FULL_WRITERS.get(), 1);
-        let decoded = Message::decode_for_ur_type(message.ur_type(), &body).unwrap();
+        let decoded = Message::decode_for_kind(message.message_type(), &body).unwrap();
         assert!(message == decoded);
         assert_eq!(FULL_WRITERS.get(), 1);
     }
@@ -86,8 +86,7 @@ fn independent_request_structural_boundaries() {
         assert_eq!(body.len(), bytes);
         assert!(SigningRoundRequest::decode(&body).unwrap() == request);
         let encoder =
-            UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &body, piece)
-                .unwrap();
+            QrFrameEncoder::from_encoded_message(MessageKind::RoundRequest, &body, piece).unwrap();
         assert_eq!(encoder.fragment_count(), count);
     }
     assert!(matches!(
@@ -101,7 +100,7 @@ fn independent_request_structural_boundaries() {
     ));
     let narrow = ordinary(&[53648, 53649]).unwrap();
     assert!(matches!(
-        UrFragmentEncoder::for_signing_round_request(&narrow, 420),
+        QrFrameEncoder::for_signing_round_request(&narrow, 420),
         Err(Error::FragmentCountLimit(257))
     ));
 }
@@ -193,7 +192,7 @@ fn product_caps_equal_the_measured_device_shapes() {
     let packed = response(817, 0).unwrap();
     assert_eq!(packed.children().len(), 13);
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(
+        QrFrameEncoder::for_signing_round_response(
             &packed,
             signing_limits::RESPONSE_FRAGMENT_BYTES
         )
@@ -210,12 +209,9 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
     assert_eq!(body.len(), signing_limits::ORDINARY_RESPONSE.bytes);
     assert!(SigningRoundResponse::decode(&body).unwrap() == value);
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(
-            &value,
-            signing_limits::RESPONSE_FRAGMENT_BYTES
-        )
-        .unwrap()
-        .fragment_count(),
+        QrFrameEncoder::for_signing_round_response(&value, signing_limits::RESPONSE_FRAGMENT_BYTES)
+            .unwrap()
+            .fragment_count(),
         signing_limits::ORDINARY_RESPONSE.frames
     );
 
@@ -260,10 +256,10 @@ fn typed_round_receivers_complete_at_directional_limits() {
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
     };
     let request = ordinary(&[53648, 53648]).unwrap();
-    let mut tx = UrFragmentEncoder::for_signing_round_request(&request, 420).unwrap();
+    let mut tx = QrFrameEncoder::for_signing_round_request(&request, 420).unwrap();
     let mut rx = SigningRoundRequestReassembler::new();
     for part in 1..=256 {
-        let frame = Zeroizing::new(tx.next_fragment().unwrap());
+        let frame = Zeroizing::new(tx.next_frame().unwrap());
         let result = rx
             .receive(&frame, Duration::from_millis(part * 167))
             .unwrap();
@@ -284,14 +280,12 @@ fn typed_round_receivers_complete_at_directional_limits() {
 
     // Independent shape control. The maximum response has a different member set.
     let value = widest_response().unwrap();
-    let tx = UrFragmentEncoder::for_signing_round_response(
-        &value,
-        signing_limits::RESPONSE_FRAGMENT_BYTES,
-    )
-    .unwrap();
+    let tx =
+        QrFrameEncoder::for_signing_round_response(&value, signing_limits::RESPONSE_FRAGMENT_BYTES)
+            .unwrap();
     let mut rx = SigningRoundResponseReassembler::new();
     for seq in (1..=66).rev() {
-        let frame = Zeroizing::new(tx.fragment_with_sequence(seq).unwrap());
+        let frame = Zeroizing::new(tx.frame_with_sequence(seq).unwrap());
         let result = rx.receive(&frame, Duration::ZERO).unwrap();
         if seq == 1 {
             assert!(
@@ -321,8 +315,8 @@ fn message_bound_rejects_unknown_fields_and_malformed_claims() {
         SigningRoundRequest::decode(&body),
         Err(Error::EnvelopeTooLarge(131073))
     ));
-    for kind in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
-        assert!(Message::decode_for_ur_type(kind.as_str(), &[18, 255, 255, 255, 255, 15]).is_err());
+    for kind in [MessageKind::RoundRequest, MessageKind::RoundResponse] {
+        assert!(Message::decode_for_kind(kind, &[18, 255, 255, 255, 255, 15]).is_err());
     }
     let mut body = ordinary(&[1]).unwrap().encode_sensitive().unwrap();
     body.extend_from_slice(&[0xaa, 1, 65]);
@@ -336,9 +330,9 @@ fn message_bound_rejects_unknown_fields_and_malformed_claims() {
 #[test]
 fn unified_profile_is_scoped_to_signing() {
     assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
-    for kind in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
+    for kind in [MessageKind::RoundRequest, MessageKind::RoundResponse] {
         let limits = kind.admission();
-        let envelope = if kind == UrMessageType::RoundResponse {
+        let envelope = if kind == MessageKind::RoundResponse {
             57_570
         } else {
             131_072
@@ -347,15 +341,15 @@ fn unified_profile_is_scoped_to_signing() {
         assert_eq!(limits.source_parts, 256);
         assert_eq!(limits.unique_fragments, 512);
         assert_eq!(limits.ingest_attempts, 1_024);
-        assert_eq!(limits.cumulative_ur_bytes, 1_572_864);
+        assert_eq!(limits.cumulative_qr_cost, 1_572_864);
     }
-    for kind in [UrMessageType::Account, UrMessageType::Unknown] {
+    for kind in [MessageKind::Account, MessageKind::Unknown] {
         let limits = kind.admission();
         assert_eq!(limits.envelope_bytes, 71_680);
         assert_eq!(limits.source_parts, 128);
         assert_eq!(limits.unique_fragments, 256);
         assert_eq!(limits.ingest_attempts, 512);
-        assert_eq!(limits.cumulative_ur_bytes, 524_288);
+        assert_eq!(limits.cumulative_qr_cost, 524_288);
     }
 }
 
@@ -404,7 +398,7 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
         r
     );
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(&r, signing_limits::RESPONSE_FRAGMENT_BYTES)
+        QrFrameEncoder::for_signing_round_response(&r, signing_limits::RESPONSE_FRAGMENT_BYTES)
             .unwrap()
             .fragment_count(),
         143

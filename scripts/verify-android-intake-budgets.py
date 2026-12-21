@@ -21,8 +21,8 @@ digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
 INTAKE_REQUEST_SHA256 = "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
 INTAKE_REVIEW_SHA256 = "2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe"
-MANIFEST_SHA256 = "8b044e311b492ceee57768b80b1bb36dba0562623e57efb12c027afcdac7829d"
-FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-ascii-limit"]
+MANIFEST_SHA256 = "d5fd737c2a0653bf7e990448439064010cabe8cd433a7cf9640eb477964d01ca"
+FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-frame-limit"]
 FIXTURE_MANIFEST = None
 
 
@@ -53,7 +53,9 @@ def verify_fixture(root):
             raise RuntimeError("Intake carrier allocation bound changed")
         if any(type(i) is not int or not 0 <= i < len(seeds) for i in schedule):
             raise RuntimeError("Intake carrier schedule changed")
-        if any(not isinstance(f, str) or not f.isascii() or not 1 <= len(f) <= 4097 for f in seeds):
+        limit = 1569 if spec["id"] == "decoded-frame-limit" else 1568
+        if any(not isinstance(f, list) or not 1 <= len(f) <= limit
+               or any(type(b) is not int or not 0 <= b <= 255 for b in f) for f in seeds):
             raise RuntimeError("Intake frame bound changed")
         files[name] = payload
     actual = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
@@ -82,18 +84,18 @@ def verify_evidence(value, manifest=None):
     manifest = manifest or FIXTURE_MANIFEST
     if not isinstance(value, dict) or set(value) != {
         "schema", "syntheticCustodyOnly", "decodedFramesInjected", "requestSha256",
-        "expectedReviewSha256", "decodedAsciiBoundary", "cases",
+        "expectedReviewSha256", "decodedFrameBoundary", "cases",
     }:
         raise RuntimeError("Intake evidence shape changed")
     for k, expected in {"schema":"vault.android-intake-budget.v1", "syntheticCustodyOnly":True,
         "decodedFramesInjected":True, "requestSha256":INTAKE_REQUEST_SHA256,
         "expectedReviewSha256":INTAKE_REVIEW_SHA256,
-        "decodedAsciiBoundary":"direct-native-jni-length-guard"}.items():
+        "decodedFrameBoundary":"direct-native-jni-length-guard"}.items():
         equal(value[k], expected)
     if not isinstance(value["cases"], list) or len(value["cases"]) != 8:
         raise RuntimeError("Intake case coverage is incomplete")
     seen = set()
-    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeBytes",
+    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeCost",
         "uniqueBeforeTerminal", "nativeTerminal", "nativeResponsesValidated", "nativeLengthProbe",
         "runtime", "resourceLimitCopyObserved", "reviewMatchedExpected", "authenticationEvents"}
     runtime_fields = {"requestOwnersAfter", "cameraOwnersAfter", "reviewProtectedReads", "signProtectedReads",
@@ -114,10 +116,10 @@ def verify_evidence(value, manifest=None):
         for key, expected in {"nativeResponses":count,"acceptedAttempts":accepted,
             "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "native" if failure["id"]=="conflicting-shard" else "resource_limit",
             "uniqueBeforeTerminal":104 if recovery else failure["uniqueBeforeRejection"],
-            "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
+            "nativeLengthProbe":not recovery and failure["id"]=="decoded-frame-limit",
             "resourceLimitCopyObserved":not recovery and failure["id"]!="conflicting-shard","reviewMatchedExpected":recovery,
             "authenticationEvents":0}.items(): equal(item[key],expected)
-        equal(item["acceptedCumulativeBytes"], 47_565 if recovery else failure["acceptedCumulativeBytes"])
+        equal(item["acceptedCumulativeCost"], 47_565 if recovery else failure["acceptedCumulativeCost"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")

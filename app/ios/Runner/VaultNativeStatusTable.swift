@@ -1241,7 +1241,7 @@ extension IOSVaultFailure {
 
 let autoLockDelays = [0, 30, 60]
 
-enum VaultUrMessageType: UInt32, CaseIterable {
+enum VaultMessageKind: UInt32, CaseIterable {
   case unknown = 0
   case account = 1
   case roundRequest = 4

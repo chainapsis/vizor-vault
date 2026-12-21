@@ -605,7 +605,7 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
             && super::unified_flow::owns_ticket(&owner, ticket)
     });
     if unified {
-        if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        if len > crate::MAX_ADDRESS_SCAN_INPUT_BYTES {
             return super::unified_flow::fragment_too_large(ticket);
         }
         // SAFETY: The caller contract keeps the bounded region readable for `len` bytes.

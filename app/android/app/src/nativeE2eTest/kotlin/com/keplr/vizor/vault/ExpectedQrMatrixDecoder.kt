@@ -5,12 +5,16 @@ import android.graphics.Rect
 import zxingcpp.BarcodeReader
 
 /** Mirrors the scanner's binary bridge for synthetic screenshot and matrix fixtures. */
-internal fun decodedFixture(bytes: ByteArray): String? {
-    try {
-        val bridge = cameraFrameBytes(bytes) ?: return null
-        return try { bridge.decodeToString() } finally { bridge.fill(0) }
-    } finally {
-        bytes.fill(0)
+internal fun decodedFixture(bytes: ByteArray): ByteArray? {
+    return try { cameraFrameBytes(bytes) } finally { bytes.fill(0) }
+}
+
+internal fun matrixFixtureFrame(line: String): ByteArray {
+    check(line.startsWith('[') && line.endsWith(']'))
+    val fields = line.substring(1, line.length - 1).split(',')
+    check(fields.size in 1..1568)
+    return ByteArray(fields.size) { index ->
+        fields[index].trim().toInt().also { check(it in 0..255) }.toByte()
     }
 }
 
@@ -22,12 +26,12 @@ internal object ExpectedQrMatrixDecoder {
         check('1' in modules)
     }
 
-    fun requireFrame(fragment: String): String {
-        check(fragment.startsWith("VQ:08011005"))
+    fun requireFrame(fragment: ByteArray): ByteArray {
+        check(fragment.size in 4..1568 && fragment.take(4) == listOf<Byte>(8, 1, 16, 5))
         return fragment
     }
 
-    fun decode(size: Int, modules: String): String {
+    fun decode(size: Int, modules: String): ByteArray {
         validate(size, modules)
         val quiet = 4
         val scale = 4

@@ -41,12 +41,12 @@ internal enum class TwoAppSigningProfile(
     ),
 }
 
-internal data class TwoAppRequest(val frames: List<String>)
+internal data class TwoAppRequest(val frames: List<ByteArray>)
 
 internal object TwoAppResponseCaptureCycle {
 
-    fun acceptsDecodedFrame(frame: String, expectedIndex: Int, total: Int): Boolean {
-        if (total !in 1..128 || expectedIndex !in 1..total || frame.length !in 1..4096) {
+    fun acceptsDecodedFrame(frame: ByteArray, expectedIndex: Int, total: Int): Boolean {
+        if (total !in 1..128 || expectedIndex !in 1..total || frame.size !in 1..VaultLimits.QR_FRAME_BYTES) {
             return false
         }
         return E2ECameraFixturePolicy.isSourceFrame(frame, 5, expectedIndex, total)
@@ -111,7 +111,7 @@ internal class TwoAppSigningContract private constructor(
             return TwoAppSigningContract(namespace, profile, root)
         }
 
-        internal fun validateFrames(frames: List<String>): List<String> {
+        internal fun validateFrames(frames: List<ByteArray>): List<ByteArray> {
             require(frames.size in 1..128) { "invalid_frame_count" }
             frames.forEachIndexed { index, frame ->
                 require(E2ECameraFixturePolicy.isSourceFrame(frame, 4, index + 1, frames.size)) { "invalid_request_frame" }
@@ -125,7 +125,7 @@ internal class TwoAppSigningContract private constructor(
             syntheticOnly: Any?,
             expectedNamespace: String,
             actualNamespace: Any?,
-            frames: List<String>,
+            frames: List<ByteArray>,
             actualProfile: Any? = null,
             profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
         ): TwoAppRequest {
@@ -165,7 +165,7 @@ internal class TwoAppSigningContract private constructor(
             profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
             source: Any? = null,
             screenshotSha256s: List<String>? = null,
-            frames: List<String>? = null,
+            frames: List<ByteArray>? = null,
         ) {
             val independent = profile == TwoAppSigningProfile.INDEPENDENT_BATCH
             val expectedKeys = if (independent) {
@@ -199,7 +199,7 @@ internal class TwoAppSigningContract private constructor(
 
         internal fun validateIndependentResponseEvidence(
             screenshotSha256s: List<String>?,
-            frames: List<String>?,
+            frames: List<ByteArray>?,
         ) {
             val responseFrames = requireNotNull(frames) { "invalid_response_frame_count" }
             val hashes = requireNotNull(screenshotSha256s) { "invalid_response_frame_count" }
@@ -265,7 +265,7 @@ internal class TwoAppSigningContract private constructor(
         }
         val array = value.get("frames") as? JSONArray ?: error("invalid_frames")
         val frames = (0 until array.length()).map { index ->
-            array.get(index) as? String ?: error("invalid_frame")
+            array.frameBytes(index)
         }
         return validateRequestEnvelope(
             value.keys().asSequence().toSet(),
@@ -290,7 +290,7 @@ internal class TwoAppSigningContract private constructor(
             (0 until array.length()).map { array.get(it) as? String ?: error("invalid_screenshot_hash") }
         }
         val frames = (value.opt("frames") as? JSONArray)?.let { array ->
-            (0 until array.length()).map { array.get(it) as? String ?: error("invalid_response_frame") }
+            (0 until array.length()).map { array.frameBytes(it) }
         }
         validateHandoffEnvelope(
             value.keys().asSequence().toSet(),

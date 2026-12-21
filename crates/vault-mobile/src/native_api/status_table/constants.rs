@@ -649,10 +649,7 @@ fn groups() -> Vec<Group> {
                     "PASSPHRASE_BYTES",
                     vault_store::passphrase::MAX_RAW_PASSPHRASE_BYTES as u64,
                 ),
-                (
-                    "UR_FRAGMENT_BYTES",
-                    vault_protocol::MAX_UR_FRAGMENT_BYTES as u64,
-                ),
+                ("QR_FRAME_BYTES", vault_protocol::MAX_QR_FRAME_BYTES as u64),
             ],
         },
         Group {

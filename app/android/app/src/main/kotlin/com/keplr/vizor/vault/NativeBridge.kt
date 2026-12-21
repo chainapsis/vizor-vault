@@ -57,7 +57,7 @@ internal object NativeBridge {
     external fun appearanceBegin(nowMs: Long): ByteArray?
     external fun appearanceFinish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
     external fun retirementResult(outcome: Int, targetCurrent: Int): ByteArray?
-    external fun urMessageType(fragment: ByteArray): Int
+    external fun qrFrameKind(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun storageInstall(area: Int, path: ByteArray): Int

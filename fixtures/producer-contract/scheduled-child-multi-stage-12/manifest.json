@@ -26,10 +26,6 @@
   "fixture": "scheduled-child-multi-stage-12",
   "ironwood_actions": 1,
   "ironwood_required_signatures": 0,
-  "legacy_envelope": {
-    "bytes": 1980,
-    "sha256": "a3c8bbd047d7117d99c2dfef9ed78d8284d3dba6c2ba1b8df38acfdfa4473047"
-  },
   "network": "testnet",
   "orchard_actions": 2,
   "orchard_required_signatures": 1,
@@ -46,10 +42,5 @@
   },
   "synthetic_only": true,
   "total_required_signatures": 1,
-  "tx_version": 6,
-  "ur": {
-    "fragment_data_bytes": 800,
-    "largest_fragment_utf8_bytes": 1371,
-    "primary_fragments": 3
-  }
+  "tx_version": 6
 }

@@ -19,10 +19,8 @@ fn fixture_for(
     account_bytes: &[u8],
     review_bytes: &[u8],
 ) -> Result<serde_json::Value> {
-    let Message::AccountExport(account) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        account_bytes,
-    )?
+    let Message::AccountExport(account) =
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, account_bytes)?
     else {
         bail!("expected public native-vault account fixture");
     };

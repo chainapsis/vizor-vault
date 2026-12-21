@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::Value;
 use vault_protocol::{
-    UrFragmentEncoder,
+    QrFrameEncoder,
     signing_limits::MAX_SIDE,
     signing_round::SigningRoundRequest,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
@@ -38,19 +38,16 @@ fn send(s: &mut Session, mut cmd: Value, event: &str) -> Value {
 }
 fn review(s: &mut Session, pq: bool) -> Value {
     let mut encoder = if pq {
-        UrFragmentEncoder::for_signing_round_request(&SigningRoundRequest::decode(PQ).unwrap(), 300)
+        QrFrameEncoder::for_signing_round_request(&SigningRoundRequest::decode(PQ).unwrap(), 300)
     } else {
-        UrFragmentEncoder::for_signing_round_request(
-            &SigningRoundRequest::decode(PAY).unwrap(),
-            300,
-        )
+        QrFrameEncoder::for_signing_round_request(&SigningRoundRequest::decode(PAY).unwrap(), 300)
     }
     .unwrap();
     for i in 1..=encoder.fragment_count() {
         let last = i == encoder.fragment_count();
         let r = send(
             s,
-            json!({"op":"feed","ur":encoder.next_fragment().unwrap()}),
+            json!({"op":"feed","frame":encoder.next_frame().unwrap()}),
             if last { "reviewed" } else { "progress" },
         );
         if last {
@@ -73,8 +70,12 @@ fn public_abi_rounds_and_display() {
         "ready",
     );
     send(s, json!({"op":"account_qr","density":1}), "account_ready");
-    let account = send(s, json!({"op":"next","render":"text"}), "frame");
-    assert!(account["ur"].as_str().unwrap().starts_with("VQ:08011001"));
+    let account = send(s, json!({"op":"next","render":"bytes"}), "frame");
+    assert!(
+        serde_json::from_value::<Vec<u8>>(account["frame"].clone())
+            .unwrap()
+            .starts_with(&[8, 1, 16, 1])
+    );
     send(s, json!({"op":"done"}), "ready");
     review(s, false);
     send(s, json!({"op":"reject"}), "rejected");
@@ -84,10 +85,10 @@ fn public_abi_rounds_and_display() {
         json!({"op":"approve","binding":binding}),
         "response_ready",
     );
-    let first = send(s, json!({"op":"next","render":"text"}), "frame");
+    let first = send(s, json!({"op":"next","render":"bytes"}), "frame");
     send(s, json!({"op":"redisplay"}), "response_ready");
-    let repeated = send(s, json!({"op":"next","render":"text"}), "frame");
-    assert!(first["ur"] == repeated["ur"]);
+    let repeated = send(s, json!({"op":"next","render":"bytes"}), "frame");
+    assert!(first["frame"] == repeated["frame"]);
     send(s, json!({"op":"done"}), "ready");
     let binding = review(s, true);
     let info = send(
@@ -102,11 +103,14 @@ fn public_abi_rounds_and_display() {
     for i in 0..n {
         let frame = send(s, json!({"op":"next","render":"both"}), "frame");
         if i == 0 {
-            first = frame["ur"].clone()
+            first = frame["frame"].clone()
         }
         max = max.max(frame["side"].as_u64().unwrap() as usize);
         let result = decoder
-            .receive(frame["ur"].as_str().unwrap(), std::time::Duration::ZERO)
+            .receive(
+                &serde_json::from_value::<Vec<u8>>(frame["frame"].clone()).unwrap(),
+                std::time::Duration::ZERO,
+            )
             .unwrap();
         assert_eq!(
             matches!(result, SigningRoundResponseReceiveStatus::Complete(_)),
@@ -114,16 +118,20 @@ fn public_abi_rounds_and_display() {
         );
     }
     assert!((1..=MAX_SIDE).contains(&max));
-    let tail = send(s, json!({"op":"next","render":"text"}), "frame");
-    assert!(tail["ur"] != first && tail["slot"] == n);
-    let coarse = send(s, json!({"op":"next","render":"text","density":1}), "frame");
+    let tail = send(s, json!({"op":"next","render":"bytes"}), "frame");
+    assert!(tail["frame"] != first && tail["slot"] == n);
+    let coarse = send(
+        s,
+        json!({"op":"next","render":"bytes","density":1}),
+        "frame",
+    );
     assert!(coarse["slot"] == 2 * n);
     let png = send(
         s,
         json!({"op":"next","render":"png","density":0,"slot":0}),
         "frame",
     );
-    assert!(png["slot"] == 0 && png.get("ur").is_none() && png["png"].is_string());
+    assert!(png["slot"] == 0 && png.get("frame").is_none() && png["png"].is_string());
     send(s, json!({"op":"done"}), "ready");
     assert_eq!(vault_mobile::vault_work_pending(), 0);
     review(s, false);
@@ -147,7 +155,11 @@ fn closed_commands() {
         json!({"op":"open","account":"base","pq_keys":false,"network":"regtest"}),
         json!({"op":"open","account":"base","pq_keys":false,"seed":"forbidden"}),
         json!({"op":"next","render":"png","slot":null}),
-        json!({"op":"close","ur":""}),
+        json!({"op":"close","frame":""}),
+        json!({"op":"feed","frame":"text"}),
+        json!({"op":"feed","frame":[256]}),
+        json!({"op":"feed","frame":[-1]}),
+        json!({"op":"next","render":"text"}),
     ] {
         let mut input = command;
         input["v"] = json!(2);

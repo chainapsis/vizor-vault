@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use vault_protocol::{
-    AccountCommitment, AccountExport, ActionSignature, Error, MAX_SIGNING_ENVELOPE_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId,
-    ReceiveStatus, RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType,
-    UrReassembler,
+    AccountCommitment, AccountExport, ActionSignature, Error, MAX_QR_FRAME_BYTES,
+    MAX_SIGNING_ENVELOPE_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, Message, MessageKind,
+    NetworkId, PoolId, QrFrameEncoder, QrReassembler, ReceiveStatus, RequestId, SeedFingerprint,
+    SigningRequest,
 };
 
 fn child(payload: Vec<u8>) -> SigningRequest {
@@ -49,8 +49,8 @@ fn round_response() -> Message {
     )
 }
 
-fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
-    static CORPUS: std::sync::LazyLock<Vec<(UrMessageType, Vec<u8>)>> =
+fn public_corpus() -> &'static [(MessageKind, Vec<u8>)] {
+    static CORPUS: std::sync::LazyLock<Vec<(MessageKind, Vec<u8>)>> =
         std::sync::LazyLock::new(|| {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/signing-round-v1");
@@ -63,7 +63,7 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                 ] {
                     let path = root.join(network).join(case);
                     cases.push((
-                        UrMessageType::Account,
+                        MessageKind::Account,
                         std::fs::read(path.join("account-export.pb")).unwrap(),
                     ));
                     for round in 0..if case == "base-ordinary-ironwood" {
@@ -72,8 +72,8 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                         2
                     } {
                         for (family, suffix) in [
-                            (UrMessageType::RoundRequest, "request"),
-                            (UrMessageType::RoundResponse, "response"),
+                            (MessageKind::RoundRequest, "request"),
+                            (MessageKind::RoundResponse, "response"),
                         ] {
                             let file = path.join(format!("rounds/{round:03}-{suffix}.pb"));
                             cases.push((family, std::fs::read(file).unwrap()));
@@ -94,13 +94,13 @@ proptest! {
 
     #[test]
     fn arbitrary_typed_bodies_refuse_or_have_a_stable_canonical_projection(
-        bytes in proptest::collection::vec(any::<u8>(), 0..4096), kind in 0usize..UrMessageType::ALL.len(),
+        bytes in proptest::collection::vec(any::<u8>(), 0..4096), kind in 0usize..MessageKind::ALL.len(),
     ) {
-        let kind = UrMessageType::ALL[kind];
-        if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &bytes) {
+        let kind = MessageKind::ALL[kind];
+        if let Ok(decoded) = Message::decode_for_kind(kind, &bytes) {
             let canonical = decoded.encode().unwrap();
             prop_assert!(canonical.len() <= MAX_SIGNING_ENVELOPE_BYTES);
-            prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &canonical).unwrap(), decoded);
+            prop_assert_eq!(Message::decode_for_kind(kind, &canonical).unwrap(), decoded);
             prop_assert_eq!(canonical, bytes);
         }
     }
@@ -116,7 +116,7 @@ proptest! {
             "uview1public-robustness-fixture".to_owned()).unwrap().with_display_name(Some(name)).unwrap();
         for message in [request(payload), Message::AccountExport(account), response()] {
             let body = message.encode().unwrap();
-            let decoded = Message::decode_for_ur_type(message.ur_type(), &body).unwrap();
+            let decoded = Message::decode_for_kind(message.message_type(), &body).unwrap();
             prop_assert_eq!(decoded.encode().unwrap(), body);
         }
     }
@@ -134,9 +134,9 @@ proptest! {
         let mut mutated = original.clone();
         let offset = offset % mutated.len();
         if truncate { mutated.truncate(offset); } else { mutated[offset] ^= 1 << bit; }
-        if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &mutated) {
+        if let Ok(decoded) = Message::decode_for_kind(*kind, &mutated) {
             let encoded = decoded.encode().unwrap();
-            prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &encoded).unwrap(), decoded);
+            prop_assert_eq!(Message::decode_for_kind(*kind, &encoded).unwrap(), decoded);
             prop_assert_eq!(encoded, mutated);
         }
     }
@@ -146,7 +146,7 @@ proptest! {
         let mut with_info=response().encode().unwrap();
         with_info.extend(proto::varint(u64::from(key)*8));
         with_info.extend(proto::varint(value));
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&with_info).is_err());
+        prop_assert!(Message::decode_for_kind(MessageKind::RoundResponse,&with_info).is_err());
     }
 
     #[test]
@@ -155,8 +155,8 @@ proptest! {
     ) {
         let mut body=vec![18];
         body.extend(proto::varint(length));
-        for kind in UrMessageType::ALL {
-            prop_assert!(Message::decode_for_ur_type(kind.as_str(), &body).is_err());
+        for kind in MessageKind::ALL {
+            prop_assert!(Message::decode_for_kind(kind, &body).is_err());
         }
     }
 }
@@ -172,12 +172,12 @@ proptest! {
     ) {
         let original = request(payload);
         let expected = original.encode().unwrap();
-        let mut encoder = UrFragmentEncoder::new(&original, width).unwrap();
+        let mut encoder = QrFrameEncoder::new(&original, width).unwrap();
         let count = encoder.fragment_count();
         let shards=count*encoder.packing();
-        let mut frames = (0..count).map(|index| (order[index], encoder.next_fragment().unwrap())).collect::<Vec<_>>();
+        let mut frames = (0..count).map(|index| (order[index], encoder.next_frame().unwrap())).collect::<Vec<_>>();
         frames.sort_by_key(|entry| entry.0);
-        let mut receiver = UrReassembler::new_untimed();
+        let mut receiver = QrReassembler::new_untimed();
         let mut tick = 0;
         let mut complete = false;
         for (_, frame) in frames {
@@ -202,13 +202,13 @@ proptest! {
     }
 
     #[test]
-    fn malformed_qr_bridge_text_does_not_poison_the_next_valid_session(text in ".{0,4500}") {
-        let mut receiver = UrReassembler::new();
+    fn malformed_frames_do_not_poison_the_next_valid_session(text in proptest::collection::vec(any::<u8>(), 0..=MAX_QR_FRAME_BYTES + 1)) {
+        let mut receiver = QrReassembler::new();
         let result = receiver.receive(&text, Duration::ZERO);
         if result.is_ok() { receiver.cancel(); }
         let message = response();
-        let mut encoder = UrFragmentEncoder::new(&message, 400).unwrap();
-        let ReceiveStatus::Complete(received) = receiver.receive(&encoder.next_fragment().unwrap(), Duration::ZERO).unwrap() else {
+        let mut encoder = QrFrameEncoder::new(&message, 400).unwrap();
+        let ReceiveStatus::Complete(received) = receiver.receive(&encoder.next_frame().unwrap(), Duration::ZERO).unwrap() else {
             prop_assert!(false, "public response should fit one frame"); return Ok(());
         };
         prop_assert_eq!(received.encode().unwrap(), message.encode().unwrap());
@@ -218,9 +218,9 @@ proptest! {
 #[test]
 fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
     let message = round_response();
-    let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
-    let frame = encoder.next_fragment().unwrap();
-    let mut receiver = UrReassembler::new_untimed();
+    let mut encoder = QrFrameEncoder::new(&message, 200).unwrap();
+    let frame = encoder.next_frame().unwrap();
+    let mut receiver = QrReassembler::new_untimed();
     for _ in 0..MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS {
         assert!(receiver.receive(&frame, Duration::ZERO).is_ok());
     }
@@ -236,13 +236,13 @@ fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
         })
     ));
     assert!(matches!(
-        receiver.receive(&"x".repeat(MAX_UR_FRAGMENT_BYTES + 1), Duration::ZERO),
+        receiver.receive(&vec![0; MAX_QR_FRAME_BYTES + 1], Duration::ZERO),
         Err(Error::UnsupportedRequest)
     ));
 }
 
-fn rewrite_frame(frame: &str, corrupt_checksum: bool, corrupt_data: bool) -> String {
-    let mut bytes = vault_protocol::qr_frame_bytes(frame).unwrap();
+fn rewrite_frame(frame: &[u8], corrupt_checksum: bool, corrupt_data: bool) -> Vec<u8> {
+    let mut bytes = frame.to_vec();
     let len = bytes.len();
     if corrupt_checksum {
         // First fixed32 follows message length, the first varint after version and kind.
@@ -255,7 +255,7 @@ fn rewrite_frame(frame: &str, corrupt_checksum: bool, corrupt_data: bool) -> Str
     }
     let checksum = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(&bytes[..len - 5]);
     bytes[len - 4..].copy_from_slice(&checksum.to_le_bytes());
-    vault_protocol::qr_frame_text(&bytes).unwrap()
+    bytes
 }
 
 proptest! {
@@ -266,16 +266,16 @@ proptest! {
         checksum_only in any::<bool>(), index in any::<usize>(),
     ) {
         let message = request(payload);
-        let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
+        let mut encoder = QrFrameEncoder::new(&message, 200).unwrap();
         let count = encoder.fragment_count();
         let index = index % count;
-        let mut receiver = UrReassembler::new_untimed();
+        let mut receiver = QrReassembler::new_untimed();
         let mut rejected = false;
         for i in 0..count {
-            let frame = rewrite_frame(&encoder.next_fragment().unwrap(), checksum_only, !checksum_only && i == index);
+            let frame = rewrite_frame(&encoder.next_frame().unwrap(), checksum_only, !checksum_only && i == index);
             match receiver.receive(&frame, Duration::ZERO) {
                 Ok(ReceiveStatus::Complete(_)) => prop_assert!(false, "corrupted CRC/data must not complete"),
-                Err(Error::MixedSession | Error::InvalidUrFraming) => { rejected = true; break; }
+                Err(Error::MixedSession | Error::InvalidQrFrame) => { rejected = true; break; }
                 Err(other) => prop_assert!(false, "unexpected refusal: {other:?}"),
                 Ok(_) => {}
             }
@@ -288,10 +288,10 @@ proptest! {
         let original=response().encode().unwrap();
         let mut nested=original.clone();
         proto::field(&mut nested,23,&vec![0x81;depth]);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&nested).is_err());
+        prop_assert!(Message::decode_for_kind(MessageKind::RoundResponse,&nested).is_err());
         let mut nonminimal=original;
         nonminimal.splice(1..2,std::iter::once(0xa0).chain(std::iter::repeat_n(128,depth)).chain([0]));
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&nonminimal).is_err());
+        prop_assert!(Message::decode_for_kind(MessageKind::RoundResponse,&nonminimal).is_err());
     }
 }
 
@@ -316,18 +316,18 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
         )
         .unwrap();
         let encoded = round.encode().unwrap();
-        let mut encoder = UrFragmentEncoder::for_signing_round_request(&round, 400).unwrap();
+        let mut encoder = QrFrameEncoder::for_signing_round_request(&round, 400).unwrap();
         assert!(encoder.fragment_count() > vault_protocol::MAX_FRAGMENT_COUNT as usize);
         assert!(
             encoder.fragment_count()
                 <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
         );
-        let mut generic = UrReassembler::new_requests();
+        let mut generic = QrReassembler::new_requests();
         let mut closed = SigningRoundRequestReassembler::new();
         let mut completed = false;
         let mut closed_completed = false;
         for index in 0..encoder.fragment_count() {
-            let frame = encoder.next_fragment().unwrap();
+            let frame = encoder.next_frame().unwrap();
             let now = Duration::from_millis(index as u64);
             if let ReceiveStatus::Complete(decoded) = generic.receive(&frame, now).unwrap() {
                 assert_eq!(decoded.encode().unwrap(), encoded);
@@ -357,13 +357,13 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
 #[test]
 fn received_clock_and_fragment_size_boundaries_reset_the_session() {
     let message = request(vec![1; 1000]);
-    let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
-    let frame = encoder.next_fragment().unwrap();
+    let mut encoder = QrFrameEncoder::new(&message, 200).unwrap();
+    let frame = encoder.next_frame().unwrap();
     for untimed in [false, true] {
         let mut receiver = if untimed {
-            UrReassembler::new_untimed()
+            QrReassembler::new_untimed()
         } else {
-            UrReassembler::new()
+            QrReassembler::new()
         };
         receiver.receive(&frame, Duration::from_secs(10)).unwrap();
         assert_eq!(
@@ -378,10 +378,11 @@ fn received_clock_and_fragment_size_boundaries_reset_the_session() {
             assert_eq!(expiry, Err(Error::SessionTimedOut));
         }
     }
-    let oversized = format!("{frame}{}", "a".repeat(MAX_UR_FRAGMENT_BYTES));
+    let mut oversized = frame.to_vec();
+    oversized.resize(MAX_QR_FRAME_BYTES + 1, 0);
     assert!(matches!(
-        UrReassembler::new().receive(&oversized, Duration::ZERO),
-        Err(Error::UrFragmentTooLarge(_))
+        QrReassembler::new().receive(&oversized, Duration::ZERO),
+        Err(Error::QrFrameTooLarge(_))
     ));
 }
 
@@ -404,12 +405,12 @@ fn public_round(payload: Vec<u8>) -> Message {
 #[test]
 fn a_full_cycle_of_parity_shards_completes_within_the_unique_frame_budget() {
     for message in [public_round(vec![9; 45_000]), round_response()] {
-        let encoder = UrFragmentEncoder::new(&message, 400).unwrap();
+        let encoder = QrFrameEncoder::new(&message, 400).unwrap();
         let count = encoder.fragment_count();
         assert!(count * 2 <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS);
-        let mut receiver = UrReassembler::new_untimed();
+        let mut receiver = QrReassembler::new_untimed();
         for i in 1..=count {
-            let frame = encoder.fragment_with_sequence((count + i) as u32).unwrap();
+            let frame = encoder.frame_with_sequence((count + i) as u32).unwrap();
             let result = receiver.receive(&frame, Duration::ZERO).unwrap();
             if i == count {
                 let ReceiveStatus::Complete(recovered) = result else {
@@ -430,7 +431,7 @@ fn a_full_cycle_of_parity_shards_completes_within_the_unique_frame_budget() {
 }
 
 #[test]
-fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
+fn duplicate_frames_charge_the_signing_cumulative_budget() {
     for round in [false, true] {
         let message = if round {
             public_round(vec![9; 20_000])
@@ -438,11 +439,11 @@ fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
             round_response()
         };
         let mut encoder =
-            UrFragmentEncoder::new(&message, vault_protocol::MAX_FRAGMENT_DATA_BYTES).unwrap();
-        let frame = encoder.next_fragment().unwrap();
-        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES;
-        let mut receiver = UrReassembler::new_untimed();
-        for _ in 0..limit / frame.len() {
+            QrFrameEncoder::new(&message, vault_protocol::MAX_FRAGMENT_DATA_BYTES).unwrap();
+        let frame = encoder.next_frame().unwrap();
+        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST;
+        let mut receiver = QrReassembler::new_untimed();
+        for _ in 0..limit / vault_protocol::frame_cost(frame.len()) {
             assert!(receiver.receive(&frame, Duration::ZERO).is_ok());
         }
         assert_eq!(
@@ -463,9 +464,9 @@ fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
 fn every_public_corpus_entry_roundtrips_before_generated_changes() {
     let mut covered = std::collections::HashSet::new();
     for (kind, body) in public_corpus() {
-        let decoded = Message::decode_for_ur_type(kind.as_str(), body).unwrap();
+        let decoded = Message::decode_for_kind(*kind, body).unwrap();
         assert_eq!(decoded.encode().unwrap(), *body);
         covered.insert(*kind);
     }
-    assert_eq!(covered.len(), UrMessageType::ALL.len());
+    assert_eq!(covered.len(), MessageKind::ALL.len());
 }

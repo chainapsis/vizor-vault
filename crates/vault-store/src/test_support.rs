@@ -9,7 +9,7 @@ use vault_core::{
     AccountContext, NetworkId,
     spend::{ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
 };
-use vault_protocol::{Message, PoolId, UrMessageType, logical_manifest::LogicalOperationId};
+use vault_protocol::{Message, MessageKind, PoolId, logical_manifest::LogicalOperationId};
 
 pub(crate) struct LoadedFixture {
     pub(crate) validated: Vec<ValidatedSpend>,
@@ -135,7 +135,7 @@ pub(crate) fn load_fixture(
 
     let account_bytes = read_verified(&root, &fixture["account_export"]);
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &account_bytes).unwrap()
     else {
         panic!("account export");
     };

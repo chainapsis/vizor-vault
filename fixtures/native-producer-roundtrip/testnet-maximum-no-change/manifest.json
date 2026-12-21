@@ -5,7 +5,7 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "vv-account",
+  "account_kind": 1,
   "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
   "base_account_commitment": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
@@ -101,8 +101,8 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
-  "request_ur_type": "vv-round-request",
-  "response_ur_type": "vv-round-response",
+  "request_kind": 4,
+  "response_kind": 5,
   "review": {
     "action_counts": [
       {

@@ -17,9 +17,9 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_core::AccountContext;
 use vault_protocol::{
-    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus,
-    UrMessageType, UrReassembler,
+    MAX_CUMULATIVE_QR_COST, MAX_FRAGMENT_COUNT, MAX_QR_FRAME_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, Message,
+    MessageKind, QrReassembler, ReceiveStatus,
     signing_limits::ORDINARY_RESPONSE,
     signing_round::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
@@ -46,38 +46,32 @@ impl Kind {
         }
     }
 
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Account => "account",
-            Self::Request => "request",
-            Self::Response => "response",
-        }
-    }
-
     fn primary_limits(self) -> (usize, usize) {
         match self {
-            Kind::Account => (MAX_FRAGMENT_COUNT as usize, MAX_CUMULATIVE_UR_BYTES),
+            Kind::Account => (MAX_FRAGMENT_COUNT as usize, MAX_CUMULATIVE_QR_COST),
             Kind::Request => (
                 MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize,
-                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
             ),
             Kind::Response => (
                 ORDINARY_RESPONSE.frames,
-                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
             ),
         }
     }
 
     fn max_json_bytes(self) -> usize {
-        let (parts, bytes) = self.primary_limits();
-        bytes + parts * 4 + 2
+        let (parts, max_cost) = self.primary_limits();
+        // Keep the host file cap independent of the actual frame charges.
+        // Compact integer arrays require at most four characters per octet.
+        max_cost + parts * 4 + 2
     }
 
-    fn ur_type(self) -> UrMessageType {
+    fn message_kind(self) -> MessageKind {
         match self {
-            Self::Account => UrMessageType::Account,
-            Self::Request => UrMessageType::RoundRequest,
-            Self::Response => UrMessageType::RoundResponse,
+            Self::Account => MessageKind::Account,
+            Self::Request => MessageKind::RoundRequest,
+            Self::Response => MessageKind::RoundResponse,
         }
     }
 }
@@ -109,8 +103,7 @@ fn run() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string(&json!({
-            "kind": kind.label(),
-            "urType": kind.ur_type().as_str(),
+            "kind": kind.message_kind() as u8,
             "bytes": canonical.len(),
             "frameCount": frames.len(),
             "sha256": format!("{:x}", Sha256::digest(&canonical)),
@@ -120,13 +113,13 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn read_frames(kind: Kind, path: &Path) -> Result<Vec<String>> {
+fn read_frames(kind: Kind, path: &Path) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
     let json = read_bounded(path, kind.max_json_bytes())?;
-    serde_json::from_slice(&json).context("parse decoded frames JSON")
+    serde_json::from_slice(&json).map_err(|_| anyhow::anyhow!("invalid decoded frames JSON"))
 }
 
-fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+fn read_bounded(path: &Path, limit: usize) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     File::open(path)?
         .take(u64::try_from(limit)?.saturating_add(1))
         .read_to_end(&mut bytes)?;
@@ -134,7 +127,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode_primary_cycle(kind: Kind, frames: &[String]) -> Result<Vec<u8>> {
+fn decode_primary_cycle(kind: Kind, frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
     validate_primary_cycle(kind, frames)?;
     match kind {
         Kind::Account => decode_account(frames),
@@ -143,8 +136,8 @@ fn decode_primary_cycle(kind: Kind, frames: &[String]) -> Result<Vec<u8>> {
     }
 }
 
-fn decode_account(frames: &[String]) -> Result<Vec<u8>> {
-    let mut reassembler = UrReassembler::new_for(UrMessageType::Account);
+fn decode_account(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
+    let mut reassembler = QrReassembler::new_for(MessageKind::Account);
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(u64::try_from(index)?))? {
@@ -177,15 +170,19 @@ fn decode_account(frames: &[String]) -> Result<Vec<u8>> {
         .context("encode canonical account export")
 }
 
-fn decode_to_path(kind: Kind, frames: &[String], output: &Path) -> Result<Vec<u8>> {
+fn decode_to_path(
+    kind: Kind,
+    frames: &[zeroize::Zeroizing<Vec<u8>>],
+    output: &Path,
+) -> Result<Vec<u8>> {
     let canonical = decode_primary_cycle(kind, frames)?;
     write_new(output, &canonical)?;
     Ok(canonical)
 }
 
-fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
+fn validate_primary_cycle(kind: Kind, frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<()> {
     ensure!(!frames.is_empty(), "decoded frames are empty");
-    let (parts, bytes) = kind.primary_limits();
+    let (parts, max_cost) = kind.primary_limits();
     ensure!(
         frames.len() <= parts,
         "decoded primary cycle has too many frames"
@@ -193,25 +190,25 @@ fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
     let mut cumulative = 0usize;
     for (index, frame) in frames.iter().enumerate() {
         ensure!(
-            frame.len() <= MAX_UR_FRAGMENT_BYTES,
+            frame.len() <= MAX_QR_FRAME_BYTES,
             "decoded frame is too large"
         );
         cumulative = cumulative
-            .checked_add(frame.len())
-            .context("decoded frame byte count overflow")?;
+            .checked_add(vault_protocol::frame_cost(frame.len()))
+            .context("decoded frame cost overflow")?;
         ensure!(
-            cumulative <= bytes,
-            "decoded frame bytes exceed the cumulative limit"
+            cumulative <= max_cost,
+            "decoded frame cost exceeds the cumulative limit"
         );
         ensure!(
-            vault_protocol::is_primary_frame(frame, kind.ur_type(), index, frames.len()),
+            vault_protocol::is_primary_frame(frame, kind.message_kind(), index, frames.len()),
             "expected an ordered primary frame"
         );
     }
     Ok(())
 }
 
-fn decode_request(frames: &[String]) -> Result<Vec<u8>> {
+fn decode_request(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
     let mut reassembler = SigningRoundRequestReassembler::new();
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {
@@ -241,7 +238,7 @@ fn decode_request(frames: &[String]) -> Result<Vec<u8>> {
         .context("encode canonical signing-round request")
 }
 
-fn decode_response(frames: &[String]) -> Result<Vec<u8>> {
+fn decode_response(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
     let mut reassembler = SigningRoundResponseReassembler::new();
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {

@@ -4063,7 +4063,7 @@ fn signing_approval_refuses_an_adopted_address_and_a_foreign_unified_ticket() {
         [0; 11],
     )
     .unwrap();
-    let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&address));
+    let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(address.as_bytes()));
     assert_eq!(
         crate::viewing_api::unified_flow::adopt_address(unified),
         Ok(())

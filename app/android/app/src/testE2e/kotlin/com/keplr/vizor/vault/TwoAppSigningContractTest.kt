@@ -19,9 +19,9 @@ class TwoAppSigningContractTest {
         assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[2], 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(fixtureResponse(2, 4), 2, 3))
-        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-3/UPPERCASE", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(fixtureSource(2, 3), 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
-        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(ByteArray(VaultLimits.QR_FRAME_BYTES + 1), 2, 3))
     }
 
     @Test
@@ -36,10 +36,10 @@ class TwoAppSigningContractTest {
             TwoAppSigningContract.validateFrames(List(129) { fixtureSource(1, 1) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TwoAppSigningContract.validateFrames(listOf("https://example.invalid/request"))
+            TwoAppSigningContract.validateFrames(listOf(byteArrayOf(0)))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TwoAppSigningContract.validateFrames(listOf("ur:test-request/UPPERCASE"))
+            TwoAppSigningContract.validateFrames(listOf(fixtureResponse(1, 1)))
         }
     }
 
@@ -277,7 +277,7 @@ class TwoAppSigningContractTest {
 }
 
 // Two source shards per frame, as in the density-switching schedule.
-internal fun fixtureSource(index: Int, total: Int, kind: Int = 4): String {
+internal fun fixtureSource(index: Int, total: Int, kind: Int = 4): ByteArray {
     val bytes = java.io.ByteArrayOutputStream()
     fun put(vararg fields: Int) = fields.forEach { bytes.write(it) }
     fun checksum(payload: ByteArray) {
@@ -292,7 +292,7 @@ internal fun fixtureSource(index: Int, total: Int, kind: Int = 4): String {
     val prefix = bytes.toByteArray()
     put(69)
     checksum(prefix)
-    return "VQ:" + bytes.toByteArray().joinToString("") { "%02x".format(it) }
+    return bytes.toByteArray()
 }
 
 private fun fixtureResponse(index: Int, total: Int) = fixtureSource(index, total, kind = 5)

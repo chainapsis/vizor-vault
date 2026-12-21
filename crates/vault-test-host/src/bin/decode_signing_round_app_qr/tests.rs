@@ -1,6 +1,6 @@
 use super::*;
 use vault_protocol::{
-    UrFragmentEncoder,
+    QrFrameEncoder,
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
 
@@ -35,31 +35,31 @@ fn fixture(name: &str) -> Vec<u8> {
     case_fixture("base-ordinary-ironwood", &format!("rounds/{name}"))
 }
 
-fn account_frames(case: &str) -> Vec<String> {
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+fn account_frames(case: &str) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let message = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         &case_fixture(case, "account-export.pb"),
     )
     .unwrap();
-    let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
+    let mut encoder = QrFrameEncoder::new(&message, 200).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
-fn request_frames() -> Vec<String> {
+fn request_frames() -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let request = SigningRoundRequest::decode(&fixture("000-request.pb")).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
-fn response_frames() -> Vec<String> {
+fn response_frames() -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let response = SigningRoundResponse::decode(&fixture("000-response.pb")).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 200).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_response(&response, 200).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
@@ -122,7 +122,7 @@ fn invalid_cycles_never_publish_and_existing_outputs_are_not_overwritten() {
         (Kind::Request, valid_account.clone()),
         (Kind::Account, valid_request.clone()),
         (Kind::Response, valid_request.clone()),
-        (Kind::Response, vec!["not-a-ur-frame".to_owned()]),
+        (Kind::Response, vec![zeroize::Zeroizing::new(vec![0xff, 0])]),
     ];
     let directory = tempfile::tempdir().unwrap();
     for (index, (kind, frames)) in cases.into_iter().enumerate() {
@@ -140,6 +140,9 @@ fn invalid_cycles_never_publish_and_existing_outputs_are_not_overwritten() {
     let malformed = directory.path().join("malformed.json");
     fs::write(&malformed, b"not-json").unwrap();
     assert!(read_frames(Kind::Request, &malformed).is_err());
+    fs::write(&malformed, br#"["sensitive input"]"#).unwrap();
+    let error = read_frames(Kind::Request, &malformed).unwrap_err();
+    assert!(!format!("{error:#}").contains("sensitive input"));
     let oversized = directory.path().join("oversized.json");
     for kind in [Kind::Account, Kind::Request, Kind::Response] {
         fs::write(&oversized, vec![b' '; kind.max_json_bytes() + 1]).unwrap();

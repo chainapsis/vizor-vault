@@ -54,7 +54,7 @@ class AccountQrCaptureTests(unittest.TestCase):
             for index, png in enumerate(self.captures, 1)
         )
         (self.output / "frames.json").write_text(json.dumps({
-            "frames": ["VQ:080110011880042500000000280830003a020000", "VQ:080110011880042500000000280830043a020000"],
+            "frames": [[8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 0, 58, 2, 0, 0], [8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 4, 58, 2, 0, 0]],
         }))
         (self.output / "account-export.pb").write_bytes(
             (ROOT / "fixtures/native-vault/account-export.pb").read_bytes())
@@ -73,7 +73,7 @@ class AccountQrCaptureTests(unittest.TestCase):
 
     def test_rejects_single_part_legacy_and_wrong_order_manifests(self):
         for frames in [["UR:VV-ACCOUNT/AAAA"], ["ur:vv-account/1-2/aaaa", "ur:vv-account/2-2/bbbb"],
-                       ["VQ:080110011880042500000000280830043a020000", "VQ:080110011880042500000000280830003a020000"], []]:
+                       [[8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 4, 58, 2, 0, 0], [8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 0, 58, 2, 0, 0]], []]:
             (self.output / "frames.json").write_text(json.dumps({"frames": frames}))
             with self.subTest(frames=frames), self.assertRaises(RuntimeError):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)

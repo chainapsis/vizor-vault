@@ -55,17 +55,19 @@ class Transport(unittest.TestCase):
                 intake.charge(family, 0, 1, 100)
             for overflow in (0, 1):
                 intake = qr.Intake(family, 2)
-                for _ in range(383):
-                    intake.charge(family, 0, 1, 4096)
-                intake.charge(family, 0, 1, 2048)
+                # 512 pairs cost exactly 1,572,864 units over 1,024 scans.
+                for _ in range(511):
+                    intake.charge(family, 0, 1, 766)
+                    intake.charge(family, 0, 1, 767)
+                intake.charge(family, 0, 1, 766)
                 if overflow:
-                    with self.assertRaisesRegex(ValueError, "text"):
-                        intake.charge(family, 0, 1, 2049)
+                    with self.assertRaisesRegex(ValueError, "cost"):
+                        intake.charge(family, 0, 1, 768)
                 else:
-                    intake.charge(family, 0, 1, 2048)
-                    self.assertEqual(intake.text, 1572864)
+                    intake.charge(family, 0, 1, 767)
+                    self.assertEqual(intake.cost, 1572864)
             with self.assertRaisesRegex(ValueError, "frame"):
-                qr.Intake(family, 2).charge(family, 0, 1, 4097)
+                qr.Intake(family, 2).charge(family, 0, 1, 1569)
             with self.assertRaisesRegex(ValueError, "family"):
                 qr.Intake(family, 2).charge(1, 0, 1, 100)
 
@@ -84,7 +86,7 @@ class Transport(unittest.TestCase):
             receiver = qr.Intake(qr.RESPONSE, s.k)
             for first, packing in (frames[17:] + frames[:17]) * 2:
                 raw = qr.frame_size(size, s.k, packing, first)
-                receiver.charge(qr.RESPONSE, first, packing, 3 + 2 * raw)
+                receiver.charge(qr.RESPONSE, first, packing, raw)
             self.assertEqual(receiver.unique, slots)
             self.assertEqual(receiver.attempts, 2 * slots)
             self.assertEqual(receiver.progress, s.k)
@@ -98,7 +100,7 @@ class Transport(unittest.TestCase):
         self.assertEqual(result["responseLengths"], 131070)
         self.assertEqual(result["maxSlots"], 512)
         self.assertLessEqual(result["maxFrameBytes"], 997)
-        self.assertLessEqual(result["maxTwoLoopTextBound"], 1572864)
+        self.assertLessEqual(result["maxTwoLoopCostBound"], 1572864)
 
     def test_frame_lengths_against_independent_serializer(self):
         for kind in (qr.REQUEST, qr.RESPONSE):
@@ -120,7 +122,7 @@ class Transport(unittest.TestCase):
             for i in range(schedule.k, 2 * schedule.k - 2):
                 receiver.charge(family, i, 1, 450)
             self.assertEqual(receiver.progress, schedule.k)
-            self.assertEqual(receiver.text, 900 + 450 * (schedule.k - 1))
+            self.assertEqual(receiver.cost, qr.frame_cost(900) + qr.frame_cost(450) * (schedule.k - 1))
 
 
 class Ordinary(unittest.TestCase):

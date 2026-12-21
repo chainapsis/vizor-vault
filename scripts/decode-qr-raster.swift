@@ -21,11 +21,11 @@ import ImageIO
 // Host-only software decoder; this does not exercise a camera or iOS runtime.
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "artifacts/qr-fixture")
 let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("frames.json"))) as! [String: Any]
-let expected = manifest["frames"] as! [String]
+let expected = manifest["frames"] as! [[UInt8]]
 let mode = CommandLine.arguments.dropFirst(2).first
 let indexedAccount = mode == "--indexed-account"
 let accountCaptures = mode == "--account-captures" || indexedAccount
-let expectedCaptures = expected.map { $0.lowercased() }
+let expectedCaptures = expected
 let rasters: [URL]
 if accountCaptures {
   guard (1...6).contains(expected.count), Set(expected).count == expected.count else {
@@ -38,7 +38,7 @@ if accountCaptures {
 } else {
   rasters = expected.indices.map { root.appendingPathComponent(String(format: "frame-%03d.png", $0)) }
 }
-var decoded: [String] = []
+var decoded: [[UInt8]] = []
 for (index, png) in rasters.enumerated() {
   let image: CGImage
   if FileManager.default.fileExists(atPath: png.path) {
@@ -82,8 +82,8 @@ for (index, png) in rasters.enumerated() {
   request.symbologies = [.qr]
   try VNImageRequestHandler(cgImage: image).perform([request])
   guard let results = request.results, results.count == 1,
-        let payload = qrBytes(results[0]).map({ "vq:" + $0.map { String(format: "%02x", $0) }.joined() }),
-        accountCaptures ? expectedCaptures.contains(payload) : payload == expected[index].lowercased() else {
+        let payload = qrBytes(results[0]).map({ Array($0) }),
+        accountCaptures ? expectedCaptures.contains(payload) : payload == expected[index] else {
     fatalError("QR raster did not decode to its exact original fragment")
   }
   decoded.append(payload)
@@ -97,7 +97,7 @@ if accountCaptures {
   // Supply one ordered cycle to the unchanged canonical-PROTOBUF verifier.
   let samples = decoded
   decoded = expectedCaptures.map { fragment in
-    samples.first(where: { $0 == fragment })!.lowercased()
+    samples.first(where: { $0 == fragment })!
   }
 }
 let result: [String: Any] = ["synthetic": true, "decoder": "macOS Vision QR software raster", "frames": decoded]

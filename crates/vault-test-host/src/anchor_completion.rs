@@ -94,8 +94,8 @@ fn read_bound(relative: &str, sha256: &str) -> Vec<u8> {
 
 // Check canonical encoding on the current wire after verifying the complete
 // retained source against its capture hash and pinned domain bindings.
-fn canonical_message(bytes: &[u8], ur_type: vault_protocol::UrMessageType) -> Message {
-    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes).unwrap();
+fn canonical_message(bytes: &[u8], message_kind: vault_protocol::MessageKind) -> Message {
+    let message = Message::decode_for_kind(message_kind, bytes).unwrap();
     assert_eq!(message.encode().unwrap(), bytes);
     message
 }
@@ -103,7 +103,7 @@ fn canonical_message(bytes: &[u8], ur_type: vault_protocol::UrMessageType) -> Me
 fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     let Message::AccountExport(pairing) = canonical_message(
         &crate::current_account::encoded(&read_bound("account-export.pb", PAIRING_SHA256)),
-        vault_protocol::UrMessageType::Account,
+        vault_protocol::MessageKind::Account,
     ) else {
         panic!("retained account is not an account export")
     };
@@ -145,7 +145,7 @@ fn load_node(
     let current = crate::round_fixture::retained_public_request(&captured);
     let Message::SigningRoundRequest(round) = canonical_message(
         &current.encode().unwrap(),
-        vault_protocol::UrMessageType::RoundRequest,
+        vault_protocol::MessageKind::RoundRequest,
     ) else {
         panic!("retained request is not a sign-request")
     };

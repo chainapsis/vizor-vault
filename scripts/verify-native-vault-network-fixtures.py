@@ -11,7 +11,7 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "fixtures" / "native-producer-roundtrip"
-INDEX_SHA256 = "51cf5a0f81b24a035b2172e1d6af22b8f30fbfc0f0ee4d680c8f175579d4f4ff"
+INDEX_SHA256 = "7df3c76d69f770b7258eb87dc76aca5957f05f6ba1dc625d2a3947c58471e9f1"
 EXPECTED_FIXTURES = {
     "testnet": {
         "testnet-ordinary", "testnet-self-payment", "testnet-maximum-no-change",
@@ -83,21 +83,16 @@ def validate_case(index_entry: dict) -> dict:
     if manifest_path != case_root / "manifest.json":
         raise ValueError("case manifest path changed")
     manifest, _ = load(manifest_path)
-    account_ur_type = manifest.get("account_ur_type")
-    request_ur_type = manifest.get("request_ur_type")
+    account_kind = manifest.get("account_kind")
+    request_kind = manifest.get("request_kind")
     if (manifest.get("schema") != "vizor.native-vault-roundtrip.fixture.v1"
             or manifest.get("fixture") != fixture or manifest.get("network") != network
-            or not isinstance(account_ur_type, str)
-            or "request_kind" in manifest or "pairing_derivation" in manifest
+            or "pairing_derivation" in manifest
             or not isinstance(manifest.get("account_export_derivation"), dict)):
         raise ValueError("native producer protocol-v1 identity changed")
-    namespace = account_ur_type.removesuffix("-account")
-    if (not 2 <= len(namespace) <= 8
-            or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
-                   for character in namespace)
-            or account_ur_type != f"{namespace}-account"
-            or request_ur_type != f"{namespace}-sign-request"):
-        raise ValueError("native producer UR family pair changed")
+    kinds = [account_kind, request_kind, manifest.get("response_kind")]
+    if any(type(k) is not int for k in kinds) or kinds != [1, 4, 5]:
+        raise ValueError("native producer message kinds changed")
     files = manifest.get("files")
     if not isinstance(files, dict) or not {"account", "request", "response", "original"} <= set(files):
         raise ValueError("native producer file inventory is incomplete")
@@ -133,10 +128,6 @@ def load_catalog() -> dict[str, dict]:
         result[fixture] = manifest
     if set(result) != set().union(*EXPECTED_FIXTURES.values()):
         raise ValueError("shared native producer fixture set changed")
-    ur_pairs = {(manifest["account_ur_type"], manifest["request_ur_type"])
-                for manifest in result.values()}
-    if len(ur_pairs) != 1:
-        raise ValueError("native producer fixtures disagree on the SDK UR namespace")
     return result
 
 

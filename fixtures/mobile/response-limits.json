@@ -10,7 +10,6 @@
     "maximumCycleFrames": 128,
     "maximumEnvelopeBytes": 131072,
     "maximumFacts": 5120,
-    "maximumFirstOfPair": 0,
     "maximumFrames": 149,
     "maximumIntermediates": 64,
     "maximumMemberJsonBytes": 276480,

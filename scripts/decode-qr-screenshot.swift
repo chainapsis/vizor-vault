@@ -41,8 +41,8 @@ let request = VNDetectBarcodesRequest()
 request.symbologies = [.qr]
 try VNImageRequestHandler(cgImage: image).perform([request])
 guard let results = request.results, results.count == 1,
-      let frame = qrBytes(results[0]).map({ "vq:" + $0.map { String(format: "%02x", $0) }.joined() }),
-      frame.hasPrefix("vq:080110"), frame.utf8.count <= 4096 else {
+      let frame = qrBytes(results[0]).map({ Array($0) }),
+      frame.starts(with: [8, 1, 16]), frame.count <= 1568 else {
   fatalError("Expected exactly one bounded binary QR in the actual screenshot")
 }
 let report: [String: Any] = [

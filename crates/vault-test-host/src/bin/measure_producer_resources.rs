@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use vault_core::spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend};
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_SIGNING_ENVELOPE_BYTES,
-    MAX_SIGNING_TOTAL_PCZT_BYTES, Message, PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
+    MAX_SIGNING_TOTAL_PCZT_BYTES, Message, PoolId, QrFrameEncoder, ReviewHash, SigningResponse,
     logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -133,7 +133,7 @@ struct Counts {
 enum InputMode {
     FixtureRoot(PathBuf),
     UnifiedRounds(PathBuf),
-    Request(PathBuf, vault_protocol::UrMessageType),
+    Request(PathBuf, vault_protocol::MessageKind),
 }
 
 fn main() -> Result<()> {
@@ -141,7 +141,7 @@ fn main() -> Result<()> {
     let report = match input {
         InputMode::FixtureRoot(fixture_root) => inspect_root(&fixture_root)?,
         InputMode::UnifiedRounds(fixture_root) => inspect_unified_rounds(&fixture_root)?,
-        InputMode::Request(request, ur_type) => inspect_request_file(&request, ur_type)?,
+        InputMode::Request(request, message_kind) => inspect_request_file(&request, message_kind)?,
     };
     let bytes = serde_json::to_vec_pretty(&report)?;
     if let Some(path) = output {
@@ -166,7 +166,7 @@ fn parse_args() -> Result<(InputMode, Option<PathBuf>)> {
 fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode, Option<PathBuf>)> {
     let mut fixture_root = None;
     let mut request = None;
-    let mut request_ur_type = None;
+    let mut request_kind = None;
     let mut unified_rounds = false;
     let mut output = None;
     let mut args = args.into_iter();
@@ -190,12 +190,15 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode,
                     args.next().context("--request requires a path")?,
                 ));
             }
-            "--request-ur-type" => {
-                ensure!(request_ur_type.is_none(), "duplicate --request-ur-type");
-                let value = args.next().context("--request-ur-type requires a value")?;
-                let parsed = vault_protocol::UrMessageType::from_ur_type(&value);
-                ensure!(parsed.is_request(), "unsupported request UR type {value:?}");
-                request_ur_type = Some(parsed);
+            "--request-kind" => {
+                ensure!(request_kind.is_none(), "duplicate --request-kind");
+                let value = args.next().context("--request-kind requires a value")?;
+                let kind = vault_protocol::MessageKind::RoundRequest;
+                ensure!(
+                    value == (kind as u32).to_string(),
+                    "expected a signing request kind"
+                );
+                request_kind = Some(kind);
             }
             "--unified-rounds" => {
                 ensure!(!unified_rounds, "duplicate --unified-rounds");
@@ -217,10 +220,10 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode,
     let input = match request {
         Some(request) => InputMode::Request(
             request,
-            request_ur_type.context("--request requires --request-ur-type")?,
+            request_kind.context("--request requires --request-kind")?,
         ),
-        None if request_ur_type.is_some() => {
-            anyhow::bail!("--request-ur-type requires --request")
+        None if request_kind.is_some() => {
+            anyhow::bail!("--request-kind requires --request")
         }
         None if unified_rounds => InputMode::UnifiedRounds(fixture_root.unwrap_or(default_root)),
         None => InputMode::FixtureRoot(fixture_root.unwrap_or(default_root)),
@@ -228,10 +231,10 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode,
     Ok((input, output))
 }
 
-fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> Result<Value> {
+fn inspect_request_file(path: &Path, message_kind: vault_protocol::MessageKind) -> Result<Value> {
     let request_bytes = read_bounded_regular(path, MAX_INPUT_BYTES, "request")?;
-    ensure!(ur_type.is_request(), "expected a request UR type");
-    let message = Message::decode_for_ur_type(ur_type.as_str(), &request_bytes)
+    ensure!(message_kind.is_request(), "expected a request message kind");
+    let message = Message::decode_for_kind(message_kind, &request_bytes)
         .context("decode current vault-protocol request")?;
     let kind = request_kind(&message).context("message is not a current request")?;
     ensure!(
@@ -245,7 +248,7 @@ fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> 
             "path": path.display().to_string(),
             "bytes": request_bytes.len(),
             "sha256": sha256_hex(&request_bytes),
-            "urType": ur_type.as_str(),
+            "kind": message_kind as u8,
             "messageFamily": kind,
         },
         "transport": {
@@ -418,11 +421,9 @@ fn inspect_unified_fixture(
 ) -> Result<Value> {
     let source = verify_relative(root, &manifest.account_export, "account export")?;
     let account_bytes = vault_test_host::round_fixture::approved_schedule_account(&source)?;
-    let account_message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        &account_bytes,
-    )
-    .context("decode account export")?;
+    let account_message =
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &account_bytes)
+            .context("decode account export")?;
     ensure!(
         account_message.encode()? == account_bytes,
         "non-canonical account export"
@@ -862,8 +863,8 @@ fn classify_candidate_error(error: &anyhow::Error) -> &'static str {
         "pczt-bytes"
     } else if message.contains("signature") || message.contains("ActionSignatureCount") {
         "required-signatures"
-    } else if message.contains("Fragment") || message.contains("UR") {
-        "ur-transport-bound"
+    } else if message.contains("Fragment") || message.contains("QrFrame") {
+        "qr-transport-bound"
     } else if message.contains("Envelope") || message.contains("envelope") {
         "envelope-bytes"
     } else {
@@ -873,23 +874,21 @@ fn classify_candidate_error(error: &anyhow::Error) -> &'static str {
 
 fn round_request_transport(request: &SigningRoundRequest) -> Result<(usize, usize)> {
     let encoder =
-        UrFragmentEncoder::for_signing_round_request(request, COMPANION_FRAGMENT_DATA_BYTES)?;
+        QrFrameEncoder::for_signing_round_request(request, COMPANION_FRAGMENT_DATA_BYTES)?;
     measure_typed_encoder(encoder)
 }
 
 fn round_response_transport(response: &SigningRoundResponse) -> Result<(usize, usize)> {
-    let encoder = UrFragmentEncoder::for_signing_round_response(
-        response,
-        VAULT_RESPONSE_FRAGMENT_DATA_BYTES,
-    )?;
+    let encoder =
+        QrFrameEncoder::for_signing_round_response(response, VAULT_RESPONSE_FRAGMENT_DATA_BYTES)?;
     measure_typed_encoder(encoder)
 }
 
-fn measure_typed_encoder(mut encoder: UrFragmentEncoder) -> Result<(usize, usize)> {
+fn measure_typed_encoder(mut encoder: QrFrameEncoder) -> Result<(usize, usize)> {
     let count = encoder.fragment_count();
     let mut maximum_modules = 0;
     for _ in 0..count {
-        let frame = encoder.next_fragment()?;
+        let frame = encoder.next_frame()?;
         let qr = vault_test_host::binary_qr::render(&frame)?;
         maximum_modules = maximum_modules.max(qr.width());
     }
@@ -1016,7 +1015,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
             "sha256": sha256_hex(&index_bytes),
         },
         "transport": {
-            "urType": vault_protocol::UrMessageType::RoundRequest.as_str(),
+            "kind": vault_protocol::MessageKind::RoundRequest as u8,
             "companionFragmentDataBytes": COMPANION_FRAGMENT_DATA_BYTES,
             "companionFrameIntervalMs": COMPANION_FRAME_INTERVAL_MS,
             "vaultProtocolDefaultFragmentDataBytes": DEFAULT_FRAGMENT_DATA_BYTES,
@@ -1111,7 +1110,7 @@ fn transport_report(
     fragment_data_bytes: usize,
     interval_ms: Option<usize>,
 ) -> Value {
-    let mut encoder = match UrFragmentEncoder::new(message, fragment_data_bytes) {
+    let mut encoder = match QrFrameEncoder::new(message, fragment_data_bytes) {
         Ok(encoder) => encoder,
         Err(error) => {
             return json!({
@@ -1124,7 +1123,7 @@ fn transport_report(
     let fragment_count = encoder.fragment_count();
     let mut fragments = Vec::with_capacity(fragment_count);
     for _ in 0..fragment_count {
-        match encoder.next_fragment() {
+        match encoder.next_frame() {
             Ok(fragment) => fragments.push(fragment),
             Err(error) => {
                 return json!({
@@ -1139,9 +1138,9 @@ fn transport_report(
         "status": "measured",
         "fragmentDataBytes": fragment_data_bytes,
         "fragmentCount": fragment_count,
-        "totalFragmentCharacters": fragments.iter().map(String::len).sum::<usize>(),
-        "minimumFragmentCharacters": fragments.iter().map(String::len).min().unwrap(),
-        "maximumFragmentCharacters": fragments.iter().map(String::len).max().unwrap(),
+        "totalFrameBytes": fragments.iter().map(|frame|frame.len()).sum::<usize>(),
+        "minimumFrameBytes": fragments.iter().map(|frame|frame.len()).min().unwrap(),
+        "maximumFrameBytes": fragments.iter().map(|frame|frame.len()).max().unwrap(),
         "primaryCycleDurationMsAtConfiguredInterval": interval_ms.map(|interval| fragment_count * interval),
         "opticalCompletionClaim": false,
     })

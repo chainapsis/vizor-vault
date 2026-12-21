@@ -7,7 +7,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 258,
       "frames": "at-source-limit/frames.json",
-      "framesSha256": "dade2fb4657ea5d8aabb8a1eae1eeea1988b3ea2bf46c240128d53e460bda75f",
+      "framesSha256": "d358c6a3a413cdb0e0be60bd5bc4a50b2fd11e4627b732065b6acc133da99a4d",
       "primarySourceParts": 256
     },
     {
@@ -16,7 +16,7 @@
       "firstFrameRejects": true,
       "fragmentDataBytes": 258,
       "frames": "over-source-limit/frames.json",
-      "framesSha256": "059205d118220da44aa72e3e05e5750853d531dc0af09bc250419dca6a219fcc",
+      "framesSha256": "e1c3c60e4dedc916294132564649c57afbdda2450499b94cb140e4e977f6a737",
       "primarySourceParts": 257
     },
     {
@@ -25,10 +25,15 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 800,
       "frames": "recovery-request/frames.json",
-      "framesSha256": "a49dead460807a4da141d81066920f9432bbc1b780ef565c40d67ea6733e1d87",
+      "framesSha256": "cdea987b4f9efaa3e10d662d16001709ce1ad9fbf231e4f83e93dd2bcac4bb56",
       "primarySourceParts": 83
     }
   ],
+  "kinds": {
+    "account": 1,
+    "roundRequest": 4,
+    "roundResponse": 5
+  },
   "memberCount": 39,
   "notEstablished": [
     "maximum-byte PCZT or envelope",
@@ -46,10 +51,5 @@
   "sourceAccountExportSha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da",
   "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
   "sourcePartLimit": 256,
-  "syntheticOnly": true,
-  "urTypes": {
-    "account": "vv-account",
-    "roundRequest": "vv-round-request",
-    "roundResponse": "vv-round-response"
-  }
+  "syntheticOnly": true
 }

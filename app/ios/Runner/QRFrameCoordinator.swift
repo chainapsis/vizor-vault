@@ -1,13 +1,11 @@
 import Foundation
 import CoreImage
 
-/// One owned camera-to-Rust buffer. The ASCII prefix is private to the native
-/// bridge. Accepting it from a text QR would bypass binary frame admission.
+/// Owned raw bytes for a single QR frame or a plain receive address.
 final class IOSQrPayload {
   private var bytes: [UInt8]
 
-  init(bridge: String) { bytes = Array(bridge.utf8) }
-  private init(bytes: [UInt8]) { self.bytes = bytes }
+  init(bytes: [UInt8]) { self.bytes = bytes }
   deinit { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
 
   func withBytes<T>(_ read: (UnsafeBufferPointer<UInt8>) -> T) -> T {
@@ -31,22 +29,14 @@ final class IOSQrPayload {
         guard count > 0, count < data.count - start else { return nil }
         func byte(_ i: Int) -> UInt8 { data[start + i] << 4 | data[start + i + 1] >> 4 }
         if byte(0) == 0x08 {
-          guard count <= (4096 - 3) / 2, data[start + count] & 15 == 0 else { return nil }
-          let digits = Array("0123456789abcdef".utf8)
-          var result = Array("VQ:".utf8)
-          result.reserveCapacity(3 + count * 2)
-          for i in 0..<count {
-            let value = Int(byte(i))
-            result.append(digits[value >> 4])
-            result.append(digits[value & 15])
-          }
-          return IOSQrPayload(bytes: result)
+          guard data[start + count] & 15 == 0 else { return nil }
+          return IOSQrPayload(bytes: (0..<count).map(byte))
         }
       }
     }
     // Plain receive addresses can use mixed QR segments.
-    guard let address = text(), address.prefix(3).uppercased() != "VQ:" else { return nil }
-    return IOSQrPayload(bridge: address)
+    guard let address = text(), !address.isEmpty, address.utf8.first != 8 else { return nil }
+    return IOSQrPayload(bytes: Array(address.utf8))
   }
 }
 

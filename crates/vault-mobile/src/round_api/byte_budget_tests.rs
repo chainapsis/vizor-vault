@@ -12,7 +12,7 @@ use vault_core::{
     spend::{CompactSignerView, SpendShape, VarintBytes},
 };
 use vault_protocol::{
-    RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
+    QrFrameEncoder, RequestId, SigningRequest, logical_manifest::LogicalOperationId,
     signing_limits, signing_round::SigningRoundRequestChild,
 };
 use vault_test_host::payment_fixture::{BuiltPayment, PAID_ZAT, Payment, build_payment};
@@ -153,7 +153,7 @@ fn sign_reviewed(
     let members = request.children().len();
     let envelope = request.encode_sensitive().unwrap().len();
     let frames = [420, 882].map(|piece| {
-        UrFragmentEncoder::for_signing_round_request(&request, piece)
+        QrFrameEncoder::for_signing_round_request(&request, piece)
             .map(|encoder| encoder.fragment_count())
             .ok()
     });

@@ -1,6 +1,6 @@
 //! Exercise the actual host binaries with an isolated build directory.
 use std::{fs, process::Command};
-use vault_protocol::{UrFragmentEncoder, signing_round::SigningRoundResponse};
+use vault_protocol::{QrFrameEncoder, signing_round::SigningRoundResponse};
 
 #[test]
 fn package_and_cli_share_one_pinned_capture() {
@@ -35,12 +35,13 @@ fn package_and_cli_share_one_pinned_capture() {
     let root = authority.join("originals");
     let response = fs::read(package.join(case).join("rounds/000-response.pb")).unwrap();
     let decoded = SigningRoundResponse::decode(&response).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&decoded, 100).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_response(&decoded, 100).unwrap();
     let mut frames = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect::<Vec<_>>();
-    let write =
-        |frames: &[String]| fs::write(&frame_file, serde_json::to_vec(frames).unwrap()).unwrap();
+    let write = |frames: &[zeroize::Zeroizing<Vec<u8>>]| {
+        fs::write(&frame_file, serde_json::to_vec(frames).unwrap()).unwrap()
+    };
     write(&frames);
     let result = verifier.output().unwrap();
     assert!(result.status.success());

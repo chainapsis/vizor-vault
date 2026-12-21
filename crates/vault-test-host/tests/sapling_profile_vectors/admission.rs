@@ -92,7 +92,7 @@ fn neither_protocol_accepts_the_other_body() {
         let local = Projection::from_local(&export).unwrap();
         let frame = local.encode(None, None).unwrap();
         let product = Message::AccountExport(export);
-        assert!(Message::decode_for_ur_type(product.ur_type(), &frame).is_err());
+        assert!(Message::decode_for_kind(product.message_type(), &frame).is_err());
         assert!(
             Admission::verify(
                 &product.encode().unwrap(),

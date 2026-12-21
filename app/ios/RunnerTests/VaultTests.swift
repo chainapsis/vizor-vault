@@ -3197,7 +3197,7 @@ final class VaultTests: XCTestCase {
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
     XCTAssertEqual(corpus["schema"] as? String, "vault.prepared-review-ios-fixture.v1")
     XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
-    let fixtures = try XCTUnwrap(corpus["frames"] as? [String: [String]])
+    let fixtures = try XCTUnwrap(corpus["frames"] as? [String: [[UInt8]]])
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
     let (vault, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission, storageGate: gate)
@@ -3307,7 +3307,7 @@ final class VaultTests: XCTestCase {
         }
         XCTAssertEqual(startTestCamera(bridge, cameraId: reserved.lease.cameraId), 0)
         for frame in frames {
-          let result = Array(frame.utf8).withUnsafeBufferPointer {
+          let result = frame.withUnsafeBufferPointer {
             vault_round_scan_frame(begin.scan, $0.baseAddress, $0.count)
           }
           XCTAssertTrue([UInt32(0), 4].contains(result.status))

@@ -83,14 +83,14 @@ pub(super) fn restore(
         rhs.push(residual);
     }
     if rhs.len() != m {
-        return Err(Error::InvalidUrFraming);
+        return Err(Error::InvalidQrFrame);
     }
     // Cauchy leading minors are nonsingular. Eliminate below each pivot.
     for p in 0..m {
         let (head, tail) = matrix.split_at_mut(p + 1);
         let pivot = &head[p];
         if pivot[p] == 0 {
-            return Err(Error::InvalidUrFraming);
+            return Err(Error::InvalidQrFrame);
         }
         let scale = inverse(pivot[p]);
         let (known, rest) = rhs.split_at_mut(p + 1);

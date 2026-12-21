@@ -4,7 +4,7 @@ Normative QR scan, presentation, and resource-bound invariants. Implementation a
 
 ## Accepted request intake
 
-Wallet and Vault encode the original message and each frame using the [canonical Protobuf schema](../crates/vault-protocol/PROTOCOL.md#canonical-protobuf-and-qr-framing). The QR contains a single byte segment, with no text encoding or compression. Native scan adapters pass raw bytes through a bounded hexadecimal bridge to Rust. The prefix and hex digits never appear in the QR. Plain addresses use a separate text path.
+Wallet and Vault encode the original message and each frame using the [canonical Protobuf schema](../crates/vault-protocol/PROTOCOL.md#canonical-protobuf-and-qr-framing). The QR contains a single byte segment, with no text encoding or compression. Native scan adapters submit the decoded bytes directly to Rust. The signing frame limit is 1,568 bytes including the header. Duplicate attempts and density changes consume the same cumulative budget of two units per byte plus three per scan. Plain addresses use a separate text path.
 
 Every frame repeats the session metadata, so scanning can start anywhere. Progress counts distinct logical shards toward the source count K. Repacking the same shards at lower density preserves that progress. Identical repeats contribute nothing. Non-canonical, oversized, or cross-session fragments fail closed without leaking payload contents to Dart.
 

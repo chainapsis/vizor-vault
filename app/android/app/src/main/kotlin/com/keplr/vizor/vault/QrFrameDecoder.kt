@@ -49,26 +49,7 @@ internal class LiveQrCadence {
     }
 }
 
-// The QR carries the protobuf bytes themselves. Hex exists only across the
-// native ASCII boundary. Never let a printed bridge string impersonate a frame.
-internal fun cameraFrameBytes(payload: ByteArray): ByteArray? {
-    if (payload.isEmpty()) return null
-    if (payload[0].toInt() != 0x08) {
-        if (payload.size >= 3 && payload[0].toInt().toChar().uppercaseChar() == 'V' &&
-            payload[1].toInt().toChar().uppercaseChar() == 'Q' && payload[2].toInt().toChar() == ':'
-        ) return null
-        return payload.copyOf() // Plain address; Rust owns validation.
-    }
-    if (payload.size > (4096 - 3) / 2) return null
-    val result = ByteArray(3 + payload.size * 2)
-    result[0] = 'V'.code.toByte()
-    result[1] = 'Q'.code.toByte()
-    result[2] = ':'.code.toByte()
-    val digits = "0123456789abcdef"
-    payload.forEachIndexed { index, value ->
-        val byte = value.toInt() and 0xff
-        result[3 + index * 2] = digits[byte ushr 4].code.toByte()
-        result[4 + index * 2] = digits[byte and 15].code.toByte()
-    }
-    return result
-}
+// ZXing owns the decoded bytes and clears its storage on return. The camera
+// owns this copy until Rust consumes it, with text classification in Rust.
+internal fun cameraFrameBytes(payload: ByteArray): ByteArray? =
+    payload.takeIf { it.isNotEmpty() }?.copyOf()

@@ -1,51 +1,8 @@
-//! Canonical, bounded reader and writer for frame.proto. Bridge strings are
-//! internal to the native APIs. Only the decoded bytes enter QR Byte Mode.
+//! Bounded binary frame codec. The encoded bytes are the QR Byte segment.
 use super::*;
 const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
-const MAX_HEADER: usize = 32;
 type Bytes = Zeroizing<Vec<u8>>;
 
-pub fn qr_frame_text(bytes: &[u8]) -> Result<String, Error> {
-    if bytes.is_empty() || bytes.len() > MAX_FRAGMENT_DATA_BYTES + MAX_HEADER {
-        return Err(Error::FragmentDataLimit(bytes.len()));
-    }
-    let mut text = sensitive::SensitiveString::with_capacity(3 + bytes.len() * 2);
-    text.push_ascii(b"VQ:").map_err(|_| Error::UrEncode)?;
-    const HEX: &[u8] = b"0123456789abcdef";
-    for byte in bytes {
-        text.push_ascii(&[HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]])
-            .map_err(|_| Error::UrEncode)?;
-    }
-    text.finish().map_err(|_| Error::UrEncode)
-}
-
-pub fn qr_frame_bytes(frame: &str) -> Result<Bytes, Error> {
-    let bytes = frame.as_bytes();
-    if bytes.len() > MAX_UR_FRAGMENT_BYTES {
-        return Err(Error::UrFragmentTooLarge(bytes.len()));
-    }
-    if bytes.len() <= 3
-        || !bytes[..3].eq_ignore_ascii_case(b"VQ:")
-        || !(bytes.len() - 3).is_multiple_of(2)
-    {
-        return Err(Error::InvalidUrFraming);
-    }
-    let len = (bytes.len() - 3) / 2;
-    if len > MAX_FRAGMENT_DATA_BYTES + MAX_HEADER {
-        return Err(Error::FragmentDataLimit(len));
-    }
-    let digit = |ch: u8| {
-        (ch as char)
-            .to_digit(16)
-            .map(|n| n as u8)
-            .ok_or(Error::InvalidUrFraming)
-    };
-    let mut raw = Zeroizing::new(Vec::with_capacity(len));
-    for pair in bytes[3..].chunks_exact(2) {
-        raw.push(digit(pair[0])? * 16 + digit(pair[1])?);
-    }
-    Ok(raw)
-}
 fn put(out: &mut Vec<u8>, key: u8, mut n: usize) {
     out.push(key);
     while n >= 128 {
@@ -55,27 +12,27 @@ fn put(out: &mut Vec<u8>, key: u8, mut n: usize) {
     out.push(n as u8);
 }
 fn take(input: &mut &[u8], key: u8) -> Result<usize, Error> {
-    let mut rest = input.strip_prefix(&[key]).ok_or(Error::InvalidUrFraming)?;
+    let mut rest = input.strip_prefix(&[key]).ok_or(Error::InvalidQrFrame)?;
     let mut v = 0;
     for shift in [0, 7, 14] {
-        let (&b, next) = rest.split_first().ok_or(Error::InvalidUrFraming)?;
+        let (&b, next) = rest.split_first().ok_or(Error::InvalidQrFrame)?;
         v |= usize::from(b & 127) << shift;
         if b < 128 {
             if shift > 0 && b == 0 {
-                return Err(Error::InvalidUrFraming);
+                return Err(Error::InvalidQrFrame);
             }
             *input = next;
             return Ok(v);
         }
         rest = next;
     }
-    Err(Error::InvalidUrFraming)
+    Err(Error::InvalidQrFrame)
 }
 fn fixed(input: &mut &[u8], key: u8) -> Result<u32, Error> {
     let bytes = input
         .get(..5)
         .filter(|b| b[0] == key)
-        .ok_or(Error::InvalidUrFraming)?;
+        .ok_or(Error::InvalidQrFrame)?;
     *input = &input[5..];
     Ok(u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]))
 }
@@ -92,16 +49,16 @@ impl Meta {
         self.len.div_ceil(2 * self.k) * 2
     }
 }
-pub struct UrFragmentEncoder {
-    kind: UrMessageType,
+pub struct QrFrameEncoder {
+    kind: MessageKind,
     meta: Meta,
     data: Bytes,
     packing: usize,
     emitted: usize,
 }
-impl UrFragmentEncoder {
+impl QrFrameEncoder {
     pub fn new(message: &Message, piece: usize) -> Result<Self, Error> {
-        if message.message_type() == UrMessageType::Account {
+        if message.message_type() == MessageKind::Account {
             return Self::for_account(message);
         }
         Self::build(
@@ -112,15 +69,15 @@ impl UrFragmentEncoder {
         )
     }
     pub fn from_encoded_message(
-        kind: UrMessageType,
+        kind: MessageKind,
         body: &[u8],
         piece: usize,
     ) -> Result<Self, Error> {
-        Message::decode_for_ur_type(kind.as_str(), body)?;
+        Message::decode_for_kind(kind, body)?;
         Self::build(
             kind,
             body,
-            if kind == UrMessageType::Account {
+            if kind == MessageKind::Account {
                 MAX_FRAGMENT_DATA_BYTES
             } else {
                 piece
@@ -129,18 +86,18 @@ impl UrFragmentEncoder {
         )
     }
     pub fn for_account(message: &Message) -> Result<Self, Error> {
-        if message.message_type() != UrMessageType::Account {
+        if message.message_type() != MessageKind::Account {
             return Err(Error::UnsupportedRequest);
         }
         Self::build(
-            UrMessageType::Account,
+            MessageKind::Account,
             &message.encode_sensitive()?,
             MAX_FRAGMENT_DATA_BYTES,
             None,
         )
     }
     pub fn for_account_multipart(message: &Message, piece: usize) -> Result<Self, Error> {
-        if message.message_type() != UrMessageType::Account {
+        if message.message_type() != MessageKind::Account {
             return Err(Error::UnsupportedRequest);
         }
         let body = message.encode_sensitive()?;
@@ -148,7 +105,7 @@ impl UrFragmentEncoder {
             return Err(Error::FragmentDataLimit(piece));
         }
         Self::build(
-            UrMessageType::Account,
+            MessageKind::Account,
             &body,
             piece,
             Some(body.len().div_ceil(piece)),
@@ -159,7 +116,7 @@ impl UrFragmentEncoder {
         piece: usize,
     ) -> Result<Self, Error> {
         Self::build(
-            UrMessageType::RoundRequest,
+            MessageKind::RoundRequest,
             &request.encode_sensitive()?,
             piece,
             None,
@@ -170,14 +127,14 @@ impl UrFragmentEncoder {
         piece: usize,
     ) -> Result<Self, Error> {
         Self::build(
-            UrMessageType::RoundResponse,
+            MessageKind::RoundResponse,
             &response.encode_sensitive()?,
             piece,
             None,
         )
     }
     fn build(
-        kind: UrMessageType,
+        kind: MessageKind,
         body: &[u8],
         piece: usize,
         account_frames: Option<usize>,
@@ -186,7 +143,7 @@ impl UrFragmentEncoder {
             return Err(Error::FragmentDataLimit(piece));
         }
         let limits = kind.codec_limits();
-        if kind == UrMessageType::Account && body.len() > crate::MAX_ACCOUNT_BODY_BYTES {
+        if kind == MessageKind::Account && body.len() > crate::MAX_ACCOUNT_BODY_BYTES {
             return Err(Error::ResourceLimit);
         }
         let len = body.len();
@@ -196,19 +153,19 @@ impl UrFragmentEncoder {
         let mut count = len.div_ceil(piece & !1);
         let mut packing = 1;
         match kind {
-            UrMessageType::Account => {
+            MessageKind::Account => {
                 count = account_frames.unwrap_or(1);
                 if [2, 4, 8].contains(&count) {
                     packing = 8 / count;
                 }
             }
-            UrMessageType::RoundResponse if piece == signing_limits::RESPONSE_FRAGMENT_BYTES => {
+            MessageKind::RoundResponse if piece == signing_limits::RESPONSE_FRAGMENT_BYTES => {
                 count = body.len().div_ceil(piece);
                 if count <= MAX_FRAGMENT_COUNT as usize / 2 {
                     packing = 2;
                 }
             }
-            UrMessageType::RoundRequest if count > 1 && count <= 128 && piece >= 128 => {
+            MessageKind::RoundRequest if count > 1 && count <= 128 && piece >= 128 => {
                 packing = 2;
             }
             _ => {}
@@ -240,7 +197,7 @@ impl UrFragmentEncoder {
     }
     pub fn with_packing(mut self, packing: usize) -> Result<Self, Error> {
         if packing == 0 || packing > self.packing || !self.meta.k.is_multiple_of(packing) {
-            return Err(Error::InvalidUrFraming);
+            return Err(Error::InvalidQrFrame);
         }
         self.packing = packing;
         self.emitted = 0;
@@ -249,14 +206,14 @@ impl UrFragmentEncoder {
     pub fn fragment_count(&self) -> usize {
         self.meta.k / self.packing
     }
-    pub fn fragment_with_sequence(&self, seq: u32) -> Result<String, Error> {
+    pub fn frame_with_sequence(&self, seq: u32) -> Result<Zeroizing<Vec<u8>>, Error> {
         let count = self.fragment_count();
         if seq == 0 || seq as usize > if count == 1 { 1 } else { count * 2 } {
             return Err(Error::SequenceNumberLimit(seq));
         }
         let first = (seq as usize - 1) * self.packing;
         let size = self.meta.size();
-        let mut out = Zeroizing::new(Vec::with_capacity(size * self.packing + MAX_HEADER));
+        let mut out = Zeroizing::new(Vec::with_capacity(size * self.packing + MAX_QR_OVERHEAD));
         out.extend_from_slice(&[8, 1, 16, self.kind as u8]);
         put(&mut out, 24, self.meta.len);
         out.push(37);
@@ -276,27 +233,27 @@ impl UrFragmentEncoder {
         let crc = CRC.checksum(&out);
         out.push(69);
         out.extend_from_slice(&crc.to_le_bytes());
-        qr_frame_text(&out)
+        Ok(out)
     }
-    pub fn next_fragment(&mut self) -> Result<String, Error> {
+    pub fn next_frame(&mut self) -> Result<Zeroizing<Vec<u8>>, Error> {
         let n = self.fragment_count();
         if self.emitted >= if n == 1 { 1 } else { 2 * n } {
             return Err(Error::EncoderExhausted);
         }
-        let text = self.fragment_with_sequence((self.emitted + 1) as u32)?;
+        let frame = self.frame_with_sequence((self.emitted + 1) as u32)?;
         self.emitted += 1;
-        Ok(text)
+        Ok(frame)
     }
 }
 
 fn parse(
     raw: &[u8],
-    family: UrMessageType,
-    limits: UrAdmissionLimits,
+    family: MessageKind,
+    limits: QrAdmissionLimits,
 ) -> Result<(Meta, usize, &[u8]), Error> {
     let mut input = raw
         .strip_prefix(&[8, 1, 16, family as u8])
-        .ok_or(Error::InvalidUrFraming)?;
+        .ok_or(Error::InvalidQrFrame)?;
     let len = take(&mut input, 24)?;
     let checksum = fixed(&mut input, 37)?;
     let k = take(&mut input, 40)?;
@@ -306,15 +263,15 @@ fn parse(
         return Err(Error::FragmentDataLimit(bytes));
     }
     if input.len() != bytes + 5 {
-        return Err(Error::InvalidUrFraming);
+        return Err(Error::InvalidQrFrame);
     }
     let (payload, mut end) = input.split_at(bytes);
     if fixed(&mut end, 69)? != CRC.checksum(&raw[..raw.len() - 5]) {
-        return Err(Error::InvalidUrFraming);
+        return Err(Error::InvalidQrFrame);
     }
     if len == 0
         || len > limits.envelope_bytes
-        || family == UrMessageType::Account && len > crate::MAX_ACCOUNT_BODY_BYTES
+        || family == MessageKind::Account && len > crate::MAX_ACCOUNT_BODY_BYTES
     {
         return Err(Error::ClaimedMessageLength(len as u32));
     }
@@ -325,7 +282,7 @@ fn parse(
     let size = meta.size();
     let packing = bytes / size;
     if !matches!(packing, 1 | 2 | 4)
-        || (packing == 4 && family != UrMessageType::Account)
+        || (packing == 4 && family != MessageKind::Account)
         || !k.is_multiple_of(packing)
         || !first.is_multiple_of(packing)
         || !bytes.is_multiple_of(size)
@@ -333,33 +290,29 @@ fn parse(
         || first % k + packing > k
         || k == 1 && first > 0
     {
-        return Err(Error::InvalidUrFraming);
+        return Err(Error::InvalidQrFrame);
     }
     Ok((meta, first, payload))
 }
 
 /// Check a captured display slot against its expected primary cycle.
 /// This does not authorize scanning or signing.
-pub fn is_primary_frame(text: &str, kind: UrMessageType, index: usize, count: usize) -> bool {
-    let Ok(bytes) = qr_frame_bytes(text) else {
-        return false;
-    };
-    let Ok((meta, first, payload)) = parse(&bytes, kind, kind.codec_limits()) else {
+pub fn is_primary_frame(bytes: &[u8], kind: MessageKind, index: usize, count: usize) -> bool {
+    let Ok((meta, first, payload)) = parse(bytes, kind, kind.codec_limits()) else {
         return false;
     };
     let packing = payload.len() / meta.size();
     index < count && count.checked_mul(packing) == Some(meta.k) && first == index * packing
 }
 
-impl BoundedUrReassembler {
+impl BoundedQrReassembler {
     pub(super) fn ingest<T>(
         &mut self,
-        family: UrMessageType,
-        fragment: &str,
+        family: MessageKind,
+        fragment: &[u8],
         decode: impl FnOnce(&[u8]) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
-        let raw = qr_frame_bytes(fragment)?;
-        let (meta, first, payload) = parse(&raw, family, self.limits)?;
+        let (meta, first, payload) = parse(fragment, family, self.limits)?;
         if self.metadata.is_some_and(|m| m != meta) {
             return Err(Error::MixedSession);
         }
@@ -409,7 +362,7 @@ impl BoundedUrReassembler {
             }
         }
         if source[meta.len..].iter().any(|b| *b != 0) {
-            return Err(Error::InvalidUrFraming);
+            return Err(Error::InvalidQrFrame);
         }
         source.truncate(meta.len);
         if CRC.checksum(&source) != meta.checksum {

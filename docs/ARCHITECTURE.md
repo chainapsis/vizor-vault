@@ -64,7 +64,7 @@ Cancelling, locking, or completing a signing round immediately retires native si
 
 ## QR messages
 
-Vault exchanges three typed Protobuf messages in binary QR frames (`vv-account`, `vv-round-request`, `vv-round-response`) defined in [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#vv-account) in every account QR.
+Vault exchanges three typed Protobuf messages in binary QR frames (account, signing request, signing response) defined in [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#account) in every account QR.
 
 ## Auto-lock lifecycle
 

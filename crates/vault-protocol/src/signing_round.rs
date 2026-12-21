@@ -2,8 +2,8 @@
 //! Decoding proves canonical shape and hash binding, never transaction validity
 //! or signing authority. No manifest or cross-request state is accepted.
 use crate::{
-    AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest, UrMessageType,
+    AccountCommitment, ActionSignature, BoundedQrReassembler, BoundedReceiveStatus, Error,
+    MessageKind, NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest,
     logical_manifest::LogicalOperationId, protobuf, signing_limits, validate_action_signatures,
 };
 use std::{collections::HashSet, time::Duration};
@@ -26,7 +26,7 @@ pub enum SigningRoundRequestReceiveStatus {
 /// Reassembles only the typed signing-round request family.
 /// Any error clears the pending session.
 pub struct SigningRoundRequestReassembler {
-    inner: BoundedUrReassembler,
+    inner: BoundedQrReassembler,
 }
 
 impl Default for SigningRoundRequestReassembler {
@@ -39,11 +39,11 @@ impl SigningRoundRequestReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(
+            inner: BoundedQrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
-                UrMessageType::RoundRequest.admission(),
+                MessageKind::RoundRequest.admission(),
             )
-            .with_family(crate::UrMessageType::RoundRequest),
+            .with_family(crate::MessageKind::RoundRequest),
         }
     }
 
@@ -52,11 +52,11 @@ impl SigningRoundRequestReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(
+            inner: BoundedQrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
-                UrMessageType::RoundRequest.admission(),
+                MessageKind::RoundRequest.admission(),
             )
-            .with_family(crate::UrMessageType::RoundRequest),
+            .with_family(crate::MessageKind::RoundRequest),
         }
     }
 
@@ -71,7 +71,7 @@ impl SigningRoundRequestReassembler {
 
     pub fn receive(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
     ) -> Result<SigningRoundRequestReceiveStatus, Error> {
         self.inner
@@ -125,7 +125,7 @@ pub enum SigningRoundResponseReceiveStatus {
 /// does not prove erasure of the inherited receive decoder, allocator, camera,
 /// or operating-system copies.
 pub struct SigningRoundResponseReassembler {
-    inner: BoundedUrReassembler,
+    inner: BoundedQrReassembler,
 }
 
 impl Default for SigningRoundResponseReassembler {
@@ -144,11 +144,11 @@ impl SigningRoundResponseReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(
+            inner: BoundedQrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
                 crate::ROUND_RESPONSE_TRANSPORT,
             )
-            .with_family(crate::UrMessageType::RoundResponse),
+            .with_family(crate::MessageKind::RoundResponse),
         }
     }
 
@@ -157,11 +157,11 @@ impl SigningRoundResponseReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(
+            inner: BoundedQrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
                 crate::ROUND_RESPONSE_TRANSPORT,
             )
-            .with_family(crate::UrMessageType::RoundResponse),
+            .with_family(crate::MessageKind::RoundResponse),
         }
     }
 
@@ -176,7 +176,7 @@ impl SigningRoundResponseReassembler {
 
     pub fn receive(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
     ) -> Result<SigningRoundResponseReceiveStatus, Error> {
         let has_bonsai = self.inner.pending_bonsai;
@@ -272,10 +272,7 @@ impl SigningRoundRequest {
         Ok(value)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        match crate::Message::decode_for_ur_type(
-            crate::UrMessageType::RoundRequest.as_str(),
-            bytes,
-        )? {
+        match crate::Message::decode_for_kind(crate::MessageKind::RoundRequest, bytes)? {
             crate::Message::SigningRoundRequest(value) => Ok(*value),
             _ => Err(Error::InvalidProtobuf),
         }
@@ -306,7 +303,7 @@ impl SigningRoundRequest {
     // Count the actual message without allocating a second copy of every PCZT.
     fn checked_body_len(&self) -> Result<usize, Error> {
         let len = protobuf::encoded_len(|w| protobuf::request(w, self))?;
-        if len > UrMessageType::RoundRequest.admission().envelope_bytes {
+        if len > MessageKind::RoundRequest.admission().envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
         Ok(len)
@@ -427,7 +424,7 @@ impl SigningRoundResponse {
     }
     /// Set has_bonsai only for a locally verified request requiring Bonsai signatures.
     pub fn decode_for_pending(bytes: &[u8], has_bonsai: bool) -> Result<Self, Error> {
-        match protobuf::decode_pending(crate::UrMessageType::RoundResponse, bytes, has_bonsai)? {
+        match protobuf::decode_pending(crate::MessageKind::RoundResponse, bytes, has_bonsai)? {
             crate::Message::SigningRoundResponse(value) => Ok(*value),
             _ => Err(Error::InvalidProtobuf),
         }

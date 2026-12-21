@@ -193,20 +193,16 @@ fn supported_network_upgrade_metadata_is_public_owned_and_read_only() {
 }
 
 #[test]
-fn binary_header_classification_never_falls_back_to_ur() {
-    for frame in ["VQ:08021004", "vq:080110ff"] {
-        assert_eq!(native_ur_message_type(frame.as_bytes()), 8);
+fn binary_header_classification_rejects_unrecognized_text() {
+    for frame in [&[8, 2, 16, 4][..], &[8, 1, 16, 255][..]] {
+        assert_eq!(native_qr_frame_kind(frame), 8);
         assert_eq!(
             unsupported_request_status(frame),
             VaultNativeStatus::UnsupportedVersion
         );
     }
-    for frame in [
-        "ur:vv-round-request/public",
-        "ur:vv-sign-request/public",
-        "VQ:00",
-    ] {
-        assert_eq!(native_ur_message_type(frame.as_bytes()), 0);
+    for frame in [b"unrelated".as_slice(), b"test", &[0][..]] {
+        assert_eq!(native_qr_frame_kind(frame), 0);
         assert_eq!(
             unsupported_request_status(frame),
             VaultNativeStatus::UnsupportedRequest
@@ -217,15 +213,11 @@ fn binary_header_classification_never_falls_back_to_ur() {
 #[test]
 fn oversized_known_frame_retains_its_typed_classification() {
     let _global = crate::global_c_abi_test_guard();
-    let header = "VQ:08011004";
-    let frame = [
-        header.as_bytes(),
-        &[0xff; vault_protocol::MAX_UR_FRAGMENT_BYTES],
-    ]
-    .concat();
+    let header = &[8, 1, 16, 4][..];
+    let frame = [header, &[0xff; vault_protocol::MAX_QR_FRAME_BYTES]].concat();
     // SAFETY: The owned input remains readable throughout this call.
     assert_eq!(
-        unsafe { super::vault_ur_message_type(frame.as_ptr(), frame.len()) },
+        unsafe { super::vault_qr_frame_kind(frame.as_ptr(), frame.len()) },
         4
     );
 }

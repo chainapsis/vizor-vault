@@ -114,14 +114,14 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "8b044e311b492ceee57768b80b1bb36dba0562623e57efb12c027afcdac7829d")
+                         "d5fd737c2a0653bf7e990448439064010cabe8cd433a7cf9640eb477964d01ca")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],
                          ["IngestAttemptLimit", "CumulativeByteLimit", "MixedSession",
-                          "UrFragmentTooLarge(4097)"])
-        self.assertEqual(manifest["limits"], {"cumulativeBridgeBytes": 1572864,
-            "decodedAsciiBytes": 4096, "ingestAttempts": 1024, "uniqueFragments": 512})
+                          "QrFrameTooLarge(1569)"])
+        self.assertEqual(manifest["limits"], {"cumulativeFrameCost": 1572864,
+            "decodedFrameBytes": 1568, "ingestAttempts": 1024, "uniqueFragments": 512})
         request = (self.fixture / "request.pb").read_bytes()
         self.assertEqual((len(request), hashlib.sha256(request).hexdigest()),
                          (manifest["requestBytes"], manifest["requestSha256"]))

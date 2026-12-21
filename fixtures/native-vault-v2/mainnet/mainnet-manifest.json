@@ -25,9 +25,9 @@
       "sha256": "f9bd6ae82a99a069c92af78c60491ac6ec5da8224cb83f3c861a9b6eeac8171a"
     },
     "mainnet-request-frames.json": {
-      "bytes": 3503,
+      "bytes": 5795,
       "path": "mainnet-request-frames.json",
-      "sha256": "9a13da269feb0ff60631a539579bd8785aa7adf92437f0af407b5666ce4a3bfe"
+      "sha256": "9200533819bd3f2d0fd1c3bb232514a2bf783cdfdfd8c42d33acd4db68c83f41"
     },
     "mainnet-request.pb": {
       "bytes": 1487,

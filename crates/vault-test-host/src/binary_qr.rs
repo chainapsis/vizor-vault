@@ -3,17 +3,17 @@
 use anyhow::{Result, bail, ensure};
 use crc::{CRC_32_ISO_HDLC, Crc};
 use qrcode::{EcLevel, QrCode, Version, bits::Bits};
-use vault_protocol::{UrFragmentEncoder, qr_frame_bytes, qr_frame_text};
+use vault_protocol::QrFrameEncoder;
+use zeroize::Zeroizing;
 
 const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
 
-pub fn render(frame: &str) -> Result<QrCode> {
-    let wire = qr_frame_bytes(frame)?;
+pub fn render(wire: &[u8]) -> Result<QrCode> {
     for version in 1..=40 {
         let mut bits = Bits::new(Version::Normal(version));
         let header = if version < 10 { 12 } else { 20 };
         if header + wire.len() * 8 <= bits.max_len(EcLevel::M)? {
-            bits.push_byte_data(&wire)?;
+            bits.push_byte_data(wire)?;
             bits.push_terminator(EcLevel::M)?;
             return Ok(QrCode::with_bits(bits, EcLevel::M)?);
         }
@@ -38,18 +38,17 @@ fn read(field: u8, raw: &mut &[u8]) -> Result<usize> {
     bail!("oversized field")
 }
 
-pub(crate) fn body(mut encoder: UrFragmentEncoder) -> Result<Vec<u8>> {
+pub(crate) fn body(mut encoder: QrFrameEncoder) -> Result<Vec<u8>> {
     let frames = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect::<Result<Vec<_>, _>>()?;
     reconstruct(&frames)
 }
 
-pub(crate) fn reconstruct(frames: &[String]) -> Result<Vec<u8>> {
+pub(crate) fn reconstruct(frames: &[Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     let mut meta = None;
-    for (i, text) in frames.iter().enumerate() {
-        let frame = qr_frame_bytes(text)?;
+    for (i, frame) in frames.iter().enumerate() {
         ensure!(
             frame.len() > 16
                 && frame[frame.len() - 5] == 69
@@ -94,7 +93,12 @@ pub(crate) fn field(out: &mut Vec<u8>, key: u8, value: &[u8]) {
     out.extend_from_slice(value);
 }
 
-pub(crate) fn originals(kind: u8, body: &[u8], k: usize, packing: usize) -> Result<Vec<String>> {
+pub(crate) fn originals(
+    kind: u8,
+    body: &[u8],
+    k: usize,
+    packing: usize,
+) -> Result<Vec<Zeroizing<Vec<u8>>>> {
     ensure!(k > 0 && packing > 0 && k.is_multiple_of(packing));
     let size = body.len().div_ceil(2 * k) * 2;
     let mut padded = body.to_vec();
@@ -116,16 +120,17 @@ pub(crate) fn originals(kind: u8, body: &[u8], k: usize, packing: usize) -> Resu
             let crc = CRC.checksum(&raw);
             raw.push(69);
             raw.extend_from_slice(&crc.to_le_bytes());
-            Ok(qr_frame_text(&raw)?)
+            Ok(Zeroizing::new(raw))
         })
         .collect()
 }
 
-pub(crate) fn conflict(frame: &str) -> Result<String> {
-    let mut wire = qr_frame_bytes(frame)?;
+pub(crate) fn conflict(frame: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    ensure!(frame.len() > 5);
+    let mut wire = Zeroizing::new(frame.to_vec());
     let end = wire.len() - 5;
     wire[end - 1] ^= 1;
     let crc = CRC.checksum(&wire[..end]);
     wire[end + 1..].copy_from_slice(&crc.to_le_bytes());
-    Ok(qr_frame_text(&wire)?)
+    Ok(wire)
 }

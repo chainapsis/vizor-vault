@@ -7,13 +7,13 @@ import zxingcpp.BarcodeReader
 /** Normal detection of observed screenshot pixels, independent of expected native matrices. */
 internal object ScreenshotQrDecoder {
     internal class Attempt(
-        val text: String?,
+        val bytes: ByteArray?,
         val failure: Throwable?,
         val operation: String,
     ) {
-        fun valueOrThrow(): String {
+        fun valueOrThrow(): ByteArray {
             failure?.let { throw it }
-            return checkNotNull(text)
+            return checkNotNull(bytes)
         }
     }
 

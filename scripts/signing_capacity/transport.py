@@ -5,10 +5,14 @@ from dataclasses import dataclass
 REQUEST, RESPONSE = 4, 5
 WIDE, MOBILE = 882, 420
 BODY, PARTS, UNIQUE = 131072, 256, 512
-ATTEMPTS, TEXT, INTERVAL_MS = 1024, 1572864, 167
-DATA_LIMIT, FRAME_LIMIT = 1536, 4096
+ATTEMPTS, COST_LIMIT, INTERVAL_MS = 1024, 1572864, 167
+DATA_LIMIT, FRAME_LIMIT = 1536, 1568
 QR_LIMIT = 997  # One Byte segment at version 25, EC level M, 117 modules.
 COARSE_LIMIT = 128
+
+
+def frame_cost(frame_bytes):
+    return 2 * frame_bytes + 3
 
 
 def ceil_div(n, d):
@@ -64,21 +68,22 @@ class Intake:
         self.family = family
         self.k = k
         self.seen = set()
-        self.attempts = self.text = self.unique = 0
+        self.attempts = self.cost = self.unique = 0
 
-    def charge(self, family, first, packing, text):
+    def charge(self, family, first, packing, frame_bytes):
         if family != self.family:
             raise ValueError("family")
-        if not 1 <= text <= FRAME_LIMIT:
+        if not 1 <= frame_bytes <= FRAME_LIMIT:
             raise ValueError("frame")
         if self.attempts >= ATTEMPTS:
             raise ValueError("attempts")
-        if self.text + text > TEXT:
-            raise ValueError("text")
+        cost = frame_cost(frame_bytes)
+        if self.cost + cost > COST_LIMIT:
+            raise ValueError("cost")
         check_rows(self.k, first, packing)
         rows = set(range(first, first + packing))
         self.attempts += 1
-        self.text += text
+        self.cost += cost
         if rows - self.seen:
             self.unique += 1
             self.seen.update(rows)
@@ -137,21 +142,20 @@ def response_schedule(wire_bytes):
 def sweep():
     """Check every length and both playback options, with two full cycles."""
     checked = set()
-    max_slots = max_text = max_bytes = 0
+    max_slots = max_cost = max_bytes = 0
 
     def check(schedule, size):
-        nonlocal max_slots, max_text, max_bytes
+        nonlocal max_slots, max_cost, max_bytes
         for s in (schedule, schedule.coarse):
             if s is None:
                 continue
             raw = s.largest(size)
-            bridge = 3 + 2 * raw
-            total = 2 * s.slots * bridge
-            if raw > QR_LIMIT or bridge > FRAME_LIMIT or total > TEXT:
+            total = 2 * s.slots * frame_cost(raw)
+            if raw > QR_LIMIT or raw > FRAME_LIMIT or total > COST_LIMIT:
                 raise AssertionError((size, s))
             max_slots = max(max_slots, s.slots)
             max_bytes = max(max_bytes, raw)
-            max_text = max(max_text, total)
+            max_cost = max(max_cost, total)
             if s not in checked:
                 frames = list(s.frames())
                 if (len(set(frames)) != s.slots or s.slots > UNIQUE
@@ -171,4 +175,4 @@ def sweep():
     for size in range(3, BODY + 1):
         check(response_schedule(size), size)
     return dict(requests=requests, responseLengths=BODY - 2, schedules=len(checked),
-                maxSlots=max_slots, maxFrameBytes=max_bytes, maxTwoLoopTextBound=max_text)
+                maxSlots=max_slots, maxFrameBytes=max_bytes, maxTwoLoopCostBound=max_cost)

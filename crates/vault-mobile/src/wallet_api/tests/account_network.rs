@@ -348,7 +348,7 @@ fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
             let selected = crate::viewing_api::snapshot().unwrap();
             let plain = verified_plain_account(&root, &mut current);
             let Message::AccountExport(account) =
-                Message::decode_for_ur_type("vv-account", &plain).unwrap()
+                Message::decode_for_kind(vault_protocol::MessageKind::Account, &plain).unwrap()
             else {
                 panic!("expected account export")
             };
@@ -448,7 +448,7 @@ fn account_qr_truncates_an_edited_multibyte_name_at_64_bytes() {
     );
     let exported = copied_native(crate::export_api::export_for_test(1));
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &exported).unwrap()
     else {
         panic!("account")
     };
@@ -464,7 +464,7 @@ fn account_qr_exports_the_stored_generated_name_in_both_forms() {
     let (name, avatar) = presentation_name_avatar(&original);
     let exported = copied_native(crate::export_api::export_for_test(1));
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &exported).unwrap()
     else {
         panic!("account")
     };
@@ -499,7 +499,7 @@ fn account_qr_exports_the_stored_generated_name_in_both_forms() {
     assert_eq!(committed.code, OK);
     let exported = copied_native(crate::export_api::export_for_test(1));
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &exported).unwrap()
     else {
         panic!("account")
     };

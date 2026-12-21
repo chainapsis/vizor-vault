@@ -12,8 +12,8 @@ fn corpus_pairing_rejects_substituted_identity() {
     let case = NativeCorpusCase::MainnetOrdinary;
     let material = public_vault_material(case.network()).unwrap();
     let authenticated = material.account_export().unwrap();
-    let Message::AccountExport(captured) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+    let Message::AccountExport(captured) = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         case.account_export_bytes(),
     )
     .unwrap() else {

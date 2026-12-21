@@ -41,7 +41,6 @@ const SWIFT_LIMITS: [&str; 5] = [
 fn response_limits_fixture_matches_rust() {
     let ordinary = SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = BONSAI_RESPONSE_LIMIT;
-    let first_of_pair = 0;
     let slots_per_fragment = 1;
     for bytes in 1..=ordinary.bytes.max(pq.bytes) {
         let schedule = ResponseSchedule::new(bytes).unwrap();
@@ -90,7 +89,6 @@ fn response_limits_fixture_matches_rust() {
             "maximumResponseSlots": vault_protocol::MAX_SIGNING_RESPONSE_SLOTS,
             "maximumCycleFrames": vault_protocol::MAX_FRAGMENT_COUNT,
             "maximumCoarserCycles": COARSER_PIECE_BYTES.len(),
-            "maximumFirstOfPair": first_of_pair,
             "maximumSequenceNumber": vault_protocol::MAX_SEQUENCE_NUMBER,
             "responseUniqueFragments": vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
             "repairSlotsPerFragment": slots_per_fragment,

@@ -14,7 +14,7 @@ PROTOCOL = "crates/vault-protocol/PROTOCOL.md"
 FIXTURES = "fixtures/README.md"
 BODY = "crates/vault-protocol/src/protobuf/body.rs"
 PQ = "crates/vault-protocol/src/pq_keys.rs"
-UR = "crates/vault-protocol/src/lib.rs"
+PROTOCOL_LIB = "crates/vault-protocol/src/lib.rs"
 FRAME = "crates/vault-protocol/src/frame.rs"
 EXPORT = "crates/vault-core/src/bonsai/keys.rs"
 REVEAL = "crates/vault-mobile/src/viewing_api/reveal_flow.rs"
@@ -70,7 +70,7 @@ def constant(source, path, name, expected):
 
 
 def transport(root):
-    pq, ur = read(root, PQ), read(root, UR)
+    pq, protocol_lib = read(root, PQ), read(root, PROTOCOL_LIB)
     constant(pq, PQ, "ACCOUNT_QR_PQ_KEYS", "1")
     constant(pq, PQ, "MAX_PQ_KEYS", "10")
     for path in (ARCH, PROTOCOL):
@@ -81,8 +81,8 @@ def transport(root):
     require(read(root, EXPORT), EXPORT, "let end = PqKeyIndex::new(u32::from(ACCOUNT_QR_PQ_KEYS))",
             ".public_keys(PqKeyIndex::ZERO..end)?")
     require(read(root, BODY), BODY, "let entries = r.repeated(4, MAX_PQ_KEYS)?;")
-    constant(ur, UR, "DEFAULT_FRAGMENT_DATA_BYTES", "800")
-    constant(ur, UR, "MAX_FRAGMENT_DATA_BYTES", "1536")
+    constant(protocol_lib, PROTOCOL_LIB, "DEFAULT_FRAGMENT_DATA_BYTES", "800")
+    constant(protocol_lib, PROTOCOL_LIB, "MAX_FRAGMENT_DATA_BYTES", "1536")
     require(read(root, PROTOCOL), PROTOCOL,
             "The default request target is 800 bytes per QR.", "The hard frame payload cap is 1536 bytes.")
     frame = read(root, FRAME)

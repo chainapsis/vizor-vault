@@ -19,7 +19,7 @@ class DocClaims(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        for path in (C.ARCH, C.SECURITY, C.PROTOCOL, C.FIXTURES, C.BODY, C.PQ, C.UR, C.FRAME, C.EXPORT,
+        for path in (C.ARCH, C.SECURITY, C.PROTOCOL, C.FIXTURES, C.BODY, C.PQ, C.PROTOCOL_LIB, C.FRAME, C.EXPORT,
                      C.REVEAL, C.STORE, C.SPEND, C.ANDROID, C.IOS, C.ADMISSION,
                      C.REFUSALS, C.ROUND, C.REVIEW):
             target = self.root / path
@@ -54,7 +54,7 @@ class DocClaims(unittest.TestCase):
         self.drift(C.PQ, "MAX_PQ_KEYS: usize = 10", "MAX_PQ_KEYS: usize = 11")
         self.drift(C.BODY, "r.repeated(4, MAX_PQ_KEYS)", "r.repeated(4, 11)")
         self.drift(C.EXPORT, "u32::from(ACCOUNT_QR_PQ_KEYS)", "10")
-        self.drift(C.UR, "MAX_FRAGMENT_DATA_BYTES: usize = 1536", "MAX_FRAGMENT_DATA_BYTES: usize = 1537")
+        self.drift(C.PROTOCOL_LIB, "MAX_FRAGMENT_DATA_BYTES: usize = 1536", "MAX_FRAGMENT_DATA_BYTES: usize = 1537")
         self.drift(C.FRAME, "bytes > MAX_FRAGMENT_DATA_BYTES", "bytes > 4096")
         self.drift(C.REVEAL, "96 * 1024", "192 * 1024")
 

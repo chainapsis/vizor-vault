@@ -184,12 +184,12 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let mut body = response.encode().unwrap();
     assert_eq!(body.len(), projected.canonical_bytes());
     let encoder =
-        vault_protocol::UrFragmentEncoder::for_signing_round_response(&response, 882).unwrap();
+        vault_protocol::QrFrameEncoder::for_signing_round_response(&response, 882).unwrap();
     let mut ordinary = SigningRoundResponseReassembler::for_pending_untimed(false);
     let mut wide = SigningRoundResponseReassembler::for_pending_untimed(true);
     let now = std::time::Duration::ZERO;
     for n in 1..=142 {
-        let frame = Zeroizing::new(encoder.fragment_with_sequence(n).unwrap());
+        let frame = Zeroizing::new(encoder.frame_with_sequence(n).unwrap());
         if n == 1 {
             assert!(ordinary.receive(&frame, now).is_err());
         }

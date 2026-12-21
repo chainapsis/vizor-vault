@@ -576,8 +576,8 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         f.sessions.pairingDisplay = (
-            "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"VQ:08011001${"a".repeat(8000)}\"," +
-                "\"VQ:08011001${"b".repeat(8000)}\"]}"
+            "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"${"a".repeat(8000)}\"," +
+                "\"${"b".repeat(8000)}\"]}"
         ).encodeToByteArray()
         var result: Result<ByteArray?>? = null
         f.coordinator.exportAccount("09".repeat(32)) { result = it }

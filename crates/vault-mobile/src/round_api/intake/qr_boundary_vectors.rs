@@ -19,13 +19,12 @@ fn shared_combined_pczt_and_child_vectors_keep_resource_status() {
         if fields[3] == "complete" {
             let request = result.unwrap();
             let mut tx =
-                vault_protocol::UrFragmentEncoder::for_signing_round_request(&request, 600)
-                    .unwrap();
+                vault_protocol::QrFrameEncoder::for_signing_round_request(&request, 600).unwrap();
             let mut rx =
                 vault_protocol::signing_round::SigningRoundRequestReassembler::new_untimed();
             let count = tx.fragment_count();
             for n in 1..=count {
-                let frame = tx.next_fragment().unwrap();
+                let frame = tx.next_frame().unwrap();
                 let received = rx.receive(&frame, std::time::Duration::ZERO).unwrap();
                 assert_eq!(
                     matches!(

@@ -32,11 +32,12 @@ use vault_core::{
     signing_round_verification::SigningRoundLimits, spend::SpendPolicy, spend::SpendScope,
 };
 use vault_protocol::{
-    AccountExport, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ENVELOPE_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
-    MAX_SIGNING_TOTAL_PCZT_BYTES, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId,
-    SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
+    AccountExport, MAX_PCZT_BYTES, MAX_QR_FRAME_BYTES, MAX_SEQUENCE_NUMBER,
+    MAX_SIGNING_ENVELOPE_BYTES, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS, MAX_SIGNING_TOTAL_PCZT_BYTES, Message, NetworkId,
+    PoolId, QrFrameEncoder, QrReassembler, RequestId, SeedFingerprint, SigningRequest,
+    SigningResponse,
     logical_manifest::LogicalOperationId,
     signing_limits::{ORDINARY_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::{
@@ -101,7 +102,7 @@ pub struct ShapeMetadata {
     pub request_source_frames: usize,
     pub request_redundant_frames: usize,
     pub request_total_frames: usize,
-    pub request_cumulative_ur_bytes: usize,
+    pub request_cumulative_frame_cost: usize,
     pub exact_requested_shape: bool,
     pub obstruction: Option<String>,
 }
@@ -120,7 +121,7 @@ pub struct GeneratedShape {
     request: SigningRoundRequest,
     members: Vec<Member>,
     metadata: ShapeMetadata,
-    frames: Vec<String>,
+    frames: Vec<zeroize::Zeroizing<Vec<u8>>>,
 }
 
 pub struct GeneratedMeasurement {
@@ -157,8 +158,7 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
     let pairing = reference_account;
     let message = Message::AccountExport(pairing.clone());
     let bytes = message.encode()?;
-    let decoded =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?;
+    let decoded = Message::decode_for_kind(vault_protocol::MessageKind::Account, &bytes)?;
     ensure!(
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
@@ -323,8 +323,7 @@ pub fn read_private_account_export(
     );
     let canonical = Message::AccountExport(pairing.clone()).encode()?;
     ensure!(
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &canonical)?
-            .encode()?
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &canonical)?.encode()?
             == canonical,
         "account export is not canonical"
     );
@@ -334,9 +333,7 @@ pub fn read_private_account_export(
 }
 
 fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Message> {
-    if let Ok(message) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes)
-    {
+    if let Ok(message) = Message::decode_for_kind(vault_protocol::MessageKind::Account, bytes) {
         ensure!(
             message.encode()? == bytes,
             "account PROTOBUF is not canonical"
@@ -344,9 +341,9 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
         return Ok(message);
     }
     let text = std::str::from_utf8(bytes)
-        .context("account input is neither canonical PROTOBUF nor UTF-8 QR text")?
+        .context("account input is neither canonical PROTOBUF nor a UFVK or JSON frame array")?
         .trim();
-    if !text.starts_with('[') && !text.starts_with("VQ:") && !text.contains('\n') {
+    if !text.starts_with('[') && !text.contains('\n') {
         let params = network_params(expected_network);
         UnifiedFullViewingKey::decode(&params, text)
             .map_err(|error| anyhow::anyhow!("decode raw account UFVK: {error}"))?;
@@ -357,17 +354,10 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
             text.to_owned(),
         )?));
     }
-    let frames: Vec<String> = if text.starts_with('[') {
-        serde_json::from_str(text).context("decode account QR JSON array")?
-    } else {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(ToOwned::to_owned)
-            .collect()
-    };
+    let frames: Vec<zeroize::Zeroizing<Vec<u8>>> =
+        serde_json::from_str(text).context("decode account QR JSON array")?;
     ensure!(!frames.is_empty(), "account QR input is empty");
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::Account);
+    let mut reassembler = QrReassembler::new_for(vault_protocol::MessageKind::Account);
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(index as u64))? {
             vault_protocol::ReceiveStatus::Incomplete { .. }
@@ -495,7 +485,11 @@ fn build_shape_from_variants(
         projection.fragment_count() <= ORDINARY_RESPONSE.frames,
         "projected response exceeds the primary frame cap"
     );
-    let (frames, source_frames, redundant_frames) = request_frames(&request)?;
+    let RequestFrames {
+        frames,
+        source: source_frames,
+        redundant: redundant_frames,
+    } = request_frames(&request)?;
     let actual_signatures = members
         .iter()
         .map(|member| member.required_signatures)
@@ -516,7 +510,10 @@ fn build_shape_from_variants(
             request_source_frames: source_frames,
             request_redundant_frames: redundant_frames,
             request_total_frames: frames.len(),
-            request_cumulative_ur_bytes: frames.iter().map(String::len).sum(),
+            request_cumulative_frame_cost: frames
+                .iter()
+                .map(|frame| vault_protocol::frame_cost(frame.len()))
+                .sum(),
             exact_requested_shape: counts.len() == requested_members
                 && actual_signatures == requested_signatures,
             obstruction,
@@ -792,8 +789,13 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     })
 }
 
-fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, usize)> {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, FRAGMENT_DATA_BYTES)?;
+struct RequestFrames {
+    frames: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    source: usize,
+    redundant: usize,
+}
+fn request_frames(request: &SigningRoundRequest) -> Result<RequestFrames> {
+    let mut encoder = QrFrameEncoder::for_signing_round_request(request, FRAGMENT_DATA_BYTES)?;
     let source = encoder.fragment_count();
     ensure!(
         source <= MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize,
@@ -805,7 +807,7 @@ fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, 
             .context("request source parts exceed unique-fragment limit")?,
     );
     let frames = (0..source + redundant)
-        .map(|_| encoder.next_fragment().map_err(Into::into))
+        .map(|_| encoder.next_frame().map_err(Into::into))
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         frames.len() <= MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
@@ -820,19 +822,21 @@ fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, 
         "request sequence limit"
     );
     ensure!(
-        frames
-            .iter()
-            .all(|frame| frame.len() <= MAX_UR_FRAGMENT_BYTES),
+        frames.iter().all(|frame| frame.len() <= MAX_QR_FRAME_BYTES),
         "request frame length limit"
     );
     ensure!(
-        frames.iter().map(String::len).sum::<usize>()
-            <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-        "request cumulative bridge limit"
+        frames
+            .iter()
+            .map(|frame| vault_protocol::frame_cost(frame.len()))
+            .sum::<usize>()
+            <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
+        "request cumulative frame cost limit"
     );
     ensure!(
         frames
             .iter()
+            .map(|f| f.as_slice())
             .collect::<std::collections::HashSet<_>>()
             .len()
             == frames.len(),
@@ -857,7 +861,11 @@ fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, 
             == request.encode()?,
         "finite request cycle reassembled different canonical bytes"
     );
-    Ok((frames, source, redundant))
+    Ok(RequestFrames {
+        frames,
+        source,
+        redundant,
+    })
 }
 
 pub fn write_measurement(measurement: &GeneratedMeasurement, destination: &Path) -> Result<()> {
@@ -898,7 +906,7 @@ fn write_shape(root: &Path, shape: &GeneratedShape) -> Result<()> {
     write_private(directory.join("request.pb"), &shape.request.encode()?)?;
     write_private(
         directory.join("request-frames.json"),
-        &serde_json::to_vec_pretty(&shape.frames)?,
+        &serde_json::to_vec(&shape.frames)?,
     )?;
     let mut metadata = Vec::with_capacity(shape.members.len());
     for (ordinal, member) in shape.members.iter().enumerate() {
@@ -940,7 +948,8 @@ pub fn verify_response_capture(
         originals_metadata.len() == request.children().len(),
         "original metadata count mismatch"
     );
-    let frames: Vec<String> = serde_json::from_slice(&read_bounded(frames_path, 512 * 1024)?)?;
+    let frames: Vec<zeroize::Zeroizing<Vec<u8>>> =
+        serde_json::from_slice(&read_bounded(frames_path, 512 * 1024)?)?;
     let response_bytes = reassemble_response(&frames)?;
     let context = SigningAccountContext::from_account_export(&pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
@@ -1055,7 +1064,7 @@ fn verify_original_application(
     Ok(())
 }
 
-fn reassemble_response(frames: &[String]) -> Result<Vec<u8>> {
+fn reassemble_response(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");
     let mut reassembler = SigningRoundResponseReassembler::new();
     for (index, frame) in frames.iter().enumerate() {
@@ -1174,7 +1183,7 @@ fn build_signed_test_response(
 fn read_pairing(root: &Path) -> Result<AccountExport> {
     let bytes = read_bounded(&root.join("account-export.pb"), 16 * 1024)?;
     let Message::AccountExport(pairing) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &bytes)?
     else {
         bail!("measurement pairing file has wrong message kind")
     };

@@ -117,13 +117,15 @@ fn replace_public_outpoint(bytes: &[u8], previous: [u8; 32], replacement: [u8; 3
 }
 
 /// The same request repacked at another density, or an invalid extra field.
-pub fn information_variant_frames(request: &SigningRoundRequest, malformed: bool) -> Vec<String> {
-    let encoder =
-        vault_protocol::UrFragmentEncoder::for_signing_round_request(request, 200).unwrap();
+pub fn information_variant_frames(
+    request: &SigningRoundRequest,
+    malformed: bool,
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let encoder = vault_protocol::QrFrameEncoder::for_signing_round_request(request, 200).unwrap();
     if !malformed {
         let mut single = encoder.with_packing(1).unwrap();
         return (0..single.fragment_count())
-            .map(|_| single.next_fragment().unwrap())
+            .map(|_| single.next_frame().unwrap())
             .collect();
     }
     let mut body = crate::binary_qr::body(encoder).unwrap();

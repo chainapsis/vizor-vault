@@ -8,7 +8,7 @@ use std::{
 };
 use vault_core::{signing_account::SigningAccountContext, spend::SpendPolicy};
 use vault_protocol::{
-    AccountExport, Message, NetworkId, UrMessageType, signing_round::SigningRoundRequest,
+    AccountExport, Message, MessageKind, NetworkId, signing_round::SigningRoundRequest,
 };
 use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 const GOVERNANCE_BIP39: &str = "fixtures/governance-bip39-v1";
@@ -79,8 +79,8 @@ fn main() -> Result<()> {
         if !directory.is_dir() {
             continue;
         }
-        let Message::AccountExport(account) = Message::decode_for_ur_type(
-            UrMessageType::Account.as_str(),
+        let Message::AccountExport(account) = Message::decode_for_kind(
+            MessageKind::Account,
             &fs::read(directory.join("account-export.pb"))?,
         )?
         else {
@@ -180,7 +180,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             json!(hex::encode(export.account_commitment.as_bytes()));
         manifest["account_export"] = descriptor("account-export.pb", &account);
         manifest["account_export_derivation"] = bip39_provenance();
-        manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
+        manifest["account_kind"] = json!(MessageKind::Account as u8);
         if let Some(bundles) = manifest["bundles"].as_array_mut() {
             for bundle in bundles {
                 if let Some(object) = bundle.as_object_mut() {

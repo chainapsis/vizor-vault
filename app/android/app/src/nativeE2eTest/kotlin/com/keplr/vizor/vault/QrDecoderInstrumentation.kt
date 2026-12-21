@@ -24,9 +24,9 @@ class QrDecoderInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             val fixtures = listOf(
-                Fixture("portrait-720x1280-ur200-a", 720, 1280, 0),
-                Fixture("portrait-720x1280-ur200-b", 720, 1280, 0),
-                Fixture("portrait-720x1280-ur200-c", 720, 1280, 0),
+                Fixture("portrait-720x1280-frame-a", 720, 1280, 0),
+                Fixture("portrait-720x1280-frame-b", 720, 1280, 0),
+                Fixture("portrait-720x1280-frame-c", 720, 1280, 0),
                 Fixture("ordinary-landscape-640x480-rotation90", 640, 480, 90),
             )
             val decoder = QrFrameDecoder()
@@ -37,16 +37,16 @@ class QrDecoderInstrumentation : Instrumentation() {
                 check(bytes.size == fixture.width * fixture.height) {
                     "Unexpected Y-plane size for ${fixture.name}"
                 }
-                val expected = context.assets.open("qr-decoder/${fixture.name}.y.z.txt")
-                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val expected = context.assets.open("qr-decoder/${fixture.name}.y.z.bin")
+                    .use { it.readBytes() }
                 val image = FixtureImageProxy(bytes, fixture.width, fixture.height, fixture.rotation)
                 val decoded = try {
-                    decoder.decode(image)?.decodeToString()
+                    decoder.decode(image)
                 } finally {
                     image.close()
                     bytes.fill(0)
                 }
-                check(decoded == expected) { "Exact decode mismatch for ${fixture.name}" }
+                check(decoded.contentEquals(expected)) { "Exact decode mismatch for ${fixture.name}" }
                 result.putString("fixture.${fixture.name}", "exact-match")
             }
             val matrixFixtures = listOf(
@@ -54,7 +54,7 @@ class QrDecoderInstrumentation : Instrumentation() {
                 matrixFixture("pure-barcode-response-matrix"),
             )
             matrixFixtures.forEach { fixture ->
-                check(ExpectedQrMatrixDecoder.decode(fixture.size, fixture.modules) == fixture.expected) {
+                check(ExpectedQrMatrixDecoder.decode(fixture.size, fixture.modules).contentEquals(fixture.expected)) {
                     "Exact matrix decode mismatch for ${fixture.name}"
                 }
                 result.putString("matrix.${fixture.name}", "exact-match")
@@ -92,7 +92,7 @@ class QrDecoderInstrumentation : Instrumentation() {
 
     private data class MatrixFixture(
         val name: String,
-        val expected: String,
+        val expected: ByteArray,
         val size: Int,
         val modules: String,
     )
@@ -102,7 +102,7 @@ class QrDecoderInstrumentation : Instrumentation() {
             reader.readLines().filter { it.isNotEmpty() && !it.startsWith("#") }
         }
         check(lines.size == 3) { "Unexpected matrix fixture shape for $name" }
-        return MatrixFixture(name, lines[0], lines[1].toInt(), lines[2])
+        return MatrixFixture(name, matrixFixtureFrame(lines[0]), lines[1].toInt(), lines[2])
     }
 }
 

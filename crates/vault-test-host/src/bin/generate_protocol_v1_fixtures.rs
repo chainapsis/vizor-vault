@@ -467,12 +467,12 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
         serde_json::to_vec_pretty(&json!({
             "schema": "vizor.vault-protocol-fixtures.v1",
             "protocolNamespace": vault_protocol::PROTOCOL_NAMESPACE,
-            "urTypes": {
-                "account": vault_protocol::UrMessageType::Account.as_str(),
+            "kinds": {
+                "account": vault_protocol::MessageKind::Account as u8,
 
 
-                "roundRequest": vault_protocol::UrMessageType::RoundRequest.as_str(),
-                "roundResponse": vault_protocol::UrMessageType::RoundResponse.as_str(),
+                "roundRequest": vault_protocol::MessageKind::RoundRequest as u8,
+                "roundResponse": vault_protocol::MessageKind::RoundResponse as u8,
 
 
             },

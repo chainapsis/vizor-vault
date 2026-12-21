@@ -24,7 +24,7 @@ internal data class CanonicalPairedSource(
 )
 
 internal data class CanonicalPairedRequest(
-    val frames: List<String>,
+    val frames: List<ByteArray>,
     val requestSha256: String,
     val requestBytes: Int,
     val runId: String,
@@ -126,7 +126,7 @@ internal class CanonicalPairedSigningContract private constructor(
             require(source == profile.requestSource) { "invalid_request_source" }
         }
 
-        internal fun validatePrimaryCycle(frames: List<String>, kind: Int = 4): List<String> {
+        internal fun validatePrimaryCycle(frames: List<ByteArray>, kind: Int = 4): List<ByteArray> {
             require(frames.size in 1..128) { "invalid_frame_count" }
             frames.forEachIndexed { index, frame ->
                 require(E2ECameraFixturePolicy.isSourceFrame(frame, kind, index + 1, frames.size)) {
@@ -139,9 +139,14 @@ internal class CanonicalPairedSigningContract private constructor(
         fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        fun frameCycleSha256(frames: List<String>): String = sha256(
-            frames.joinToString(separator = "\n", postfix = "\n").encodeToByteArray(),
-        )
+        fun frameCycleSha256(frames: List<ByteArray>): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            for (frame in frames) {
+                digest.update(java.nio.ByteBuffer.allocate(4).putInt(frame.size).array())
+                digest.update(frame)
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         private fun createPrivateDirectory(path: Path) {
             runCatching { Files.createDirectory(path) }.onFailure { error ->
@@ -365,7 +370,7 @@ internal class CanonicalPairedSigningContract private constructor(
         }
         val values = value.get("frames") as? JSONArray ?: error("invalid_frames")
         val frames = List(values.length()) { index ->
-            values.get(index) as? String ?: error("invalid_frame")
+            values.frameBytes(index)
         }
         require(value.getInt("requestFrameCount") == frames.size) { "wrong_request_frame_count" }
         return CanonicalPairedRequest(
@@ -386,7 +391,7 @@ internal class CanonicalPairedSigningContract private constructor(
         protectedReadDelta: Int,
         authenticationEventDelta: Int,
     ): Long {
-        val frames = List(decodedFrames.length()) { index -> decodedFrames.getString(index) }
+        val frames = List(decodedFrames.length()) { index -> decodedFrames.frameBytes(index) }
         validatePrimaryCycle(frames, kind = 5)
         require(pixelEvidence.getInt("frameCount") == frames.size &&
             pixelEvidence.getBoolean("matchesNativeMatrixFragments")) { "invalid_pixel_evidence" }
@@ -404,7 +409,7 @@ internal class CanonicalPairedSigningContract private constructor(
                 .put("authenticationEventDelta", authenticationEventDelta)
                 .put("responseFrameCount", frames.size)
                 .put("responseFramesSha256", frameCycleSha256(frames))
-                .put("frames", JSONArray(frames))
+                .put("frames", JSONArray(frames.map { it.frameJson() }))
                 .put("pixelEvidence", pixelEvidence),
         )
     }

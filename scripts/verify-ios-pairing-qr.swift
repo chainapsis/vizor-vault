@@ -171,7 +171,7 @@ private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
 
 private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, protobufBytes: Int) {
   // The current account frame kind is fixed by the protocol.
-  let accountPrefix = "vq:08011001"
+  let accountPrefix: [UInt8] = [8, 1, 16, 1]
   let document = try jsonObject(evidence, label: "pairing evidence")
   try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedProtobuf", "frames"],
               "pairing evidence keys differ")
@@ -184,7 +184,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
   }
   let expected = try decodeHex(expectedHex)
   try require(frames.count == primaryFrames, "pairing frame count differs from the current account profile")
-  var decoded = [String]()
+  var decoded = [[UInt8]]()
   decoded.reserveCapacity(frames.count)
   for (index, frame) in frames.enumerated() {
     try require(Set(frame.keys) == ["size", "modules"], "pairing frame \(index) keys differ")
@@ -205,8 +205,8 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
           let payload = qrBytes(results[0]) else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    let fragment = "vq:" + payload.map { String(format: "%02x", $0) }.joined()
-    try require(fragment.hasPrefix(accountPrefix),
+    let fragment = Array(payload)
+    try require(fragment.starts(with: accountPrefix),
                 "pairing frame \(index) is not a binary account QR")
     decoded.append(fragment)
   }

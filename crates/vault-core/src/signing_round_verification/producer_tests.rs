@@ -9,18 +9,16 @@ use serde_with::{As, Same};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 use vault_protocol::{
-    Message, RequestId, SigningRequest, UrMessageType, logical_manifest::LogicalOperationId,
+    Message, MessageKind, RequestId, SigningRequest, logical_manifest::LogicalOperationId,
     signing_round::SigningRoundRequestChild,
 };
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::for_signing_request().unwrap()
 }
 fn account(path: &Path) -> SigningAccountContext {
-    let Message::AccountExport(e) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &std::fs::read(path).unwrap(),
-    )
-    .unwrap() else {
+    let Message::AccountExport(e) =
+        Message::decode_for_kind(MessageKind::Account, &std::fs::read(path).unwrap()).unwrap()
+    else {
         panic!("public account")
     };
     SigningAccountContext::from_account_export(&e).unwrap()

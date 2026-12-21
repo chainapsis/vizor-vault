@@ -5,7 +5,7 @@ use fixture_tests::{
     nfkd_hidden_request, retained_round_fixture,
 };
 use vault_protocol::{
-    PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
+    PoolId, QrFrameEncoder, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 use vault_store::signing_round_capacity_fixture::{
@@ -76,7 +76,7 @@ fn with_round_zero_intake_context<T>(
     apply(context)
 }
 
-fn adopt_unified_first(fragment: &str) -> VaultRoundScanResult {
+fn adopt_unified_first(fragment: &[u8]) -> VaultRoundScanResult {
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(fragment));
     crate::viewing_api::unified_flow::test_adopt_round(ticket)
 }
@@ -946,7 +946,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
         (SigningRoundCapacityShape::WiderIndices, 9),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
-        let count = UrFragmentEncoder::for_signing_round_response(
+        let count = QrFrameEncoder::for_signing_round_response(
             &fixture.response,
             display::SPEND_RESPONSE_FRAGMENT_BYTES,
         )
@@ -1058,7 +1058,7 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     ] {
         let capacity = signing_round_capacity_fixture(shape);
         assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
-        let actual_count = UrFragmentEncoder::for_signing_round_response(
+        let actual_count = QrFrameEncoder::for_signing_round_response(
             &capacity.response,
             display::SPEND_RESPONSE_FRAGMENT_BYTES,
         )
@@ -2521,9 +2521,9 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
         )
         .unwrap();
         for request in [final_one_child_round(child), batch] {
-            let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200).unwrap();
             let fragments = (0..encoder.fragment_count())
-                .map(|_| encoder.next_fragment().unwrap())
+                .map(|_| encoder.next_frame().unwrap())
                 .collect::<Vec<_>>();
             let adopted = adopt_unified_first(&fragments[0]);
             assert_eq!(adopted.status, VaultNativeStatus::Pending);
@@ -4171,8 +4171,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             };
             (worker, request_retire)
         } else {
-            let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 80).unwrap();
-            let fragment = encoder.next_fragment().unwrap();
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 80).unwrap();
+            let fragment = encoder.next_frame().unwrap();
             let scan_handle = scan.scan.clone();
             let worker = PausedWorker::start(&INTAKE_RECEIVE_PAUSE, move || {
                 scan_frame(&scan_handle, &fragment).map(|_| ())

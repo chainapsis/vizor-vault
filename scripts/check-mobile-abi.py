@@ -1478,7 +1478,9 @@ def main():
     def feed_round(scan):
         result = None
         for frame in frames:
-            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(frame.encode("ascii"))
+            assert isinstance(frame, list) and frame[:4] == [8, 1, 16, 4] and len(frame) <= 1568
+            assert all(type(b) is int and 0 <= b <= 255 for b in frame)
+            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(bytes(frame))
             result = library.vault_round_scan_frame(scan, source, len(source))
         assert result is not None
         return result

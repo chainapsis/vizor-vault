@@ -32,10 +32,6 @@
   "fixture": "preparation-fanout-0",
   "ironwood_actions": 0,
   "ironwood_required_signatures": 0,
-  "legacy_envelope": {
-    "bytes": 10284,
-    "sha256": "196b5edb7ed6200d35d9abcb2d24be893de835bae8e1c96bd6b38acc180f7e22"
-  },
   "network": "testnet",
   "orchard_actions": 16,
   "orchard_required_signatures": 16,
@@ -55,10 +51,5 @@
   },
   "synthetic_only": true,
   "total_required_signatures": 16,
-  "tx_version": 6,
-  "ur": {
-    "fragment_data_bytes": 800,
-    "largest_fragment_utf8_bytes": 1635,
-    "primary_fragments": 13
-  }
+  "tx_version": 6
 }

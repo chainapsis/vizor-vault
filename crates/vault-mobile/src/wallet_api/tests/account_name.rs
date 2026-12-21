@@ -1,5 +1,5 @@
 use super::*;
-use vault_protocol::{AccountExport, UrFragmentEncoder};
+use vault_protocol::{AccountExport, QrFrameEncoder};
 
 fn edit_name(root: &[u8], current: &mut Reply, name: &str) {
     let staged = call(
@@ -39,7 +39,7 @@ fn edit_name(root: &[u8], current: &mut Reply, name: &str) {
 fn plain_account() -> (Zeroizing<Vec<u8>>, AccountExport) {
     let bytes = copied_native(crate::export_api::export_for_test(1));
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type("vv-account", &bytes).unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &bytes).unwrap()
     else {
         panic!("account")
     };
@@ -70,9 +70,9 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
     for (count, frames) in [2, 4, 8].into_iter().zip(levels) {
         assert_eq!(frames.len(), count);
         let piece = bytes.len().div_ceil(count);
-        let mut encoder = UrFragmentEncoder::for_account_multipart(&message, piece).unwrap();
+        let mut encoder = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();
         assert_eq!(encoder.fragment_count(), count);
-        carriers.push(serde_json::json!({"frames":count,"parts":(0..count).map(|_| encoder.next_fragment().unwrap().to_ascii_uppercase()).collect::<Vec<_>>()}));
+        carriers.push(serde_json::json!({"frames":count,"parts":(0..count).map(|_| encoder.next_frame().unwrap().to_vec()).collect::<Vec<_>>()}));
         assert!(
             frames
                 .iter()
@@ -92,7 +92,7 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         std::fs::write(root.join(format!("{id}.pb")), &bytes).unwrap();
         std::fs::write(root.join(format!("{id}.display.json")), actual_display).unwrap();
         std::fs::write(
-            root.join(format!("{id}.ur.json")),
+            root.join(format!("{id}.frames.json")),
             serde_json::to_vec_pretty(&carriers).unwrap(),
         )
         .unwrap();

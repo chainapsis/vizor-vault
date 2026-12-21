@@ -7,7 +7,6 @@ abstract final class ResponseLimits {
   static const maximumCycleFrames = 128;
   static const maximumEnvelopeBytes = 131072;
   static const maximumFacts = 5120;
-  static const maximumFirstOfPair = 0;
   static const maximumFrames = 149;
   static const maximumIntermediates = 64;
   static const maximumMemberJsonBytes = 276480;

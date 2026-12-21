@@ -117,7 +117,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         .response_projection(RESPONSE_FRAGMENT_BYTES)
         .map_err(debug_error)?;
     let decoded = vault_protocol::signing_round::SigningRoundResponse::decode(&response)?;
-    let actual = vault_protocol::UrFragmentEncoder::for_signing_round_response(
+    let actual = vault_protocol::QrFrameEncoder::for_signing_round_response(
         &decoded,
         RESPONSE_FRAGMENT_BYTES,
     )?
@@ -134,9 +134,9 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         "actualPrimaryFragmentCount": actual,
         "maximumPrimaryFragments": ORDINARY_RESPONSE.frames,
     });
-    let mut encoder = vault_protocol::UrFragmentEncoder::for_signing_round_request(&request, 200)?;
+    let mut encoder = vault_protocol::QrFrameEncoder::for_signing_round_request(&request, 200)?;
     let frames = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect::<std::result::Result<Vec<_>, _>>()?;
     // A single local-ordinal member has two two-byte lengths and 140 bytes of other framing.
     ensure!(bytes.len() == signer.len() + 144, "Sapling request framing");
@@ -161,7 +161,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         "public request frame replay"
     );
     let frames_json = json!({"schema":"vault.signing-round-app-e2e-frames.v1","message":"SigningRoundRequest",
-        "urType":vault_protocol::UrMessageType::RoundRequest.as_str(),"fragmentDataBytes":200,"frames":frames});
+        "kind":vault_protocol::MessageKind::RoundRequest as u8,"fragmentDataBytes":200,"frames":frames});
     let root = output.join(case);
     std::fs::create_dir(&root)?;
     std::fs::create_dir(root.join("rounds"))?;
@@ -169,7 +169,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let case_bytes = serde_json::to_vec_pretty(&case_json)?;
     let review_bytes = serde_json::to_vec_pretty(&review_json)?;
     let projection_bytes = serde_json::to_vec_pretty(&projection)?;
-    let frames_bytes = serde_json::to_vec_pretty(&frames_json)?;
+    let frames_bytes = serde_json::to_vec(&frames_json)?;
     // Borrow the zeroizing response directly through publication; do not make
     // an ordinary Vec copy containing the scoped public proof keys.
     let entries = [

@@ -229,7 +229,7 @@ fn export_lease_blocks_hidden_open_and_restores_the_same_base_after_close() {
     authorize_account_for_test(&started.lease);
     let bytes = copied(vault_custody_export_finish(started.lease.clone()));
     let Message::AccountExport(base) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes.as_slice()).unwrap()
+        Message::decode_for_kind(MessageKind::Account, bytes.as_slice()).unwrap()
     else {
         panic!("base account")
     };
@@ -338,8 +338,8 @@ fn open_hidden(payload: &[u8], first: &[u8], confirmation: &[u8]) -> VaultNative
 }
 
 fn decode(kind: u32) -> Message {
-    Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    Message::decode_for_kind(
+        MessageKind::Account,
         copied(export_for_test(kind)).as_slice(),
     )
     .unwrap()
@@ -620,7 +620,7 @@ fn finish_is_one_use_without_accepting_protected_material() {
     authorize_account_for_test(&begun.lease);
     let bytes = copied(vault_custody_export_finish(begun.lease.clone()));
     assert!(matches!(
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap(),
+        Message::decode_for_kind(MessageKind::Account, &bytes).unwrap(),
         Message::AccountExport(_)
     ));
     let retry = vault_custody_export_finish(begun.lease);

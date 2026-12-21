@@ -386,7 +386,7 @@ extension IOSVaultCoordinator {
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
                   self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
             else { return .failure(.cancelled) }
-            // S6d rule (b): store raw canonical account QR UR payload bytes
+            // S6d rule (b): store raw canonical account QR payload bytes
             // (<= 1,536 bytes) in reveal_store, read once via reveal_read, and
             // render display output only from those returned bytes while
             // zeroizing raw buffers on every exit.

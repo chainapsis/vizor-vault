@@ -8,7 +8,7 @@ use vault_core::{
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
-    Message, NetworkId, RequestId, ReviewHash, SigningRequest, UrMessageType,
+    Message, MessageKind, NetworkId, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
@@ -20,8 +20,8 @@ fn case(network: bool, shape: &str) -> PathBuf {
         .join(shape)
 }
 fn context(path: &Path) -> SigningAccountContext {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
         &std::fs::read(path.join("account-export.pb")).unwrap(),
     )
     .unwrap() else {

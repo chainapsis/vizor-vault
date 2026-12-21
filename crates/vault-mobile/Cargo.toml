@@ -24,7 +24,7 @@ qrcode = { version = "=0.14.1", default-features = false }
 vault-core = { path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store" }
-# QR wire messages, UR transport and signing round codecs. This workspace.
+# Protobuf QR frames and signing round codecs. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 # Derives the bounded native review and display JSON contracts. serde-rs; MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }

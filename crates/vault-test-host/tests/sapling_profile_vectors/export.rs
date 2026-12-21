@@ -1,6 +1,6 @@
 use super::public_export;
 use vault_protocol::{
-    Message, NetworkId, RequestId, SigningRequest, UrMessageType,
+    Message, MessageKind, NetworkId, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -37,10 +37,7 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                         assert!(issued.binding_signature() != current.binding_signature());
                     }
                 }
-                assert!(
-                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), candidate.body())
-                        .is_err()
-                );
+                assert!(Message::decode_for_kind(MessageKind::Account, candidate.body()).is_err());
                 let measurements = candidate.measure().unwrap();
                 let expected = match (mode, name.is_some()) {
                     (Mode::Plain, false) => [(2, 248, 61), (4, 135, 49), (8, 79, 37)],
@@ -159,7 +156,7 @@ fn restore_rechecks_the_selected_network_origin_and_profile_before_release() {
 
 #[test]
 fn different_account_densities_repack_the_same_eight_shards() {
-    use vault_protocol::UrFragmentEncoder;
+    use vault_protocol::QrFrameEncoder;
     for network in NETWORKS {
         for pq in [false, true] {
             let account = public_export(network, pq)
@@ -169,17 +166,16 @@ fn different_account_densities_repack_the_same_eight_shards() {
             let body = message.encode().unwrap();
             for count in [2, 4, 8] {
                 let piece = body.len().div_ceil(count);
-                let mut product =
-                    UrFragmentEncoder::for_account_multipart(&message, piece).unwrap();
+                let mut product = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();
                 assert_eq!(product.fragment_count(), count);
                 assert_eq!(product.packing(), 8 / count);
                 let mut reference =
-                    UrFragmentEncoder::for_account_multipart(&message, body.len().div_ceil(2))
+                    QrFrameEncoder::for_account_multipart(&message, body.len().div_ceil(2))
                         .unwrap()
                         .with_packing(8 / count)
                         .unwrap();
                 for _ in 0..count {
-                    assert!(product.next_fragment().unwrap() == reference.next_fragment().unwrap());
+                    assert!(product.next_frame().unwrap() == reference.next_frame().unwrap());
                 }
             }
         }

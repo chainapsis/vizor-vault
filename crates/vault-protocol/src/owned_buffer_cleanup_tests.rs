@@ -67,17 +67,17 @@ pub(super) fn round_response(signatures: Vec<ActionSignature>) -> Message {
     ))
 }
 
-fn decode(kind: UrMessageType, wire: &[u8]) -> Result<Message, Error> {
-    Message::decode_for_ur_type(kind.as_str(), wire)
+fn decode(kind: MessageKind, wire: &[u8]) -> Result<Message, Error> {
+    Message::decode_for_kind(kind, wire)
 }
 
-fn assert_all_truncations_are_rejected(kind: UrMessageType, wire: &[u8]) {
+fn assert_all_truncations_are_rejected(kind: MessageKind, wire: &[u8]) {
     for end in 0..wire.len() {
         assert!(decode(kind, &wire[..end]).is_err(), "offset {end}");
     }
 }
 
-fn assert_all_truncations_clear_signatures(kind: UrMessageType, wire: &[u8]) {
+fn assert_all_truncations_clear_signatures(kind: MessageKind, wire: &[u8]) {
     for end in 0..wire.len() {
         reset(&ACTION_SIGNATURE_DROPS);
         assert!(decode(kind, &wire[..end]).is_err(), "offset {end}");
@@ -136,7 +136,7 @@ fn account_export_clears_owned_ufvk_on_constructor_and_decode_failures() {
     *wire.last_mut().unwrap() ^= 1;
     reset(&UFVK_TEMP_CLEANUPS);
     assert!(matches!(
-        decode(UrMessageType::Account, &wire),
+        decode(MessageKind::Account, &wire),
         Err(Error::AccountCommitmentMismatch)
     ));
     assert_eq!(
@@ -185,7 +185,7 @@ fn action_signatures_clear_on_success_constructor_failure_and_partial_decode() {
         .encode()
         .unwrap();
     reset(&ACTION_SIGNATURE_DROPS);
-    assert!(decode(UrMessageType::RoundResponse, &wire[..wire.len() - 1]).is_err());
+    assert!(decode(MessageKind::RoundResponse, &wire[..wire.len() - 1]).is_err());
     let cleanup = stats(&ACTION_SIGNATURE_DROPS);
     assert_eq!(cleanup.observed, cleanup.cleared);
 }
@@ -202,7 +202,7 @@ fn late_noncanonical_signature_order_clears_every_decoded_signature() {
     wire.swap(offset + 2, offset + 3);
     reset(&ACTION_SIGNATURE_DROPS);
     assert_eq!(
-        decode(UrMessageType::RoundResponse, &wire),
+        decode(MessageKind::RoundResponse, &wire),
         Err(Error::NonCanonicalActionOrder)
     );
     assert_eq!(
@@ -242,7 +242,7 @@ fn current_request_decoders_reject_every_truncation_offset() {
     )
     .encode()
     .unwrap();
-    assert_all_truncations_are_rejected(UrMessageType::RoundRequest, &signing);
+    assert_all_truncations_are_rejected(MessageKind::RoundRequest, &signing);
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn response_decoders_clear_completed_signatures_at_all_truncation_offsets() {
     let signing = round_response(vec![signature(0, 0xb1), signature(1, 0xb2)])
         .encode()
         .unwrap();
-    assert_all_truncations_clear_signatures(UrMessageType::RoundResponse, &signing);
+    assert_all_truncations_clear_signatures(MessageKind::RoundResponse, &signing);
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
     .unwrap();
     let account_message = Message::AccountExport(account);
     let Message::AccountExport(decoded_account) =
-        decode(UrMessageType::Account, &account_message.encode().unwrap()).unwrap()
+        decode(MessageKind::Account, &account_message.encode().unwrap()).unwrap()
     else {
         panic!("typed account decode")
     };

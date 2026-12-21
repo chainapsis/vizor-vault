@@ -1,5 +1,5 @@
 {
-  "account_ur_type": "vv-account",
+  "account_kind": 1,
   "files": {
     "account.pb": {
       "bytes": 587,
@@ -18,8 +18,8 @@
       "sha256": "c4fa7632190a0546e7f0548d98806a9d66a0edd2901a27352a36c39181dc4166"
     },
     "request-frames.json": {
-      "bytes": 3268,
-      "sha256": "2dcc21c0df395651d9b4488dac5c5d44ebd1c9bc4a48b687fe9b2a417cfa0c08"
+      "bytes": 5581,
+      "sha256": "39cbc85c51a7ed923514ad20201ac2a88720ee6e4eb82ebb7c4c66455b93d187"
     },
     "request.pb": {
       "bytes": 1569,
@@ -66,8 +66,8 @@
     "response": "retained valid signatures rebound to current validator review and round hashes",
     "source": "removed unreleased kind-15 wrapper"
   },
-  "request_ur_type": "vv-round-request",
-  "response_ur_type": "vv-round-response",
+  "request_kind": 4,
+  "response_kind": 5,
   "synthetic_only": true,
   "tex_source_restriction": false
 }

@@ -1077,7 +1077,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     completed.canonical_response().len()
                 );
                 let encoder =
-                    vault_protocol::UrFragmentEncoder::for_signing_round_response(response, piece)
+                    vault_protocol::QrFrameEncoder::for_signing_round_response(response, piece)
                         .unwrap();
                 assert_eq!(projection.fragment_count(), encoder.fragment_count());
                 assert!(encoder.fragment_count() <= expected_count);

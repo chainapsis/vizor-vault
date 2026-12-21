@@ -167,7 +167,7 @@ class E2EUnifiedAddressReleaseTest {
                 override fun releasePresentation(record: ScanCaptureRecord) = observer.releasePresentation(activity, record)
             })
             observer.captureCreated(activity, record); observer.started(record)
-            observer.begin(record, "public-address")
+            observer.begin(record, "public-address".encodeToByteArray())
             check(coordinator.frame(admission, "public-address".encodeToByteArray()))
             record.close {}
             coordinator.cameraClosed(sourceHandle)

@@ -137,7 +137,7 @@ struct RoundReviewData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundRequestIdentity {
-    family: vault_protocol::UrMessageType,
+    family: vault_protocol::MessageKind,
     operation_id: LogicalOperationId,
     network: NetworkId,
     account_commitment: AccountCommitment,
@@ -147,7 +147,7 @@ struct RoundRequestIdentity {
 impl RoundRequestIdentity {
     fn from_request(request: &SigningRoundRequest) -> Result<Self, VaultNativeStatus> {
         Ok(Self {
-            family: vault_protocol::UrMessageType::RoundRequest,
+            family: vault_protocol::MessageKind::RoundRequest,
             operation_id: request.operation_id(),
             network: request.network(),
             account_commitment: request.account_commitment(),

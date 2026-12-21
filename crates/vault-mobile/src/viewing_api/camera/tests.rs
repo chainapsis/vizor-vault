@@ -2363,23 +2363,27 @@ fn camera_fixture_matches_rust() {
 }
 
 #[test]
-fn bridge_case_normalization_preserves_binary_data() {
-    let mixed = "Vq:08011004AaBb";
-    let frame = normalize_frame(mixed.as_bytes());
-    assert_eq!(*frame.bytes, mixed.to_ascii_lowercase().as_bytes());
+fn binary_frames_preserve_all_bytes_and_never_reach_address_parsing() {
+    let payload = [8, 1, 16, 4, 0, b'A', b'a', 0xff, 0x80];
+    let frame = normalize_frame(&payload);
+    assert_eq!(*frame.bytes, payload);
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
         FrameAction::Submit
     );
     assert_eq!(
-        *vault_protocol::qr_frame_bytes(mixed).unwrap(),
-        *vault_protocol::qr_frame_bytes(std::str::from_utf8(&frame.bytes).unwrap()).unwrap()
+        decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &frame),
+        FrameAction::Submit
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &frame),
+        FrameAction::Ignore
     );
 }
 
 #[test]
-fn upper_case_bridge_keeps_non_ascii_and_raw_length() {
-    for text in ["VQ:K", "VQ:İ"] {
+fn unicode_never_enters_binary_intake() {
+    for text in ["K", "İ"] {
         let frame = normalize_frame(text.as_bytes());
         assert!(frame.non_ascii);
         assert_eq!(frame.bytes.len(), text.len());
@@ -2437,8 +2441,8 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
     let _guard = crate::global_c_abi_test_guard();
     let cases = [
         (
-            "ur:test-request/abcd",
-            FrameAction::Submit,
+            "plain address",
+            FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME),
             FrameAction::Submit,
             FrameAction::Submit,
         ),
@@ -2449,7 +2453,7 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
             FrameAction::Ignore,
         ),
         (
-            "ur:test-request/한",
+            "한",
             FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME),
             FrameAction::Unsupported,
             FrameAction::Ignore,
@@ -2473,10 +2477,10 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
             "{text:?}"
         );
     }
-    let at_limit = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES);
-    let over_limit = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES + 1);
-    let limit = normalize_frame(at_limit.as_bytes());
-    let over = normalize_frame(over_limit.as_bytes());
+    let at_limit = vec![8; vault_protocol::MAX_QR_FRAME_BYTES];
+    let over_limit = vec![8; vault_protocol::MAX_QR_FRAME_BYTES + 1];
+    let limit = normalize_frame(&at_limit);
+    let over = normalize_frame(&over_limit);
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &limit),
         FrameAction::Submit
@@ -2487,7 +2491,7 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
     );
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &limit),
-        FrameAction::Submit
+        FrameAction::Ignore
     );
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &over),
@@ -2501,7 +2505,7 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
         decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &over),
         FrameAction::Ignore
     );
-    let non_ascii_over = format!("{at_limit}é");
+    let non_ascii_over = format!("{}é", "a".repeat(crate::MAX_ADDRESS_SCAN_INPUT_BYTES));
     let frame = normalize_frame(non_ascii_over.as_bytes());
     assert!(!frame.bounded && frame.non_ascii);
     assert_eq!(
@@ -2519,18 +2523,8 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
 }
 
 #[test]
-fn only_binary_bridge_frames_are_lowercased() {
-    let _guard = crate::global_c_abi_test_guard();
-    let frame = normalize_frame(b"VQ:08011004ABCD");
-    assert_eq!(*frame.bytes, b"vq:08011004abcd");
-    for text in [
-        "ur:test-request/ABCD",
-        "Ur:TEST",
-        "zcash:tmABC",
-        "tmABC",
-        "UR",
-        "",
-    ] {
+fn address_text_preserves_case() {
+    for text in ["zcash:tmABC", "tmABC", ""] {
         let frame = normalize_frame(text.as_bytes());
         assert_eq!(*frame.bytes, text.as_bytes(), "{text:?}");
     }
@@ -2539,21 +2533,21 @@ fn only_binary_bridge_frames_are_lowercased() {
 #[test]
 fn shared_spend_sends_exact_bounded_frame() {
     let _guard = crate::global_c_abi_test_guard();
-    let fragment = b"vq:08011004abcd";
+    let fragment = b"\x08\x01\x10\x04\xAB\xCD";
     let frame = normalize_frame(fragment);
     assert_eq!(*frame.bytes, fragment);
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
         FrameAction::Submit
     );
-    let at_limit = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES];
+    let at_limit = vec![8; vault_protocol::MAX_QR_FRAME_BYTES];
     let frame = normalize_frame(&at_limit);
     assert_eq!(*frame.bytes, at_limit);
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
         FrameAction::Submit
     );
-    let over = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
+    let over = vec![8; vault_protocol::MAX_QR_FRAME_BYTES + 1];
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &normalize_frame(&over)),
         FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
@@ -2709,7 +2703,7 @@ fn address_frames_skip_non_ascii_and_measure_limit_in_utf8_bytes() {
         (skipped.outcome, skipped.claim),
         (VAULT_CAMERA_FRAME_IGNORED, 0)
     );
-    let too_long = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+    let too_long = "a".repeat(crate::MAX_ADDRESS_SCAN_INPUT_BYTES + 1);
     let skipped = crate::vault_camera_frame(camera, epoch, too_long.as_ptr(), too_long.len());
     assert_eq!(
         (skipped.outcome, skipped.claim),
@@ -2758,7 +2752,7 @@ fn request_review_frames_are_fatal_before_round_lookup_and_keep_delivery_claims(
         ),
         VaultNativeStatus::Ok as u32
     );
-    let too_long = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
+    let too_long = vec![8; vault_protocol::MAX_QR_FRAME_BYTES + 1];
     let oversize = crate::vault_camera_frame(camera, epoch, too_long.as_ptr(), too_long.len());
     assert_eq!(oversize.outcome, VAULT_CAMERA_FRAME_FATAL);
     assert_eq!(oversize.error, VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT);
@@ -2771,8 +2765,8 @@ fn request_review_frames_are_fatal_before_round_lookup_and_keep_delivery_claims(
         ),
         VaultNativeStatus::Ok as u32
     );
-    // Valid ASCII with no bound round scan is ignored rather than guessed.
-    let ignored = crate::vault_camera_frame(camera, epoch, b"a".as_ptr(), 1);
+    // A binary header with no bound round scan is ignored rather than guessed.
+    let ignored = crate::vault_camera_frame(camera, epoch, [8, 1, 16, 4].as_ptr(), 4);
     assert_eq!(
         (ignored.outcome, ignored.claim),
         (VAULT_CAMERA_FRAME_IGNORED, 0)
@@ -2836,7 +2830,7 @@ fn unified_adopted_request_review_frames_admit_only_at_handoff_epoch() {
     let camera =
         crate::viewing_api::camera::test_start_flow_camera(ticket, VAULT_CAMERA_PURPOSE_UNIFIED);
     let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
-    let first = fragments[0].as_bytes();
+    let first = &fragments[0];
     let accepted = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
     assert_eq!(accepted.status, VaultNativeStatus::Ok as u32);
     assert_eq!(accepted.outcome, VAULT_CAMERA_FRAME_TERMINAL);
@@ -2878,7 +2872,7 @@ fn unified_adopted_request_review_frames_admit_only_at_handoff_epoch() {
     );
     assert_eq!(rebound.status, VaultNativeStatus::Ok);
     assert!(with_owner(|owner| selection_seen(owner, ticket, epoch + 1)));
-    let second = fragments[1].as_bytes();
+    let second = &fragments[1];
     let progress = crate::vault_camera_frame(camera, epoch + 1, second.as_ptr(), second.len());
     assert_eq!(progress.status, VaultNativeStatus::Ok as u32);
     assert_eq!(

@@ -499,20 +499,14 @@ def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise AdapterError("shared signing-round fixture manifest is invalid JSON") from error
         if (not isinstance(index, dict)
-                or set(index) != {"schema", "network", "cases", "files", "urTypes"}
+                or set(index) != {"schema", "network", "cases", "files", "kinds"}
                 or index["schema"] != "vault.signing-round-app-e2e-fixtures.v1"
                 or index["network"] != "testnet"):
             raise AdapterError("shared signing-round fixture manifest identity changed")
-        ur_types = index["urTypes"]
-        if (not isinstance(ur_types, dict)
-                or set(ur_types) != {"account", "roundRequest", "roundResponse"}
-                or not isinstance(ur_types["account"], str)
-                or re.fullmatch(r"[a-z0-9-]{2,8}-account", ur_types["account"]) is None):
-            raise AdapterError("shared signing-round fixture UR family identity changed")
-        namespace = ur_types["account"].removesuffix("-account")
-        if (ur_types["roundRequest"] != f"{namespace}-round-request"
-                or ur_types["roundResponse"] != f"{namespace}-round-response"):
-            raise AdapterError("shared signing-round request/response UR family pair changed")
+        kinds = index["kinds"]
+        if (kinds != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+                or any(type(kind) is not int for kind in kinds.values())):
+            raise AdapterError("Invalid QR message kinds")
         cases = index["cases"]
         if (not isinstance(cases, list)
                 or any(not isinstance(item, dict) or set(item) != {"case", "roundCount"}
@@ -552,10 +546,10 @@ def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
             raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
         if f"{case}/account-export.pb" not in committed:
             raise AdapterError("semantic account export is absent from the shared manifest")
-    return {"files": committed, "urTypes": ur_types}
+    return {"files": committed, "kinds": kinds}
 
 
-def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
+def validate_pixel_evidence(value: object, frames: list[list[int]]) -> list[dict]:
     fields = {
         "frameCount", "framePolicy", "pixelDecode", "matchesNativeMatrixFragments",
         "captureAttempts", "frames",
@@ -583,8 +577,8 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
                        for key, item in expected.items())
                 or type(record["attempt"]) is not int or not 1 <= record["attempt"] <= 30
                 or record["decoded"] != frame or record["decodeError"] is not None
-                or record["expectedSha256"] != sha_bytes(frame.encode())
-                or record["observedSha256"] != sha_bytes(frame.encode())
+                or record["expectedSha256"] != sha_bytes(bytes(frame))
+                or record["observedSha256"] != sha_bytes(bytes(frame))
                 or record["ordinalStable"] is not True or record["matchesExpected"] is not True):
             raise AdapterError("Android displayed-response frame is not exact")
         require_sha(record["pngSha256"], "response PNG digest")
@@ -594,7 +588,7 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
 
 
 def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
-                   ur_types: dict[str, str]) -> dict:
+                   kinds: dict[str, int]) -> dict:
     fields = {
         "case", "round", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
@@ -613,17 +607,17 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AdapterError("installed app APK request-frame fixture is invalid") from error
     if (not isinstance(frame_manifest, dict)
-            or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
+            or set(frame_manifest) != {"schema", "message", "kind", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "vault.signing-round-app-e2e-frames.v1"
             or frame_manifest["message"] != "SigningRoundRequest"
-            or frame_manifest["urType"] != ur_types["roundRequest"]
+            or frame_manifest["kind"] != kinds["roundRequest"]
             or type(frame_manifest["fragmentDataBytes"]) is not int
             or not 1 <= frame_manifest["fragmentDataBytes"] <= 1536
             or not isinstance(frame_manifest["frames"], list)
             or not frame_manifest["frames"]
-            or any(not isinstance(frame, str)
-                   or not frame.lower().startswith("vq:08011004")
-                   or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
+            or any(not isinstance(frame, list) or len(frame) > 1568
+                   or frame[:4] != [8, 1, 16, 4]
+                   or any(type(b) is not int or not 0 <= b <= 255 for b in frame) for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
     request_count = len(frame_manifest["frames"])
     if case == "pq16" and request_count != 18:
@@ -645,9 +639,9 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
     if (not isinstance(decoded, list) or not (len(decoded) == 142 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
-            or any(not isinstance(frame, str)
-                   or not frame.lower().startswith("vq:08011005")
-                   or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
+            or any(not isinstance(frame, list) or len(frame) > 1568
+                   or frame[:4] != [8, 1, 16, 5]
+                   or any(type(b) is not int or not 0 <= b <= 255 for b in frame) for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]
     matrix_frames = matrices.get("frames") if isinstance(matrices, dict) else None
@@ -876,7 +870,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):
         raise AdapterError("Android signing-round invocation omitted or added a case")
-    rounds = [validate_round(item, expected_item, app_apk, fixture_contract["urTypes"])
+    rounds = [validate_round(item, expected_item, app_apk, fixture_contract["kinds"])
               for item, expected_item in zip(cases, expected)]
     handoffs = validate_unified_handoffs(
         value.get("syntheticLogicalHandoffs"), invocation,

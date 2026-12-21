@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 mod erasure;
 mod frame;
 pub mod protobuf;
-pub use frame::{UrFragmentEncoder, is_primary_frame, qr_frame_bytes, qr_frame_text};
+pub use frame::{QrFrameEncoder, is_primary_frame};
 pub mod hash_domains;
 pub mod logical_manifest;
 
@@ -25,9 +25,8 @@ pub mod signing_round;
 pub use sapling_proof_key::{SaplingProofKeyScope, ScopedSaplingProofKey};
 mod wire;
 pub use wire::{
-    MAX_UR_TYPE_HEADER_BYTES, PROTOCOL_NAMESPACE, UrMessageType, governance_key,
-    is_protocol_ur_type, is_protocol_ur_type_bytes, one_time_ivk_key, reserved_pczt_prefix,
-    ur_message_type, ur_message_type_bytes,
+    MAX_FRAME_HEADER_BYTES, MessageKind, PROTOCOL_NAMESPACE, frame_kind, governance_key,
+    is_protocol_frame, one_time_ivk_key, reserved_pczt_prefix,
 };
 
 pub use resource_policy::{
@@ -53,17 +52,24 @@ pub const TRANSPARENT_INDEX_WARNING_THRESHOLD: u32 = 1_000;
 pub const MAX_ENVELOPE_BYTES: usize = 70 * 1024;
 pub const DEFAULT_FRAGMENT_DATA_BYTES: usize = 800;
 pub const MAX_FRAGMENT_DATA_BYTES: usize = 1536;
-pub const MAX_UR_FRAGMENT_BYTES: usize = 4096;
+const MAX_QR_OVERHEAD: usize = 32;
+pub const MAX_QR_FRAME_BYTES: usize = MAX_FRAGMENT_DATA_BYTES + MAX_QR_OVERHEAD;
+
+/// Admission units for one frame. Charge two per byte plus three per scan
+/// so binary transport cannot relax the measured cumulative intake budget.
+pub const fn frame_cost(len: usize) -> usize {
+    len.saturating_mul(2).saturating_add(3)
+}
 pub const MAX_FRAGMENT_COUNT: u32 = 128;
 pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
-pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
+pub const MAX_CUMULATIVE_QR_COST: usize = 512 * 1024;
 pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
 pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
 pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = UNIFIED_TRANSPORT.ingest_attempts;
-pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
-    UNIFIED_TRANSPORT.cumulative_ur_bytes;
+pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST: usize =
+    UNIFIED_TRANSPORT.cumulative_qr_cost;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
 /// Aggregate transaction budget measured on device. Envelope framing is
 /// checked independently. More efficient serialization never raises custody limits.
@@ -77,28 +83,28 @@ pub const MAX_SIGNING_RESPONSE_SLOTS: usize = UNIFIED_TRANSPORT.ingest_attempts 
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
-struct UrAdmissionLimits {
+struct QrAdmissionLimits {
     envelope_bytes: usize,
     source_parts: u32,
     unique_fragments: usize,
     ingest_attempts: usize,
-    cumulative_ur_bytes: usize,
+    cumulative_qr_cost: usize,
 }
 
-const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
+const STANDARD_QR_ADMISSION: QrAdmissionLimits = QrAdmissionLimits {
     envelope_bytes: MAX_ENVELOPE_BYTES,
     source_parts: MAX_FRAGMENT_COUNT,
     unique_fragments: MAX_UNIQUE_FRAGMENTS,
     ingest_attempts: MAX_INGEST_ATTEMPTS,
-    cumulative_ur_bytes: MAX_CUMULATIVE_UR_BYTES,
+    cumulative_qr_cost: MAX_CUMULATIVE_QR_COST,
 };
 
-const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
+const UNIFIED_TRANSPORT: QrAdmissionLimits = QrAdmissionLimits {
     envelope_bytes: 131_072,
     source_parts: 256,
     unique_fragments: 512,
     ingest_attempts: 1_024,
-    cumulative_ur_bytes: 1_572_864,
+    cumulative_qr_cost: 1_572_864,
 };
 
 /// Display ceilings for the canonical response and its primary cycle.
@@ -152,7 +158,7 @@ const fn varint_len(mut n: usize) -> usize {
 /// length. The projection runs the same encoder over fixed-width placeholders.
 const ORDINARY_RESPONSE: ResponseLimit = response_limit(57_570);
 
-const ROUND_RESPONSE_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
+const ROUND_RESPONSE_TRANSPORT: QrAdmissionLimits = QrAdmissionLimits {
     envelope_bytes: ORDINARY_RESPONSE.bytes,
     ..UNIFIED_TRANSPORT
 };
@@ -218,21 +224,21 @@ pub mod signing_limits {
     pub const MAX_VOTING_BALLOTS: u64 = MAX_MONEY / BALLOT_DIVISOR;
 }
 
-impl UrMessageType {
+impl MessageKind {
     // Typed decoding and encoding enforce the content-dependent bound after
     // checking the signature coordinates. Unbound receivers stay narrow.
-    fn codec_limits(self) -> UrAdmissionLimits {
+    fn codec_limits(self) -> QrAdmissionLimits {
         if self == Self::RoundResponse {
             UNIFIED_TRANSPORT
         } else {
             self.admission()
         }
     }
-    fn admission(self) -> UrAdmissionLimits {
+    fn admission(self) -> QrAdmissionLimits {
         match self {
             Self::RoundRequest => UNIFIED_TRANSPORT,
             Self::RoundResponse => ROUND_RESPONSE_TRANSPORT,
-            Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
+            Self::Account | Self::Unknown => STANDARD_QR_ADMISSION,
         }
     }
 }
@@ -744,15 +750,12 @@ pub enum Message {
 }
 
 impl Message {
-    pub fn message_type(&self) -> UrMessageType {
+    pub fn message_type(&self) -> MessageKind {
         match self {
-            Self::AccountExport(_) => UrMessageType::Account,
-            Self::SigningRoundRequest(_) => UrMessageType::RoundRequest,
-            Self::SigningRoundResponse(_) => UrMessageType::RoundResponse,
+            Self::AccountExport(_) => MessageKind::Account,
+            Self::SigningRoundRequest(_) => MessageKind::RoundRequest,
+            Self::SigningRoundResponse(_) => MessageKind::RoundResponse,
         }
-    }
-    pub fn ur_type(&self) -> &'static str {
-        self.message_type().as_str()
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         if let Self::SigningRoundResponse(response) = self
@@ -779,8 +782,8 @@ impl Message {
             }
         }
     }
-    pub fn decode_for_ur_type(ur_type: &str, bytes: &[u8]) -> Result<Self, Error> {
-        protobuf::decode_pending(UrMessageType::from_ur_type(ur_type), bytes, false)
+    pub fn decode_for_kind(kind: MessageKind, bytes: &[u8]) -> Result<Self, Error> {
+        protobuf::decode_pending(kind, bytes, false)
     }
     fn validate_for_encode(&self) -> Result<(), Error> {
         match self {
@@ -889,7 +892,7 @@ fn validate_ufvk(ufvk: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn encode_ur_fragments(message: &Message) -> Result<Vec<String>, Error> {
+pub fn encode_qr_frames(message: &Message) -> Result<Vec<Zeroizing<Vec<u8>>>, Error> {
     if let Message::SigningRoundResponse(response) = message
         && !response.sapling_proof_keys().is_empty()
     {
@@ -897,9 +900,9 @@ pub fn encode_ur_fragments(message: &Message) -> Result<Vec<String>, Error> {
             "sensitive response requires transient fragment ownership",
         ));
     }
-    let mut encoder = UrFragmentEncoder::new(message, DEFAULT_FRAGMENT_DATA_BYTES)?;
+    let mut encoder = QrFrameEncoder::new(message, DEFAULT_FRAGMENT_DATA_BYTES)?;
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect()
 }
 
@@ -916,24 +919,24 @@ pub enum ReceiveStatus {
     Complete(Message),
 }
 
-pub struct UrReassembler {
+pub struct QrReassembler {
     requests_only: bool,
-    inner: BoundedUrReassembler,
+    inner: BoundedQrReassembler,
 }
 
-struct BoundedUrReassembler {
-    family: Option<UrMessageType>,
-    expected_family: Option<UrMessageType>,
+struct BoundedQrReassembler {
+    family: Option<MessageKind>,
+    expected_family: Option<MessageKind>,
     pending_bonsai: bool,
 
     lifetime: ReassemblyLifetime,
-    limits: UrAdmissionLimits,
-    initial_limits: UrAdmissionLimits,
+    limits: QrAdmissionLimits,
+    initial_limits: QrAdmissionLimits,
     started_at: Option<Duration>,
     last_observed_at: Option<Duration>,
     metadata: Option<frame::Meta>,
     attempts: usize,
-    cumulative_bytes: usize,
+    cumulative_cost: usize,
     rows: BTreeMap<usize, Zeroizing<Vec<u8>>>,
     unique: usize,
 }
@@ -950,18 +953,18 @@ enum BoundedReceiveStatus<T> {
     Complete(T),
 }
 
-impl Default for UrReassembler {
+impl Default for QrReassembler {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl UrReassembler {
+impl QrReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
             requests_only: false,
-            inner: BoundedUrReassembler::new(ReassemblyLifetime::Timed, STANDARD_UR_ADMISSION),
+            inner: BoundedQrReassembler::new(ReassemblyLifetime::Timed, STANDARD_QR_ADMISSION),
         }
     }
 
@@ -971,16 +974,16 @@ impl UrReassembler {
     pub fn new_untimed() -> Self {
         Self {
             requests_only: false,
-            inner: BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION),
+            inner: BoundedQrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_QR_ADMISSION),
         }
     }
 
-    pub fn new_for(kind: UrMessageType) -> Self {
+    pub fn new_for(kind: MessageKind) -> Self {
         let mut value = Self::new();
         value.inner.expected_family = Some(kind);
         value
     }
-    pub fn new_untimed_for(kind: UrMessageType) -> Self {
+    pub fn new_untimed_for(kind: MessageKind) -> Self {
         let mut value = Self::new_untimed();
         value.inner.expected_family = Some(kind);
         value
@@ -1004,16 +1007,14 @@ impl UrReassembler {
         self.reset();
     }
 
-    pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
-        let kind = ur_message_type(fragment);
-        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
+    pub fn receive(&mut self, fragment: &[u8], now: Duration) -> Result<ReceiveStatus, Error> {
+        let kind = frame_kind(fragment);
+        if kind == MessageKind::Unknown || (self.requests_only && !kind.is_request()) {
             self.reset();
             return Err(Error::UnsupportedRequest);
         }
         self.inner
-            .receive(fragment, now, |body| {
-                Message::decode_for_ur_type(kind.as_str(), body)
-            })
+            .receive(fragment, now, |body| Message::decode_for_kind(kind, body))
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
                     unique_fragments,
@@ -1034,8 +1035,8 @@ impl UrReassembler {
     }
 }
 
-impl BoundedUrReassembler {
-    fn new(lifetime: ReassemblyLifetime, limits: UrAdmissionLimits) -> Self {
+impl BoundedQrReassembler {
+    fn new(lifetime: ReassemblyLifetime, limits: QrAdmissionLimits) -> Self {
         Self {
             family: None,
             expected_family: None,
@@ -1048,13 +1049,13 @@ impl BoundedUrReassembler {
             last_observed_at: None,
             metadata: None,
             attempts: 0,
-            cumulative_bytes: 0,
+            cumulative_cost: 0,
             rows: BTreeMap::new(),
             unique: 0,
         }
     }
 
-    fn with_family(mut self, family: UrMessageType) -> Self {
+    fn with_family(mut self, family: MessageKind) -> Self {
         self.expected_family = Some(family);
         self
     }
@@ -1068,7 +1069,7 @@ impl BoundedUrReassembler {
 
     fn receive<T>(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
         decode: impl FnOnce(&[u8]) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
@@ -1081,12 +1082,12 @@ impl BoundedUrReassembler {
 
     fn receive_inner<T>(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
         decode: impl FnOnce(&[u8]) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
-        let family = ur_message_type(fragment);
-        if family == UrMessageType::Unknown {
+        let family = frame_kind(fragment);
+        if family == MessageKind::Unknown {
             return Err(Error::UnsupportedRequest);
         }
         if self
@@ -1120,21 +1121,21 @@ impl BoundedUrReassembler {
             _ => {}
         }
         self.last_observed_at = Some(now);
-        if fragment.len() > MAX_UR_FRAGMENT_BYTES {
-            return Err(Error::UrFragmentTooLarge(fragment.len()));
+        if fragment.len() > MAX_QR_FRAME_BYTES {
+            return Err(Error::QrFrameTooLarge(fragment.len()));
         }
         if self.attempts >= self.limits.ingest_attempts {
             return Err(Error::IngestAttemptLimit);
         }
         let next_total = self
-            .cumulative_bytes
-            .checked_add(fragment.len())
+            .cumulative_cost
+            .checked_add(frame_cost(fragment.len()))
             .ok_or(Error::CumulativeByteLimit)?;
-        if next_total > self.limits.cumulative_ur_bytes {
+        if next_total > self.limits.cumulative_qr_cost {
             return Err(Error::CumulativeByteLimit);
         }
         self.attempts += 1;
-        self.cumulative_bytes = next_total;
+        self.cumulative_cost = next_total;
 
         self.ingest(family, fragment, decode)
     }
@@ -1175,11 +1176,9 @@ pub enum Error {
     LinkedTexDigestMismatch,
     LinkedTexBindingMismatch,
     InvalidTransparentSignature,
-    UrEncode,
     EncoderExhausted,
-    InvalidUrType,
-    InvalidUrFraming,
-    UrFragmentTooLarge(usize),
+    InvalidQrFrame,
+    QrFrameTooLarge(usize),
     FragmentDataLimit(usize),
     FragmentCountLimit(u32),
     SequenceNumberLimit(u32),

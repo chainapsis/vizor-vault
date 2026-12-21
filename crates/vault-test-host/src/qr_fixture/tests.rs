@@ -1,6 +1,6 @@
 use super::*;
 use std::time::Duration;
-use vault_protocol::{ReceiveStatus, UrReassembler};
+use vault_protocol::{QrReassembler, ReceiveStatus};
 
 const REVIEW_KEYS: [&str; 28] = [
     "account_commitment",
@@ -41,11 +41,11 @@ fn signing_round_qr_fixture_preserves_the_frozen_request() {
         serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap()).unwrap();
     assert_eq!(value["message"], "SigningRoundRequest");
     assert_eq!(value["maxFragmentDataBytes"], 200);
-    let mut decoder = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut decoder = QrReassembler::new_for(MessageKind::RoundRequest);
     let mut complete = None;
     for (index, frame) in value["frames"].as_array().unwrap().iter().enumerate() {
-        let fragment = frame.as_str().unwrap();
-        assert!(fragment.starts_with("VQ:08011004"));
+        let fragment = &serde_json::from_value::<Vec<u8>>(frame.clone()).unwrap();
+        assert!(fragment.starts_with(&[8, 1, 16, 4]));
         if let ReceiveStatus::Complete(message) = decoder
             .receive(fragment, Duration::from_millis(index as u64))
             .unwrap()
@@ -90,13 +90,12 @@ fn companion_account_vectors_reproduce_both_public_accounts() {
             case["envelope_sha256"],
             hex::encode(crate::fixture::sha256(original))
         );
-        assert_eq!(case["kind"], UrMessageType::Account as u32);
+        assert_eq!(case["kind"], MessageKind::Account as u32);
         assert!(case.get("fragment_data_bytes").is_none());
         assert!(case.get("primary_frames").is_none());
-        let raw = hex::decode(case["frame_hex"].as_str().unwrap()).unwrap();
-        let frame = vault_protocol::qr_frame_text(&raw).unwrap();
-        assert_eq!(vault_protocol::ur_message_type(&frame), UrMessageType::Account);
-        let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+        let frame:Vec<u8>=serde_json::from_value(case["frame"].clone()).unwrap();
+        assert_eq!(vault_protocol::frame_kind(&frame), MessageKind::Account);
+        let mut receiver = QrReassembler::new_for(MessageKind::Account);
         let ReceiveStatus::Complete(message) =
             receiver.receive(&frame, Duration::ZERO).unwrap()
         else {
@@ -134,7 +133,7 @@ fn native_producer_profiles_include_the_review_bound_to_the_exact_request() {
             &directory.path().join("frames.json"),
             profile.request_bytes(),
             128,
-            UrMessageType::RoundRequest,
+            MessageKind::RoundRequest,
         )
         .unwrap();
     }
@@ -167,7 +166,7 @@ fn native_corpus_request_fixtures_cover_all_eight_exact_inputs_and_reviews() {
             &destination.join("request-qr/frames.json"),
             case.request_bytes(),
             128,
-            UrMessageType::RoundRequest,
+            MessageKind::RoundRequest,
         )
         .unwrap();
         let review_bytes = fs::read(destination.join("expected-review.json")).unwrap();
@@ -270,7 +269,7 @@ fn native_corpus_account_transport_accepts_exact_mainnet_and_testnet_cases() {
             &destination,
             case.account_export_bytes(),
             256,
-            UrMessageType::Account,
+            MessageKind::Account,
             "AccountExport",
         )
         .unwrap();
@@ -290,7 +289,7 @@ fn native_corpus_account_transport_rejects_substitution_and_bad_frames() {
         &account,
         mainnet.account_export_bytes(),
         256,
-        UrMessageType::Account,
+        MessageKind::Account,
         "AccountExport",
     )
     .unwrap();
@@ -305,7 +304,7 @@ fn native_corpus_account_transport_rejects_substitution_and_bad_frames() {
         &wrong_message,
         mainnet.request_bytes(),
         250,
-        UrMessageType::RoundRequest,
+        MessageKind::RoundRequest,
         "SigningRoundRequest",
     )
     .unwrap();
@@ -346,7 +345,7 @@ fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
             &destination.join("request-qr/frames.json"),
             case.request_bytes(),
             128,
-            UrMessageType::RoundRequest,
+            MessageKind::RoundRequest,
         )
         .unwrap();
         let request_frames: serde_json::Value =
@@ -496,9 +495,9 @@ fn generated_frames_reassemble_exact_frozen_request_and_have_white_quiet_zone() 
     assert_eq!(manifest["cadenceMs"], DEFAULT_FRAME_INTERVAL_MS);
     let frames = manifest["frames"].as_array().unwrap();
     assert!(frames.len() > 1);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     for (index, frame) in frames.iter().enumerate() {
-        let frame = frame.as_str().unwrap();
+        let frame = &serde_json::from_value::<Vec<u8>>(frame.clone()).unwrap();
         let status = receiver.receive(frame, Duration::ZERO).unwrap();
         if index + 1 == frames.len() {
             let ReceiveStatus::Complete(message) = status else {
@@ -612,7 +611,7 @@ fn account_frames_require_exact_context_and_complete_transport() {
         directory.path(),
         &original,
         256,
-        UrMessageType::Account,
+        MessageKind::Account,
         "AccountExport",
     )
     .unwrap();
@@ -645,11 +644,11 @@ fn protected_vault_account_fixture_matches_native_primary_cycle() {
         2,
         "native account display starts with two primary frames"
     );
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap();
+    let message = Message::decode_for_kind(MessageKind::Account, &expected).unwrap();
     let mut native =
-        UrFragmentEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
+        QrFrameEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
     for frame in frames {
-        assert_eq!(frame.as_str().unwrap(), native.next_fragment().unwrap());
+        assert!(*frame == json!(native.next_frame().unwrap()));
     }
     verify_vault_account_context_frames(&path, &expected).unwrap();
 }
@@ -661,9 +660,9 @@ fn protected_vault_account_fixture_uses_binary_header() {
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap()).unwrap();
     for frame in manifest["frames"].as_array().unwrap() {
-        let frame = frame.as_str().unwrap();
+        let frame = &serde_json::from_value::<Vec<u8>>(frame.clone()).unwrap();
         assert!(
-            frame.starts_with("VQ:08011001"),
+            frame.starts_with(&[8, 1, 16, 1]),
             "native account QR frame header"
         );
     }
@@ -685,7 +684,7 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     verify_vault_account_context_frames(&path, CURRENT_ACCOUNT).unwrap();
     assert_eq!(expected.as_slice(), ACCOUNT);
     let Message::AccountExport(expected_account) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &expected).unwrap()
     else {
         panic!("expected account export fixture")
     };
@@ -693,7 +692,7 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     let foreign = foreign_synthetic_vault_account_context().unwrap();
     assert_ne!(foreign, expected);
     let Message::AccountExport(foreign_account) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &foreign).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &foreign).unwrap()
     else {
         panic!("foreign account export fixture")
     };
@@ -735,8 +734,8 @@ fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
         bytes,
         Message::AccountExport(compiled.clone()).encode().unwrap()
     );
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(pairing) = Message::decode_for_kind(
+        MessageKind::Account,
         &synthetic_vault_account_context().unwrap(),
     )
     .unwrap() else {

@@ -7,7 +7,7 @@ use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, UrFragmentEncoder, UrMessageType, signing_round::SigningRoundResponse,
+    Message, MessageKind, NetworkId, QrFrameEncoder, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -199,13 +199,10 @@ fn account_bytes_display_for_network(
         return Err(StableError::InputTooLarge);
     }
     let message =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes).map_err(|error| {
-            match error {
-                vault_protocol::Error::UnsupportedMessageKind(_)
-                | vault_protocol::Error::InvalidUrType => StableError::UnsupportedRequest,
-                vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
-                _ => StableError::InvalidAccount,
-            }
+        Message::decode_for_kind(MessageKind::Account, bytes).map_err(|error| match error {
+            vault_protocol::Error::UnsupportedMessageKind(_) => StableError::UnsupportedRequest,
+            vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
+            _ => StableError::InvalidAccount,
         })?;
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
@@ -261,7 +258,7 @@ fn account_density_frames(
     }
     let frames_for = |frame_count| {
         let piece_size = canonical_bytes.div_ceil(frame_count);
-        let encoder = UrFragmentEncoder::for_account_multipart(message, piece_size)
+        let encoder = QrFrameEncoder::for_account_multipart(message, piece_size)
             .map_err(|_| StableError::TransportLimit)?;
         if encoder.fragment_count() != frame_count {
             return Err(StableError::TransportLimit);
@@ -277,8 +274,7 @@ fn account_density_frames(
 }
 
 /// Encode a single binary segment, even when a payload happens to be ASCII.
-fn frame_bits(fragment: &str) -> Result<qrcode::bits::Bits, StableError> {
-    let raw = vault_protocol::qr_frame_bytes(fragment).map_err(|_| StableError::TransportLimit)?;
+fn frame_bits(raw: &[u8]) -> Result<qrcode::bits::Bits, StableError> {
     for version in 1..=40 {
         let mut bits = qrcode::bits::Bits::new(qrcode::Version::Normal(version));
         let overhead = if version < 10 { 12 } else { 20 };
@@ -289,7 +285,7 @@ fn frame_bits(fragment: &str) -> Result<qrcode::bits::Bits, StableError> {
         {
             continue;
         }
-        bits.push_byte_data(&raw)
+        bits.push_byte_data(raw)
             .map_err(|_| StableError::TransportLimit)?;
         bits.push_terminator(EcLevel::M)
             .map_err(|_| StableError::TransportLimit)?;
@@ -298,10 +294,10 @@ fn frame_bits(fragment: &str) -> Result<qrcode::bits::Bits, StableError> {
     Err(StableError::TransportLimit)
 }
 
-fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
+fn binary_qr_code(fragment: &[u8]) -> Result<QrCode, StableError> {
     QrCode::with_bits(frame_bits(fragment)?, EcLevel::M).map_err(|_| StableError::TransportLimit)
 }
-fn response_side(fragment: &str) -> Result<usize, StableError> {
+fn response_side(fragment: &[u8]) -> Result<usize, StableError> {
     let bits = frame_bits(fragment)?;
     let width = bits.version().width();
     drop(Zeroizing::new(bits.into_bytes()));
@@ -311,8 +307,8 @@ fn response_side(fragment: &str) -> Result<usize, StableError> {
         .ok_or(StableError::TransportLimit)
 }
 
-fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = ur_qr_code(fragment)?;
+fn signing_round_qr_frame(fragment: &[u8]) -> Result<SigningRoundQrFrame, StableError> {
+    let qr = binary_qr_code(fragment)?;
     let side = qr.width();
     let colors = QrColors(qr.into_colors());
     if side > MAX_SIDE {
@@ -331,7 +327,7 @@ fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableE
 /// payload. Replacing the density drops it, and no matrix is retained.
 pub(crate) struct ResponseEncoder {
     piece_size: usize,
-    encoder: UrFragmentEncoder,
+    encoder: QrFrameEncoder,
 }
 
 impl ResponseEncoder {
@@ -341,7 +337,7 @@ impl ResponseEncoder {
         piece_size: usize,
     ) -> Result<Self, StableError> {
         let mut encoder =
-            UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
+            QrFrameEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
                 .map_err(|_| StableError::TransportLimit)?;
         if piece_size != SPEND_RESPONSE_FRAGMENT_BYTES {
             if piece_size != COARSER_PIECE_BYTES[0]
@@ -375,11 +371,9 @@ impl ResponseEncoder {
         let mut max_side = 0usize;
         let mut qr_payload_bytes = 0usize;
         for sequence in 1..=fragment_count {
-            let fragment = Zeroizing::new(
-                encoder
-                    .fragment_with_sequence(sequence as u32)
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
+            let fragment = encoder
+                .frame_with_sequence(sequence as u32)
+                .map_err(|_| StableError::TransportLimit)?;
             let side = response_side(&fragment)?;
             max_side = max_side.max(side);
             qr_payload_bytes = qr_payload_bytes
@@ -390,11 +384,9 @@ impl ResponseEncoder {
         // Byte-mode sizes depend on the index varint, never on the payload.
         if fragment_count > 1 {
             let sequence = (fragment_count * 2) as u32;
-            let fragment = Zeroizing::new(
-                encoder
-                    .fragment_with_sequence(sequence)
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
+            let fragment = encoder
+                .frame_with_sequence(sequence)
+                .map_err(|_| StableError::TransportLimit)?;
             max_side = max_side.max(response_side(&fragment)?);
         }
         // Diagnostic sum only. Round presentation retains one derived frame at a
@@ -516,11 +508,9 @@ impl ResponseEncoder {
             return Err(StableError::TransportLimit);
         }
         let sequence = (position + 1) as u32;
-        let fragment = Zeroizing::new(
-            encoder
-                .fragment_with_sequence(sequence)
-                .map_err(|_| StableError::TransportLimit)?,
-        );
+        let fragment = encoder
+            .frame_with_sequence(sequence)
+            .map_err(|_| StableError::TransportLimit)?;
         drop(cached);
         let frame = signing_round_qr_frame(&fragment)?;
         if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
@@ -531,7 +521,7 @@ impl ResponseEncoder {
 }
 
 fn qr_frames_from_encoder(
-    mut encoder: UrFragmentEncoder,
+    mut encoder: QrFrameEncoder,
     max_frames: usize,
 ) -> Result<Vec<QrFrame>, StableError> {
     if encoder.fragment_count() > max_frames {
@@ -539,12 +529,10 @@ fn qr_frames_from_encoder(
     }
     (0..encoder.fragment_count())
         .map(|_| {
-            let frame = Zeroizing::new(
-                encoder
-                    .next_fragment()
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
-            let qr = ur_qr_code(&frame)?;
+            let frame = encoder
+                .next_frame()
+                .map_err(|_| StableError::TransportLimit)?;
+            let qr = binary_qr_code(&frame)?;
             let size = qr.width();
             let colors = QrColors(qr.into_colors());
             if size > MAX_SIDE {

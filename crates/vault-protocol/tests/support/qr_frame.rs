@@ -1,25 +1,25 @@
 //! Independent frame construction for adversarial tests. Payloads are synthetic.
-use vault_protocol::{UrMessageType, qr_frame_text};
+use vault_protocol::MessageKind;
 
 pub fn checksum(bytes: &[u8]) -> u32 {
     crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(bytes)
 }
 
-pub fn sealed(mut bytes: Vec<u8>) -> String {
+pub fn sealed(mut bytes: Vec<u8>) -> Vec<u8> {
     let crc = checksum(&bytes);
     bytes.push(69);
     bytes.extend_from_slice(&crc.to_le_bytes());
-    qr_frame_text(&bytes).unwrap()
+    bytes
 }
 
 pub fn fragment(
-    family: UrMessageType,
+    family: MessageKind,
     first: u32,
     count: u32,
     message_length: u32,
     checksum: u32,
     data: &[u8],
-) -> String {
+) -> Vec<u8> {
     fn write(out: &mut Vec<u8>, tag: u8, mut value: u32) {
         out.push(tag);
         while value > 127 {

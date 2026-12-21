@@ -17,8 +17,7 @@ fn request() -> vault_protocol::SigningRequest {
         NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
     };
     let Message::SigningRoundRequest(round) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::RoundRequest.as_str(), bytes)
-            .unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::RoundRequest, bytes).unwrap()
     else {
         panic!("kind-2 request")
     };

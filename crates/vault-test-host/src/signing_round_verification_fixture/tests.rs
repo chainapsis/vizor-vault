@@ -196,8 +196,8 @@ fn projected_app_cases_use_current_account_and_preserve_signatures() {
         ("nfkd-hidden-owned-transparent-two-round", 2),
     ] {
         let projected = load_captured_case(&root, case).unwrap();
-        let Message::AccountExport(account) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
+        let Message::AccountExport(account) = Message::decode_for_kind(
+            vault_protocol::MessageKind::Account,
             &projected.account_export,
         )
         .unwrap() else {

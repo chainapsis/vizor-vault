@@ -163,10 +163,8 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
                 .zip(&member_reviews)
                 .map(|(member, (ordinal, review))| member_audit_json(*ordinal, member, review)),
         );
-        let actual_encoder = UrFragmentEncoder::for_signing_round_response(
-            completed.response(),
-            FRAGMENT_DATA_BYTES,
-        )?;
+        let actual_encoder =
+            QrFrameEncoder::for_signing_round_response(completed.response(), FRAGMENT_DATA_BYTES)?;
         ensure!(
             actual_encoder.fragment_count() <= MAX_PRIMARY_FRAGMENTS,
             "actual response fragment count"

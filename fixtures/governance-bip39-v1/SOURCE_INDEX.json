@@ -21,8 +21,8 @@
       "sha256": "0ff659f7d6c9a485c7eaf2bedc1708f478eeaf21b4c61e50c922a9f1454ce231"
     },
     "mainnet-1-notes/manifest.json": {
-      "bytes": 9268,
-      "sha256": "09ae6d62fcfc5e61ddc38fdee0f25aa7ebcaa1f6bd1912d48ebd810617671dea"
+      "bytes": 9254,
+      "sha256": "6c8983fbc3ac518cd07bb5ad373e1c78f52487eb55a389c2a418e36fd337da28"
     },
     "mainnet-10-notes/account-export.pb": {
       "bytes": 583,
@@ -45,8 +45,8 @@
       "sha256": "1c0e6b99854a7ae3e3d6fd2aa8b7b875ec2c720f00d2936919d4d7882633f3d2"
     },
     "mainnet-10-notes/manifest.json": {
-      "bytes": 14345,
-      "sha256": "facf5c41835b665072700987a7e7c48719f1883f7275365d565f6793b7a3db75"
+      "bytes": 14331,
+      "sha256": "dcf3180fd4061feaba4531179dbafbc7369336585b2275c9c3c10cc6986d8642"
     },
     "mainnet-5-notes/account-export.pb": {
       "bytes": 583,
@@ -61,8 +61,8 @@
       "sha256": "e162cd3ca2f1629d1ccbabd64e7a6a92d95e3136e0ecb7f4d6724e128c0e368a"
     },
     "mainnet-5-notes/manifest.json": {
-      "bytes": 9414,
-      "sha256": "9f267fa4fcf0f4a4e601a3f9fe75af13ae32cb6c2b03b7f18f2f3ee962fd878e"
+      "bytes": 9400,
+      "sha256": "0ea9a6d2d5ffb7e799f9defa8bc74339691cc61b64296dd164131d5d2355e5cb"
     },
     "mainnet-6-notes/account-export.pb": {
       "bytes": 583,
@@ -85,8 +85,8 @@
       "sha256": "b4d476353a3c5583369205e897c5c72c44278f047b11b6efed7edf7940c83276"
     },
     "mainnet-6-notes/manifest.json": {
-      "bytes": 14192,
-      "sha256": "dcd68b8e53e274f8c4f475dafe17f84c1530e059f738f02a0ccb083c6a6ca600"
+      "bytes": 14178,
+      "sha256": "d03f6e22423b7cc5adbcce715c2a69b21b6396680d15b04a496c9d9f053fc477"
     },
     "testnet-1-notes/account-export.pb": {
       "bytes": 587,
@@ -101,8 +101,8 @@
       "sha256": "f9c152e36ef4df78603b631826b43acc78ce305ddc78a9c64b3682132b583bac"
     },
     "testnet-1-notes/manifest.json": {
-      "bytes": 9270,
-      "sha256": "399236734cf2104538866e6e7052fe74733f7cf26b0c9eb40b6433e7a0dd1c2a"
+      "bytes": 9256,
+      "sha256": "70f8ff322b24d3e1f49d14b6675a119f883c2d2111cc0002027855c94318f646"
     },
     "testnet-10-notes/account-export.pb": {
       "bytes": 587,
@@ -125,8 +125,8 @@
       "sha256": "77a90b11a68dcc6f5544cb960bfeea1cc3e26b24e64ddd3a67e5b36997447d07"
     },
     "testnet-10-notes/manifest.json": {
-      "bytes": 14347,
-      "sha256": "708a2bfef590666b22ce5e25859778b62ae12198c005d363fb4df3caec857b29"
+      "bytes": 14333,
+      "sha256": "2aad3244f0f391bff93265ae397635c98a568924ea8e5331e214338f1488ad65"
     },
     "testnet-5-notes/account-export.pb": {
       "bytes": 587,
@@ -141,8 +141,8 @@
       "sha256": "1a01022d2239be90c2a4660abc0d608a99f62d3eb1809f296ef25d8767053e79"
     },
     "testnet-5-notes/manifest.json": {
-      "bytes": 9416,
-      "sha256": "b6149639615a57733344fa6bbf3e59f9233bcb9e4622203476c47addad83f1de"
+      "bytes": 9402,
+      "sha256": "c51b00cac468926391b3b28eeabefb2d5eaa0e9f82bd4802113e7f7dec7a935a"
     },
     "testnet-6-notes/account-export.pb": {
       "bytes": 587,
@@ -165,8 +165,8 @@
       "sha256": "a9bd017e0366965678dd94df54de8a6dd6864d550bdf21399546c7568d67cc63"
     },
     "testnet-6-notes/manifest.json": {
-      "bytes": 14194,
-      "sha256": "befe518147d6d729c7fbf33e5f01550cfdcd03f4a4cc3880c64cc38bcafae418"
+      "bytes": 14180,
+      "sha256": "b2830e0a9de141928491d39c0a813ba6a9e432c5dda068c2e6a2b5410a7ec9af"
     }
   },
   "indexed_artifact_count": 32,

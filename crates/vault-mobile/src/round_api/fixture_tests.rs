@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
+    AccountExport, Message, MessageKind, NetworkId, PoolId, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -375,8 +375,8 @@ fn retained_transparent_single(
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountExport(account) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(account) = Message::decode_for_kind(
+        MessageKind::Account,
         &current_account::encoded(&read_bound(&root, &manifest, "account.pb")),
     )
     .unwrap() else {
@@ -455,8 +455,8 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
         manifest["public_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountExport(account) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(account) = Message::decode_for_kind(
+        MessageKind::Account,
         &current_account::encoded(&read_bound(&root, &manifest, "account")),
     )
     .unwrap() else {
@@ -506,8 +506,8 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountExport(account) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(account) = Message::decode_for_kind(
+        MessageKind::Account,
         &current_account::encoded(&read_bound(&root, &manifest, "account.pb")),
     )
     .unwrap() else {

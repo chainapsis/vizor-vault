@@ -4,8 +4,8 @@ use std::{env, fs::File, io::Read, path::Path, process::ExitCode, time::Duration
 
 use anyhow::{Context, Result, bail, ensure};
 use vault_protocol::{
-    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
-    MAX_UR_FRAGMENT_BYTES,
+    MAX_QR_FRAME_BYTES, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
     signing_limits::ORDINARY_RESPONSE,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
@@ -13,8 +13,8 @@ use vault_test_host::signing_round_verification_fixture::{
     CapturedSigningRoundVerification, verify_captured_signing_round_response,
 };
 
-/// The frames JSON may hold at most the cumulative UR bytes plus quoting and separators.
-const MAX_FRAMES_JSON_BYTES: usize = MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
+/// Host input size cap. Charge decoded frames separately using frame_cost.
+const MAX_FRAMES_JSON_BYTES: usize = MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST
     + MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS * 4
     + 2;
 
@@ -60,8 +60,8 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn read_frames(path: &Path) -> Result<Vec<String>> {
-    let mut bytes = Vec::new();
+fn read_frames(path: &Path) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     File::open(path)?
         .take(u64::try_from(MAX_FRAMES_JSON_BYTES)?.saturating_add(1))
         .read_to_end(&mut bytes)?;
@@ -69,11 +69,11 @@ fn read_frames(path: &Path) -> Result<Vec<String>> {
         bytes.len() <= MAX_FRAMES_JSON_BYTES,
         "decoded frames JSON is too large"
     );
-    serde_json::from_slice(&bytes).context("parse decoded frames JSON")
+    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid decoded frames JSON"))
 }
 
 /// Applies the app intake bounds before any frame reaches the reassembler.
-fn check_frame_bounds(frames: &[String]) -> Result<()> {
+fn check_frame_bounds(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<()> {
     ensure!(
         frames.len() <= ORDINARY_RESPONSE.frames,
         "decoded response has too many frames"
@@ -81,21 +81,24 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
     let mut cumulative = 0usize;
     for frame in frames {
         ensure!(
-            frame.len() <= MAX_UR_FRAGMENT_BYTES,
+            frame.len() <= MAX_QR_FRAME_BYTES,
             "decoded frame is too large"
         );
         cumulative = cumulative
-            .checked_add(frame.len())
-            .context("decoded frame byte count overflow")?;
+            .checked_add(vault_protocol::frame_cost(frame.len()))
+            .context("decoded frame cost overflow")?;
         ensure!(
-            cumulative <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-            "decoded frame bytes exceed the cumulative limit"
+            cumulative <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST,
+            "decoded frame cost exceeds the cumulative limit"
         );
     }
     Ok(())
 }
 
-fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
+fn verify_pq16(
+    round: u32,
+    frames: &[zeroize::Zeroizing<Vec<u8>>],
+) -> Result<CapturedSigningRoundVerification> {
     use sha2::{Digest as _, Sha256};
     ensure!(
         round == 0 && frames.len() == 142,
@@ -105,10 +108,10 @@ fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVeri
         frames
             .iter()
             .enumerate()
-            .all(|(i, frame)| frame.len() <= MAX_UR_FRAGMENT_BYTES
+            .all(|(i, frame)| frame.len() <= MAX_QR_FRAME_BYTES
                 && vault_protocol::is_primary_frame(
                     frame,
-                    vault_protocol::UrMessageType::RoundResponse,
+                    vault_protocol::MessageKind::RoundResponse,
                     i,
                     frames.len()
                 )),
@@ -153,7 +156,7 @@ fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVeri
 fn verify_frames(
     case: &str,
     round: u32,
-    frames: &[String],
+    frames: &[zeroize::Zeroizing<Vec<u8>>],
     verify_capture: impl FnOnce(&str, u32, &[u8]) -> Result<CapturedSigningRoundVerification>,
 ) -> Result<CapturedSigningRoundVerification> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");

@@ -1,7 +1,7 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use vault_protocol::{
-    Message, UrFragmentEncoder,
+    Message, QrFrameEncoder,
     signing_round::{SigningRoundResponse, SigningRoundResponseItem},
 };
 
@@ -16,11 +16,11 @@ fn public_mainnet_pairing() -> AccountExport {
     draft.complete_restore().unwrap().account_export().unwrap()
 }
 
-fn response_frames(response: &SigningRoundResponse) -> Vec<String> {
+fn response_frames(response: &SigningRoundResponse) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let mut encoder =
-        UrFragmentEncoder::for_signing_round_response(response, RESPONSE_FRAGMENT_BYTES).unwrap();
+        QrFrameEncoder::for_signing_round_response(response, RESPONSE_FRAGMENT_BYTES).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 

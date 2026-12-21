@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{signing_round_verification::SigningRoundLimits, spend::SpendPolicy};
 use vault_protocol::{
-    Message, NetworkId, ReviewHash, SigningResponse, UrMessageType, encode_ur_fragments,
+    Message, MessageKind, NetworkId, ReviewHash, SigningResponse, encode_qr_frames,
     signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
 };
 use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
@@ -109,10 +109,8 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .context("producer canonical UFVK")?;
     verify_account_provenance(label, producer, producer_ufvk, &account)?;
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
-    let Message::AccountExport(source_account) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &fs::read(source.join("account.pb"))?,
-    )?
+    let Message::AccountExport(source_account) =
+        Message::decode_for_kind(MessageKind::Account, &fs::read(source.join("account.pb"))?)?
     else {
         bail!("{label}: retained account has the wrong message type");
     };
@@ -206,7 +204,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let response_message = Message::SigningRoundResponse(Box::new(response));
     let request_bytes = request_message.encode()?;
     let response_bytes = response_message.encode()?;
-    let request_frames = serde_json::to_vec_pretty(&encode_ur_fragments(&request_message)?)?;
+    let request_frames = serde_json::to_vec(&encode_qr_frames(&request_message)?)?;
 
     fs::write(destination.join("account.pb"), &account_bytes)?;
     fs::write(destination.join("request.pb"), &request_bytes)?;
@@ -228,9 +226,9 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .as_object_mut()
         .context("fixture manifest object")?;
     object.remove("request_kind");
-    manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
-    manifest["request_ur_type"] = json!(UrMessageType::RoundRequest.as_str());
-    manifest["response_ur_type"] = json!(UrMessageType::RoundResponse.as_str());
+    manifest["account_kind"] = json!(MessageKind::Account as u8);
+    manifest["request_kind"] = json!(MessageKind::RoundRequest as u8);
+    manifest["response_kind"] = json!(MessageKind::RoundResponse as u8);
     manifest["protocol_v1_transition"] = json!({
         "source": "removed unreleased kind-15 wrapper",
         "account": "current semantic Orchard-plus-Sapling-plus-P2PKH account export",

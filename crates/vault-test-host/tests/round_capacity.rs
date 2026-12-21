@@ -14,7 +14,7 @@ use vault_core::{
     },
 };
 use vault_protocol::{
-    Error, NetworkId, RequestId, SigningRequest, UrFragmentEncoder,
+    Error, NetworkId, QrFrameEncoder, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_limits,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
@@ -104,7 +104,7 @@ fn request(account: &SigningAccountContext, pczt: Vec<u8>) -> Result<SigningRoun
 }
 
 fn frames(request: &SigningRoundRequest, piece: usize) -> Option<usize> {
-    UrFragmentEncoder::for_signing_round_request(request, piece)
+    QrFrameEncoder::for_signing_round_request(request, piece)
         .map(|encoder| encoder.fragment_count())
         .ok()
 }

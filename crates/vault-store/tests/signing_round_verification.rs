@@ -20,9 +20,9 @@ use vault_core::{
     spend::SpendPolicy,
 };
 #[cfg(feature = "test-authorization")]
-use vault_protocol::UrFragmentEncoder;
+use vault_protocol::QrFrameEncoder;
 use vault_protocol::{
-    AccountExport, Message, RequestId, ReviewHash, SigningRequest, UrMessageType,
+    AccountExport, Message, MessageKind, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -62,7 +62,7 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
             canonical_bytes
         );
         assert_eq!(
-            UrFragmentEncoder::for_signing_round_response(
+            QrFrameEncoder::for_signing_round_response(
                 &fixture.response,
                 vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
             )
@@ -82,11 +82,10 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 }
 
 fn account_export(case: &Path) -> AccountExport {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &read(case.join("account-export.pb")),
-    )
-    .expect("canonical account export") else {
+    let Message::AccountExport(export) =
+        Message::decode_for_kind(MessageKind::Account, &read(case.join("account-export.pb")))
+            .expect("canonical account export")
+    else {
         panic!("account export fixture kind");
     };
     export
@@ -215,7 +214,7 @@ fn verify_case(case_name: &str) -> CaseResult {
         assert_eq!(projected.canonical_bytes(), response.len());
         assert_eq!(
             projected.fragment_count(),
-            vault_protocol::UrFragmentEncoder::for_signing_round_response(
+            vault_protocol::QrFrameEncoder::for_signing_round_response(
                 &SigningRoundResponse::decode(response).unwrap(),
                 vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
             )

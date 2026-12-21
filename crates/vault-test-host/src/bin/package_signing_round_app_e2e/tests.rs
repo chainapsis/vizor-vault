@@ -60,7 +60,7 @@ fn packaged_native_accounts_preserve_canonical_bytes() {
     for relative in account_paths {
         let bytes = fs::read(output.path().join(relative)).unwrap();
         let Message::AccountExport(account) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap()
+            Message::decode_for_kind(MessageKind::Account, &bytes).unwrap()
         else {
             panic!("account fixture decoded as another message type")
         };

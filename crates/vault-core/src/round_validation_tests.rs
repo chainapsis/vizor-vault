@@ -1,7 +1,7 @@
 use super::*;
 use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
 use vault_protocol::{
-    Message, RequestId, UrMessageType, logical_manifest::LogicalOperationId,
+    Message, MessageKind, RequestId, logical_manifest::LogicalOperationId,
     signing_round::SigningRoundRequestChild,
 };
 #[path = "../../test-support/governance/governance_fixture.rs"]
@@ -13,8 +13,8 @@ fn limits() -> SigningRoundLimits {
     SigningRoundLimits::for_signing_request().unwrap()
 }
 fn payment() -> (SigningAccountContext, SigningRoundRequest) {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
         include_bytes!(
             "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.pb"
         ),

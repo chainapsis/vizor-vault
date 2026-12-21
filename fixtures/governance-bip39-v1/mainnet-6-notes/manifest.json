@@ -11,7 +11,7 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "vv-account",
+  "account_kind": 1,
   "account_uuid": "000799a0-0bdc-46bb-94bc-1ae72581ff19",
   "bundle_policy": {
     "bundle_addition_threshold_zatoshi": null,

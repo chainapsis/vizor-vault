@@ -40,7 +40,7 @@ class CanonicalPairedSigningContractTest {
             CanonicalPairedSigningContract.validatePrimaryCycle(frames.reversed())
         }
         assertThrows(IllegalArgumentException::class.java) {
-            CanonicalPairedSigningContract.validatePrimaryCycle(frames + frames.first())
+            CanonicalPairedSigningContract.validatePrimaryCycle(frames + listOf(frames.first()))
         }
         assertThrows(IllegalArgumentException::class.java) {
             CanonicalPairedSigningContract.validatePrimaryCycle(
@@ -50,7 +50,7 @@ class CanonicalPairedSigningContractTest {
         val single = listOf(fixtureSource(1, 1))
         assertEquals(single, CanonicalPairedSigningContract.validatePrimaryCycle(single))
         assertThrows(IllegalArgumentException::class.java) {
-            CanonicalPairedSigningContract.validatePrimaryCycle(listOf(fixtureSource(1, 1).dropLast(2)))
+            CanonicalPairedSigningContract.validatePrimaryCycle(listOf(fixtureSource(1, 1).dropLast(2).toByteArray()))
         }
     }
 
@@ -59,7 +59,8 @@ class CanonicalPairedSigningContractTest {
         val frames = listOf(fixtureSource(1, 2), fixtureSource(2, 2))
         assertEquals(
             CanonicalPairedSigningContract.sha256(
-                "${frames[0]}\n${frames[1]}\n".encodeToByteArray(),
+                byteArrayOf(0, 0, 0, frames[0].size.toByte()) + frames[0] +
+                    byteArrayOf(0, 0, 0, frames[1].size.toByte()) + frames[1],
             ),
             CanonicalPairedSigningContract.frameCycleSha256(frames),
         )

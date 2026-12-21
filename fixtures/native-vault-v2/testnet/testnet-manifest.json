@@ -11,9 +11,9 @@
       "sha256": "7357d69266d3bace28c20cf1c165fffc43cf1c6c9953d23701db1ac724a8a507"
     },
     "request-frames.json": {
-      "bytes": 3551,
+      "bytes": 5911,
       "path": "../../native-vault/request-frames.json",
-      "sha256": "9edc5ba11ea44f8d4c94ebcebd4606b4f0cecb7232d317f05496d1b60a859344"
+      "sha256": "d3f578b78207e76b689f76c0a77c8f7c05eace1a82fc71fe27a99b4063714099"
     },
     "request.pb": {
       "bytes": 1490,

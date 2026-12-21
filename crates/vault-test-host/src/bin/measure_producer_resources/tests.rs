@@ -65,14 +65,14 @@ fn request_mode_measures_a_retained_current_request() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("request.pb");
     fs::write(&path, independent.encode().unwrap()).unwrap();
-    let report = inspect_request_file(&path, vault_protocol::UrMessageType::RoundRequest).unwrap();
+    let report = inspect_request_file(&path, vault_protocol::MessageKind::RoundRequest).unwrap();
     assert_eq!(
         report["schema"],
         "vault.existing-request-resource-measurement.v1"
     );
     assert_eq!(
-        report["input"]["urType"],
-        vault_protocol::UrMessageType::RoundRequest.as_str()
+        report["input"]["kind"],
+        vault_protocol::MessageKind::RoundRequest as u8
     );
     assert_eq!(
         report["transport"]["companion200BytePrimaryCycle"]["status"],
@@ -129,7 +129,7 @@ fn retained_schedule_account_rejects_changed_source_bytes() {
         "../../../../../fixtures/approved-schedule-producer/direct-canonical/account-export.pb"
     );
     let current = vault_test_host::round_fixture::approved_schedule_account(&source).unwrap();
-    assert!(Message::decode_for_ur_type("vv-account", &current).is_ok());
+    assert!(Message::decode_for_kind(vault_protocol::MessageKind::Account, &current).is_ok());
     source[0] ^= 1;
     assert!(vault_test_host::round_fixture::approved_schedule_account(&source).is_err());
 }

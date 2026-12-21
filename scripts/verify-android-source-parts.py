@@ -20,7 +20,7 @@ verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-n
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
 ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "adfcc041a80def21e0540ae48a28d0260ccf9234d52fa92c58174cf468e80c02"
+MANIFEST_SHA256 = "2620e45b1c07564c130c57b1ce0b4de1dc257a10f3584905d66ec7312f747ae6"
 REQUEST_SHA256 = "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
 REVIEW_ORACLE_SHA256 = "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363"
 ACCOUNT_EXPORT_SHA256 = "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
@@ -81,7 +81,7 @@ def verify_fixture(root):
     manifest = json.loads(manifest_bytes)
     expected_keys = {
         "schema", "syntheticOnly", "sourceBuilder", "referenceWallet", "sourceAccountExportSha256",
-        "urTypes",
+        "kinds",
         "accountCommitment", "requestBytes", "requestSha256", "reviewOracleSha256",
         "memberCount", "requiredSignatures", "sourcePartLimit",
         "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
@@ -99,14 +99,10 @@ def verify_fixture(root):
             manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 65963 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
-    types = manifest["urTypes"]
-    namespace = types["account"].removesuffix("-account")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,6}[a-z0-9]", namespace) or types != {
-        "account": f"{namespace}-account",
-        "roundRequest": f"{namespace}-round-request",
-        "roundResponse": f"{namespace}-round-response",
-    }:
-        raise RuntimeError("Source-part QR family changed")
+    types = manifest["kinds"]
+    if (types != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in types.values())):
+        raise RuntimeError("Invalid QR message kinds")
     request = read_regular(root / "request.pb", 128 * 1024)
     review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
@@ -141,15 +137,15 @@ def verify_fixture(root):
             raise RuntimeError(f"Source-part carrier digest changed for {name}")
         value = json.loads(frame_bytes)
         if not isinstance(value, dict) or set(value) != {
-            "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes", "urType",
+            "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes", "kind",
         } or value["schema"] != "seal.source-part-carrier.v1" or \
                 value["syntheticOnly"] is not True or value["primarySourceParts"] != parts or \
-                value["fragmentDataBytes"] != data_bytes or value["urType"] != types["roundRequest"]:
+                value["fragmentDataBytes"] != data_bytes or value["kind"] != types["roundRequest"]:
             raise RuntimeError(f"Source-part carrier contract changed for {name}")
         frames = value["frames"]
         if not isinstance(frames, list) or len(frames) != parts or not all(
-            isinstance(frame, str) and 1 <= len(frame.encode("ascii")) <= 4096
-            and frame.startswith("VQ:08011004")
+            isinstance(frame, list) and len(frame) <= 1568 and frame[:4] == [8, 1, 16, 4]
+            and all(type(b) is int and 0 <= b <= 255 for b in frame)
             for frame in frames
         ):
             raise RuntimeError(f"Source-part carrier frames are malformed for {name}")
@@ -182,6 +178,8 @@ def reject_sensitive(value):
         for nested in value.values():
             reject_sensitive(nested)
     elif isinstance(value, list):
+        if value[:3] == [8, 1, 16]:
+            raise RuntimeError("Source-part evidence contains a binary carrier")
         for nested in value:
             reject_sensitive(nested)
     elif isinstance(value, str) and ("vq:" in value.lower() or len(value) > 512):

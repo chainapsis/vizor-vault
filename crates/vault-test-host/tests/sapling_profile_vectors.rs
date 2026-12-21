@@ -120,7 +120,7 @@ fn size_probe(export: AccountExport) -> usize {
     let replacement = profile(&export);
     let message = Message::AccountExport(export);
     let mut body = message.encode().unwrap();
-    assert!(Message::decode_for_ur_type(message.ur_type(), &body).is_ok());
+    assert!(Message::decode_for_kind(message.message_type(), &body).is_ok());
     let mut d = protobuf::Reader::new(&body);
     d.number(2).unwrap();
     d.number(3).unwrap();
@@ -131,7 +131,7 @@ fn size_probe(export: AccountExport) -> usize {
     let field = protobuf::encode(512, |w| w.bytes(5, &replacement)).unwrap();
     body.splice(end - width..end, field.iter().copied());
     assert!(matches!(
-        Message::decode_for_ur_type(message.ur_type(), &body),
+        Message::decode_for_kind(message.message_type(), &body),
         Err(Error::InvalidProtobuf)
     ));
     body.len()

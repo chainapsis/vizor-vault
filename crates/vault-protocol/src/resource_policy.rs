@@ -13,9 +13,9 @@ pub struct QrTransportProfile {
     pub frame_interval: Duration,
     pub max_source_parts: usize,
     pub max_transport_bytes: usize,
-    pub max_fragment_utf8_bytes: usize,
+    pub max_frame_bytes: usize,
     /// Conservative byte-mode capacity for the selected QR error-correction level.
-    pub max_renderable_qr_utf8_bytes: usize,
+    pub max_renderable_qr_bytes: usize,
     pub max_unique_fragments: usize,
     pub max_ingest_attempts: usize,
     pub max_cumulative_fragment_bytes: usize,
@@ -59,7 +59,7 @@ pub enum ResourcePolicyError {
         required: usize,
         maximum: usize,
     },
-    FragmentUtf8Limit {
+    FrameSizeLimit {
         required: usize,
         maximum: usize,
     },
@@ -126,22 +126,22 @@ impl QrTransportProfile {
         })
     }
 
-    pub fn check_fragment_utf8(self, bytes: usize) -> Result<(), ResourcePolicyError> {
-        if bytes > self.max_fragment_utf8_bytes {
-            return Err(ResourcePolicyError::FragmentUtf8Limit {
+    pub fn check_frame_size(self, bytes: usize) -> Result<(), ResourcePolicyError> {
+        if bytes > self.max_frame_bytes {
+            return Err(ResourcePolicyError::FrameSizeLimit {
                 required: bytes,
-                maximum: self.max_fragment_utf8_bytes,
+                maximum: self.max_frame_bytes,
             });
         }
         Ok(())
     }
 
-    pub fn check_renderable_qr_utf8(self, bytes: usize) -> Result<(), ResourcePolicyError> {
-        self.check_fragment_utf8(bytes)?;
-        if bytes > self.max_renderable_qr_utf8_bytes {
+    pub fn check_renderable_qr_size(self, bytes: usize) -> Result<(), ResourcePolicyError> {
+        self.check_frame_size(bytes)?;
+        if bytes > self.max_renderable_qr_bytes {
             return Err(ResourcePolicyError::RenderableQrLimit {
                 required: bytes,
-                maximum: self.max_renderable_qr_utf8_bytes,
+                maximum: self.max_renderable_qr_bytes,
             });
         }
         Ok(())

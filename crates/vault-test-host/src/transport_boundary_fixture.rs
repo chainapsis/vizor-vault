@@ -10,8 +10,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use vault_protocol::{
-    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
-    MAX_UR_FRAGMENT_BYTES, UrFragmentEncoder, UrMessageType,
+    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_QR_FRAME_BYTES, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+    MessageKind, QrFrameEncoder,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
@@ -22,9 +22,9 @@ use crate::ufvk_round_measurement;
 struct Carriers {
     request: SigningRoundRequest,
     payload: Vec<u8>,
-    at_limit: Vec<String>,
-    over_limit: Vec<String>,
-    ordinary_cycle: Vec<String>,
+    at_limit: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    over_limit: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    ordinary_cycle: Vec<zeroize::Zeroizing<Vec<u8>>>,
     at_limit_data_bytes: usize,
     over_limit_data_bytes: usize,
 }
@@ -37,7 +37,7 @@ fn carriers() -> Result<Carriers> {
         SigningRoundRequest::decode(&envelope)?.encode()? == envelope,
         "producer signing-round request is not canonical"
     );
-    let payload = binary_qr::body(UrFragmentEncoder::for_signing_round_request(
+    let payload = binary_qr::body(QrFrameEncoder::for_signing_round_request(
         &request,
         DEFAULT_FRAGMENT_DATA_BYTES,
     )?)?;
@@ -55,8 +55,8 @@ fn carriers() -> Result<Carriers> {
     )?;
     for frame in at_limit.iter().chain(&over_limit).chain(&ordinary_cycle) {
         ensure!(
-            frame.len() <= MAX_UR_FRAGMENT_BYTES,
-            "frame exceeds text cap"
+            frame.len() <= MAX_QR_FRAME_BYTES,
+            "frame exceeds the byte limit"
         );
         binary_qr::render(frame).context("carrier is not renderable as a QR at level M")?;
     }
@@ -108,9 +108,9 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     ] {
         let folder = destination.join(name);
         fs::create_dir(&folder)?;
-        let frame_bytes = serde_json::to_vec_pretty(&json!({
+        let frame_bytes = serde_json::to_vec(&json!({
             "schema": "seal.source-part-carrier.v1", "syntheticOnly": true,
-            "urType": UrMessageType::RoundRequest.as_str(),
+            "kind": MessageKind::RoundRequest as u8,
             "frames": frames, "primarySourceParts": frames.len(),
             "fragmentDataBytes": data_bytes,
         }))?;
@@ -130,10 +130,10 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
             "sourceAccountExportSha256": hex::encode(Sha256::digest(&account_export)),
-            "urTypes": {
-                "account": UrMessageType::Account.as_str(),
-                "roundRequest": UrMessageType::RoundRequest.as_str(),
-                "roundResponse": UrMessageType::RoundResponse.as_str(),
+            "kinds": {
+                "account": MessageKind::Account as u8,
+                "roundRequest": MessageKind::RoundRequest as u8,
+                "roundResponse": MessageKind::RoundResponse as u8,
             },
             "accountCommitment": hex::encode(carriers.request.account_commitment().as_bytes()),
             "requestBytes": request.len(),

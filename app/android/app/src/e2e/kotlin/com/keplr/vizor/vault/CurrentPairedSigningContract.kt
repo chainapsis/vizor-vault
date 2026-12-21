@@ -15,7 +15,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 internal data class CurrentPairedRequest(
-    val frames: List<String>,
+    val frames: List<ByteArray>,
     val requestSha256: String,
     val expectedReviewSha256: String,
     val nativeReview: ByteArray,
@@ -477,7 +477,7 @@ internal class CurrentPairedSigningContract private constructor(
         require(value.keys().asSequence().toSet() == expectedKeys) { "invalid_request_fields" }
         require(hasExpectedNoteCount(value)) { "wrong_immediate_note_count" }
         val framesArray = value.getJSONArray("frames")
-        val frames = (0 until framesArray.length()).map { framesArray.getString(it) }
+        val frames = (0 until framesArray.length()).map { framesArray.frameBytes(it) }
         val nativeReview = stableRead("native-review.json", MAX_REVIEW_BYTES, notBeforeSeconds)
         require(sha256(nativeReview) == value.getString("nativeReviewSha256")) { "wrong_native_review" }
         validateNativeReview(JSONObject(nativeReview.toString(Charsets.UTF_8)), profile, immediateNoteCount)

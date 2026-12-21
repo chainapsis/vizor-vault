@@ -2,9 +2,9 @@
 //! operate on typed values directly. Decoders validate before admitting them.
 use super::{INVALID, Reader, Result, Writer};
 use crate::{
-    AccountCommitment, AccountExport, ActionSignature, Error, Message, NetworkId, PoolId,
-    RequestId, ReviewHash, SaplingProofKeyScope, ScopedSaplingProofKey, SeedFingerprint,
-    SigningRequest, UrMessageType,
+    AccountCommitment, AccountExport, ActionSignature, Error, Message, MessageKind, NetworkId,
+    PoolId, RequestId, ReviewHash, SaplingProofKeyScope, ScopedSaplingProofKey, SeedFingerprint,
+    SigningRequest,
     logical_manifest::LogicalOperationId,
     pq_keys::{
         AccountPqKeys, MAX_PQ_KEYS, PQ_PROFILE_REGULAR, PQ_PUBLIC_KEY_BYTES, PQ_SCHEME_BONSAI,
@@ -176,11 +176,11 @@ fn read_signatures(mut r: Reader<'_>, total: &mut usize) -> Result<Vec<ActionSig
 
 /// Pending Bonsai state is local and never accepted from the sender.
 pub(crate) fn decode_pending(
-    kind: UrMessageType,
+    kind: MessageKind,
     body: &[u8],
     pending_bonsai: bool,
 ) -> Result<Message> {
-    if kind == UrMessageType::Unknown {
+    if kind == MessageKind::Unknown {
         return Err(Error::UnsupportedRequest);
     }
     let limits = if pending_bonsai {
@@ -192,7 +192,7 @@ pub(crate) fn decode_pending(
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     let mut r = Reader::new(body);
-    if kind == UrMessageType::Account {
+    if kind == MessageKind::Account {
         if body.len() > crate::MAX_ACCOUNT_BODY_BYTES {
             return Err(Error::ResourceLimit);
         }
@@ -201,7 +201,7 @@ pub(crate) fn decode_pending(
     let operation_id = LogicalOperationId::new(r.fixed(2)?);
     let network = NetworkId::try_from(narrow(r.number(3)?)?)?;
     let account_commitment = AccountCommitment::new(r.fixed(4)?);
-    if kind == UrMessageType::RoundRequest {
+    if kind == MessageKind::RoundRequest {
         let items = r.repeated(9, signing_limits::MEMBERS)?;
         r.finish()?;
         let mut children = Vec::with_capacity(items.len());

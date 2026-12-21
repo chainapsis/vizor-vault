@@ -9,7 +9,7 @@ use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::prepare_request,
     spend::SpendPolicy,
 };
-use vault_protocol::{Message, UrMessageType, signing_round::SigningRoundRequest};
+use vault_protocol::{Message, MessageKind, signing_round::SigningRoundRequest};
 
 fn save(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -26,7 +26,7 @@ fn capture(
     prefix: &str,
 ) -> (SigningRoundRequest, SigningAccountContext) {
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), account).unwrap()
+        Message::decode_for_kind(MessageKind::Account, account).unwrap()
     else {
         panic!("public account");
     };

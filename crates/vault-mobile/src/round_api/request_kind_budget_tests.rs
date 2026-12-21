@@ -16,7 +16,7 @@ use vault_core::{
     SupportedConsensusBranch, round_validation, signing_round_verification::SigningRoundLimits,
 };
 use vault_protocol::{
-    RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
+    QrFrameEncoder, RequestId, SigningRequest, logical_manifest::LogicalOperationId,
     signing_limits, signing_round::SigningRoundRequestChild,
 };
 use vault_test_host::{
@@ -121,10 +121,10 @@ fn product_begin() -> RoundScanHandle {
 
 /// Feeds the request as the Wallet's Desktop profile sends it.
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 882).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(request, 882).unwrap();
     let count = encoder.fragment_count();
     for index in 0..count {
-        let result = scan_frame(scan, &encoder.next_fragment().unwrap()).unwrap();
+        let result = scan_frame(scan, &encoder.next_frame().unwrap()).unwrap();
         assert_eq!(
             matches!(result.status, RoundScanFrameStatus::RequestReady { .. }),
             index + 1 == count

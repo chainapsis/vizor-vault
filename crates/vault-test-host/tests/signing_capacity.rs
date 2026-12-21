@@ -15,8 +15,8 @@ use vault_core::{
     spend::SpendPolicy,
 };
 use vault_protocol::{
-    Message, NetworkId, RequestId, SaplingProofKeyScope, SigningRequest, UrFragmentEncoder,
-    UrMessageType,
+    Message, MessageKind, NetworkId, QrFrameEncoder, RequestId, SaplingProofKeyScope,
+    SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -38,7 +38,7 @@ fn account() -> SigningAccountContext {
         "../../../fixtures/sapling-viewing-account/testnet-account.pb"
     ));
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &bytes).unwrap()
     else {
         panic!("expected public account")
     };
@@ -124,7 +124,7 @@ fn measure(
             .sum::<usize>();
     assert_eq!(body.len(), wire);
     let frames = [420, 882].map(|piece| {
-        UrFragmentEncoder::for_signing_round_request(&decoded, piece)
+        QrFrameEncoder::for_signing_round_request(&decoded, piece)
             .unwrap()
             .fragment_count()
     });

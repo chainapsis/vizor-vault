@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, UrFragmentEncoder, UrMessageType,
+    Message, MessageKind, QrFrameEncoder,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
 use vault_test_host::signing_round_verification_fixture::app_capture_for_packaging;
@@ -97,8 +97,8 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         ),
         ("malformed-envelope", malformed, "invalid_input"),
     ] {
-        let mut encoder = UrFragmentEncoder::from_encoded_message(
-            UrMessageType::RoundRequest,
+        let mut encoder = QrFrameEncoder::from_encoded_message(
+            MessageKind::RoundRequest,
             &payload,
             FRAGMENT_BYTES,
         )?;
@@ -109,13 +109,11 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         let mut frames = Vec::new();
         let mut replay = SigningRoundRequestReassembler::new();
         for index in 0..count {
-            let mut frame = encoder.next_fragment()?;
+            let mut frame = encoder.next_frame()?;
             if name == "malformed-envelope" && index + 1 == count {
-                let mut raw = vault_protocol::qr_frame_bytes(&frame)?;
-                *raw.last_mut().context("empty frame")? ^= 1;
-                frame = vault_protocol::qr_frame_text(&raw)?;
+                *frame.last_mut().context("empty frame")? ^= 1;
             }
-            ensure!(frame.is_ascii() && frame.len() <= 2048);
+            ensure!(frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES);
             let result = replay.receive(&frame, std::time::Duration::from_millis(index as u64));
             frames.push(frame);
             if index + 1 != count {
@@ -133,7 +131,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
                         "accepted"
                     }
                 }
-                Err(vault_protocol::Error::InvalidUrFraming) => "invalid_input",
+                Err(vault_protocol::Error::InvalidQrFrame) => "invalid_input",
                 Err(_) => bail!("unexpected {name} refusal"),
                 _ => bail!("unexpected {name} terminal state"),
             };
@@ -148,10 +146,10 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         fs::write(dir.join("frames.json"), &encoded)?;
         fs::write(dir.join("payload.pb"), &payload)?;
         cases.push(json!({
-            "name": name, "expectation": expected, "urType": UrMessageType::RoundRequest.as_str(),
+            "name": name, "expectation": expected, "kind": MessageKind::RoundRequest as u8,
             "wireType": if expected == "invalid_input" { "raw-envelope" } else { "SigningRoundRequest" },
             "payloadBytes": payload.len(), "payloadSha256": sha256(&payload),
-            "frameCount": count, "maximumFrameBytes": frames.iter().map(String::len).max(),
+            "frameCount": count, "maximumFrameBytes": frames.iter().map(|frame|frame.len()).max(),
             "framesJsonBytes": encoded.len(), "framesSha256": sha256(&encoded),
         }));
     }
@@ -159,8 +157,8 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         output.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
             "schema": "vizor.signer-fault-fixtures.v1", "synthetic": true, "publicTestMaterialOnly": true,
-            "requestUrType": UrMessageType::RoundRequest.as_str(),
-            "responseUrType": UrMessageType::RoundResponse.as_str(),
+            "requestKind": MessageKind::RoundRequest as u8,
+            "responseKind": MessageKind::RoundResponse as u8,
             "fragmentDataBytes": FRAGMENT_BYTES, "cases": cases,
         }))?,
     )?;
@@ -256,21 +254,23 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             let request_bytes = fs::read(rounds.join(format!("{round:03}-request.pb")))?;
             let request = SigningRoundRequest::decode(&request_bytes)
                 .context("decode accepted signing-round request")?;
-            let mut encoder =
-                UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)
-                    .context("encode signing-round request frames")?;
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)
+                .context("encode signing-round request frames")?;
             let frames = (0..encoder.fragment_count())
-                .map(|_| encoder.next_fragment().context("encode request fragment"))
+                .map(|_| encoder.next_frame().context("encode request fragment"))
                 .collect::<Result<Vec<_>>>()?;
             ensure!(
-                frames.len() <= 70 && frames.iter().all(|frame| frame.len() <= 4096),
+                frames.len() <= 70
+                    && frames
+                        .iter()
+                        .all(|frame| frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES),
                 "request frame bounds"
             );
             let frames_path = rounds.join(format!("{round:03}-request-frames.json"));
-            let frame_bytes = serde_json::to_vec_pretty(&json!({
+            let frame_bytes = serde_json::to_vec(&json!({
                 "schema": "vault.signing-round-app-e2e-frames.v1",
                 "message": "SigningRoundRequest",
-                "urType": UrMessageType::RoundRequest.as_str(),
+                "kind": MessageKind::RoundRequest as u8,
                 "fragmentDataBytes": FRAGMENT_BYTES,
                 "frames": &frames,
             }))?;
@@ -306,13 +306,13 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let (request, response, _) = vault_test_host::pq_wallet::pq16_fixture()?;
     let rounds = output.join("pq16/rounds");
     fs::create_dir_all(&rounds)?;
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)?;
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)?;
     let frames = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect::<Result<Vec<_>, _>>()?;
     let manifest = serde_json::to_vec(&json!({
         "schema":"vault.signing-round-app-e2e-frames.v1", "message":"SigningRoundRequest",
-        "urType":UrMessageType::RoundRequest.as_str(),"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
+        "kind":MessageKind::RoundRequest as u8,"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
     }))?;
     let request_bytes = request.encode()?;
     let response_bytes = response.encode()?;
@@ -340,10 +340,10 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             serde_json::to_vec_pretty(&json!({
                 "schema": "vault.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
-                "urTypes": {
-                    "account": UrMessageType::Account.as_str(),
-                    "roundRequest": UrMessageType::RoundRequest.as_str(),
-                    "roundResponse": UrMessageType::RoundResponse.as_str(),
+                "kinds": {
+                    "account": MessageKind::Account as u8,
+                    "roundRequest": MessageKind::RoundRequest as u8,
+                    "roundResponse": MessageKind::RoundResponse as u8,
                 },
                 "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
                     .chain(vault_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
@@ -410,7 +410,7 @@ fn annotate_native_account_exports(
 }
 
 fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
+    let message = Message::decode_for_kind(MessageKind::Account, source)
         .context("decode packaged account export")?;
     ensure!(
         matches!(&message, Message::AccountExport(account)
