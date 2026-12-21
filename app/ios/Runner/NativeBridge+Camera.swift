@@ -92,7 +92,7 @@ extension NativeBridge {
     let status = vault_camera_frame_delivered(
       cameraId, claim,
       delivered ? VAULT_CAMERA_FRAME_DELIVERY_DELIVERED : VAULT_CAMERA_FRAME_DELIVERY_FAILED)
-    if status != 0 { storageGate.block() }
+    checkCameraStatus(status, delivery: true)
   }
 
   /// Physical storage root paired with a camera scan handle.

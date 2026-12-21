@@ -220,6 +220,18 @@ final class IOSSetupFlowOwner {
 
   private func drainSnapshot(_ workHandler: ((VaultSetupWork) -> Void)?) {
     let snap = rawSnapshot
+    if waitingForAddition {
+      // The local cleanup receipt cannot settle waiters until Rust acknowledges
+      // the addition handoff. A lost snapshot or ACK supersedes that receipt.
+      if snap.ticket == ticket && snap.retry_delay_ms != 0 { return }
+      waitingForAddition = false
+      if snap.ticket != ticket || !checkedEffect(vault_setup_ack(ticket, snap.revision)) {
+        if !cleanupFault { markFault() }
+        terminalReceipt = Self.failedReceipt(snapshot, prior: snap, interruption: disclosureInterruption)
+      }
+      deliverTerminal(snapshot)
+      return
+    }
     guard snap.ticket == ticket else {
       guard !settledLocal, !beginRefused else { return }
       markFault()
@@ -228,12 +240,6 @@ final class IOSSetupFlowOwner {
       return
     }
     guard snap.retry_delay_ms == 0 else { return }
-    if waitingForAddition {
-      waitingForAddition = false
-      guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
-      deliverTerminal(snapshot)
-      return
-    }
     guard !settledLocal, !erasePending, snap.action != 0 else { return }
     if (snap.action & VAULT_SETUP_ACTION_PROMPT) != 0 {
       guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }

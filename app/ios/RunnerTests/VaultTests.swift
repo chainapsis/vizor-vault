@@ -2239,6 +2239,25 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testSetupLostSnapshotRetiresPendingCallerAsStorage() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var closed = false
+      let owner = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: String(repeating: "b", count: 64),
+        generation: 1, mode: .restore, capability: IOSVaultBiometrics.setupCapability(),
+        start: { _, _, _ in }, continueBackup: { _ in }, cancel: { closed = true })
+      owner.blockStorage = gate.block
+      // The local test registration has no corresponding Rust setup ticket.
+      var replies: [String] = []
+      owner.cancel { replies.append($0["code"] as? String ?? "missing") }
+      XCTAssertTrue(gate.hasCleanupFault)
+      XCTAssertTrue(closed)
+      owner.settle(.failure(.storage))
+      owner.drain()
+      XCTAssertEqual(replies, ["vault_storage"])
+    }
+  }
+
   func testSetupFaultWaitsForRootAndKeepsAdmissionBlocked() {
     onMain {
       let gate = IOSVaultStorageGate()
@@ -10055,6 +10074,17 @@ extension VaultTests {
       XCTAssertEqual(IOSVaultFailure.keychain(status), expected)
     }
     XCTAssertEqual(IOSVaultFailure.keychain(errSecDecode), .corrupt)
+  }
+
+  func testRejectedDeliveryAckCannotBeMistakenForAStaleFrame() {
+    let gate = IOSVaultStorageGate()
+    let bridge = VaultTests.signingBridgeFixture(admission: IOSRustAdmission(), storageGate: gate)
+    onMain {
+      bridge.checkCameraStatus(UInt32(VAULT_STATUS_INVALID_INPUT))
+      XCTAssertFalse(gate.hasCleanupFault)
+      bridge.checkCameraStatus(UInt32(VAULT_STATUS_INVALID_INPUT), delivery: true)
+      XCTAssertTrue(gate.hasCleanupFault)
+    }
   }
 
   func testCameraTransportErrorLatchesCustodyBeforeDelivery() {

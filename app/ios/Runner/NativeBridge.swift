@@ -1385,8 +1385,8 @@ extension NativeBridge {
     return result
   }
 
-  func checkCameraStatus(_ status: UInt32) {
-    if status == UInt32(VAULT_STATUS_INTERNAL) { storageGate.block() }
+  func checkCameraStatus(_ status: UInt32, delivery: Bool = false) {
+    if status == UInt32(VAULT_STATUS_INTERNAL) || (delivery && status != 0) { storageGate.block() }
   }
 
   func cameraApplyResult(_ result: VaultLifecycleResult) {
