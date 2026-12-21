@@ -938,7 +938,7 @@ final class VaultTests: XCTestCase {
     return (bridge, vault, store, directory)
   }
 
-  /// A signing bridge whose extra-word close reaches a scripted native close.
+  /// A signing bridge whose passphrase-account close reaches a scripted native close.
   /// The round and the bridge share one storage gate and one private-work table,
   /// as production does. The closure reports how many native closes began.
   static func realUnifiedBridgeFixture(
@@ -961,7 +961,7 @@ final class VaultTests: XCTestCase {
     return (bridge, vault, store, directory)
   }
 
-  static func extraWordCloseBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
+  static func passphraseAccountCloseBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
                                           storageGate: IOSVaultStorageGate,
                                           workEffects: IOSPrivateWorkEffects) -> (NativeBridge, () -> Int) {
     let admission = IOSRustAdmission()

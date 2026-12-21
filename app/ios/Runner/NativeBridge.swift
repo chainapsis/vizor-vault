@@ -65,7 +65,7 @@ final class NativeBridge {
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
   private var activeSetupTicket: UInt64 = 0
-  private var activeExtraWordTicket: UInt64 = 0
+  private var activePassphraseAccountTicket: UInt64 = 0
   private var activeAdditionTicket: UInt64 = 0
   private var additionReply: FlutterResult?
   private var additionRoot: IOSVaultStorageGate.Owner?
@@ -269,7 +269,7 @@ final class NativeBridge {
   private var wordDisplayEngine: ObjectIdentifier?
   private var quizAdvancePending = false
   private let passphraseAdmission = IOSRecoveryAdmission()
-  private var extraWordInput: IOSExtraWordInputOwner?
+  private var passphraseAccountInput: IOSPassphraseAccountInputOwner?
 
   // Only the channel dispatcher can enter the setup handlers. Only the
   // setup extension can request this transient view of the same bridge.
@@ -306,9 +306,9 @@ final class NativeBridge {
       get { owner.wordDisplayCleanupFault }
       nonmutating set { owner.wordDisplayCleanupFault = newValue }
     }
-    var extraWordInput: IOSExtraWordInputOwner? {
-      get { owner.extraWordInput }
-      nonmutating set { owner.extraWordInput = newValue }
+    var passphraseAccountInput: IOSPassphraseAccountInputOwner? {
+      get { owner.passphraseAccountInput }
+      nonmutating set { owner.passphraseAccountInput = newValue }
     }
     var recoveryPresenter: IOSRecoveryOwner? {
       get { owner.recoveryPresenter }
@@ -331,7 +331,7 @@ final class NativeBridge {
       nonmutating set { owner.quizAdvancePending = newValue }
     }
     var activeSetupTicket: UInt64 { get { owner.activeSetupTicket } nonmutating set { owner.activeSetupTicket = newValue } }
-    var activeExtraWordTicket: UInt64 { get { owner.activeExtraWordTicket } nonmutating set { owner.activeExtraWordTicket = newValue } }
+    var activePassphraseAccountTicket: UInt64 { get { owner.activePassphraseAccountTicket } nonmutating set { owner.activePassphraseAccountTicket = newValue } }
     var activeAdditionTicket: UInt64 { get { owner.activeAdditionTicket } nonmutating set { owner.activeAdditionTicket = newValue } }
     var additionReply: FlutterResult? { get { owner.additionReply } nonmutating set { owner.additionReply = newValue } }
     var additionRoot: IOSVaultStorageGate.Owner? { get { owner.additionRoot } nonmutating set { owner.additionRoot = newValue } }
@@ -395,7 +395,7 @@ final class NativeBridge {
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
-    var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
+    var passphraseAccountInput: IOSPassphraseAccountInputOwner? { owner.passphraseAccountInput }
     var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
@@ -1094,8 +1094,8 @@ final class NativeBridge {
         guard let self, !self.sessionDeliveryFailed else {
           reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "unavailable")); return
         }
-        if method.hasPrefix("extraWord.") {
-          self.handleExtraWord(SetupCall(), method, fields: fields, packet: packet, reply: reply)
+        if method.hasPrefix("passphraseAccount.") {
+          self.handlePassphraseAccount(SetupCall(), method, fields: fields, packet: packet, reply: reply)
         } else if method == "privacyAttach" {
           guard Set(fields.keys) == ["version"], case .integer(1)? = fields["version"] else {
             reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "invalidRequest")); return
@@ -1136,7 +1136,7 @@ final class NativeBridge {
           }
         }
       }, didDetach: { [weak self] in
-        self?.extraWordInput?.cancel()
+        self?.passphraseAccountInput?.cancel()
         self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
         self?.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_DETACHED)
@@ -1248,7 +1248,7 @@ final class NativeBridge {
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
-    var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
+    var passphraseAccountInput: IOSPassphraseAccountInputOwner? { owner.passphraseAccountInput }
     var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }

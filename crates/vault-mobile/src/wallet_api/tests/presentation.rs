@@ -1859,8 +1859,8 @@ fn presentation_write_refuses_active_s5b_owners_and_their_flows_refuse_presentat
     let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
     assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
     assert_eq!(
-        crate::vault_extra_word_begin(ticket, NOW, facts).reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+        crate::vault_passphrase_account_begin(ticket, NOW, facts).reply,
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY
     );
     assert_eq!(
         crate::vault_addition_begin(ticket, 0, NOW, facts).reply,

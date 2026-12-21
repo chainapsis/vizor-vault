@@ -8,7 +8,7 @@ void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final (name, create) in [
       ('password', VaultPasswordController.new),
-      ('extra word', VaultPasswordController.extraWord),
+      ('extra word', VaultPasswordController.passphraseAccount),
     ]) {
       testWidgets('$platform $name gives the platform a usable empty cursor', (
         tester,

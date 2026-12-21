@@ -18,7 +18,7 @@ import org.junit.Test
 class NativeSettingsAndPresentationTest {
     @Test fun recoveryOwnerFaultsSurviveMissingTicketsAndLateCleanReceipts() {
         for ((storage, uncertain, absent) in listOf(
-            Triple(ExtraWordOutcome.STORAGE, ExtraWordOutcome.CLEANUP_UNCERTAIN, ExtraWordOutcome.ABSENT),
+            Triple(PassphraseAccountOutcome.STORAGE, PassphraseAccountOutcome.CLEANUP_UNCERTAIN, PassphraseAccountOutcome.ABSENT),
             Triple(AdditionOutcome.STORAGE, AdditionOutcome.CLEANUP_UNCERTAIN, AdditionOutcome.ABSENT),
         )) {
             var latched = 0

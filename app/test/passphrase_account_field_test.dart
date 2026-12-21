@@ -29,7 +29,7 @@ void main() {
       testWidgets(
         'hardware delete forward=$forward preserves $character boundaries',
         (tester) async {
-          final input = VaultPasswordController.extraWord();
+          final input = VaultPasswordController.passphraseAccount();
           await mount(tester, input);
           final raw = 'a${character}b';
           tester.testTextInput.updateEditingValue(
@@ -66,7 +66,7 @@ void main() {
       testWidgets(
         'hardware deletion expands partial Unicode selection $selection $key',
         (tester) async {
-          final input = VaultPasswordController.extraWord();
+          final input = VaultPasswordController.passphraseAccount();
           await mount(tester, input);
           tester.testTextInput.updateEditingValue(
             TextEditingValue(text: 'a😀b', selection: selection),
@@ -87,14 +87,14 @@ void main() {
   testWidgets(
     'extra word preserves raw Unicode and spaces while excluding the value',
     (tester) async {
-      final input = VaultPasswordController.extraWord();
+      final input = VaultPasswordController.passphraseAccount();
       final semantics = tester.ensureSemantics();
       await mount(tester, input);
       const raw = ' Public\u00a0Fixture\u0301 ';
       tester.testTextInput.enterText(raw);
       await tester.pump();
       expect(input.hasSpaceWarning, isTrue);
-      expect(input.extraWordWithinLimit, isTrue);
+      expect(input.passphraseAccountWithinLimit, isTrue);
       expect(find.bySemanticsLabel(raw), findsNothing);
       expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
       expect(tester.testTextInput.setClientArgs!['enableSuggestions'], isFalse);
@@ -112,12 +112,12 @@ void main() {
   testWidgets('raw UTF8 byte bound and active composition block submission', (
     tester,
   ) async {
-    final input = VaultPasswordController.extraWord();
+    final input = VaultPasswordController.passphraseAccount();
     await mount(tester, input);
     final raw = List.filled(65, '\u{1f600}').join();
     tester.testTextInput.enterText(raw);
     await tester.pump();
-    expect(input.extraWordWithinLimit, isFalse);
+    expect(input.passphraseAccountWithinLimit, isFalse);
     expect(() => input.takeBytes(), throwsStateError);
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
@@ -131,7 +131,7 @@ void main() {
     expect(() => input.takeBytes(), throwsStateError);
     tester.testTextInput.enterText(List.filled(64, '\u{1f600}').join());
     await tester.pump();
-    expect(input.extraWordWithinLimit, isTrue);
+    expect(input.passphraseAccountWithinLimit, isTrue);
     final bytes = input.takeBytes();
     expect(bytes.length, 256);
     bytes.fillRange(0, bytes.length, 0);

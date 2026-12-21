@@ -534,7 +534,7 @@ class VaultCoordinatorTest {
 
 
 
-    /** Rust closes an extra-word vault in the background event itself. */
+    /** Rust closes an passphrase-account vault in the background event itself. */
 
 
 

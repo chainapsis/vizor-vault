@@ -46,7 +46,7 @@ internal class RustOwnerRelayTest {
 
     @Test fun failedStatusPrecedesAbsentAndCancelledAcrossBeginFamilies() {
         for (storage in listOf(SettingsOutcome.STORAGE, PresentationWriteOutcome.STORAGE,
-                SetupOutcome.STORAGE, AdditionOutcome.STORAGE, ExtraWordOutcome.STORAGE)) {
+                SetupOutcome.STORAGE, AdditionOutcome.STORAGE, PassphraseAccountOutcome.STORAGE)) {
             assertEquals(storage, LifecycleResult.lost.ownerReply(storage))
             val result = LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = 3)
             assertEquals(storage, result.ownerReply(storage))

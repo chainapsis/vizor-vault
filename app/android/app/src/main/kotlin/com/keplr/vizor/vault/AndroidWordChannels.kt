@@ -4,7 +4,7 @@ import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.embedding.engine.FlutterEngine
 
-/** Routes recovery and extra-word input, setup quizzes and setup word display.
+/** Routes recovery and passphrase-account input, setup quizzes and setup word display.
  * The activity host retains the live scopes, input owners and display borrow.
  */
 internal class AndroidWordChannels(
@@ -12,7 +12,7 @@ internal class AndroidWordChannels(
     private val host: AndroidSetupSession.Host,
 ) {
     fun receiveInput(flutterEngine: FlutterEngine, method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
-        if (method.startsWith("extraWord.")) receiveExtraWordInput(method, arguments, reply)
+        if (method.startsWith("passphraseAccount.")) receivePassphraseAccountInput(method, arguments, reply)
         else receiveRecoveryInput(flutterEngine, method, arguments, reply)
     }
 
@@ -28,10 +28,10 @@ internal class AndroidWordChannels(
         reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST))
     }
 
-    private fun receiveExtraWordInput(method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
+    private fun receivePassphraseAccountInput(method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
         val fields = arguments as? Map<*, *>
         val id = fields?.get("id") as? String ?: "0".repeat(64)
-        val keys = if (method == "extraWord.submit") setOf("version", "id", "token", "primary", "confirmation")
+        val keys = if (method == "passphraseAccount.submit") setOf("version", "id", "token", "primary", "confirmation")
             else setOf("version", "id")
         fun fail(code: VaultFailureCode) = reply(mapOf(
             "version" to 1, "id" to id, "status" to "failed",
@@ -48,48 +48,48 @@ internal class AndroidWordChannels(
         if (fields == null || fields.keys != keys || fields["version"] != 1 || !CredentialOperationProtocol.operation(id)) {
             fail(VaultFailureCode.STORAGE); return
         }
-        if (method == "extraWord.begin") {
+        if (method == "passphraseAccount.begin") {
             when {
                 !host.isForeground || !host.screenIsInteractive() -> { fail(VaultFailureCode.INACTIVE); return }
                 host.appPrivacyCover.held -> { fail(VaultFailureCode.UNAVAILABLE); return }
             }
-            if (host.extraWordInput != null) { fail(VaultFailureCode.BUSY); return }
+            if (host.passphraseAccountInput != null) { fail(VaultFailureCode.BUSY); return }
             val scope = try { host.reserveScope(ScopeKind.PASSPHRASE, id) }
-                catch (error: Exception) { reply(ExtraWordRelay.failure(id, error)); return }
+                catch (error: Exception) { reply(PassphraseAccountRelay.failure(id, error)); return }
             scope.committed = true
             val owner = try {
-                ExtraWordRelay(activity, host, id, scope).also { relay ->
-                    host.extraWordInput = relay
+                PassphraseAccountRelay(activity, host, id, scope).also { relay ->
+                    host.passphraseAccountInput = relay
                     scope.owner.privateWork?.transfer { reason ->
                         relay.onScopeRetired(reason)
                     }
                 }
             } catch (error: Exception) {
-                host.finishScope(scope, true) { reply(ExtraWordRelay.failure(id, error)) }
+                host.finishScope(scope, true) { reply(PassphraseAccountRelay.failure(id, error)) }
                 return
             }
             try { owner.begin(reply) }
             catch (error: Exception) {
-                if (host.extraWordInput === owner) host.extraWordInput = null
-                host.finishScope(scope, true) { reply(ExtraWordRelay.failure(id, error)) }
+                if (host.passphraseAccountInput === owner) host.passphraseAccountInput = null
+                host.finishScope(scope, true) { reply(PassphraseAccountRelay.failure(id, error)) }
             }
             return
         }
-        val owner = host.extraWordInput?.takeIf { it.id == id }
+        val owner = host.passphraseAccountInput?.takeIf { it.id == id }
         if (owner == null) {
-            if (method == "extraWord.cancel" && !host.custodyFault)
+            if (method == "passphraseAccount.cancel" && !host.custodyFault)
                 reply(mapOf("version" to 1, "id" to id, "status" to "absent"))
             else fail(VaultFailureCode.CANCELLED)
             return
         }
         when (method) {
-            "extraWord.submit" -> {
+            "passphraseAccount.submit" -> {
                 // Channel decoder wipes input after this synchronous relay copies
                 // into direct buffers. Cover loss is reported by Rust facts.
                 owner.submit(fields, reply)
             }
-            "extraWord.await" -> owner.awaitOpened(reply)
-            "extraWord.cancel" -> {
+            "passphraseAccount.await" -> owner.awaitOpened(reply)
+            "passphraseAccount.cancel" -> {
                 if (host.custodyFault) { fail(VaultFailureCode.STORAGE); return }
                 owner.cancelInput(reply)
             }

@@ -8,22 +8,22 @@ extension NativeBridge {
   private var flowContext: SetupContext { setupContext(SetupAccess()) }
   private static var setupFlowGeneration: Int64 = 0
 
-  func handleExtraWord(_ access: SetupCall, _ method: String,
+  func handlePassphraseAccount(_ access: SetupCall, _ method: String,
     fields: [String: IOSCredentialWirePacket.Value], packet: IOSCredentialWirePacket,
     reply: @escaping (Any?) -> Void) {
     let id = packet.string(fields["id"], maximum: 64) ?? String(repeating: "0", count: 64)
-    let keys: Set<String> = method == "extraWord.submit"
+    let keys: Set<String> = method == "passphraseAccount.submit"
       ? ["version", "id", "token", "primary", "confirmation"] : ["version", "id"]
     guard Set(fields.keys) == keys, case .integer(1)? = fields["version"],
           IOSCredentialOperationOwner.validID(id) else {
-      reply(IOSExtraWordInputOwner.failure(id, .storage)); return
+      reply(IOSPassphraseAccountInputOwner.failure(id, .storage)); return
     }
-    if method == "extraWord.begin" {
+    if method == "passphraseAccount.begin" {
       if let failure = admissionFailure(VAULT_ADMIT_START) {
-        reply(IOSExtraWordInputOwner.failure(id, failure)); return
+        reply(IOSPassphraseAccountInputOwner.failure(id, failure)); return
       }
       guard accountDisplayIsSafe, !flowContext.privacyCover.requiresCover else {
-        reply(IOSExtraWordInputOwner.failure(id, .unavailable)); return
+        reply(IOSPassphraseAccountInputOwner.failure(id, .unavailable)); return
       }
       let facts = cameraAdmissionFacts() | VAULT_FACT_UNCOVERED
       let root: IOSVaultStorageGate.Owner
@@ -32,17 +32,17 @@ extension NativeBridge {
         root = try storageGate.reserveOwner()
         do { use = try root.acquireUse() } catch { root.close(); throw error }
       } catch {
-        reply(IOSExtraWordInputOwner.failure(id, (error as? IOSVaultFailure) ?? .storage)); return
+        reply(IOSPassphraseAccountInputOwner.failure(id, (error as? IOSVaultFailure) ?? .storage)); return
       }
       if let failure = flowContext.passphraseAdmission.reserve() {
-        use.close(); root.close(); reply(IOSExtraWordInputOwner.failure(id, failure)); return
+        use.close(); root.close(); reply(IOSPassphraseAccountInputOwner.failure(id, failure)); return
       }
       guard flowContext.bindWalletWork(root), let ticket = root.privateWork?.ticket else {
         flowContext.passphraseAdmission.finish(.failure(.busy))
         use.close(); root.close()
-        reply(IOSExtraWordInputOwner.failure(id, .busy)); return
+        reply(IOSPassphraseAccountInputOwner.failure(id, .busy)); return
       }
-      let owner = IOSExtraWordInputOwner(
+      let owner = IOSPassphraseAccountInputOwner(
         id: id, ticket: ticket, lifecycle: vault.lifecycleDriver,
         multiWallet: flowContext.multiWallet, worker: rustQueue,
         storageOwner: root, storageUse: use
@@ -55,34 +55,34 @@ extension NativeBridge {
           CoverageDevice.post("hidden-opened")
         }
         #endif
-        self.flowContext.activeExtraWordTicket = 0
-        if self.flowContext.extraWordInput?.ticket == ticket { self.flowContext.extraWordInput = nil }
+        self.flowContext.activePassphraseAccountTicket = 0
+        if self.flowContext.passphraseAccountInput?.ticket == ticket { self.flowContext.passphraseAccountInput = nil }
         root.close()
         self.notifyPrivacyCoverMayBeRemovedIfSafe()
       }
-      flowContext.activeExtraWordTicket = ticket
-      rustAdmission.transition { flowContext.extraWordInput = owner }
+      flowContext.activePassphraseAccountTicket = ticket
+      rustAdmission.transition { flowContext.passphraseAccountInput = owner }
       owner.begin(facts: facts) { reply($0) }
       return
     }
-    guard let owner = flowContext.extraWordInput, owner.id == id else {
-      if method == "extraWord.cancel", !flowContext.passphraseAdmission.hasFault, !vault.hasCleanupFault {
+    guard let owner = flowContext.passphraseAccountInput, owner.id == id else {
+      if method == "passphraseAccount.cancel", !flowContext.passphraseAdmission.hasFault, !vault.hasCleanupFault {
         reply(["version": 1, "id": id, "status": "absent"])
-      } else { reply(IOSExtraWordInputOwner.failure(id, .cancelled)) }
+      } else { reply(IOSPassphraseAccountInputOwner.failure(id, .cancelled)) }
       return
     }
     switch method {
-    case "extraWord.submit":
+    case "passphraseAccount.submit":
       let uncovered = accountDisplayIsSafe && !flowContext.privacyCover.requiresCover
       let facts = cameraAdmissionFacts() | (uncovered ? VAULT_FACT_UNCOVERED : 0)
       owner.submit(fields: fields, packet: packet, facts: facts) { reply($0) }
-    case "extraWord.await": owner.awaitOpened { reply($0) }
-    case "extraWord.cancel":
+    case "passphraseAccount.await": owner.awaitOpened { reply($0) }
+    case "passphraseAccount.cancel":
       guard !flowContext.passphraseAdmission.hasFault, !vault.hasCleanupFault else {
-        reply(IOSExtraWordInputOwner.failure(id, .storage)); return
+        reply(IOSPassphraseAccountInputOwner.failure(id, .storage)); return
       }
       owner.cancel { reply($0) }
-    default: reply(IOSExtraWordInputOwner.failure(id, .storage))
+    default: reply(IOSPassphraseAccountInputOwner.failure(id, .storage))
     }
   }
 
@@ -785,14 +785,14 @@ extension NativeBridge {
         }
       }
     }
-    if owner == VAULT_DIRTY_EXTRA_WORD, flowContext.activeExtraWordTicket != 0 {
-      if let owner = flowContext.extraWordInput {
+    if owner == VAULT_DIRTY_PASSPHRASE_ACCOUNT, flowContext.activePassphraseAccountTicket != 0 {
+      if let owner = flowContext.passphraseAccountInput {
         owner.drain()
       } else {
-        let e = vault_extra_word_snapshot(flowContext.activeExtraWordTicket)
-        guard e.ticket == flowContext.activeExtraWordTicket else { storageGate.block(); return }
+        let e = vault_passphrase_account_snapshot(flowContext.activePassphraseAccountTicket)
+        guard e.ticket == flowContext.activePassphraseAccountTicket else { storageGate.block(); return }
         if e.retry_delay_ms == 0 && e.action != 0 {
-          RustOwnerRelay(.extraWord).apply(vault_extra_word_ack(e.ticket, e.revision, IOSMonotonicClock.milliseconds()),
+          RustOwnerRelay(.passphraseAccount).apply(vault_passphrase_account_ack(e.ticket, e.revision, IOSMonotonicClock.milliseconds()),
             block: storageGate.block) { vault.lifecycleDriver.apply($0) }
         }
       }

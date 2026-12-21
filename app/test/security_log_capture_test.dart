@@ -41,7 +41,7 @@ void main() {
     SecurityLogEvent(SecurityEventKind.restored, today - 40, 1),
     SecurityLogEvent(SecurityEventKind.created, today - 80, 1),
   ];
-  final extraWord = [
+  final passphraseAccount = [
     SecurityLogEvent(SecurityEventKind.signed, today, 3),
     SecurityLogEvent(SecurityEventKind.network, today, 1),
   ];
@@ -50,7 +50,7 @@ void main() {
     for (final (scenario, events, hidden) in [
       ('security-log-standard', standard, false),
       ('security-log-empty', <SecurityLogEvent>[], false),
-      ('security-log-extra-word', extraWord, true),
+      ('security-log-passphrase-account', passphraseAccount, true),
     ]) {
       testWidgets('capture $scenario ${brightness.name}', (tester) async {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

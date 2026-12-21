@@ -33,7 +33,7 @@ extension NativeBridge {
     case VAULT_DIRTY_PROTECTED, VAULT_DIRTY_SWITCH, VAULT_DIRTY_REVEAL: session.rustProtectedRelay.sync(owner)
     case VAULT_DIRTY_SETTINGS: session.rustSettingsRelay.sync()
     case VAULT_DIRTY_PRESENTATION: session.rustPresentationRelay.sync()
-    case VAULT_DIRTY_SETUP, VAULT_DIRTY_EXTRA_WORD, VAULT_DIRTY_ADDITION: handleSetupChanged(owner)
+    case VAULT_DIRTY_SETUP, VAULT_DIRTY_PASSPHRASE_ACCOUNT, VAULT_DIRTY_ADDITION: handleSetupChanged(owner)
     case VAULT_DIRTY_CAMERA: cameraAdapter.sync()
     case VAULT_DIRTY_PERMISSION: cameraPermission.effect()
     case VAULT_DIRTY_ADDRESS_FLOW: addressScans.effect(VAULT_SCAN_SIGNAL_FLOW_CHANGED)
@@ -334,7 +334,7 @@ extension NativeBridge {
     defer { session.wordCoverReason = nil }
     session.privacyCover.require(republish: true)
     signingRounds.notifyPrivacyRevocation(cause: cause == .capture ? .capture : .other)
-    session.extraWordInput?.cancel()
+    session.passphraseAccountInput?.cancel()
     session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
     session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
     session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
@@ -352,7 +352,7 @@ extension NativeBridge {
     signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
       if let setup = session.setupFlow, !setup.isSettled { setup.interrupt(.screenCaptureActive) }
-      session.extraWordInput?.cancel()
+      session.passphraseAccountInput?.cancel()
       session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
       session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
       session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
@@ -377,7 +377,7 @@ extension NativeBridge {
     if !unifiedRequest { signingRounds.interrupt() }
     if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
-    session.extraWordInput?.cancel()
+    session.passphraseAccountInput?.cancel()
   }
 
   func revokeQrKeepAwake() {

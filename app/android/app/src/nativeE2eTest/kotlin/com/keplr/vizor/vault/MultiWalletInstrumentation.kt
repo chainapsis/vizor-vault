@@ -669,7 +669,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
             onMain {
                 check(!RecoveryInputUi(this, activity).isVisible())
-                check(!ExtraWordUi(this, activity).isVisible())
+                check(!PassphraseAccountUi(this, activity).isVisible())
                 activity.clearGeneratedWords()
             }
         }

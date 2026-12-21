@@ -36,8 +36,8 @@ internal class CredentialOperationChannel(
             try {
                 // Bounds, flat shape, duplicate keys and declared lengths precede codec allocation.
                 val method = CredentialCodecBounds.methodName(message)
-                val maxKeys = when (method) { "recoveryInput.submit" -> 7; "extraWord.submit" -> 5; else -> 6 }
-                val maxInputBytes = if (method == "extraWord.submit") 256 else 64
+                val maxKeys = when (method) { "recoveryInput.submit" -> 7; "passphraseAccount.submit" -> 5; else -> 6 }
+                val maxInputBytes = if (method == "passphraseAccount.submit") 256 else 64
                 if (closed || transportFaulted || !CredentialCodecBounds.methodCall(message, maxKeys, maxInputBytes)) response.send(null)
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
@@ -50,7 +50,7 @@ internal class CredentialOperationChannel(
                             else response.sendWords(WordDisplayReply.Failed(identity, WordDisplayFailure.INVALID_REQUEST))
                         } else if (wordDisplay == null) response.send(null)
                         else wordDisplay.invoke(call.method, request, response::sendWords)
-                    } else if (call.method.startsWith("recoveryInput.") || call.method.startsWith("extraWord.")) {
+                    } else if (call.method.startsWith("recoveryInput.") || call.method.startsWith("passphraseAccount.")) {
                         if (secretInput == null) response.send(null)
                         else secretInput.invoke(call.method, decoded, response::sendInput)
                     } else {

@@ -10,7 +10,7 @@ void main() {
     final primary = utf8.encode(' Public\u00a0Fixture\u0301 ');
     final confirmation = Uint8List.fromList(primary);
     final expected = Uint8List.fromList(primary);
-    final payload = ExtraWordPayload(primary, confirmation);
+    final payload = PassphraseAccountPayload(primary, confirmation);
     final packet = payload.encodeOnce((a, b) {
       expect(a, expected);
       expect(b, expected);
@@ -33,14 +33,17 @@ void main() {
     for (final sizes in [(0, 1), (1, 0), (257, 1), (1, 257)]) {
       final a = Uint8List(sizes.$1)..fillRange(0, sizes.$1, 65);
       final b = Uint8List(sizes.$2)..fillRange(0, sizes.$2, 66);
-      expect(() => ExtraWordPayload(a, b), throwsA(isA<CredentialFailure>()));
+      expect(
+        () => PassphraseAccountPayload(a, b),
+        throwsA(isA<CredentialFailure>()),
+      );
       expect(a, everyElement(0));
       expect(b, everyElement(0));
     }
     for (final encode in [true, false]) {
       final a = Uint8List(256)..fillRange(0, 256, 65);
       final b = Uint8List(256)..fillRange(0, 256, 66);
-      final payload = ExtraWordPayload(a, b);
+      final payload = PassphraseAccountPayload(a, b);
       if (encode) {
         expect(
           () => payload.encodeOnce(

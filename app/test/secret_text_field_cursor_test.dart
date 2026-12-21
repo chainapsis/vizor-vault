@@ -51,7 +51,7 @@ void main() {
     debugDefaultTargetPlatformOverride = platform;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final controller = switch (purpose) {
-      'extra' => VaultPasswordController.extraWord(),
+      'extra' => VaultPasswordController.passphraseAccount(),
       'recovery' => VaultPasswordController.recoveryWord(),
       _ => VaultPasswordController(),
     };

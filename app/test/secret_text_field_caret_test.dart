@@ -56,7 +56,7 @@ void main() {
   });
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
-      '${platform.name} extra-word caret blinks after keyboard setup',
+      '${platform.name} passphrase-account caret blinks after keyboard setup',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         const channel = MethodChannel('com.keplr.vizor.vault/keyboard_toolbar');
@@ -64,7 +64,7 @@ void main() {
           channel,
           (_) async => null,
         );
-        final input = VaultPasswordController.extraWord();
+        final input = VaultPasswordController.passphraseAccount();
         final focus = FocusNode();
         final boundary = GlobalKey();
         addTearDown(() async {

@@ -1,4 +1,4 @@
-//! One cleanup deadline shared by the extra-word and addition owners.
+//! One cleanup deadline shared by the passphrase-account and addition owners.
 //!
 //! A cleanup that was still pending when the process slept past its deadline
 //! gets one new 10-second budget. The existing retry back-off (10 ms to 1 s)

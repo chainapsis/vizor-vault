@@ -184,7 +184,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           if (cover.state != PrivacyState.open ||
               (_lastPrivacySelectionEpoch != null &&
                   cover.selectionEpoch != _lastPrivacySelectionEpoch)) {
-            _appController.extraWords.clearForPrivacy();
+            _appController.passphraseAccounts.clearForPrivacy();
           }
           _lastPrivacySelectionEpoch = cover.selectionEpoch;
         }
@@ -313,7 +313,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       AppLifecycleState.paused,
       AppLifecycleState.detached,
     }.contains(state)) {
-      _appController.extraWords.clearForPrivacy();
+      _appController.passphraseAccounts.clearForPrivacy();
     }
     _connectionState.onLifecycle(state);
     _appController.onLifecycle(state);

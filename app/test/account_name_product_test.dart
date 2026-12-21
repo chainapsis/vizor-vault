@@ -251,52 +251,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('extra-word profile uses its own name and neutral action', (
-    tester,
-  ) async {
-    final names = ProductAccountDisplayNameStore(
-      stored: AccountDisplayName.fromLocalInput('Base alias'),
-    );
-    final native = PassphraseFake()..selected = WalletContextKind.passphrase;
-    await pumpLockedProduct(tester, names, passphrase: native);
-    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
-    await pumpProductFrames(tester);
-    await tester.ensureVisible(_settingsProfile);
-    expect(
-      find.descendant(
-        of: _settingsProfile,
-        matching: find.text('Valiant Pioneer'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Hidden vault'), findsNothing);
-    expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
-    expect(find.text('Base alias'), findsNothing);
-    final row = tester.widget<Pressable>(
-      vaultControlAncestor<Pressable>(VaultSemanticIds.settingsName),
-    );
-    expect(row.onPressed, isNotNull);
-    final loads = names.loads;
-    await tester.tap(vaultControl(VaultSemanticIds.settingsName));
-    await pumpProductFrames(tester);
-    expect(names.loads, loads);
-    expect(find.byType(WalletNamePage), findsNothing);
-    expect(find.text('Not available in this vault'), findsOneWidget);
-    expect(
-      find.text("This option can't be used in the current vault."),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Done'));
-    await pumpProductFrames(tester);
-    expect(
-      find.descendant(
-        of: _settingsProfile,
-        matching: find.text('Valiant Pioneer'),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'passphrase-account profile uses its own name and neutral action',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Base alias'),
+      );
+      final native = PassphraseFake()..selected = WalletContextKind.passphrase;
+      await pumpLockedProduct(tester, names, passphrase: native);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await pumpProductFrames(tester);
+      await tester.ensureVisible(_settingsProfile);
+      expect(
+        find.descendant(
+          of: _settingsProfile,
+          matching: find.text('Valiant Pioneer'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Hidden vault'), findsNothing);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+      expect(find.text('Base alias'), findsNothing);
+      final row = tester.widget<Pressable>(
+        vaultControlAncestor<Pressable>(VaultSemanticIds.settingsName),
+      );
+      expect(row.onPressed, isNotNull);
+      final loads = names.loads;
+      await tester.tap(vaultControl(VaultSemanticIds.settingsName));
+      await pumpProductFrames(tester);
+      expect(names.loads, loads);
+      expect(find.byType(WalletNamePage), findsNothing);
+      expect(find.text('Not available in this vault'), findsOneWidget);
+      expect(
+        find.text("This option can't be used in the current vault."),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Done'));
+      await pumpProductFrames(tester);
+      expect(
+        find.descendant(
+          of: _settingsProfile,
+          matching: find.text('Valiant Pioneer'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Settings renames a generated vault name and Home uses it', (
     tester,

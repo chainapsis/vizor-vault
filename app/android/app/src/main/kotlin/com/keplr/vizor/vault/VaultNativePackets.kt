@@ -216,7 +216,7 @@ internal data class SetupSnapshotPacket(
     }
 }
 
-internal data class ExtraWordSnapshotPacket(
+internal data class PassphraseAccountSnapshotPacket(
     val ticket: Long,
     val phase: Int,
     val action: Int,
@@ -230,12 +230,12 @@ internal data class ExtraWordSnapshotPacket(
 ) {
     companion object {
         const val BYTE_SIZE = 56
-        fun decode(bytes: ByteArray?): ExtraWordSnapshotPacket? {
+        fun decode(bytes: ByteArray?): PassphraseAccountSnapshotPacket? {
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
                 val b = bytes.packetReader()
-                return ExtraWordSnapshotPacket(
+                return PassphraseAccountSnapshotPacket(
                     ticket = b.long,
                     phase = b.int,
                     action = b.int,

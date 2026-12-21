@@ -1,9 +1,9 @@
-//! Extra-word input capability and hidden-context open/close owner.
+//! Passphrase-account input capability and hidden-context open/close owner.
 //!
 //! Rust owns the one-use 32-byte input capability, retry-after-cleanup gate,
 //! sleep-inclusive 300-second attempt deadline, prepare -> commit order,
 //! cancel-by-wake draining, and user-close ordering (input first, then hidden
-//! context). Extra-word bytes are never stored here: valid input transfers into
+//! context). Passphrase-account bytes are never stored here: valid input transfers into
 //! the single `HiddenAuthorization` inside `ViewingOwner::pending_hidden` and
 //! raw buffers are zeroized on every exit. No passphrase, length, hash, or
 //! hidden-wallet existence signal ever enters a snapshot, effect, log, error,
@@ -20,50 +20,50 @@ use vault_store::native_vault::PAYLOAD_BYTES;
 use vault_store::passphrase::MAX_RAW_PASSPHRASE_BYTES;
 use zeroize::{Zeroize, Zeroizing};
 
-pub const VAULT_EXTRA_WORD_PHASE_INPUT: u32 = 1;
-pub const VAULT_EXTRA_WORD_PHASE_PREPARING: u32 = 2;
-pub const VAULT_EXTRA_WORD_PHASE_COMMITTING: u32 = 3;
-pub const VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP: u32 = 4;
-pub const VAULT_EXTRA_WORD_PHASE_CANCELLING: u32 = 5;
-pub const VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT: u32 = 6;
-pub const VAULT_EXTRA_WORD_PHASE_OPENED: u32 = 7;
-pub const VAULT_EXTRA_WORD_PHASE_CANCELLED: u32 = 8;
-pub const VAULT_EXTRA_WORD_PHASE_CLOSED: u32 = 9;
-pub const VAULT_EXTRA_WORD_PHASE_FAILED: u32 = 10;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_INPUT: u32 = 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_PREPARING: u32 = 2;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_COMMITTING: u32 = 3;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_RETRY_CLEANUP: u32 = 4;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLING: u32 = 5;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSING_CONTEXT: u32 = 6;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_OPENED: u32 = 7;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLED: u32 = 8;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSED: u32 = 9;
+pub const VAULT_PASSPHRASE_ACCOUNT_PHASE_FAILED: u32 = 10;
 
-pub const VAULT_EXTRA_WORD_ACTION_INPUT: u32 = 1;
-pub const VAULT_EXTRA_WORD_ACTION_PREPARE: u32 = 1 << 1;
-pub const VAULT_EXTRA_WORD_ACTION_COMMIT: u32 = 1 << 2;
-pub const VAULT_EXTRA_WORD_ACTION_CANCEL: u32 = 1 << 3;
-pub const VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT: u32 = 1 << 4;
-pub const VAULT_EXTRA_WORD_ACTION_RETIRE: u32 = 1 << 5;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT: u32 = 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE: u32 = 1 << 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT: u32 = 1 << 2;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_CANCEL: u32 = 1 << 3;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_CLOSE_CONTEXT: u32 = 1 << 4;
+pub const VAULT_PASSPHRASE_ACCOUNT_ACTION_RETIRE: u32 = 1 << 5;
 
-pub const VAULT_EXTRA_WORD_FEEDBACK_NONE: u32 = 0;
-pub const VAULT_EXTRA_WORD_FEEDBACK_MISMATCH: u32 = 1;
-pub const VAULT_EXTRA_WORD_FEEDBACK_INVALID: u32 = 2;
-pub const VAULT_EXTRA_WORD_FEEDBACK_LIMIT: u32 = 3;
+pub const VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE: u32 = 0;
+pub const VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_MISMATCH: u32 = 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID: u32 = 2;
+pub const VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_LIMIT: u32 = 3;
 
-pub const VAULT_EXTRA_WORD_OUTCOME_NONE: u32 = 0;
-pub const VAULT_EXTRA_WORD_OUTCOME_OPENED: u32 = 1;
-pub const VAULT_EXTRA_WORD_OUTCOME_CANCELLED: u32 = 2;
-pub const VAULT_EXTRA_WORD_OUTCOME_CLOSED: u32 = 3;
-pub const VAULT_EXTRA_WORD_OUTCOME_ABSENT: u32 = 4;
-pub const VAULT_EXTRA_WORD_OUTCOME_BUSY: u32 = 5;
-pub const VAULT_EXTRA_WORD_OUTCOME_INACTIVE: u32 = 6;
-pub const VAULT_EXTRA_WORD_OUTCOME_EXPIRED: u32 = 7;
-pub const VAULT_EXTRA_WORD_OUTCOME_DENIED: u32 = 8;
-pub const VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE: u32 = 9;
-pub const VAULT_EXTRA_WORD_OUTCOME_STORAGE: u32 = 10;
-pub const VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN: u32 = 11;
-pub const VAULT_EXTRA_WORD_OUTCOME_STALE: u32 = 12;
-pub const VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST: u32 = 13;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE: u32 = 0;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED: u32 = 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED: u32 = 2;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED: u32 = 3;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT: u32 = 4;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY: u32 = 5;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE: u32 = 6;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED: u32 = 7;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED: u32 = 8;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE: u32 = 9;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE: u32 = 10;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN: u32 = 11;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE: u32 = 12;
+pub const VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INVALID_REQUEST: u32 = 13;
 
-pub const VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY: u32 = 1;
-pub const VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE: u32 = 2;
-pub const VAULT_EXTRA_WORD_FLAG_RETRYING: u32 = 4;
-pub const VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT: u32 = 8;
-pub const VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN: u32 = 16;
-pub const VAULT_EXTRA_WORD_FLAG_RETIRED: u32 = 32;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_CAPABILITY_READY: u32 = 1;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_CONTEXT_ACTIVE: u32 = 2;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_RETRYING: u32 = 4;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_CLOSING_AFTER_INPUT: u32 = 8;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_CLEANUP_UNCERTAIN: u32 = 16;
+pub const VAULT_PASSPHRASE_ACCOUNT_FLAG_RETIRED: u32 = 32;
 
 #[cfg(test)]
 thread_local! {
@@ -83,11 +83,11 @@ const CANCEL_TIMEOUT_MS: u64 = crate::CLEANUP_TIMEOUT_MS;
 const RETRY_FIRST_MS: u64 = 10;
 const RETRY_MAX_MS: u64 = 1_000;
 
-/// Public snapshot of one extra-word flow. Contains only fixed public integers;
+/// Public snapshot of one passphrase-account flow. Contains only fixed public integers;
 /// no capability, context token, passphrase, length, or hidden-existence flag.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VaultExtraWordSnapshot {
+pub struct VaultPassphraseAccountSnapshot {
     pub ticket: u64,
     pub phase: u32,
     pub action: u32,
@@ -118,16 +118,16 @@ enum Phase {
 impl Phase {
     const fn public(self) -> u32 {
         match self {
-            Self::Input => VAULT_EXTRA_WORD_PHASE_INPUT,
-            Self::Preparing => VAULT_EXTRA_WORD_PHASE_PREPARING,
-            Self::Committing => VAULT_EXTRA_WORD_PHASE_COMMITTING,
-            Self::RetryCleanup => VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP,
-            Self::Cancelling => VAULT_EXTRA_WORD_PHASE_CANCELLING,
-            Self::ClosingContext => VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT,
-            Self::Opened => VAULT_EXTRA_WORD_PHASE_OPENED,
-            Self::Cancelled => VAULT_EXTRA_WORD_PHASE_CANCELLED,
-            Self::Closed => VAULT_EXTRA_WORD_PHASE_CLOSED,
-            Self::Failed => VAULT_EXTRA_WORD_PHASE_FAILED,
+            Self::Input => VAULT_PASSPHRASE_ACCOUNT_PHASE_INPUT,
+            Self::Preparing => VAULT_PASSPHRASE_ACCOUNT_PHASE_PREPARING,
+            Self::Committing => VAULT_PASSPHRASE_ACCOUNT_PHASE_COMMITTING,
+            Self::RetryCleanup => VAULT_PASSPHRASE_ACCOUNT_PHASE_RETRY_CLEANUP,
+            Self::Cancelling => VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLING,
+            Self::ClosingContext => VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSING_CONTEXT,
+            Self::Opened => VAULT_PASSPHRASE_ACCOUNT_PHASE_OPENED,
+            Self::Cancelled => VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLED,
+            Self::Closed => VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSED,
+            Self::Failed => VAULT_PASSPHRASE_ACCOUNT_PHASE_FAILED,
         }
     }
 
@@ -157,14 +157,14 @@ enum CancelReason {
 impl CancelReason {
     const fn outcome(self) -> u32 {
         match self {
-            Self::User | Self::AuthCancelled => VAULT_EXTRA_WORD_OUTCOME_CANCELLED,
-            Self::Denied => VAULT_EXTRA_WORD_OUTCOME_DENIED,
-            Self::Unavailable => VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE,
-            Self::Storage | Self::CommitFailed => VAULT_EXTRA_WORD_OUTCOME_STORAGE,
+            Self::User | Self::AuthCancelled => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED,
+            Self::Denied => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED,
+            Self::Unavailable => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE,
+            Self::Storage | Self::CommitFailed => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE,
             Self::Lock | Self::Background | Self::Destroy | Self::Cover => {
-                VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE
             }
-            Self::Expired => VAULT_EXTRA_WORD_OUTCOME_EXPIRED,
+            Self::Expired => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
         }
     }
 
@@ -177,7 +177,7 @@ impl CancelReason {
 }
 
 // Intentionally no Debug derive: owns capability and context token handles.
-struct ExtraWordFlow {
+struct PassphraseAccountFlow {
     ticket: u64,
     phase: Phase,
     action: u32,
@@ -206,17 +206,17 @@ struct ExtraWordFlow {
     retired: bool,
 }
 
-impl ExtraWordFlow {
+impl PassphraseAccountFlow {
     fn new(ticket: u64, capability: Zeroizing<[u8; CAPABILITY_BYTES]>, now_ms: u64) -> Self {
         Self {
             ticket,
             phase: Phase::Input,
-            action: VAULT_EXTRA_WORD_ACTION_INPUT,
+            action: VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT,
             revision: 1,
             unacked: true,
             resend: false,
-            outcome: VAULT_EXTRA_WORD_OUTCOME_NONE,
-            feedback: VAULT_EXTRA_WORD_FEEDBACK_NONE,
+            outcome: VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE,
+            feedback: VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE,
             now_ms,
             capability: Some(capability),
             context_token: None,
@@ -224,7 +224,7 @@ impl ExtraWordFlow {
             cleanup_deadline: None,
             retry_at_ms: 0,
             retry_delay_ms: RETRY_FIRST_MS,
-            retry_feedback: VAULT_EXTRA_WORD_FEEDBACK_NONE,
+            retry_feedback: VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE,
             cancel_reason: None,
             close_after_cleanup: false,
             close_ticket: 0,
@@ -303,29 +303,29 @@ impl ExtraWordFlow {
         earliest
     }
 
-    fn snapshot(&self) -> VaultExtraWordSnapshot {
+    fn snapshot(&self) -> VaultPassphraseAccountSnapshot {
         let mut flags = 0;
         if self.capability.is_some() {
-            flags |= VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_CAPABILITY_READY;
         }
         if self.context_token.is_some() || self.context_active {
-            flags |= VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_CONTEXT_ACTIVE;
         }
         if self.phase == Phase::RetryCleanup
-            || self.retry_feedback != VAULT_EXTRA_WORD_FEEDBACK_NONE
+            || self.retry_feedback != VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE
         {
-            flags |= VAULT_EXTRA_WORD_FLAG_RETRYING;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_RETRYING;
         }
         if self.close_after_cleanup {
-            flags |= VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_CLOSING_AFTER_INPUT;
         }
         if self.cleanup_uncertain {
-            flags |= VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_CLEANUP_UNCERTAIN;
         }
         if self.retired {
-            flags |= VAULT_EXTRA_WORD_FLAG_RETIRED;
+            flags |= VAULT_PASSPHRASE_ACCOUNT_FLAG_RETIRED;
         }
-        VaultExtraWordSnapshot {
+        VaultPassphraseAccountSnapshot {
             ticket: self.ticket,
             phase: self.phase.public(),
             action: self.action,
@@ -356,19 +356,19 @@ impl ExtraWordFlow {
         self.cleanup_deadline = None;
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
-        self.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+        self.retry_feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
         self.context_active = false;
         self.context_drained = true;
         self.phase = phase;
         self.outcome = outcome;
-        self.action = VAULT_EXTRA_WORD_ACTION_RETIRE;
+        self.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_RETIRE;
         self.bump();
     }
 
     fn enter_cancelling(&mut self, reason: CancelReason, now_ms: u64) {
         self.wipe_capability();
         self.attempt_deadline_ms = None;
-        self.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+        self.retry_feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
         if self.cancel_reason.is_none() {
@@ -382,7 +382,7 @@ impl ExtraWordFlow {
         self.context_drained = self.context_token.is_none() && !self.context_active;
         self.input_cleanup_done = false;
         self.phase = Phase::Cancelling;
-        self.action = VAULT_EXTRA_WORD_ACTION_CANCEL;
+        self.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_CANCEL;
         self.bump();
     }
 
@@ -390,18 +390,18 @@ impl ExtraWordFlow {
         if self.phase.terminal() {
             self.outcome
         } else if self.cleanup_uncertain {
-            VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
+            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN
         } else if self.phase == Phase::Cancelling
             && self.cancel_reason == Some(CancelReason::CommitFailed)
         {
-            VAULT_EXTRA_WORD_OUTCOME_STORAGE
+            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE
         } else {
             self.outcome
         }
     }
 }
 
-impl Drop for ExtraWordFlow {
+impl Drop for PassphraseAccountFlow {
     fn drop(&mut self) {
         self.wipe_capability();
         self.wipe_context_token();
@@ -434,12 +434,12 @@ impl OrphanedClosingContext {
 }
 
 #[derive(Default)]
-pub(crate) struct ExtraWordFlows {
-    flow: Option<ExtraWordFlow>,
+pub(crate) struct PassphraseAccountFlows {
+    flow: Option<PassphraseAccountFlow>,
     orphan: Option<OrphanedClosingContext>,
 }
 
-impl ExtraWordFlows {
+impl PassphraseAccountFlows {
     // Only the unsubmitted editor can follow the base vault's grace period.
     // Authorization, preparation and commit still stop on background.
     pub(super) fn input_ticket(&self) -> Option<u64> {
@@ -458,13 +458,15 @@ impl ExtraWordFlows {
     }
 
     pub(crate) fn active(&self) -> bool {
-        self.flow.as_ref().is_some_and(ExtraWordFlow::active)
+        self.flow
+            .as_ref()
+            .is_some_and(PassphraseAccountFlow::active)
     }
 
     pub(super) fn pending_effect(&self) -> bool {
         self.flow
             .as_ref()
-            .is_some_and(ExtraWordFlow::pending_effect)
+            .is_some_and(PassphraseAccountFlow::pending_effect)
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
@@ -542,17 +544,17 @@ fn refused_result(reply: u32) -> VaultLifecycleResult {
 fn invalid_result() -> VaultLifecycleResult {
     VaultLifecycleResult {
         status: VaultNativeStatus::InvalidInput,
-        reply: VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST,
+        reply: VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INVALID_REQUEST,
         ..VaultLifecycleResult::new(0, 0)
     }
 }
 
-fn result_for(flow: &ExtraWordFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
+fn result_for(flow: &PassphraseAccountFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
     VaultLifecycleResult {
         status: VaultNativeStatus::Ok,
         effects: 0,
         dirty_owners: if flow.pending_effect() {
-            crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD
+            crate::viewing_api::lifecycle::VAULT_DIRTY_PASSPHRASE_ACCOUNT
         } else {
             0
         },
@@ -600,11 +602,11 @@ fn erase_after_panic() {
         // A panic outside a poisoned mutex still erases this owner's secrets
         // and latches a cleanup fault instead of resuming.
         let faulted = healthy_lock().ok().map(|mut owner| {
-            if let Some(flow) = owner.flows.extra_word.flow.as_mut() {
+            if let Some(flow) = owner.flows.passphrase_account.flow.as_mut() {
                 flow.wipe_capability();
-                flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+                flow.feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
             }
-            owner.flows.extra_word.flow = None;
+            owner.flows.passphrase_account.flow = None;
             owner.selection.pending_hidden = None;
             owner.lifecycle.session_control.report_cleanup_fault();
         });
@@ -636,7 +638,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
-        let Some(flow) = owner.flows.extra_word.flow.as_mut() else {
+        let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
             return;
         };
         if flow.ticket != ticket
@@ -711,7 +713,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
             if let Ok(mut owner) = healthy_lock()
                 && let Some(flow) = owner
                     .flows
-                    .extra_word
+                    .passphrase_account
                     .flow
                     .as_mut()
                     .filter(|flow| flow.ticket == ticket && flow.active())
@@ -732,10 +734,12 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
         lifecycle: crate::viewing_api::SessionLifecycle {
             session_control, ..
         },
-        flows: crate::viewing_api::FlowOwners { extra_word, .. },
+        flows: crate::viewing_api::FlowOwners {
+            passphrase_account, ..
+        },
         ..
     } = &mut *owner;
-    let Some(flow) = extra_word.flow.as_mut() else {
+    let Some(flow) = passphrase_account.flow.as_mut() else {
         return;
     };
     if flow.ticket != ticket || !matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
@@ -760,7 +764,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
                     .is_some_and(|deadline| deadline.pending(now_ms));
             if ended {
                 flow.cleanup_uncertain = true;
-                flow.outcome = VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN;
+                flow.outcome = VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN;
                 session_control.report_cleanup_fault();
                 flow.bump();
             }
@@ -770,7 +774,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
             // context until it is gone before the terminal state can wipe it.
             if !flow.cleanup_uncertain {
                 flow.cleanup_uncertain = true;
-                flow.outcome = VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN;
+                flow.outcome = VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN;
                 session_control.report_cleanup_fault();
                 flow.bump();
             }
@@ -795,7 +799,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
-        let Some(flow) = owner.flows.extra_word.flow.as_mut() else {
+        let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
             return;
         };
         if flow.ticket != ticket || !flow.active() {
@@ -807,7 +811,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
         match flow.phase {
             Phase::RetryCleanup if flow.cleanup_uncertain => Advance::Terminal {
                 phase: Phase::Failed,
-                outcome: VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN,
+                outcome: VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
             },
             Phase::RetryCleanup => Advance::MintRetry,
             Phase::Cancelling => {
@@ -818,7 +822,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
                     } else {
                         Advance::Terminal {
                             phase: Phase::Failed,
-                            outcome: VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN,
+                            outcome: VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
                         }
                     }
                 } else if flow.close_after_cleanup {
@@ -845,7 +849,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
-            let Some(flow) = owner.flows.extra_word.flow.as_mut() else {
+            let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
                 return;
             };
             if flow.ticket != ticket
@@ -860,7 +864,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
                 Ok(capability) => {
                     flow.capability = Some(capability);
                     flow.feedback = flow.retry_feedback;
-                    flow.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+                    flow.retry_feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
                     flow.cleanup_deadline = None;
                     flow.retry_at_ms = 0;
                     flow.retry_delay_ms = RETRY_FIRST_MS;
@@ -869,11 +873,11 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
                     flow.context_active = false;
                     flow.now_ms = now_ms;
                     flow.phase = Phase::Input;
-                    flow.action = VAULT_EXTRA_WORD_ACTION_INPUT;
+                    flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT;
                     flow.bump();
                 }
                 Err(_) => {
-                    flow.set_terminal(Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE);
+                    flow.set_terminal(Phase::Failed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE);
                 }
             }
         }
@@ -889,21 +893,24 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             start_context_close(
                 ticket,
                 now_ms,
-                Some((Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN)),
+                Some((
+                    Phase::Failed,
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
+                )),
             );
         }
         Advance::Terminal { phase, outcome } => {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
-            let Some(flow) = owner.flows.extra_word.flow.as_mut().filter(|flow| {
+            let Some(flow) = owner.flows.passphrase_account.flow.as_mut().filter(|flow| {
                 flow.ticket == ticket
                     && matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup)
             }) else {
                 return;
             };
             if flow.retired {
-                owner.flows.extra_word.flow = None;
+                owner.flows.passphrase_account.flow = None;
                 return;
             }
             flow.now_ms = now_ms;
@@ -921,10 +928,12 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
         lifecycle: crate::viewing_api::SessionLifecycle {
             session_control, ..
         },
-        flows: crate::viewing_api::FlowOwners { extra_word, .. },
+        flows: crate::viewing_api::FlowOwners {
+            passphrase_account, ..
+        },
         ..
     } = &mut *owner;
-    let Some(flow) = extra_word
+    let Some(flow) = passphrase_account
         .flow
         .as_mut()
         .filter(|flow| flow.ticket == ticket && flow.active())
@@ -940,20 +949,20 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
             flow.close_after_cleanup = false;
             flow.cleanup_deadline = None;
             flow.retry_at_ms = 0;
-            flow.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+            flow.retry_feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
             flow.context_active = false;
             flow.context_drained = true;
             flow.now_ms = now_ms;
             flow.phase = Phase::ClosingContext;
-            flow.action = VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT;
+            flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_CLOSE_CONTEXT;
             flow.close_terminal = terminal;
             // While the session owes a close step only its wake drives the
             // answer. Without one, ask once with the 1 ms wake.
             flow.close_asked = had_context;
             flow.outcome = if had_context {
-                VAULT_EXTRA_WORD_OUTCOME_NONE
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE
             } else {
-                VAULT_EXTRA_WORD_OUTCOME_ABSENT
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT
             };
             flow.bump();
         }
@@ -961,7 +970,10 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
             flow.cleanup_uncertain = true;
             flow.now_ms = now_ms;
             session_control.report_cleanup_fault();
-            flow.set_terminal(Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+            flow.set_terminal(
+                Phase::Failed,
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
+            );
         }
     }
 }
@@ -973,7 +985,7 @@ fn handle_close_reply(ticket: u64) {
     let generation = owner.selection.generation;
     let close_ticket = owner
         .flows
-        .extra_word
+        .passphrase_account
         .flow
         .as_ref()
         .filter(|flow| {
@@ -998,10 +1010,12 @@ fn handle_close_reply(ticket: u64) {
         lifecycle: crate::viewing_api::SessionLifecycle {
             session_control, ..
         },
-        flows: crate::viewing_api::FlowOwners { extra_word, .. },
+        flows: crate::viewing_api::FlowOwners {
+            passphrase_account, ..
+        },
         ..
     } = &mut *owner;
-    let Some(flow) = extra_word
+    let Some(flow) = passphrase_account
         .flow
         .as_mut()
         .filter(|flow| flow.ticket == ticket && flow.phase == Phase::ClosingContext)
@@ -1011,20 +1025,23 @@ fn handle_close_reply(ticket: u64) {
     match reply {
         LIFECYCLE_REPLY_CLOSED => match flow.close_terminal {
             Some((phase, outcome)) => flow.set_terminal(phase, outcome),
-            None => flow.set_terminal(Phase::Closed, VAULT_EXTRA_WORD_OUTCOME_CLOSED),
+            None => flow.set_terminal(Phase::Closed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED),
         },
         LIFECYCLE_REPLY_NOT_OPEN => match flow.close_terminal {
             Some((phase, outcome)) => flow.set_terminal(phase, outcome),
-            None => flow.set_terminal(Phase::Closed, VAULT_EXTRA_WORD_OUTCOME_ABSENT),
+            None => flow.set_terminal(Phase::Closed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT),
         },
         LIFECYCLE_REPLY_INTERRUPTED => match flow.close_terminal {
             Some((phase, outcome)) => flow.set_terminal(phase, outcome),
-            None => flow.set_terminal(Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_INACTIVE),
+            None => flow.set_terminal(Phase::Failed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE),
         },
         _ => {
             flow.cleanup_uncertain = true;
             session_control.report_cleanup_fault();
-            flow.set_terminal(Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+            flow.set_terminal(
+                Phase::Failed,
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
+            );
         }
     }
 }
@@ -1032,17 +1049,17 @@ fn handle_close_reply(ticket: u64) {
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
     let retired_input = owner
         .flows
-        .extra_word
+        .passphrase_account
         .input_ticket()
         .is_some_and(|ticket| !owner.lifecycle.private_work.live(ticket));
     owner
         .flows
-        .extra_word
+        .passphrase_account
         .observe(event, now_ms, lock || retired_input);
 }
 
 pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
-    let Some(flow) = owner.flows.extra_word.flow.as_mut() else {
+    let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
         return false;
     };
     flow.now_ms = now_ms;
@@ -1054,7 +1071,7 @@ pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_
 }
 
 fn drain_orphaned_closing(owner: &mut ViewingOwner, now_ms: u64) {
-    let Some(orphan) = owner.flows.extra_word.orphan.as_ref() else {
+    let Some(orphan) = owner.flows.passphrase_account.orphan.as_ref() else {
         return;
     };
     let token = *orphan.token;
@@ -1064,23 +1081,23 @@ fn drain_orphaned_closing(owner: &mut ViewingOwner, now_ms: u64) {
         .as_ref()
         .filter(|closing| *closing.token == token)
     else {
-        owner.flows.extra_word.orphan = None;
+        owner.flows.passphrase_account.orphan = None;
         return;
     };
     if closing.kind != ClosingKind::ContextCancel {
-        owner.flows.extra_word.orphan = None;
+        owner.flows.passphrase_account.orphan = None;
         return;
     }
     if !closing.has_claims() {
         owner.selection.closing_hidden = None;
-        owner.flows.extra_word.orphan = None;
+        owner.flows.passphrase_account.orphan = None;
         return;
     }
     if now_ms < orphan.retry_at_ms && !orphan.deadline.due(now_ms) {
         return;
     }
     let mut fault = false;
-    if let Some(orphan) = owner.flows.extra_word.orphan.as_mut() {
+    if let Some(orphan) = owner.flows.passphrase_account.orphan.as_mut() {
         let ended = orphan.deadline.pending(now_ms);
         if ended && !orphan.uncertain {
             orphan.uncertain = true;
@@ -1104,15 +1121,18 @@ pub(super) fn follow_locked(
     let mut work: Option<(u64, bool, bool)> = None;
     let mut active = false;
     {
-        if owner.flows.extra_word.orphan.is_some() {
+        if owner.flows.passphrase_account.orphan.is_some() {
             active = true;
             drain_orphaned_closing(owner, now_ms);
         }
         let ViewingOwner {
-            flows: crate::viewing_api::FlowOwners { extra_word, .. },
+            flows:
+                crate::viewing_api::FlowOwners {
+                    passphrase_account, ..
+                },
             ..
         } = owner;
-        if let Some(flow) = extra_word.flow.as_mut() {
+        if let Some(flow) = passphrase_account.flow.as_mut() {
             active = true;
             if !flow.phase.terminal() {
                 flow.now_ms = now_ms;
@@ -1127,7 +1147,7 @@ pub(super) fn follow_locked(
                     && now_ms >= flow.retry_at_ms
                 {
                     flow.retry_at_ms = 0;
-                    flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+                    flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT;
                     flow.bump();
                 }
                 if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
@@ -1181,7 +1201,7 @@ fn pending_has_claims(pending: &PendingHiddenContext) -> bool {
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
-    let Some(flow) = owner.flows.extra_word.flow.as_mut() else {
+    let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
         return;
     };
     if flow.ticket != ticket {
@@ -1211,7 +1231,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     }
     // The registered work is gone, so the visible flow ends at once. A context
     // a worker still claims stays in the closing slot until that claim drains.
-    owner.flows.extra_word.flow = None;
+    owner.flows.passphrase_account.flow = None;
     if active_ours {
         return;
     }
@@ -1246,7 +1266,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
             kind: ClosingKind::ContextCancel,
             round_closing: None,
         });
-        owner.flows.extra_word.orphan = Some(OrphanedClosingContext {
+        owner.flows.passphrase_account.orphan = Some(OrphanedClosingContext {
             token: Zeroizing::new(token),
             retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
             retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
@@ -1267,12 +1287,12 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     if kind != ClosingKind::ContextCancel {
         if owner
             .flows
-            .extra_word
+            .passphrase_account
             .orphan
             .as_ref()
             .is_some_and(|orphan| *orphan.token == token)
         {
-            owner.flows.extra_word.orphan = None;
+            owner.flows.passphrase_account.orphan = None;
         }
         return;
     }
@@ -1282,7 +1302,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
         .as_ref()
         .is_some_and(ClosingHiddenContext::has_claims)
     {
-        owner.flows.extra_word.orphan = Some(OrphanedClosingContext {
+        owner.flows.passphrase_account.orphan = Some(OrphanedClosingContext {
             token: Zeroizing::new(token),
             retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
             retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
@@ -1293,12 +1313,12 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
         owner.selection.closing_hidden = None;
         if owner
             .flows
-            .extra_word
+            .passphrase_account
             .orphan
             .as_ref()
             .is_some_and(|orphan| *orphan.token == token)
         {
-            owner.flows.extra_word.orphan = None;
+            owner.flows.passphrase_account.orphan = None;
         }
     }
 }
@@ -1307,7 +1327,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
 // C ABI.
 // ---------------------------------------------------------------------------
 
-/// Reads the selected wallet's protected payload for the active extra-word
+/// Reads the selected wallet's protected payload for the active passphrase-account
 /// context. The context token stays inside Rust; only the 80-byte record is
 /// returned for the one synchronous prepare call.
 pub(crate) fn selected_payload_for_native(
@@ -1323,7 +1343,7 @@ pub(crate) fn selected_payload_for_native(
         };
         let Some(flow) = owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_ref()
             .filter(|flow| flow.ticket == ticket && flow.active() && !flow.retired)

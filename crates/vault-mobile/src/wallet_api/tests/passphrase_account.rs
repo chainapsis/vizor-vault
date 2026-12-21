@@ -7,16 +7,16 @@ use crate::viewing_api::lifecycle::{LIFECYCLE_ACTIVE, vault_lifecycle_event};
 const FRONT: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE | VAULT_FACT_UNCOVERED;
 
 #[test]
-fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
-    exercise_extra_word_read(false);
+fn passphrase_account_prepare_uses_the_payload_read_through_the_real_wallet() {
+    exercise_passphrase_account_read(false);
 }
 
 #[test]
-fn extra_word_root_read_requires_the_current_prepare_revision() {
-    exercise_extra_word_read(true);
+fn passphrase_account_root_read_requires_the_current_prepare_revision() {
+    exercise_passphrase_account_read(true);
 }
 
-fn exercise_extra_word_read(from_root: bool) {
+fn exercise_passphrase_account_read(from_root: bool) {
     let _global = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra.to_vec();
@@ -63,16 +63,19 @@ fn exercise_extra_word_read(from_root: bool) {
     );
     let ticket = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_ne!(ticket, 0);
-    assert_eq!(crate::vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    assert_eq!(
+        crate::vault_passphrase_account_begin(ticket, 1_000, FRONT).reply,
+        0
+    );
     let mut token = [0u8; 32];
     // SAFETY: `token` owns 32 writable bytes.
     assert_eq!(
-        unsafe { crate::vault_extra_word_token(ticket, token.as_mut_ptr()) },
+        unsafe { crate::vault_passphrase_account_token(ticket, token.as_mut_ptr()) },
         VaultNativeStatus::Ok
     );
     let first = b"public extra phrase";
     let submitted = unsafe {
-        crate::vault_extra_word_submit(
+        crate::vault_passphrase_account_submit(
             ticket,
             token.as_ptr(),
             token.len(),
@@ -85,11 +88,11 @@ fn exercise_extra_word_read(from_root: bool) {
         )
     };
     assert_eq!(submitted.reply, 0);
-    let prepare_rev = crate::vault_extra_word_snapshot(ticket).revision;
+    let prepare_rev = crate::vault_passphrase_account_snapshot(ticket).revision;
     let prepared = if from_root {
         // SAFETY: the test owns the immutable root for both synchronous calls.
         unsafe {
-            let stale = crate::vault_extra_word_prepare_from_root(
+            let stale = crate::vault_passphrase_account_prepare_from_root(
                 ticket,
                 prepare_rev + 1,
                 root.as_ptr(),
@@ -98,9 +101,9 @@ fn exercise_extra_word_read(from_root: bool) {
             );
             assert_eq!(
                 stale.reply,
-                crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_STALE
+                crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE
             );
-            crate::vault_extra_word_prepare_from_root(
+            crate::vault_passphrase_account_prepare_from_root(
                 ticket,
                 prepare_rev,
                 root.as_ptr(),
@@ -111,7 +114,7 @@ fn exercise_extra_word_read(from_root: bool) {
     } else {
         // SAFETY: The read payload remains readable for this exact call.
         unsafe {
-            crate::vault_extra_word_prepare(
+            crate::vault_passphrase_account_prepare(
                 ticket,
                 prepare_rev,
                 payload.as_ptr(),
@@ -121,16 +124,16 @@ fn exercise_extra_word_read(from_root: bool) {
         }
     };
     assert_eq!(prepared.reply, 0);
-    let commit_rev = crate::vault_extra_word_snapshot(ticket).revision;
-    let committed = crate::vault_extra_word_commit(ticket, commit_rev, 1_003);
+    let commit_rev = crate::vault_passphrase_account_snapshot(ticket).revision;
+    let committed = crate::vault_passphrase_account_commit(ticket, commit_rev, 1_003);
     assert_eq!(
         committed.reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_OPENED
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED
     );
     assert_eq!(crate::vault_passphrase_context_status().kind, 2);
     assert_eq!(vault_work_faults(), 0);
-    let terminal_rev = crate::vault_extra_word_snapshot(ticket).revision;
-    crate::vault_extra_word_effects_done(ticket, terminal_rev, 0, 1_004);
+    let terminal_rev = crate::vault_passphrase_account_snapshot(ticket).revision;
+    crate::vault_passphrase_account_effects_done(ticket, terminal_rev, 0, 1_004);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 

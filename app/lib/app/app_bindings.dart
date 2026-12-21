@@ -77,8 +77,8 @@ extension _ControllerBindings on AppController {
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();
     _contextChange.dispose();
-    extraWords.removeListener(_extraWordChanged);
-    extraWords.dispose();
+    passphraseAccounts.removeListener(_passphraseAccountChanged);
+    passphraseAccounts.dispose();
     unawaited(_sessionSubscription?.cancel());
     sessionProjection.dispose();
     ++_navigationEpoch;

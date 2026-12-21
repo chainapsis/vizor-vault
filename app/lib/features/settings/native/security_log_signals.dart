@@ -5,7 +5,7 @@ import 'security_log_client.dart';
 
 /// Consume existing observations only: no new radio query or inferred state.
 /// One "Network detected" event is requested each time a network appears; native
-/// sends it to the open vault's log (in memory for the extra-word vault).
+/// sends it to the open vault's log (in memory for the passphrase-account vault).
 final class SecurityLogSignals {
   SecurityLogSignals(this.client);
   final SecurityLogClient client;
@@ -14,7 +14,7 @@ final class SecurityLogSignals {
   bool _hidden = false;
   bool _detected = false;
 
-  /// The standard vault's network state, followed while an extra-word vault is open.
+  /// The standard vault's network state, followed while an passphrase-account vault is open.
   bool _standardDetected = false;
 
   /// A network appeared for the standard vault while it was not open; recorded at its next Home.
@@ -37,13 +37,13 @@ final class SecurityLogSignals {
       _standardAppeared = false;
     }
     if (hidden && !_hidden) {
-      // The extra-word vault starts its own log; the standard vault's state is followed aside.
+      // The passphrase-account vault starts its own log; the standard vault's state is followed aside.
       _standardDetected = _detected;
       _lastObservation = null;
       _detected = false;
     } else if (!hidden && _hidden) {
       // Back in the standard vault: a network that stayed on is not recorded again,
-      // but one that appeared while the extra-word vault was open is, once.
+      // but one that appeared while the passphrase-account vault was open is, once.
       _detected = _standardDetected;
     }
     _hidden = hidden;

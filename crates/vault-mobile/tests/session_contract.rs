@@ -334,7 +334,7 @@ impl Driver {
             let settled = vault_lifecycle_event(5, event.now_ms, facts, 0);
             assert_eq!(settled.effects & !RELEASE, RESUME | REFRESH_COVER);
         } else if decision.effects & HOLD != 0 {
-            // The background closes an extra-word vault during grace. Its wakes
+            // The background closes an passphrase-account vault during grace. Its wakes
             // end with the grace deadline as the one timer left.
             for _ in 0..4 {
                 vault_lifecycle_event(7, event.now_ms, 0, 0);

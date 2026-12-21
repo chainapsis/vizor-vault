@@ -230,7 +230,7 @@ void main() {
     );
   }
   testWidgets(
-    'connected A and B use identical dimmed secret and extra-word rows',
+    'connected A and B use identical dimmed secret and passphrase-account rows',
     (tester) async {
       final service = ConnectionFake();
       final connections = ConnectionStateController(service)
@@ -453,7 +453,7 @@ void main() {
     },
   );
   testWidgets(
-    'every vault uses the same extra-word row and ordinary restricted rows',
+    'every vault uses the same passphrase-account row and ordinary restricted rows',
     (tester) async {
       final rig = await mountSettings(
         tester,

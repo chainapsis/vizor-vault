@@ -4,16 +4,16 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/native/native_client.dart';
 import '../../../core/native/secret_payload.dart';
-import '../native/extra_word_contract.dart';
+import '../native/passphrase_account_contract.dart';
 
-enum ExtraWordPhase { absent, preparing, input, checking }
+enum PassphraseAccountPhase { absent, preparing, input, checking }
 
 /// Holds public purpose state and a one-use capability, never entered text.
-final class ExtraWordRouteController extends ChangeNotifier {
-  ExtraWordPhase _phase = ExtraWordPhase.absent;
+final class PassphraseAccountRouteController extends ChangeNotifier {
+  PassphraseAccountPhase _phase = PassphraseAccountPhase.absent;
   String? _id;
-  ExtraWordInputClient? _client;
-  ExtraWordInput? _input;
+  PassphraseAccountInputClient? _client;
+  PassphraseAccountInput? _input;
   Completer<bool>? _terminal;
   VoidCallback? _retireInput;
   bool _disposed = false, _revoked = false;
@@ -21,20 +21,20 @@ final class ExtraWordRouteController extends ChangeNotifier {
   Future<void>? _cancellation;
   bool _admissionStarted = false;
   int _revision = 0;
-  ExtraWordFeedback _feedback = ExtraWordFeedback.none;
+  PassphraseAccountFeedback _feedback = PassphraseAccountFeedback.none;
 
-  ExtraWordPhase get phase => _phase;
+  PassphraseAccountPhase get phase => _phase;
   int get revision => _revision;
   bool get submissionPending =>
-      _phase == ExtraWordPhase.checking &&
+      _phase == PassphraseAccountPhase.checking &&
       !_revoked &&
       _terminal?.isCompleted == false;
-  bool get presented => _phase != ExtraWordPhase.absent;
-  bool get inputEnabled => _phase == ExtraWordPhase.input && !_revoked;
+  bool get presented => _phase != PassphraseAccountPhase.absent;
+  bool get inputEnabled => _phase == PassphraseAccountPhase.input && !_revoked;
   bool get cleanupUncertain => _cleanupUncertain;
-  ExtraWordFeedback get feedback => _feedback;
+  PassphraseAccountFeedback get feedback => _feedback;
 
-  Future<bool> run(String id, ExtraWordInputClient client) {
+  Future<bool> run(String id, PassphraseAccountInputClient client) {
     if (_cleanupUncertain) {
       return Future.error(const NativeFailure('vault_storage'));
     }
@@ -47,8 +47,8 @@ final class ExtraWordRouteController extends ChangeNotifier {
     _revoked = false;
     _cancellation = null;
     _admissionStarted = false;
-    _feedback = ExtraWordFeedback.none;
-    _phase = ExtraWordPhase.preparing;
+    _feedback = PassphraseAccountFeedback.none;
+    _phase = PassphraseAccountPhase.preparing;
     _changed();
     return _terminal!.future;
   }
@@ -68,7 +68,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
     unawaited(_admit(id, client));
   }
 
-  Future<void> _admit(String id, ExtraWordInputClient client) async {
+  Future<void> _admit(String id, PassphraseAccountInputClient client) async {
     try {
       final input = await client.begin(id);
       if (!_current(id) || _revoked) {
@@ -94,12 +94,12 @@ final class ExtraWordRouteController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  void _show(ExtraWordInput input) {
+  void _show(PassphraseAccountInput input) {
     _input?.token.dispose();
     _input = input;
     _feedback = input.feedback;
     ++_revision;
-    _phase = ExtraWordPhase.input;
+    _phase = PassphraseAccountPhase.input;
     _changed();
   }
 
@@ -128,7 +128,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
     return !_cleanupUncertain;
   }
 
-  Future<void> submit(ExtraWordPayload payload) async {
+  Future<void> submit(PassphraseAccountPayload payload) async {
     final id = _id;
     final client = _client;
     final input = _input;
@@ -139,7 +139,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
     // Transfer this capability before retiring editors. The stable UI frame
     // may retain bounded mask counts, never text; this owner retains neither.
     _input = null;
-    _phase = ExtraWordPhase.checking;
+    _phase = PassphraseAccountPhase.checking;
     try {
       if (!_clearInput()) {
         input.token.dispose();
@@ -169,14 +169,14 @@ final class ExtraWordRouteController extends ChangeNotifier {
       _fail();
       return;
     }
-    _phase = ExtraWordPhase.checking;
+    _phase = PassphraseAccountPhase.checking;
     if (_terminal?.isCompleted == false) _terminal!.complete(opened);
     _changed();
   }
 
   void _fail([NativeFailure failure = const NativeFailure('vault_storage')]) {
     _clearInput();
-    _phase = ExtraWordPhase.checking;
+    _phase = PassphraseAccountPhase.checking;
     if (_terminal?.isCompleted == false) {
       _terminal!.completeError(failure);
     }
@@ -186,7 +186,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   Future<void> _abort(NativeFailure failure) async {
     final id = _id, client = _client;
     _revoked = true;
-    _phase = ExtraWordPhase.checking;
+    _phase = PassphraseAccountPhase.checking;
     _clearInput();
     _changed();
     try {
@@ -216,7 +216,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
       return;
     }
     _revoked = true;
-    _phase = ExtraWordPhase.checking;
+    _phase = PassphraseAccountPhase.checking;
     _clearInput();
     _changed();
     try {
@@ -229,7 +229,8 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   void clearForPrivacy() {
-    if (_phase == ExtraWordPhase.input || _phase == ExtraWordPhase.preparing) {
+    if (_phase == PassphraseAccountPhase.input ||
+        _phase == PassphraseAccountPhase.preparing) {
       unawaited(cancel());
     } else {
       _clearInput();
@@ -250,7 +251,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
     _client = null;
     _terminal = null;
     _cancellation = null;
-    _phase = ExtraWordPhase.absent;
+    _phase = PassphraseAccountPhase.absent;
     _changed();
   }
 
