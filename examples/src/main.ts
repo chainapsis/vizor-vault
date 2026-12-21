@@ -1,15 +1,17 @@
 import './style.css';
 import {
   AccountExport,
+  MessageKind,
   NetworkId,
   PoolId,
+  QrFrameEncoder,
+  QrFrameReassembler,
   SigningRoundRequest,
-  UR_TYPES,
   VerificationResult,
   bytesToHex,
-  createRequestUrEncoder,
-  decodeAccountExportCbor,
-  decodeSigningRoundResponseCbor,
+  createRequestFrameEncoder,
+  decodeAccountExportProtobuf,
+  decodeSigningRoundResponseProtobuf,
   networkLabel,
   verifySigningRoundResponse,
 } from './protocol/protocol';
@@ -19,7 +21,6 @@ import {
   buildSimulatedResponse,
   loadSampleTestnetAccount,
 } from './protocol/sample';
-import { UrEncoder, UrReassembler } from './protocol/ur';
 import { renderQrToSvg } from './qr/render';
 import { CameraDevice, WebcamQrScanner } from './qr/scanner';
 import {
@@ -106,7 +107,7 @@ let currentScenario: DemoScenario = 'shielded';
 let currentDensity: Density = 'med';
 let activeRequest: SigningRoundRequest | null = null;
 let activePqPubKey: Uint8Array | undefined;
-let activeEncoder: UrEncoder | null = null;
+let activeEncoder: QrFrameEncoder | null = null;
 let fountainTimer: number | null = null;
 let currentFrameSeq = 1;
 let lastVerification: VerificationResult | null = null;
@@ -208,8 +209,8 @@ verifyCameraSelect.addEventListener('change', () => {
   void verifyScanner.start(selectedCameraId);
 });
 
-const accountReassembler = new UrReassembler([UR_TYPES.ACCOUNT]);
-const responseReassembler = new UrReassembler([UR_TYPES.ROUND_RESPONSE]);
+const accountReassembler = new QrFrameReassembler([MessageKind.Account]);
+const responseReassembler = new QrFrameReassembler([MessageKind.RoundResponse]);
 
 // ── Webcam Scanners ──────────────────────────────────────────────────────────
 const connectScanner = new WebcamQrScanner(connectVideo, {
@@ -232,12 +233,12 @@ const connectScanner = new WebcamQrScanner(connectVideo, {
   onDevices(devices, activeId) {
     syncCameraSelectors(devices, activeId);
   },
-  onCode(raw) {
+  onFrame(raw) {
     try {
       connectError.hidden = true;
       const progress = accountReassembler.receive(raw);
       if (progress.status === 'complete' && progress.payload) {
-        const account = decodeAccountExportCbor(progress.payload);
+        const account = decodeAccountExportProtobuf(progress.payload);
         connectProgress.hidden = true;
         connectedAccount = account;
         activeRequest = null;
@@ -246,7 +247,7 @@ const connectScanner = new WebcamQrScanner(connectVideo, {
         setStep(2);
       } else {
         connectProgress.hidden = false;
-        connectProgress.textContent = `Scanning account QR · ${progress.receivedCount}/${progress.expectedCount}`;
+        connectProgress.textContent = `Scanning account QR · ${progress.received}/${progress.expected}`;
       }
     } catch (err) {
       accountReassembler.reset();
@@ -278,13 +279,13 @@ const verifyScanner = new WebcamQrScanner(verifyVideo, {
   onDevices(devices, activeId) {
     syncCameraSelectors(devices, activeId);
   },
-  onCode(raw) {
+  onFrame(raw) {
     if (!activeRequest) return;
     try {
       verifyScanError.hidden = true;
       const progress = responseReassembler.receive(raw);
       if (progress.status === 'complete' && progress.payload) {
-        const response = decodeSigningRoundResponseCbor(progress.payload);
+        const response = decodeSigningRoundResponseProtobuf(progress.payload);
         const result = isWasmReady()
           ? verifyLiveRoundResponse(activeRequest, response, activePqPubKey)
           : verifySigningRoundResponse(activeRequest, response);
@@ -292,7 +293,7 @@ const verifyScanner = new WebcamQrScanner(verifyVideo, {
         showVerificationResult(result);
       } else {
         verifyProgress.hidden = false;
-        verifyProgress.textContent = `Scanning response · ${progress.receivedCount}/${progress.expectedCount}`;
+        verifyProgress.textContent = `Scanning response · ${progress.received}/${progress.expected}`;
       }
     } catch (err) {
       responseReassembler.reset();
@@ -374,7 +375,7 @@ function stopFountain(): void {
 function renderRequestFrame(): void {
   if (!activeEncoder) return;
   const total = activeEncoder.fragmentCount;
-  const fragment = activeEncoder.fragmentAt(currentFrameSeq);
+  const fragment = activeEncoder.frameWithSequence(currentFrameSeq);
   renderQrToSvg(requestQrSvg, fragment);
 
   const amount = amountInput.value.trim() || '0.25';
@@ -434,7 +435,7 @@ function rebuildRequestStage(): void {
 
   // Wait once for async WASM initialization before displaying a request or address
   // so we never silently swap an already-displayed QR mid-scan.
-  if (!wasmInitSettled && !isWasmReady() && connectedAccount.rawCbor) {
+  if (!wasmInitSettled && !isWasmReady() && connectedAccount.rawProtobuf) {
     activeRequest = null;
     qrControls.hidden = false;
     scanResponseBtn.hidden = currentScenario === 'wrong-net' || currentScenario === 'verify-addr';
@@ -486,7 +487,7 @@ function rebuildRequestStage(): void {
   }
 
   activePqPubKey = undefined;
-  if (isWasmReady() && connectedAccount.rawCbor) {
+  if (isWasmReady() && connectedAccount.rawProtobuf) {
     try {
       if (currentScenario === 'quantum' && connectedAccount.pqKeys?.publicKeys[0]) {
         const built = buildLiveQuantumRequest({
@@ -537,13 +538,13 @@ function rebuildRequestStage(): void {
     return;
   }
 
-  activeEncoder = createRequestUrEncoder(activeRequest, DENSITY_BYTES[currentDensity]);
+  activeEncoder = createRequestFrameEncoder(activeRequest, DENSITY_BYTES[currentDensity]);
   currentFrameSeq = 1;
   renderRequestFrame();
   syncStepperState();
 
   if (activeEncoder.fragmentCount > 1) {
-    const cycleMax = activeEncoder.fragmentCount + 2;
+    const cycleMax = activeEncoder.maxSequence;
     fountainTimer = window.setInterval(() => {
       currentFrameSeq = currentFrameSeq >= cycleMax ? 1 : currentFrameSeq + 1;
       renderRequestFrame();

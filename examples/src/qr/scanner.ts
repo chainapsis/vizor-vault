@@ -1,19 +1,9 @@
 /**
- * Browser webcam QR scanner (`getUserMedia`) using native `BarcodeDetector`
- * when available with automatic `jsQR` canvas fallback.
+ * Browser webcam QR scanner (`getUserMedia`) using `jsQR` canvas extraction
+ * for lossless binary Byte-mode QR frames (`binaryData: number[]`).
  */
 
 import jsQR from 'jsqr';
-
-interface BarcodeDetectorLike {
-  detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
-}
-
-declare global {
-  interface Window {
-    BarcodeDetector?: new (options?: { formats?: string[] }) => BarcodeDetectorLike;
-  }
-}
 
 export interface CameraDevice {
   deviceId: string;
@@ -21,7 +11,7 @@ export interface CameraDevice {
 }
 
 export interface QrScannerCallbacks {
-  onCode: (rawValue: string) => void;
+  onFrame: (rawBytes: Uint8Array) => void;
   onStatus?: (status: string) => void;
   onError?: (message: string) => void;
   onDevices?: (devices: CameraDevice[], activeDeviceId: string | null) => void;
@@ -33,7 +23,6 @@ export class WebcamQrScanner {
   private running = false;
   private lastScanTs = 0;
   private activeDeviceId: string | null = null;
-  private detector: BarcodeDetectorLike | null = null;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
   private readonly handleDeviceChange = (): void => {
@@ -46,13 +35,6 @@ export class WebcamQrScanner {
   ) {
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
-    if (typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function') {
-      try {
-        this.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      } catch {
-        this.detector = null;
-      }
-    }
   }
 
   async start(deviceId?: string | null): Promise<void> {
@@ -183,14 +165,7 @@ export class WebcamQrScanner {
     if (ts - this.lastScanTs >= 100 && this.videoEl.readyState >= 2) {
       this.lastScanTs = ts;
       try {
-        if (this.detector) {
-          const results = await this.detector.detect(this.videoEl);
-          for (const item of results) {
-            if (item.rawValue) {
-              this.callbacks.onCode(item.rawValue);
-            }
-          }
-        } else if (this.ctx && this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0) {
+        if (this.ctx && this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0) {
           this.canvas.width = this.videoEl.videoWidth;
           this.canvas.height = this.videoEl.videoHeight;
           this.ctx.drawImage(this.videoEl, 0, 0, this.canvas.width, this.canvas.height);
@@ -198,8 +173,8 @@ export class WebcamQrScanner {
           const decoded = jsQR(img.data, img.width, img.height, {
             inversionAttempts: 'dontInvert',
           });
-          if (decoded?.data) {
-            this.callbacks.onCode(decoded.data);
+          if (decoded?.binaryData && decoded.binaryData.length > 0) {
+            this.callbacks.onFrame(Uint8Array.from(decoded.binaryData));
           }
         }
       } catch {

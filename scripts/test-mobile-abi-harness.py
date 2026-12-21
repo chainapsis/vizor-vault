@@ -16,6 +16,18 @@ SPEC.loader.exec_module(QR)
 
 
 class ExportContractTests(unittest.TestCase):
+    def test_display_requires_canonical_packed_tail_for_all_three_densities(self):
+        for network in ("testnet", "mainnet"):
+            path = QR.mobile_abi.ROOT / f"fixtures/app/account-display-current-{network}.bin"
+            packet = path.read_bytes()
+            self.assertEqual(QR.mobile_abi.packed_display(packet)["network"], network)
+            wrong_padding = bytearray(packet)
+            wrong_padding[-1] |= 1
+            for invalid in (packet[:3], packet[:-1], packet + bytes(1), wrong_padding,
+                            (1025).to_bytes(4, "big") + packet[4:]):
+                with self.assertRaises(AssertionError):
+                    QR.mobile_abi.packed_display(invalid)
+
     def test_qr_review_requires_current_bound_member_and_ordinal(self):
         member = {"ordinal": 0, "review": {"review_hash": QR.APP_MEMBER_HASH}}
         value = {"review_binding": QR.APP_BINDING, "content": {"members": [member]}}
@@ -67,15 +79,13 @@ class ResponseScheduleTests(unittest.TestCase):
                 "frameCount": count, "coarserFrameCounts": cycles, "repairFrameCount": repair,
             })
 
-        self.assertEqual(slots(1, []), [1])
-        self.assertEqual(slots(40, [120], 114), [40] * 40 + [120] * 120 + [40] * 114)
-        self.assertEqual(len(slots(22, [64, 128], 297)), 511)
-        self.assertEqual(len(slots(40, [120], 352)), 512)
-        self.assertEqual(slots(41, []), [41] * 41)
-        self.assertEqual(slots(219, []), [219] * 219)
-        self.assertEqual(len(slots(209, [], 300)), 509)
-        for args in [(220, []), (209, [], 304), (40, [65, 128]), (40, [120], 353), (40, [129]),
-                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True])]:
+        self.assertEqual(slots(1, [2]), [1, 2, 2, 2, 2])
+        self.assertEqual(slots(40, [80], 40), [40] * 80 + [80] * 160)
+        self.assertEqual(len(slots(64, [128], 64)), 384)
+        self.assertEqual(slots(65, [], 65), [65] * 130)
+        self.assertEqual(len(slots(149, [], 149)), 298)
+        for args in [(150, [], 150), (142, [], 143), (40, [65, 128]), (40, [120], 40),
+                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True]), (1, [], 0)]:
             with self.subTest(args=args), self.assertRaises(AssertionError):
                 slots(*args)
 
@@ -143,7 +153,7 @@ class AccountAuthorizationContractTests(unittest.TestCase):
 
 class AccountExportContractTests(unittest.TestCase):
     def setUp(self):
-        self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+        self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.pb").read_bytes()
 
     def test_native_metadata_preserves_every_current_identity_field(self):
         fields, _ = QR.mobile_abi.decode_account_export(self.current)
@@ -154,17 +164,9 @@ class AccountExportContractTests(unittest.TestCase):
         self.assertNotIn(1, fields)
         self.assertNotIn(20, fields)
 
-    def test_arrays_cannot_enter_the_current_account_contract(self):
+    def test_required_identity_and_canonical_protobuf_fail_closed(self):
         _, offsets = QR.mobile_abi.decode_account_export(self.current)
-        old_array = b"\x85" + b"".join(
-            self.current[start:end] for start, end in offsets
-        )
-        self.assertEqual(old_array[0], 0x85)
-        with self.assertRaises(AssertionError):
-            QR.mobile_abi.decode_account_export(old_array)
 
-    def test_required_identity_and_canonical_map_fail_closed(self):
-        _, offsets = QR.mobile_abi.decode_account_export(self.current)
         def byte_at(position, replacement):
             value = self.current[:position] + bytes([replacement]) + self.current[position + 1:]
             self.assertNotEqual(value, self.current)
@@ -172,14 +174,17 @@ class AccountExportContractTests(unittest.TestCase):
         for value in (
             self.current[:-1],
             self.current + b"\x00",
-            b"\xb8\x05" + self.current[1:],
-            byte_at(1, 1),
+            b"\x90\x00" + self.current[1:],  # overlong tag
+            b"\x10\x82\x00" + self.current[2:],  # overlong enum
+            b"\x10\xff\xff\xff\xff\x10" + self.current[2:],  # uint32 overflow
+            self.current[:2] * 2 + self.current[2:],  # duplicate network
+            self.current[:2] + b"\x18\x00" + self.current[2:],  # explicit default
             byte_at(offsets[0][0], 3),
             byte_at(offsets[1][0], 1),
             byte_at(offsets[2][0], 0),
-            byte_at(offsets[1][0] - 1, 2),
-            byte_at(offsets[4][0] - 1, 20),
-            b"\xa4" + self.current[offsets[0][1]:],
+            byte_at(offsets[1][0] - 1, 32),
+            byte_at(offsets[3][0] - 1, 58),
+            self.current[offsets[0][1]:],
         ):
             with self.subTest(value=value[:8].hex()), self.assertRaises(AssertionError):
                 QR.mobile_abi.decode_account_export(value)

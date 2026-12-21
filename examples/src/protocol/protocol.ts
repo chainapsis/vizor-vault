@@ -1,17 +1,19 @@
 /**
  * Vizor Vault wire protocol (`crates/vault-protocol`) in TypeScript.
  *
- * Implements exact canonical CBOR codecs, SHA-256 domain separation hashes,
- * and request/response binding verification for:
- *   - `vv-account`
- *   - `vv-round-request`
- *   - `vv-round-response`
+ * Implements exact canonical Protobuf codecs, SHA-256 domain separation hashes,
+ * binary QR framing, and request/response binding verification for:
+ *   - Account (kind 1)
+ *   - SigningRequest (kind 4)
+ *   - SigningResponse (kind 5)
  */
 
 import { sha256 } from '@noble/hashes/sha256';
-import { CborReader, CborWriter, decodeArraySlices, decodeIntKeyMap } from './cbor';
-import { UrEncoder, UrReassembler } from './ur';
+import { MessageKind, QrFrameEncoder, QrFrameReassembler } from './frame';
+import { ProtoError, ProtoReader, ProtoWriter, WIRE_BYTES, WIRE_VARINT } from './protobuf';
 import { decodeUfvk, deriveTransparentP2pkhAddress, verifyPqBindingSignature } from './zcash';
+
+export { MessageKind, QrFrameEncoder, QrFrameReassembler };
 
 const encoder = new TextEncoder();
 
@@ -20,12 +22,6 @@ export const HASH_DOMAINS = {
   REQUEST: encoder.encode('vizor-vault/request/v1\0'),
   INDEPENDENT_REQUEST: encoder.encode('vizor-vault/independent-request/v1\0'),
   PQ_KEYS: encoder.encode('VizorVault/PQKeys/v1'),
-} as const;
-
-export const UR_TYPES = {
-  ACCOUNT: 'vv-account',
-  ROUND_REQUEST: 'vv-round-request',
-  ROUND_RESPONSE: 'vv-round-response',
 } as const;
 
 export enum NetworkId {
@@ -109,11 +105,10 @@ export function computeAccountCommitment(
   accountIndex: number,
   canonicalUfvk: string
 ): Uint8Array {
-  const preimage = new CborWriter()
-    .array(3)
-    .uint(network)
-    .uint(accountIndex)
-    .text(canonicalUfvk)
+  const preimage = new ProtoWriter()
+    .uint32(1, network)
+    .uint32(2, accountIndex)
+    .string(3, canonicalUfvk)
     .finish();
   return domainHash(HASH_DOMAINS.ACCOUNT, preimage);
 }
@@ -127,12 +122,11 @@ export function computeRequestDigest(
   if (requestId.length !== 32) throw new Error('requestId must be 32 bytes');
   if (accountCommitment.length !== 32) throw new Error('accountCommitment must be 32 bytes');
   if (pczt.length === 0) throw new Error('PCZT cannot be empty');
-  const preimage = new CborWriter()
-    .array(4)
-    .bytes(requestId)
-    .uint(network)
-    .bytes(accountCommitment)
-    .bytes(pczt)
+  const preimage = new ProtoWriter()
+    .bytes(1, requestId)
+    .uint32(2, network)
+    .bytes(3, accountCommitment)
+    .bytes(4, pczt)
     .finish();
   return domainHash(HASH_DOMAINS.REQUEST, preimage);
 }
@@ -150,17 +144,17 @@ export function computeRoundDigest(
   accountCommitment: Uint8Array,
   children: readonly SigningRoundChild[]
 ): Uint8Array {
-  const w = new CborWriter()
-    .array(4)
-    .bytes(operationId)
-    .uint(network)
-    .bytes(accountCommitment)
-    .array(children.length);
+  const w = new ProtoWriter()
+    .bytes(1, operationId)
+    .uint32(2, network)
+    .bytes(3, accountCommitment);
   for (const child of children) {
-    w.array(3)
-      .uint(child.ordinal)
-      .bytes(child.requestId)
-      .bytes(child.requestDigest);
+    const childBytes = new ProtoWriter()
+      .uint32(1, child.ordinal)
+      .bytes(2, child.requestId)
+      .bytes(3, child.requestDigest)
+      .finish();
+    w.bytes(4, childBytes);
   }
   return domainHash(HASH_DOMAINS.INDEPENDENT_REQUEST, w.finish());
 }
@@ -188,38 +182,8 @@ export interface AccountExport {
   sampleUnifiedAddress?: string;
   /** True when loaded via the "Use sample Testnet account" fallback. */
   isSample?: boolean;
-  /** Exact canonical `vv-account` CBOR bytes for passing to the Phase 2 WASM engine. */
-  rawCbor?: Uint8Array;
-}
-
-function readRequired(map: Map<number, Uint8Array>, key: number): Uint8Array {
-  const val = map.get(key);
-  if (!val) throw new Error(`Missing required CBOR field ${key}`);
-  return val;
-}
-
-function readFixedBytes(raw: Uint8Array, expectedLen: number): Uint8Array {
-  const r = new CborReader(raw);
-  const b = r.bytes();
-  r.expectEnd();
-  if (b.length !== expectedLen) {
-    throw new Error(`Expected ${expectedLen} bytes, got ${b.length}`);
-  }
-  return b.slice();
-}
-
-function readUintField(raw: Uint8Array): number {
-  const r = new CborReader(raw);
-  const v = r.uint();
-  r.expectEnd();
-  return v;
-}
-
-function readTextField(raw: Uint8Array): string {
-  const r = new CborReader(raw);
-  const s = r.text();
-  r.expectEnd();
-  return s;
+  /** Exact canonical `Account` Protobuf bytes for passing to the Phase 2 WASM engine. */
+  rawProtobuf?: Uint8Array;
 }
 
 function parseNetwork(value: number): NetworkId {
@@ -228,32 +192,92 @@ function parseNetwork(value: number): NetworkId {
   throw new Error(`Unsupported network ID: ${value}`);
 }
 
-export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
+function expectWire(actual: number, expected: number, field: number): void {
+  if (actual !== expected) {
+    throw new ProtoError(`Wrong wire type ${actual} for field ${field}`);
+  }
+}
+
+function expectFixed(bytes: Uint8Array, len: number, label: string): Uint8Array {
+  if (bytes.length !== len) {
+    throw new ProtoError(`Expected ${len} bytes for ${label}, got ${bytes.length}`);
+  }
+  return bytes.slice();
+}
+
+export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
   if (body.length === 0 || body.length > 2048) {
     throw new Error('Account export exceeds 2048-byte bound');
   }
-  const fields = decodeIntKeyMap(body);
-  const network = parseNetwork(readUintField(readRequired(fields, 2)));
-  const accountIndex = readUintField(readRequired(fields, 3));
-  if (accountIndex !== 0) {
-    throw new Error(`Unsupported account index: ${accountIndex}`);
+  const r = new ProtoReader(body);
+  let lastField = 0;
+  let network: NetworkId | undefined;
+  let accountIndex = 0;
+  let seedFingerprint: Uint8Array | undefined;
+  let canonicalUfvk: string | undefined;
+  let accountCommitment: Uint8Array | undefined;
+  let displayName: string | undefined;
+  let rawPq: Uint8Array | undefined;
+  let rawPqSig: Uint8Array | undefined;
+
+  while (!r.done) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber <= lastField) {
+      throw new ProtoError(`Non-canonical field order: ${fieldNumber}`);
+    }
+    lastField = fieldNumber;
+    switch (fieldNumber) {
+      case 2:
+        expectWire(wireType, WIRE_VARINT, 2);
+        network = parseNetwork(r.readVarint());
+        break;
+      case 3:
+        expectWire(wireType, WIRE_VARINT, 3);
+        accountIndex = r.readVarint();
+        if (accountIndex === 0) throw new ProtoError('Non-canonical zero account_index');
+        break;
+      case 4:
+        expectWire(wireType, WIRE_BYTES, 4);
+        seedFingerprint = expectFixed(r.readBytes(), 32, 'seed_fingerprint');
+        break;
+      case 5:
+        expectWire(wireType, WIRE_BYTES, 5);
+        canonicalUfvk = r.readString();
+        break;
+      case 6:
+        expectWire(wireType, WIRE_BYTES, 6);
+        accountCommitment = expectFixed(r.readBytes(), 32, 'account_commitment');
+        break;
+      case 21:
+        expectWire(wireType, WIRE_BYTES, 21);
+        displayName = r.readString();
+        if (encoder.encode(displayName).length > 64) {
+          throw new Error('Account display name exceeds 64 bytes');
+        }
+        break;
+      case 23:
+        expectWire(wireType, WIRE_BYTES, 23);
+        rawPq = r.readBytes().slice();
+        break;
+      case 24:
+        expectWire(wireType, WIRE_BYTES, 24);
+        rawPqSig = expectFixed(r.readBytes(), 64, 'pq_binding_signature');
+        break;
+      default:
+        throw new ProtoError(`Unknown Account field ${fieldNumber}`);
+    }
   }
-  const seedFingerprint = readFixedBytes(readRequired(fields, 4), 32);
-  const canonicalUfvk = readTextField(readRequired(fields, 5));
-  const accountCommitment = readFixedBytes(readRequired(fields, 6), 32);
+  r.expectEnd();
+
+  if (network === undefined) throw new Error('Missing Account network');
+  if (accountIndex !== 0) throw new Error(`Unsupported account index: ${accountIndex}`);
+  if (!seedFingerprint) throw new Error('Missing Account seed_fingerprint');
+  if (!canonicalUfvk) throw new Error('Missing Account canonical_ufvk');
+  if (!accountCommitment) throw new Error('Missing Account account_commitment');
 
   const expectedCommitment = computeAccountCommitment(network, accountIndex, canonicalUfvk);
   if (!bytesEqual(accountCommitment, expectedCommitment)) {
     throw new Error('Account commitment digest mismatch');
-  }
-
-  let displayName: string | undefined;
-  const rawName = fields.get(21);
-  if (rawName) {
-    displayName = readTextField(rawName);
-    if (encoder.encode(displayName).length > 64) {
-      throw new Error('Account display name exceeds 64 bytes');
-    }
   }
 
   let derivedTransparentAddress: string | undefined;
@@ -268,25 +292,56 @@ export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
       );
     }
   } catch {
-    // Non-ZIP316 synthetic UFVKs (e.g. test fixtures) still decode cleanly at the wire layer.
+    // Synthetic test UFVKs still decode cleanly at the wire layer.
   }
 
   let pqKeys: AccountPqKeys | undefined;
-  const rawPq = fields.get(23);
-  const rawPqSig = fields.get(24);
   if (rawPq) {
     if (!rawPqSig) throw new Error('Missing PQ binding signature (field 24)');
-    const pqMap = decodeIntKeyMap(rawPq);
-    const scheme = readUintField(readRequired(pqMap, 1));
-    const profile = readUintField(readRequired(pqMap, 2));
-    const startIndex = readUintField(readRequired(pqMap, 3));
+    const pr = new ProtoReader(rawPq);
+    let lastPqField = 0;
+    let scheme = 0;
+    let profile = 0;
+    let startIndex = 0;
+    const publicKeys: Uint8Array[] = [];
+    while (!pr.done) {
+      const { fieldNumber, wireType } = pr.readTag();
+      if (fieldNumber < lastPqField || (fieldNumber === lastPqField && fieldNumber !== 4)) {
+        throw new ProtoError(`Non-canonical PqKeys field order: ${fieldNumber}`);
+      }
+      lastPqField = fieldNumber;
+      switch (fieldNumber) {
+        case 1:
+          expectWire(wireType, WIRE_VARINT, 1);
+          scheme = pr.readVarint();
+          if (scheme === 0) throw new ProtoError('Non-canonical zero scheme');
+          break;
+        case 2:
+          expectWire(wireType, WIRE_VARINT, 2);
+          profile = pr.readVarint();
+          if (profile === 0) throw new ProtoError('Non-canonical zero profile');
+          break;
+        case 3:
+          expectWire(wireType, WIRE_VARINT, 3);
+          startIndex = pr.readVarint();
+          if (startIndex === 0) throw new ProtoError('Non-canonical zero start_index');
+          break;
+        case 4:
+          expectWire(wireType, WIRE_BYTES, 4);
+          if (publicKeys.length >= MAX_PQ_KEYS) {
+            throw new Error('PQ key list exceeds limit');
+          }
+          publicKeys.push(expectFixed(pr.readBytes(), PQ_PUBLIC_KEY_BYTES, 'pq_public_key'));
+          break;
+        default:
+          throw new ProtoError(`Unknown PqKeys field ${fieldNumber}`);
+      }
+    }
+    pr.expectEnd();
     if (scheme !== 1 || profile !== 0 || startIndex !== 0) {
       throw new Error('Unsupported PQ key parameters');
     }
-    const keySlices = decodeArraySlices(readRequired(pqMap, 4), MAX_PQ_KEYS);
-    if (keySlices.length === 0) throw new Error('Empty PQ key list');
-    const publicKeys = keySlices.map((s) => readFixedBytes(s, PQ_PUBLIC_KEY_BYTES));
-    const bindingSignature = readFixedBytes(rawPqSig, 64);
+    if (publicKeys.length === 0) throw new Error('Empty PQ key list');
 
     let bindingVerified: boolean | null = null;
     if (transparentPubKey) {
@@ -297,7 +352,7 @@ export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
       preimage.set(accountCommitment, HASH_DOMAINS.PQ_KEYS.length);
       preimage.set(rawPq, HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length);
       const digest = sha256(preimage);
-      bindingVerified = verifyPqBindingSignature(digest, bindingSignature, transparentPubKey);
+      bindingVerified = verifyPqBindingSignature(digest, rawPqSig, transparentPubKey);
     }
 
     pqKeys = {
@@ -305,7 +360,7 @@ export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
       profile,
       startIndex,
       publicKeys,
-      bindingSignature,
+      bindingSignature: rawPqSig,
       bindingVerified,
     };
   } else if (rawPqSig) {
@@ -321,17 +376,17 @@ export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
     displayName,
     pqKeys,
     derivedTransparentAddress,
-    rawCbor: body.slice(),
+    rawProtobuf: body.slice(),
   };
 }
 
-export function decodeAccountExportUr(ur: string): AccountExport {
-  const reassembler = new UrReassembler([UR_TYPES.ACCOUNT]);
-  const res = reassembler.receive(ur);
+export function decodeAccountExportFrame(frame: Uint8Array): AccountExport {
+  const reassembler = new QrFrameReassembler([MessageKind.Account]);
+  const res = reassembler.receive(frame);
   if (res.status !== 'complete' || !res.payload) {
-    throw new Error('Account UR is multi-part; feed all fragments through UrReassembler');
+    throw new Error('Account QR is multi-part; feed all frames through QrFrameReassembler');
   }
-  return decodeAccountExportCbor(res.payload);
+  return decodeAccountExportProtobuf(res.payload);
 }
 
 export interface SigningRoundRequest {
@@ -382,49 +437,109 @@ export function createSigningRoundRequest(params: {
   };
 }
 
-export function encodeSigningRoundRequestCbor(req: SigningRoundRequest): Uint8Array {
-  const w = new CborWriter()
-    .map(4)
-    .uint(2)
-    .bytes(req.operationId)
-    .uint(3)
-    .uint(req.network)
-    .uint(4)
-    .bytes(req.accountCommitment)
-    .uint(9)
-    .array(req.children.length);
+export function encodeSigningRoundRequestProtobuf(req: SigningRoundRequest): Uint8Array {
+  const w = new ProtoWriter()
+    .bytes(2, req.operationId)
+    .uint32(3, req.network)
+    .bytes(4, req.accountCommitment);
 
   for (const child of req.children) {
-    w.map(4)
-      .uint(1)
-      .uint(child.ordinal)
-      .uint(2)
-      .bytes(child.requestId)
-      .uint(3)
-      .bytes(child.pczt)
-      .uint(4)
-      .bytes(child.requestDigest);
+    const childBytes = new ProtoWriter()
+      .uint32(1, child.ordinal)
+      .bytes(2, child.requestId)
+      .bytes(3, child.pczt)
+      .bytes(4, child.requestDigest)
+      .finish();
+    w.bytes(9, childBytes);
   }
   return w.finish();
 }
 
-export function decodeSigningRoundRequestCbor(body: Uint8Array): SigningRoundRequest {
-  const fields = decodeIntKeyMap(body);
-  const operationId = readFixedBytes(readRequired(fields, 2), 32);
-  const network = parseNetwork(readUintField(readRequired(fields, 3)));
-  const accountCommitment = readFixedBytes(readRequired(fields, 4), 32);
-  const childSlices = decodeArraySlices(readRequired(fields, 9), MAX_MEMBERS);
-  if (childSlices.length === 0) throw new Error('Signing round request has no members');
+export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoundRequest {
+  const r = new ProtoReader(body);
+  let lastField = 0;
+  let operationId: Uint8Array | undefined;
+  let network: NetworkId | undefined;
+  let accountCommitment: Uint8Array | undefined;
+  const rawChildren: Uint8Array[] = [];
 
-  const children: SigningRoundChild[] = childSlices.map((slice, idx) => {
-    const cf = decodeIntKeyMap(slice);
-    const ordinal = readUintField(readRequired(cf, 1));
+  while (!r.done) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber < lastField || (fieldNumber === lastField && fieldNumber !== 9)) {
+      throw new ProtoError(`Non-canonical SigningRequest field order: ${fieldNumber}`);
+    }
+    lastField = fieldNumber;
+    switch (fieldNumber) {
+      case 2:
+        expectWire(wireType, WIRE_BYTES, 2);
+        operationId = expectFixed(r.readBytes(), 32, 'operation_id');
+        break;
+      case 3:
+        expectWire(wireType, WIRE_VARINT, 3);
+        network = parseNetwork(r.readVarint());
+        break;
+      case 4:
+        expectWire(wireType, WIRE_BYTES, 4);
+        accountCommitment = expectFixed(r.readBytes(), 32, 'account_commitment');
+        break;
+      case 9:
+        expectWire(wireType, WIRE_BYTES, 9);
+        if (rawChildren.length >= MAX_MEMBERS) throw new Error('Too many request members');
+        rawChildren.push(r.readBytes());
+        break;
+      default:
+        throw new ProtoError(`Unknown SigningRequest field ${fieldNumber}`);
+    }
+  }
+  r.expectEnd();
+
+  if (!operationId) throw new Error('Missing SigningRequest operation_id');
+  if (network === undefined) throw new Error('Missing SigningRequest network');
+  if (!accountCommitment) throw new Error('Missing SigningRequest account_commitment');
+  if (rawChildren.length === 0) throw new Error('Signing round request has no members');
+
+  const children: SigningRoundChild[] = rawChildren.map((slice, idx) => {
+    const cr = new ProtoReader(slice);
+    let lastChildField = 0;
+    let ordinal = 0;
+    let requestId: Uint8Array | undefined;
+    let pczt: Uint8Array | undefined;
+    let requestDigest: Uint8Array | undefined;
+
+    while (!cr.done) {
+      const { fieldNumber, wireType } = cr.readTag();
+      if (fieldNumber <= lastChildField) {
+        throw new ProtoError(`Non-canonical Transaction field order: ${fieldNumber}`);
+      }
+      lastChildField = fieldNumber;
+      switch (fieldNumber) {
+        case 1:
+          expectWire(wireType, WIRE_VARINT, 1);
+          ordinal = cr.readVarint();
+          if (ordinal === 0) throw new ProtoError('Non-canonical zero ordinal');
+          break;
+        case 2:
+          expectWire(wireType, WIRE_BYTES, 2);
+          requestId = expectFixed(cr.readBytes(), 32, 'request_id');
+          break;
+        case 3:
+          expectWire(wireType, WIRE_BYTES, 3);
+          pczt = cr.readBytes().slice();
+          break;
+        case 4:
+          expectWire(wireType, WIRE_BYTES, 4);
+          requestDigest = expectFixed(cr.readBytes(), 32, 'request_digest');
+          break;
+        default:
+          throw new ProtoError(`Unknown Transaction field ${fieldNumber}`);
+      }
+    }
+    cr.expectEnd();
+
     if (ordinal !== idx) throw new Error(`Non-canonical child ordinal ${ordinal}`);
-    const requestId = readFixedBytes(readRequired(cf, 2), 32);
-    const pcztReader = new CborReader(readRequired(cf, 3));
-    const pczt = pcztReader.bytes().slice();
-    pcztReader.expectEnd();
-    const requestDigest = readFixedBytes(readRequired(cf, 4), 32);
+    if (!requestId) throw new Error('Missing Transaction request_id');
+    if (!pczt || pczt.length === 0) throw new Error('Missing Transaction pczt');
+    if (!requestDigest) throw new Error('Missing Transaction request_digest');
     const expected = computeRequestDigest(requestId, network, accountCommitment, pczt);
     if (!bytesEqual(requestDigest, expected)) {
       throw new Error('Child request digest mismatch');
@@ -436,12 +551,12 @@ export function decodeSigningRoundRequestCbor(body: Uint8Array): SigningRoundReq
   return { operationId, network, accountCommitment, children, roundDigest };
 }
 
-export function createRequestUrEncoder(
+export function createRequestFrameEncoder(
   req: SigningRoundRequest,
   maxFragmentBytes: number
-): UrEncoder {
-  const body = encodeSigningRoundRequestCbor(req);
-  return new UrEncoder(UR_TYPES.ROUND_REQUEST, body, maxFragmentBytes);
+): QrFrameEncoder {
+  const body = encodeSigningRoundRequestProtobuf(req);
+  return new QrFrameEncoder(MessageKind.RoundRequest, body, maxFragmentBytes);
 }
 
 export interface ActionSignature {
@@ -460,34 +575,122 @@ export interface SigningRoundResponse {
   saplingProofKeys: { scope: number; key: Uint8Array }[];
 }
 
-export function decodeSigningRoundResponseCbor(body: Uint8Array): SigningRoundResponse {
-  const fields = decodeIntKeyMap(body);
-  const operationId = readFixedBytes(readRequired(fields, 2), 32);
-  const network = parseNetwork(readUintField(readRequired(fields, 3)));
-  const accountCommitment = readFixedBytes(readRequired(fields, 4), 32);
-  const roundDigest = readFixedBytes(readRequired(fields, 7), 32);
-  const aggregateReviewHash = readFixedBytes(readRequired(fields, 8), 32);
+export function decodeSigningRoundResponseProtobuf(body: Uint8Array): SigningRoundResponse {
+  const r = new ProtoReader(body);
+  let lastField = 0;
+  let operationId: Uint8Array | undefined;
+  let network: NetworkId | undefined;
+  let accountCommitment: Uint8Array | undefined;
+  let roundDigest: Uint8Array | undefined;
+  let aggregateReviewHash: Uint8Array | undefined;
+  const rawMembers: Uint8Array[] = [];
+  const rawProofKeys: Uint8Array[] = [];
 
-  const memberSlices = decodeArraySlices(readRequired(fields, 10), MAX_MEMBERS);
-  if (memberSlices.length === 0) throw new Error('Empty response member list');
+  while (!r.done) {
+    const { fieldNumber, wireType } = r.readTag();
+    const repeatable = fieldNumber === 10 || fieldNumber === 11;
+    if (fieldNumber < lastField || (fieldNumber === lastField && !repeatable)) {
+      throw new ProtoError(`Non-canonical SigningResponse field order: ${fieldNumber}`);
+    }
+    lastField = fieldNumber;
+    switch (fieldNumber) {
+      case 2:
+        expectWire(wireType, WIRE_BYTES, 2);
+        operationId = expectFixed(r.readBytes(), 32, 'operation_id');
+        break;
+      case 3:
+        expectWire(wireType, WIRE_VARINT, 3);
+        network = parseNetwork(r.readVarint());
+        break;
+      case 4:
+        expectWire(wireType, WIRE_BYTES, 4);
+        accountCommitment = expectFixed(r.readBytes(), 32, 'account_commitment');
+        break;
+      case 7:
+        expectWire(wireType, WIRE_BYTES, 7);
+        roundDigest = expectFixed(r.readBytes(), 32, 'round_digest');
+        break;
+      case 8:
+        expectWire(wireType, WIRE_BYTES, 8);
+        aggregateReviewHash = expectFixed(r.readBytes(), 32, 'aggregate_review_hash');
+        break;
+      case 10:
+        expectWire(wireType, WIRE_BYTES, 10);
+        if (rawMembers.length >= MAX_MEMBERS) throw new Error('Too many response members');
+        rawMembers.push(r.readBytes());
+        break;
+      case 11:
+        expectWire(wireType, WIRE_BYTES, 11);
+        if (rawProofKeys.length >= 2) throw new Error('Too many Sapling proof keys');
+        rawProofKeys.push(r.readBytes());
+        break;
+      default:
+        throw new ProtoError(`Unknown SigningResponse field ${fieldNumber}`);
+    }
+  }
+  r.expectEnd();
 
-  const children: ActionSignature[][] = memberSlices.map((memberSlice) => {
-    const sigSlices = decodeArraySlices(memberSlice, MAX_ACTION_SIGNATURES);
-    if (sigSlices.length === 0) throw new Error('Empty member signature list');
+  if (!operationId) throw new Error('Missing SigningResponse operation_id');
+  if (network === undefined) throw new Error('Missing SigningResponse network');
+  if (!accountCommitment) throw new Error('Missing SigningResponse account_commitment');
+  if (!roundDigest) throw new Error('Missing SigningResponse round_digest');
+  if (!aggregateReviewHash) throw new Error('Missing SigningResponse aggregate_review_hash');
+  if (rawMembers.length === 0) throw new Error('Empty response member list');
+
+  const children: ActionSignature[][] = rawMembers.map((memberSlice) => {
+    const mr = new ProtoReader(memberSlice);
+    let lastMemberField = 0;
+    let pools: number[] | undefined;
+    let actionIndices: number[] | undefined;
+    const signatures: Uint8Array[] = [];
+
+    while (!mr.done) {
+      const { fieldNumber, wireType } = mr.readTag();
+      if (fieldNumber < lastMemberField || (fieldNumber === lastMemberField && fieldNumber !== 3)) {
+        throw new ProtoError(`Non-canonical Member field order: ${fieldNumber}`);
+      }
+      lastMemberField = fieldNumber;
+      switch (fieldNumber) {
+        case 1:
+          expectWire(wireType, WIRE_BYTES, 1);
+          pools = mr.readPackedUint32();
+          break;
+        case 2:
+          expectWire(wireType, WIRE_BYTES, 2);
+          actionIndices = mr.readPackedUint32();
+          break;
+        case 3:
+          expectWire(wireType, WIRE_BYTES, 3);
+          if (signatures.length >= MAX_ACTION_SIGNATURES) {
+            throw new Error('Too many member signatures');
+          }
+          signatures.push(mr.readBytes().slice());
+          break;
+        default:
+          throw new ProtoError(`Unknown Member field ${fieldNumber}`);
+      }
+    }
+    mr.expectEnd();
+
+    if (!pools || !actionIndices || pools.length === 0) {
+      throw new Error('Empty member signature list');
+    }
+    if (pools.length !== actionIndices.length || pools.length !== signatures.length) {
+      throw new Error('Mismatched member signature list lengths');
+    }
+
     let prevPool = -1;
     let prevAction = -1;
-    return sigSlices.map((sigSlice) => {
-      const r = new CborReader(sigSlice);
-      if (r.array() !== 3) throw new Error('Invalid action signature tuple');
-      const poolVal = r.uint();
+    return pools.map((poolVal, idx) => {
       if (poolVal < 1 || poolVal > 5) throw new Error(`Unsupported pool ID: ${poolVal}`);
       const pool = poolVal as PoolId;
-      const actionIndex = r.uint();
-      const signature = r.bytes().slice();
-      r.expectEnd();
+      const actionIndex = actionIndices[idx];
+      const signature = signatures[idx];
       const expectedLen = poolSignatureBytes(pool);
       if (signature.length !== expectedLen) {
-        throw new Error(`Expected ${expectedLen}-byte signature for ${poolLabel(pool)}, got ${signature.length}`);
+        throw new Error(
+          `Expected ${expectedLen}-byte signature for ${poolLabel(pool)}, got ${signature.length}`
+        );
       }
       if (pool < prevPool || (pool === prevPool && actionIndex <= prevAction)) {
         throw new Error('Non-canonical action signature ordering');
@@ -498,19 +701,35 @@ export function decodeSigningRoundResponseCbor(body: Uint8Array): SigningRoundRe
     });
   });
 
-  const saplingProofKeys: { scope: number; key: Uint8Array }[] = [];
-  const rawProofKeys = fields.get(11);
-  if (rawProofKeys) {
-    const entries = decodeArraySlices(rawProofKeys, 2);
-    for (const entry of entries) {
-      const r = new CborReader(entry);
-      if (r.array() !== 2) throw new Error('Invalid Sapling proof key tuple');
-      const scope = r.uint();
-      const key = r.bytes().slice();
-      r.expectEnd();
-      saplingProofKeys.push({ scope, key });
+  const saplingProofKeys: { scope: number; key: Uint8Array }[] = rawProofKeys.map((entry) => {
+    const kr = new ProtoReader(entry);
+    let lastKeyField = 0;
+    let scope = 0;
+    let key: Uint8Array | undefined;
+    while (!kr.done) {
+      const { fieldNumber, wireType } = kr.readTag();
+      if (fieldNumber <= lastKeyField) {
+        throw new ProtoError(`Non-canonical ProofKey field order: ${fieldNumber}`);
+      }
+      lastKeyField = fieldNumber;
+      switch (fieldNumber) {
+        case 1:
+          expectWire(wireType, WIRE_VARINT, 1);
+          scope = kr.readVarint();
+          if (scope === 0) throw new ProtoError('Non-canonical zero scope');
+          break;
+        case 2:
+          expectWire(wireType, WIRE_BYTES, 2);
+          key = kr.readBytes().slice();
+          break;
+        default:
+          throw new ProtoError(`Unknown ProofKey field ${fieldNumber}`);
+      }
     }
-  }
+    kr.expectEnd();
+    if (!key) throw new Error('Missing ProofKey bytes');
+    return { scope, key };
+  });
 
   return {
     operationId,
@@ -523,34 +742,32 @@ export function decodeSigningRoundResponseCbor(body: Uint8Array): SigningRoundRe
   };
 }
 
-export function encodeSigningRoundResponseCbor(resp: SigningRoundResponse): Uint8Array {
-  const mapCount = resp.saplingProofKeys.length > 0 ? 7 : 6;
-  const w = new CborWriter()
-    .map(mapCount)
-    .uint(2)
-    .bytes(resp.operationId)
-    .uint(3)
-    .uint(resp.network)
-    .uint(4)
-    .bytes(resp.accountCommitment)
-    .uint(7)
-    .bytes(resp.roundDigest)
-    .uint(8)
-    .bytes(resp.aggregateReviewHash)
-    .uint(10)
-    .array(resp.children.length);
+export function encodeSigningRoundResponseProtobuf(resp: SigningRoundResponse): Uint8Array {
+  const w = new ProtoWriter()
+    .bytes(2, resp.operationId)
+    .uint32(3, resp.network)
+    .bytes(4, resp.accountCommitment)
+    .bytes(7, resp.roundDigest)
+    .bytes(8, resp.aggregateReviewHash);
 
   for (const sigs of resp.children) {
-    w.array(sigs.length);
+    const mw = new ProtoWriter()
+      .packedUint32(
+        1,
+        sigs.map((s) => s.pool)
+      )
+      .packedUint32(
+        2,
+        sigs.map((s) => s.actionIndex)
+      );
     for (const sig of sigs) {
-      w.array(3).uint(sig.pool).uint(sig.actionIndex).bytes(sig.signature);
+      mw.bytes(3, sig.signature);
     }
+    w.bytes(10, mw.finish());
   }
-  if (resp.saplingProofKeys.length > 0) {
-    w.uint(11).array(resp.saplingProofKeys.length);
-    for (const k of resp.saplingProofKeys) {
-      w.array(2).uint(k.scope).bytes(k.key);
-    }
+  for (const k of resp.saplingProofKeys) {
+    const kw = new ProtoWriter().uint32(1, k.scope).bytes(2, k.key).finish();
+    w.bytes(11, kw);
   }
   return w.finish();
 }
@@ -577,7 +794,6 @@ export function verifySigningRoundResponse(
   const reviewHashHex = bytesToHex(response.aggregateReviewHash);
   const accountShortId = bytesToHex(response.accountCommitment).slice(0, 8);
 
-  // Hash all canonical signature bytes for a concise verification digest
   const sigChunks: Uint8Array[] = [];
   const poolsSet = new Set<string>();
   let totalLen = 0;

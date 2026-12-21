@@ -338,7 +338,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertIn(f"VaultTests/{selector[1]}()", MODULE.NATIVE_WORK_TESTS)
         source = (MODULE.ROOT / "app/ios/RunnerTests/VaultTests.swift").read_text()
         body = source.split(f"func {selector[1]}(", 1)[1].split("\n  func ", 1)[0]
-        self.assertIn('"native-pairing-qr-evidence.json"', body)
+        self.assertIn('"native-pairing-qr-evidence.bin"', body)
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         self.assertFalse(set(MODULE.REQUIRED_TESTS) - self.selectors)
@@ -400,7 +400,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):
         response = b"canonical response from XCTest"
         with tempfile.TemporaryDirectory() as temporary:
-            artifact = Path(temporary) / "response.cbor"
+            artifact = Path(temporary) / "response.pb"
             with mock.patch.object(MODULE.subprocess, "run") as run:
                 MODULE.verify_response(response, artifact, "mainnet")
 

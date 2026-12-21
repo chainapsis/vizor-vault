@@ -156,7 +156,7 @@ def unpacked_apk_bytes(path: Path) -> bytes:
 
 
 def verify_compiled_account(apk: Path, expected: bytes) -> None:
-    name = "assets/native-vault/compiled-account-export.cbor"
+    name = "assets/native-vault/compiled-account-export.pb"
     with zipfile.ZipFile(apk) as archive:
         matches = [entry for entry in archive.infolist() if entry.filename == name]
         if len(matches) != 1 or not 1 <= matches[0].file_size <= 4096 or archive.read(matches[0]) != expected:
@@ -386,7 +386,7 @@ def main() -> None:
     oracle = output / "public-oracle"
     oracle.mkdir(parents=True, exist_ok=True)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-compiled-account-fixture", oracle])
-    compiled_account = (oracle / "compiled-account-export.cbor").read_bytes()
+    compiled_account = (oracle / "compiled-account-export.pb").read_bytes()
     verify_compiled_account(e2e_apk, compiled_account)
     receive_address_asset = verify_receive_address_asset(e2e_apk)
 
@@ -424,7 +424,7 @@ def main() -> None:
         pids.append(parsed["pid"])
         qr = output / f"{phase}-account-qr"
         qr.mkdir(parents=True, exist_ok=True)
-        account_path = qr / "account-export.cbor"
+        account_path = qr / "account-export.pb"
         account_path.write_bytes(account)
         decoded_frames = []
         for frame in range(1, expected_frame_count + 1):

@@ -28,7 +28,8 @@ use transparent::{
     pq::{ParameterSet, single_key},
 };
 use vault_protocol::{
-    AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
+    AccountExport, Message, MessageKind, NetworkId, PoolId, QrReassembler, ReceiveStatus,
+    RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     pq_keys::PQ_PUBLIC_KEY_BYTES,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
@@ -85,26 +86,20 @@ pub fn derive_unified_address_from_account(input: &[u8]) -> Result<String, Strin
 }
 
 fn decode_account(input: &[u8]) -> Result<AccountExport, String> {
-    let cbor = if let Ok(text) = std::str::from_utf8(input) {
-        let trimmed = text.trim();
-        if trimmed.to_ascii_lowercase().starts_with("ur:") {
-            let mut rx = vault_protocol::UrReassembler::new_untimed();
-            match rx.receive(trimmed, std::time::Duration::ZERO) {
-                Ok(vault_protocol::ReceiveStatus::Complete(Message::AccountExport(acct))) => {
-                    return Ok(acct);
-                }
-                Ok(_) => return Err("Expected single-part vv-account UR".into()),
-                Err(e) => return Err(format!("Invalid vv-account UR: {e:?}")),
+    if input.starts_with(&[8, 1, 16, MessageKind::Account as u8]) {
+        let mut rx = QrReassembler::new_untimed();
+        match rx.receive(input, std::time::Duration::ZERO) {
+            Ok(ReceiveStatus::Complete(Message::AccountExport(acct))) => {
+                return Ok(acct);
             }
+            Ok(_) => return Err("Expected single-part Account QR frame".into()),
+            Err(e) => return Err(format!("Invalid Account QR frame: {e:?}")),
         }
-        input
-    } else {
-        input
-    };
-    match Message::decode_for_ur_type(UrMessageType::Account.as_str(), cbor) {
+    }
+    match Message::decode_for_kind(MessageKind::Account, input) {
         Ok(Message::AccountExport(acct)) => Ok(acct),
-        Ok(_) => Err("Decoded message is not vv-account".into()),
-        Err(e) => Err(format!("Invalid vv-account CBOR: {e:?}")),
+        Ok(_) => Err("Decoded message is not Account".into()),
+        Err(e) => Err(format!("Invalid Account Protobuf: {e:?}")),
     }
 }
 
@@ -1486,5 +1481,140 @@ mod tests {
             "unexpected reason: {:?}",
             partial_res.reason
         );
+    }
+
+    #[test]
+    fn demo_fixtures_match_binary_qr_frames() {
+        use vault_core::{signing_round_verification::SigningRoundLimits, spend::SpendPolicy};
+        use vault_protocol::QrFrameEncoder;
+        use vault_store::native_vault::VaultDraft;
+
+        let fixtures_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
+        let update = std::env::var_os("UPDATE_DEMO_FIXTURES").is_some();
+
+        for (name, network, quantum) in [
+            ("mainnet-ironwood", NetworkId::Mainnet, false),
+            ("testnet-quantum", NetworkId::Testnet, true),
+        ] {
+            let restore = || {
+                let mut words = [0; 24];
+                words[23] = 102;
+                VaultDraft::restore_for_network(&words, network)
+                    .unwrap()
+                    .complete_restore()
+                    .unwrap()
+            };
+            let identity = restore().process_viewing_identity().unwrap();
+            let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
+            let export = identity.account_export().unwrap().with_pq_keys(keys);
+            let account_pb = Message::AccountExport(export).encode().unwrap();
+            let addr = derive_unified_address_from_account(&account_pb).unwrap();
+
+            let built = if quantum {
+                build_quantum_request(&account_pb, 25_000_000, "").unwrap()
+            } else {
+                build_orchard_request(&account_pb, 25_000_000, "Vizor Vault demo", false).unwrap()
+            };
+            let req_pb = hex::decode(&built.request_cbor_hex).unwrap();
+            let request = SigningRoundRequest::decode(&req_pb).unwrap();
+            let branch = vault_core::SupportedConsensusBranch::from_pczt(
+                request.children()[0].request().pczt(),
+                vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+            )
+            .unwrap();
+            let policy = SpendPolicy::provisional_exact(network, branch);
+            let limits = SigningRoundLimits::for_signing_request().unwrap();
+            let prepared = identity
+                .prepare_signing_request(policy, request.clone(), limits)
+                .unwrap();
+            let binding = prepared.review().binding();
+            let operation = prepared.approve(binding).unwrap();
+            let lease = *operation.lease_bytes();
+            let signed = restore().finish_signing_round(operation, &lease).unwrap();
+
+            let req_enc = QrFrameEncoder::for_signing_round_request(&request, 360).unwrap();
+            let req_frames: Vec<String> = (1..=req_enc.fragment_count() as u32)
+                .map(|seq| hex::encode(req_enc.frame_with_sequence(seq).unwrap().as_slice()))
+                .collect();
+            let resp_enc = QrFrameEncoder::for_signing_round_response(
+                signed.response(),
+                vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+            )
+            .unwrap();
+            let resp_frames: Vec<String> = (1..=resp_enc.fragment_count() as u32)
+                .map(|seq| hex::encode(resp_enc.frame_with_sequence(seq).unwrap().as_slice()))
+                .collect();
+
+            let payload = serde_json::json!({
+                "account": hex::encode(&account_pb),
+                "addr": addr,
+                "req": req_frames,
+                "resp": resp_frames,
+            });
+            let expected = serde_json::to_string_pretty(&payload).unwrap() + "\n";
+            let path = fixtures_dir.join(format!("{name}.json"));
+            if update {
+                std::fs::write(&path, &expected).unwrap();
+            } else {
+                use vault_protocol::signing_round::{
+                    SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+                    SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
+                };
+                let disk: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                assert_eq!(disk["account"].as_str().unwrap(), hex::encode(&account_pb));
+                assert_eq!(disk["addr"].as_str().unwrap(), addr);
+
+                let mut req_rx = SigningRoundRequestReassembler::new_untimed();
+                let mut reassembled_req = None;
+                for frame_hex in disk["req"].as_array().unwrap() {
+                    let frame = hex::decode(frame_hex.as_str().unwrap()).unwrap();
+                    if let SigningRoundRequestReceiveStatus::Complete(r) =
+                        req_rx.receive(&frame, std::time::Duration::ZERO).unwrap()
+                    {
+                        reassembled_req = Some(*r);
+                    }
+                }
+                let reassembled_req = reassembled_req.expect("fixture req frames must reassemble");
+                let mut resp_rx = SigningRoundResponseReassembler::for_pending_untimed(quantum);
+                let mut reassembled_resp = None;
+                for frame_hex in disk["resp"].as_array().unwrap() {
+                    let frame = hex::decode(frame_hex.as_str().unwrap()).unwrap();
+                    if let SigningRoundResponseReceiveStatus::Complete(r) =
+                        resp_rx.receive(&frame, std::time::Duration::ZERO).unwrap()
+                    {
+                        reassembled_resp = Some(*r);
+                    }
+                }
+                let reassembled_resp =
+                    reassembled_resp.expect("fixture resp frames must reassemble");
+                let verifier = vault_core::signing_round_verification::prepare_request(
+                    identity.signing_account(),
+                    policy,
+                    reassembled_req.clone(),
+                    SigningRoundLimits::for_signing_request().unwrap(),
+                )
+                .unwrap();
+                let resp_bytes = reassembled_resp.encode().unwrap();
+                verifier.verify_response(&resp_bytes).unwrap();
+                let expected_pk = decode_account(&account_pb)
+                    .unwrap()
+                    .pq_keys
+                    .as_ref()
+                    .map(|k| k.public_keys()[0]);
+                let verified = verify_round_response(
+                    &reassembled_req.encode().unwrap(),
+                    &resp_bytes,
+                    expected_pk.as_ref(),
+                )
+                .unwrap();
+                assert!(
+                    verified.ok && verified.crypto_verified,
+                    "{:?}",
+                    verified.reason
+                );
+            }
+        }
     }
 }

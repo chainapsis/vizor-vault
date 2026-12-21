@@ -23,7 +23,7 @@ def evidence():
         item=MANIFEST['recovery'] if name.endswith('-recovery') else specs[name]
         review=item['expectedPacketCategory']=='review'
         cases.append(dict(id=name,ownerHandle=f'{index+1:064x}',nativeResponses=item['deliveredAttempts'],
-            acceptedAttempts=item['acceptedAttempts'],acceptedCumulativeBytes=item['acceptedCumulativeBytes'],
+            acceptedAttempts=item['acceptedAttempts'],acceptedCumulativeCost=item['acceptedCumulativeCost'],
             nativeTerminal='native' if item['expectedTerminal']=='invalid_input' else item['expectedTerminal'],nativeResponsesValidated=True,errorCopyObserved=not review,
             reviewMatchedExpected=review,expectedReviewSha256=item['expectedReviewSha256'],authenticationEvents=0,
             runtime=dict(requestOwnersAfter=0,cameraOwnersAfter=0,reviewProtectedReads=0,signProtectedReads=0,
@@ -53,7 +53,7 @@ class VerifierTests(unittest.TestCase):
         value=evidence();value['cases'][3]['nativeTerminal']='invalid_input';self.reject(value)
         value=evidence();value['cases'][1]['nativeTerminal']='native';self.reject(value)
     def test_rejects_premature_terminal_or_incorrect_bytes(self):
-        for field in ('nativeResponses','acceptedAttempts','acceptedCumulativeBytes'):
+        for field in ('nativeResponses','acceptedAttempts','acceptedCumulativeCost'):
             value=evidence();value['cases'][1][field]-=1;self.reject(value)
     def test_rejects_protected_access_signing_render_or_leaked_owner_on_rejection(self):
         for field in ('requestOwnersAfter','cameraOwnersAfter','reviewProtectedReads','signProtectedReads','finishCalls','renderCalls'):

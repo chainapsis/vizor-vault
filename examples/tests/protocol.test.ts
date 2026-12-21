@@ -1,34 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MessageKind,
   NetworkId,
   PoolId,
-  UR_TYPES,
+  QrFrameEncoder,
+  QrFrameReassembler,
   bytesToHex,
   computeAccountCommitment,
   computeRequestDigest,
-  createRequestUrEncoder,
-  decodeAccountExportUr,
-  decodeSigningRoundRequestCbor,
-  decodeSigningRoundResponseCbor,
-  encodeSigningRoundRequestCbor,
-  encodeSigningRoundResponseCbor,
+  createRequestFrameEncoder,
+  decodeAccountExportFrame,
+  decodeSigningRoundRequestProtobuf,
+  decodeSigningRoundResponseProtobuf,
+  encodeSigningRoundRequestProtobuf,
+  encodeSigningRoundResponseProtobuf,
   hexToBytes,
   verifySigningRoundResponse,
 } from '../src/protocol/protocol';
 import {
-  SAMPLE_TESTNET_ACCOUNT_UR,
+  SAMPLE_TESTNET_ACCOUNT_FRAME_HEX,
   buildDemoSigningRequest,
   buildSimulatedResponse,
   loadSampleTestnetAccount,
 } from '../src/protocol/sample';
-import { UrEncoder, UrReassembler } from '../src/protocol/ur';
 import { decodeUfvk, deriveTransparentP2pkhAddress } from '../src/protocol/zcash';
 
 describe('vault-protocol hash domain vectors', () => {
   it('matches crates/vault-protocol/src/hash_domains.rs exact SHA-256 test vectors', () => {
     const account = computeAccountCommitment(NetworkId.Mainnet, 0, 'public-ufvk');
     expect(bytesToHex(account)).toBe(
-      '901551c7a16df0eccfe97c7bcbd8728cb4758ce2f66d6296e4a949dca893f4b2'
+      '1173c2a94f04d9da136f0a4fd30eedc89940404a42d04444afa103deee958215'
     );
 
     const requestId = new Uint8Array(32).fill(0x11);
@@ -39,18 +40,18 @@ describe('vault-protocol hash domain vectors', () => {
       new Uint8Array([0x42])
     );
     expect(bytesToHex(request)).toBe(
-      '54de78e7cd14878978e6768ae21f37993ae77a21a2279194c025deff8dc3dc32'
+      'ea033f0c90bc1446c6ea5a20e1e7f49cb9ce9ec2620eb14d832427d93b88844b'
     );
   });
 });
 
-describe('vv-account real fixture decode & ZIP-316 UFVK', () => {
-  it('decodes fixtures/companion-account/vectors.json single_ur and verifies commitment', () => {
-    const account = decodeAccountExportUr(SAMPLE_TESTNET_ACCOUNT_UR);
+describe('Account binary frame fixture decode & ZIP-316 UFVK', () => {
+  it('decodes fixtures/companion-account/vectors.json binary frame and verifies commitment', () => {
+    const account = decodeAccountExportFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
     expect(account.network).toBe(NetworkId.Testnet);
     expect(account.accountIndex).toBe(0);
     expect(bytesToHex(account.accountCommitment)).toBe(
-      'f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af'
+      '88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672'
     );
     expect(bytesToHex(account.seedFingerprint)).toBe(
       'e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc'
@@ -69,8 +70,8 @@ describe('vv-account real fixture decode & ZIP-316 UFVK', () => {
   });
 });
 
-describe('BCR-2020-005 UR multi-part fountain encode/decode', () => {
-  it('round-trips multi-part vv-round-request across Low/Med/High densities', () => {
+describe('Binary QR frame multi-part Cauchy RS encode/decode', () => {
+  it('round-trips multi-part SigningRequest across Low/Med/High densities', () => {
     const account = loadSampleTestnetAccount();
     const request = buildDemoSigningRequest({
       account,
@@ -78,45 +79,45 @@ describe('BCR-2020-005 UR multi-part fountain encode/decode', () => {
       amountZec: '0.25',
       memo: 'App Store review test',
     });
-    const originalCbor = encodeSigningRoundRequestCbor(request);
+    const originalBody = encodeSigningRoundRequestProtobuf(request);
 
     for (const fragBytes of [160, 360, 720]) {
-      const encoder = createRequestUrEncoder(request, fragBytes);
+      const encoder = createRequestFrameEncoder(request, fragBytes);
       expect(encoder.fragmentCount).toBeGreaterThanOrEqual(2);
 
-      const reassembler = new UrReassembler([UR_TYPES.ROUND_REQUEST]);
+      const reassembler = new QrFrameReassembler([MessageKind.RoundRequest]);
       let assembled: Uint8Array | undefined;
       for (let seq = 1; seq <= encoder.fragmentCount; seq++) {
-        const res = reassembler.receive(encoder.fragmentAt(seq));
+        const res = reassembler.receive(encoder.frameWithSequence(seq));
         if (res.status === 'complete') assembled = res.payload;
       }
       expect(assembled).toBeDefined();
-      expect(bytesToHex(assembled!)).toBe(bytesToHex(originalCbor));
+      expect(bytesToHex(assembled!)).toBe(bytesToHex(originalBody));
 
-      const decoded = decodeSigningRoundRequestCbor(assembled!);
+      const decoded = decodeSigningRoundRequestProtobuf(assembled!);
       expect(bytesToHex(decoded.roundDigest)).toBe(bytesToHex(request.roundDigest));
       expect(decoded.network).toBe(NetworkId.Testnet);
     }
   });
 
-  it('recovers from dropped primary frames using fountain repair frames', () => {
+  it('recovers from dropped primary frames using GF(2^16) Cauchy RS parity frames', () => {
     const payload = new Uint8Array(1100);
     for (let i = 0; i < payload.length; i++) payload[i] = (i * 73 + 19) & 0xff;
 
-    const encoder = new UrEncoder(UR_TYPES.ROUND_REQUEST, payload, 200);
+    const encoder = new QrFrameEncoder(MessageKind.RoundRequest, payload, 200);
     expect(encoder.fragmentCount).toBe(6);
 
-    const reassembler = new UrReassembler([UR_TYPES.ROUND_REQUEST]);
+    const reassembler = new QrFrameReassembler([MessageKind.RoundRequest]);
     // Feed primary frames EXCEPT #2 and #5
     for (const seq of [1, 3, 4, 6]) {
-      const p = reassembler.receive(encoder.fragmentAt(seq));
+      const p = reassembler.receive(encoder.frameWithSequence(seq));
       expect(p.status).toBe('pending');
     }
 
-    // Feed fountain repair frames until complete
+    // Feed parity frames until complete
     let completed: Uint8Array | undefined;
-    for (let seq = encoder.fragmentCount + 1; seq <= encoder.fragmentCount + 40; seq++) {
-      const p = reassembler.receive(encoder.fragmentAt(seq));
+    for (let seq = encoder.fragmentCount + 1; seq <= encoder.maxSequence; seq++) {
+      const p = reassembler.receive(encoder.frameWithSequence(seq));
       if (p.status === 'complete') {
         completed = p.payload;
         break;
@@ -125,10 +126,50 @@ describe('BCR-2020-005 UR multi-part fountain encode/decode', () => {
     expect(completed).toBeDefined();
     expect(bytesToHex(completed!)).toBe(bytesToHex(payload));
   });
+
+  it('round-trips packed Account frames across 1, 2, 4, and 8 frame densities with Cauchy RS parity recovery', () => {
+    const account = loadSampleTestnetAccount();
+    const rawBody = account.rawProtobuf!;
+    expect(rawBody.length).toBeGreaterThan(100);
+
+    for (const [frames, expectedPacking] of [
+      [1, 1],
+      [2, 4],
+      [4, 2],
+      [8, 1],
+    ] as const) {
+      const enc = new QrFrameEncoder(MessageKind.Account, rawBody, 1536, frames);
+      expect(enc.fragmentCount).toBe(frames);
+      expect(enc.packing).toBe(expectedPacking);
+
+      const rx = new QrFrameReassembler([MessageKind.Account]);
+      let recovered: Uint8Array | undefined;
+      if (frames === 1) {
+        const res = rx.receive(enc.frameWithSequence(1));
+        expect(res.status).toBe('complete');
+        recovered = res.payload;
+      } else {
+        // Feed odd primary frames and replace dropped even primary frames with parity frames
+        for (let seq = 1; seq <= frames; seq += 2) {
+          const res = rx.receive(enc.frameWithSequence(seq));
+          expect(res.status).toBe('pending');
+        }
+        for (let seq = frames + 1; seq <= enc.maxSequence; seq++) {
+          const res = rx.receive(enc.frameWithSequence(seq));
+          if (res.status === 'complete') {
+            recovered = res.payload;
+            break;
+          }
+        }
+      }
+      expect(recovered).toBeDefined();
+      expect(bytesToHex(recovered!)).toBe(bytesToHex(rawBody));
+    }
+  });
 });
 
-describe('vv-round-response verification (pass & fail-closed)', () => {
-  it('passes for valid Orchard and Quantum-Safe responses over UR round-trip', () => {
+describe('SigningResponse verification (pass & fail-closed)', () => {
+  it('passes for valid Orchard and Quantum-Safe responses over binary frame round-trip', () => {
     const account = loadSampleTestnetAccount();
 
     for (const [scenario, pool] of [
@@ -142,18 +183,18 @@ describe('vv-round-response verification (pass & fail-closed)', () => {
         memo: 'review',
       });
       const resp = buildSimulatedResponse(req, pool);
-      const respCbor = encodeSigningRoundResponseCbor(resp);
+      const respBody = encodeSigningRoundResponseProtobuf(resp);
 
-      const urEnc = new UrEncoder(UR_TYPES.ROUND_RESPONSE, respCbor, 600);
-      const urDec = new UrReassembler([UR_TYPES.ROUND_RESPONSE]);
+      const frameEnc = new QrFrameEncoder(MessageKind.RoundResponse, respBody, 600);
+      const frameDec = new QrFrameReassembler([MessageKind.RoundResponse]);
       let decodedBytes: Uint8Array | undefined;
-      for (let seq = 1; seq <= urEnc.fragmentCount; seq++) {
-        const p = urDec.receive(urEnc.fragmentAt(seq));
+      for (let seq = 1; seq <= frameEnc.fragmentCount; seq++) {
+        const p = frameDec.receive(frameEnc.frameWithSequence(seq));
         if (p.status === 'complete') decodedBytes = p.payload;
       }
       expect(decodedBytes).toBeDefined();
 
-      const decodedResp = decodeSigningRoundResponseCbor(decodedBytes!);
+      const decodedResp = decodeSigningRoundResponseProtobuf(decodedBytes!);
       const verdict = verifySigningRoundResponse(req, decodedResp);
       expect(verdict.ok).toBe(true);
       expect(verdict.signatureCount).toBe(1);
@@ -170,20 +211,16 @@ describe('vv-round-response verification (pass & fail-closed)', () => {
     });
     const baseResp = buildSimulatedResponse(req, PoolId.Orchard);
 
-    // 1. Tampered round digest
     const badDigest = { ...baseResp, roundDigest: baseResp.roundDigest.slice() };
     badDigest.roundDigest[0] ^= 0xff;
     expect(verifySigningRoundResponse(req, badDigest).ok).toBe(false);
 
-    // 2. Wrong network
     const badNet = { ...baseResp, network: NetworkId.Mainnet };
     expect(verifySigningRoundResponse(req, badNet).ok).toBe(false);
 
-    // 3. Wrong account commitment
     const badAcct = { ...baseResp, accountCommitment: hexToBytes('aa'.repeat(32)) };
     expect(verifySigningRoundResponse(req, badAcct).ok).toBe(false);
 
-    // 4. Wrong operation ID
     const badOp = { ...baseResp, operationId: hexToBytes('bb'.repeat(32)) };
     expect(verifySigningRoundResponse(req, badOp).ok).toBe(false);
   });
