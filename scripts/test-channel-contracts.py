@@ -21,6 +21,31 @@ class ChannelContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             contract["check"](*files)
 
+    def test_forwarder_requires_whole_literal(self):
+        self.mutated(0, "auto_lock_client.dart", "'autoLockRead'", "'autoLockRead' + suffix")
+
+    def test_dead_handler_functions(self):
+        for body in ('when (call.method) {\n"probeCapabilities" -> Unit\n}',
+                     'if (call.method == "probeCapabilities") return'):
+            files = [group.copy() for group in self.sources]
+            name = "VaultObservationChannel.kt"
+            files[1][name] = files[1][name].replace('"probeCapabilities" ->', '"other" ->') + (
+                '\nfun unused(call: MethodCall) { ' + body + ' }')
+            with self.assertRaises(ValueError):
+                contract["check"](*files)
+
+    def test_channel_registration_swap(self):
+        files = [group.copy() for group in self.sources]
+        files[1]["MainActivity.kt"] = files[1]["MainActivity.kt"].replace(
+            ", CAMERA_CHANNEL_NAME)", ", TEMP)").replace(", CHANNEL_NAME)", ", CAMERA_CHANNEL_NAME)").replace(
+            ", TEMP)", ", CHANNEL_NAME)")
+        with self.assertRaises(ValueError):
+            contract["check"](*files)
+
+    def test_comment_marker_inside_string(self):
+        text = 'const link = "https://example.org"; ch.invokeMethod("extra"); // end'
+        self.assertEqual(list(contract["arguments"](contract["strip_comments"](text, "dart"))), ['"extra"'])
+
     def test_current_sources(self):
         with redirect_stdout(StringIO()) as summary:
             contract["check"](*self.sources)

@@ -16,6 +16,21 @@ SPEC.loader.exec_module(MOD)
 
 
 class ProseInvariantsTests(unittest.TestCase):
+    def test_char_and_multiline_literals(self):
+        self.assertIn("unsafe_code", MOD.rust_code("let c = '\"'; #[allow(unsafe_code)] fn f() {}"))
+        for quote in ('"' * 3, "'" * 3):
+            code = quote + 'embedded " and ' + "'" + quote + '; HttpClient()'
+            self.assertIn('HttpClient', MOD.strip_comments_and_strings_dart(code))
+
+    def test_nested_product_and_interleaved_path(self):
+        root = self.make_repo()
+        for folder in ("tools/product", "crates/extra/product"):
+            crate = root / folder
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").touch()
+            (crate / "src/lib.rs").write_text('#[path = "bad_tests.rs"] #[cfg(not(test))] mod bad;')
+            self.assertTrue(any(folder in error for error in MOD.check_rust_invariants(root)))
+
     def make_repo(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
