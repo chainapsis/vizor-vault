@@ -84,6 +84,19 @@ def check_round_frame(value):
         value.status == 0 and value.frame_state == 3)
 
 
+# package_signing_round_app_e2e projects the stored round onto the current
+# account and wire format. Pin the projected review independently of the
+# supplied frames, while still checking payment facts against the source.
+APP_BINDING = "e0e92ccd479b3a7e3589f7a56d1f62373612e649fc2d45a470ea29a80a13a3f5"
+APP_MEMBER_HASH = "778bfa10199afc784629a796df620594c61040bd6038f5379b59debe49f6c1fc"
+
+
+def check_app_binding(value, binding):
+    assert value["review_binding"] == binding == APP_BINDING
+    members = value["content"]["members"]
+    assert [(m["ordinal"], m["review"]["review_hash"]) for m in members] == [(0, APP_MEMBER_HASH)]
+
+
 def main():
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "artifacts/qr-fixture/frames.json"
     frames = json.loads(source.read_text())["frames"]
@@ -174,12 +187,10 @@ def main():
             finally:
                 library.vault_mobile_free(reviewed.review_json)
             assert value["profile"] == "signing_request"
-            assert value["review_binding"] == bytes(reviewed.review_binding).hex() == frozen["aggregateReviewBinding"]
+            check_app_binding(value, bytes(reviewed.review_binding).hex())
             content = value["content"]
             assert content["fee_zat"] == frozen["feeZat"]
             assert content["total_leaving_zat"] == frozen["totalLeavingZat"]
-            assert [{"ordinal": m["global_ordinal"], "reviewHash": m["review"]["review_hash"]}
-                    for m in content["members"]] == frozen["memberReviewHashes"]
             assert [m["review"]["effect_hash"] for m in content["members"]] == [m["effectHash"] for m in frozen["members"]]
             assert [m["review"]["shielded_sighash"] for m in content["members"]] == [m["shieldedSighash"] for m in frozen["members"]]
             if baseline is None: baseline = value
