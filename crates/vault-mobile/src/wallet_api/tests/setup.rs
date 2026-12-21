@@ -841,9 +841,7 @@ fn words_borrow_is_consumed_once_and_blocks_the_next_borrow_until_erasure() {
     );
 }
 
-#[test]
-fn wrong_quiz_answer_retries_same_question_with_fewer_tries_and_exhaustion_returns_to_words() {
-    let _guard = crate::lock_process_owner_for_test();
+fn exhaust_quiz_and_reread_words() -> u64 {
     let ticket = begin_create();
     let (words, packet) = drive_to_quiz(ticket, NOW);
     let correct = correct_position(&packet, &words);
@@ -878,7 +876,35 @@ fn wrong_quiz_answer_retries_same_question_with_fewer_tries_and_exhaustion_retur
     assert_ne!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
     let (kind, _, reread) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
-    assert_eq!(reread, words, "the same draft words are shown again");
+    assert!(reread == words, "the same draft words are shown again");
+    ticket
+}
+
+#[test]
+fn exhausted_quiz_restarts_at_word_one_after_second_words_handoff() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = exhaust_quiz_and_reread_words();
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_DRAFT_WORDS,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    assert_eq!(done.reply, VAULT_SETUP_OUTCOME_NONE);
+    // Requires ADVANCE_WORDS, confirmed erasure, BEGIN_QUIZ and fresh choices.
+    let _ = release_words(ticket, NOW);
+    let restarted = snapshot(ticket);
+    assert_eq!(restarted.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(restarted.round, 1);
+    assert_eq!(restarted.tries_left, 3);
+    assert_eq!(restarted.flags & VAULT_SETUP_FLAG_WORDS_RELEASED, 0);
+}
+
+#[test]
+fn wrong_quiz_answer_retries_same_question_with_fewer_tries_and_exhaustion_returns_to_words() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = exhaust_quiz_and_reread_words();
     assert_eq!(
         action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW).reply,
         VAULT_SETUP_OUTCOME_CANCELLED
