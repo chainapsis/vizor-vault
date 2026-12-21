@@ -67,11 +67,12 @@ export function buildDemoSigningRequest(params: {
       : account.network;
 
   const basePczt = base64ToBytes(SAMPLE_SIGNER_PCZT_BASE64);
+  const trimmedMemo = memo.trim();
   const isDefaultSampleShielded =
     account.isSample &&
     scenario === 'shielded' &&
     amountZec.trim() === '0.25' &&
-    memo.trim() === 'App Store review test';
+    (trimmedMemo === 'Vizor Vault demo' || trimmedMemo === 'App Store review test');
 
   let pcztBytes: Uint8Array;
   if (isDefaultSampleShielded || (account.isSample && scenario === 'wrong-net')) {

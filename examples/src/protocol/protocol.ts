@@ -188,6 +188,8 @@ export interface AccountExport {
   sampleUnifiedAddress?: string;
   /** True when loaded via the "Use sample Testnet account" fallback. */
   isSample?: boolean;
+  /** Exact canonical `vv-account` CBOR bytes for passing to the Phase 2 WASM engine. */
+  rawCbor?: Uint8Array;
 }
 
 function readRequired(map: Map<number, Uint8Array>, key: number): Uint8Array {
@@ -319,6 +321,7 @@ export function decodeAccountExportCbor(body: Uint8Array): AccountExport {
     displayName,
     pqKeys,
     derivedTransparentAddress,
+    rawCbor: body.slice(),
   };
 }
 
@@ -555,6 +558,8 @@ export function encodeSigningRoundResponseCbor(resp: SigningRoundResponse): Uint
 export interface VerificationResult {
   ok: boolean;
   reason?: string;
+  /** True when real RedPallas or Bonsai cryptographic signature verification passed via WASM. */
+  cryptoVerified?: boolean;
   roundDigestHex: string;
   signatureDigestHex: string;
   reviewHashHex: string;

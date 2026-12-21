@@ -15,10 +15,16 @@ declare global {
   }
 }
 
+export interface CameraDevice {
+  deviceId: string;
+  label: string;
+}
+
 export interface QrScannerCallbacks {
   onCode: (rawValue: string) => void;
   onStatus?: (status: string) => void;
   onError?: (message: string) => void;
+  onDevices?: (devices: CameraDevice[], activeDeviceId: string | null) => void;
 }
 
 export class WebcamQrScanner {
@@ -26,9 +32,13 @@ export class WebcamQrScanner {
   private rafId: number | null = null;
   private running = false;
   private lastScanTs = 0;
+  private activeDeviceId: string | null = null;
   private detector: BarcodeDetectorLike | null = null;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
+  private readonly handleDeviceChange = (): void => {
+    void this.refreshDevices();
+  };
 
   constructor(
     private readonly videoEl: HTMLVideoElement,
@@ -45,8 +55,14 @@ export class WebcamQrScanner {
     }
   }
 
-  async start(): Promise<void> {
-    if (this.running) return;
+  async start(deviceId?: string | null): Promise<void> {
+    if (this.running) {
+      if (deviceId && deviceId !== this.activeDeviceId) {
+        this.stop();
+      } else {
+        return;
+      }
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.callbacks.onStatus?.('Camera unavailable');
       this.callbacks.onError?.('Browser camera API unavailable in this context.');
@@ -55,23 +71,47 @@ export class WebcamQrScanner {
 
     this.running = true;
     this.callbacks.onStatus?.('Starting camera');
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
+    const fallbackConstraint: MediaTrackConstraints = {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+    };
+    const videoConstraint: MediaTrackConstraints = deviceId
+      ? {
+          deviceId: { exact: deviceId },
           width: { ideal: 1280 },
           height: { ideal: 720 },
-        },
-        audio: false,
-      });
+        }
+      : fallbackConstraint;
+    try {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: false,
+        });
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : (err as Error)?.name;
+        if (deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
+          this.stream = await navigator.mediaDevices.getUserMedia({
+            video: fallbackConstraint,
+            audio: false,
+          });
+        } else {
+          throw err;
+        }
+      }
       if (!this.running) {
         this.stopStream();
         return;
       }
+      const track = this.stream.getVideoTracks()[0];
+      this.activeDeviceId = track?.getSettings().deviceId ?? deviceId ?? null;
       this.videoEl.srcObject = this.stream;
       this.videoEl.setAttribute('playsinline', 'true');
       this.videoEl.muted = true;
       await this.videoEl.play();
+      navigator.mediaDevices.addEventListener?.('devicechange', this.handleDeviceChange);
+      await this.refreshDevices();
       this.callbacks.onStatus?.('Camera ready');
       this.scheduleNext();
     } catch (err) {
@@ -83,8 +123,25 @@ export class WebcamQrScanner {
     }
   }
 
+  private async refreshDevices(): Promise<void> {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const cameras: CameraDevice[] = all
+        .filter((d) => d.kind === 'videoinput')
+        .map((d, index) => ({
+          deviceId: d.deviceId,
+          label: d.label.trim() || `Camera ${index + 1}`,
+        }));
+      this.callbacks.onDevices?.(cameras, this.activeDeviceId);
+    } catch {
+      // Ignore enumerateDevices errors
+    }
+  }
+
   stop(): void {
     this.running = false;
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
