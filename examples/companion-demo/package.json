@@ -1,0 +1,25 @@
+{
+  "name": "vizor-vault-companion-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Level 1 Offline Companion Demo for Vizor Vault (App Store review & public trial)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.1",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.7"
+  }
+}
