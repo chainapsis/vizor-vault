@@ -130,13 +130,8 @@ impl BackupQuiz {
                 &mut draw,
             )
         } else {
-            self.issue(
-                words[usize::from(index)],
-                index,
-                remaining - 1,
-                BackupQuizOutcome::Retry,
-                &mut draw,
-            )
+            // A retry consumes the old generation but keeps every option in place.
+            self.publish_shown(index, remaining - 1, BackupQuizOutcome::Retry)
         }
     }
 
@@ -173,10 +168,6 @@ impl BackupQuiz {
         // Never accept the old choice after a random-source or generation failure.
         self.phase = Phase::Unavailable;
         self.shown.zeroize();
-        let generation = self
-            .generation
-            .checked_add(1)
-            .ok_or(VaultError::InvalidConfirmation)?;
         let cached = &mut self.distractors[usize::from(index)];
         if cached.is_none() {
             let set = cached.insert(Zeroizing::new([0; DISTRACTORS]));
@@ -193,6 +184,20 @@ impl BackupQuiz {
             *cached = None;
             return Err(error);
         }
+        self.publish_shown(index, remaining, outcome)
+    }
+
+    fn publish_shown(
+        &mut self,
+        index: u8,
+        remaining: u8,
+        outcome: BackupQuizOutcome,
+    ) -> Result<BackupQuizSnapshot, VaultError> {
+        let Some(generation) = self.generation.checked_add(1) else {
+            self.phase = Phase::Unavailable;
+            self.shown.zeroize();
+            return Err(VaultError::InvalidConfirmation);
+        };
         let snapshot = BackupQuizSnapshot {
             outcome,
             index,
@@ -375,6 +380,38 @@ mod tests {
                 .iter()
                 .all(|word| start.options.contains(word))
         );
+    }
+
+    #[test]
+    fn retry_preserves_positions_without_drawing_or_reusing_a_generation() {
+        let mut q = BackupQuiz::default();
+        let first = q.begin(&WORDS, draw).unwrap();
+        let mut generation = first.generation;
+        for offset in 1..=2 {
+            let wrong = (correct(&first) + offset) % 5;
+            let retry = q
+                .choose(&WORDS, generation, wrong, || {
+                    panic!("unexpected retry draw")
+                })
+                .unwrap();
+            assert_eq!(retry.outcome, BackupQuizOutcome::Retry);
+            assert_eq!((retry.index, retry.remaining), (0, 3 - offset));
+            assert!(retry.options == first.options);
+            assert_eq!(retry.generation, generation + 1);
+            assert!(q.choose(&WORDS, generation, wrong, draw).is_err());
+            generation = retry.generation;
+        }
+    }
+
+    #[test]
+    fn retry_generation_overflow_retires_the_active_options() {
+        let mut q = BackupQuiz::default();
+        let first = q.begin(&WORDS, draw).unwrap();
+        q.generation = u64::MAX;
+        let wrong = (correct(&first) + 1) % 5;
+        assert!(q.choose(&WORDS, u64::MAX, wrong, draw).is_err());
+        assert!(matches!(q.phase, Phase::Unavailable));
+        assert!(q.shown.iter().all(|word| *word == 0));
     }
 
     #[test]

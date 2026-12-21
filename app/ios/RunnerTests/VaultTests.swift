@@ -7788,16 +7788,23 @@ final class VaultTests: XCTestCase {
       frame = try display("wordDisplay.setup.advance", next)
     }
     if exhaustQuiz {
-      for remaining in [2, 1, 0] {
-        guard let first = words.first, let options = frame["choices"] as? [String],
-              let wrong = options.firstIndex(where: { $0 != first }) else {
-          XCTFail("Missing alternative choice"); return
-        }
+      guard let first = words.first, let options = frame["choices"] as? [String] else {
+        XCTFail("Missing initial choices"); return
+      }
+      let distractors = options.indices.filter { options[$0] != first }
+      XCTAssertEqual(distractors.count, 4)
+      for (attempt, wrong) in distractors.prefix(3).enumerated() {
+        let remaining = 2 - attempt
         let fields = owner.merging(["revision": try XCTUnwrap(frame["revision"]), "round": 1]) { _, n in n }
         let answer = try display("quizDisplay.setup.choose", fields.merging(["slot": wrong + 1]) { _, n in n })
         XCTAssertEqual(answer["feedback"] as? String, "wrong")
         XCTAssertEqual(answer["triesLeft"] as? Int, remaining)
         frame = try display("wordDisplay.setup.advance", fields)
+        if remaining > 0 {
+          XCTAssertTrue(frame["choices"] as? [String] == options)
+          XCTAssertEqual(frame["round"] as? Int, 1)
+          XCTAssertEqual(frame["triesLeft"] as? Int, remaining)
+        }
       }
       XCTAssertEqual(frame["phase"] as? String, "backupExhausted")
       XCTAssertEqual(frame["cleanup"] as? String, "settled")
