@@ -201,7 +201,7 @@ final class NativeSpendReview {
           'signer_pczt_bytes',
           'total_actions',
           'required_signatures',
-          'review_cbor_bytes',
+          'review_protobuf_bytes',
         }),
       };
 

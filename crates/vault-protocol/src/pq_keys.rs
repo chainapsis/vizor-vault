@@ -3,14 +3,10 @@
 //! A wallet cannot derive these keys from viewing data, so the account QR carries
 //! the first ones for it to receive at.
 
-use minicbor::Decoder;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{
-    Error,
-    map_codec::{key, start, uint},
-};
+use crate::{Error, protobuf};
 
 /// Most public keys an account QR may carry. An upstream wallet stores at most
 /// this many at once.
@@ -30,7 +26,7 @@ pub const ACCOUNT_QR_PQ_KEYS: u8 = 1;
 
 fn check_count(count: usize) -> Result<(), Error> {
     if count == 0 || count > MAX_PQ_KEYS {
-        return Err(Error::CborShape);
+        return Err(Error::InvalidProtobuf);
     }
     Ok(())
 }
@@ -39,9 +35,8 @@ fn check_count(count: usize) -> Result<(), Error> {
 /// information key 23 so that a wallet can receive at them. The keys are not part
 /// of the account ID.
 ///
-/// The value is `{1: scheme u8, 2: profile u8, 3: start_index u32,
-/// 4: [public_key b40]}`. Only Bonsai, the regular profile and start index 0 are
-/// valid.
+/// The Protobuf PqKeys field carries the Bonsai scheme and repeated 40-byte
+/// public keys. The regular profile and starting index are both zero and omitted.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccountPqKeys {
     public_keys: Vec<[u8; PQ_PUBLIC_KEY_BYTES]>,
@@ -78,23 +73,17 @@ impl AccountPqKeys {
     }
 
     /// Digest of this exact ordered key list and the selected account. The
-    /// canonical value is streamed directly into SHA-256, excluding field tags.
+    /// canonical PqKeys value excludes the surrounding account field tag.
     pub fn binding_digest(&self, commitment: &crate::AccountCommitment) -> Result<[u8; 32], Error> {
-        struct Writer(Sha256);
-        impl minicbor::encode::Write for Writer {
-            type Error = core::convert::Infallible;
-            fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
-                self.0.update(bytes);
-                Ok(())
-            }
-        }
-        let mut writer = Writer(Sha256::new());
-        writer.0.update(b"VizorVault/PQKeys/v1");
-        writer.0.update(commitment.as_bytes());
-        self.encode_value(&mut minicbor::Encoder::new(&mut writer))?;
-        Ok(writer.0.finalize().into())
+        let encoded = protobuf::encode(crate::MAX_ACCOUNT_BODY_BYTES, |w| {
+            protobuf::pq_keys(w, self)
+        })?;
+        let mut hash = Sha256::new();
+        hash.update(b"VizorVault/PQKeys/v1");
+        hash.update(commitment.as_bytes());
+        hash.update(&encoded);
+        Ok(hash.finalize().into())
     }
-
     /// Attaches the compact signature for transport. This does not verify it.
     pub fn with_binding_signature(mut self, signature: [u8; 64]) -> Self {
         self.binding_signature = Some(Box::new(Zeroizing::new(signature)));
@@ -124,75 +113,4 @@ impl AccountPqKeys {
     pub fn public_keys(&self) -> &[[u8; PQ_PUBLIC_KEY_BYTES]] {
         &self.public_keys
     }
-
-    pub(crate) fn encode_value<W: minicbor::encode::Write>(
-        &self,
-        e: &mut minicbor::Encoder<W>,
-    ) -> Result<(), Error> {
-        start(e, 4)?;
-        uint(e, 1, self.scheme().into())?;
-        uint(e, 2, self.profile().into())?;
-        uint(e, 3, self.start_index().into())?;
-        key(e, 4)?;
-        e.array(self.public_keys.len() as u64)
-            .map_err(|_| Error::CborEncode)?;
-        for public_key in &self.public_keys {
-            e.bytes(public_key).map_err(|_| Error::CborEncode)?;
-        }
-        Ok(())
-    }
-
-    /// Reads exactly the documented value. The caller has already checked that it
-    /// is canonical CBOR within the information bounds.
-    pub(crate) fn decode_value(raw: &[u8]) -> Result<Self, Error> {
-        let mut d = Decoder::new(raw);
-        if d.map().map_err(|_| Error::CborDecode)? != Some(4) {
-            return Err(Error::CborShape);
-        }
-        for (field, value) in [
-            (1, PQ_SCHEME_BONSAI.into()),
-            (2, PQ_PROFILE_REGULAR.into()),
-            (3, 0),
-        ] {
-            expect_key(&mut d, field)?;
-            if d.u32().map_err(|_| Error::CborDecode)? != value {
-                return Err(Error::CborShape);
-            }
-        }
-        expect_key(&mut d, 4)?;
-        let count = d
-            .array()
-            .map_err(|_| Error::CborDecode)?
-            .ok_or(Error::IndefiniteCbor)?;
-        if count > MAX_PQ_KEYS as u64 {
-            return Err(Error::ResourceLimit);
-        }
-        check_count(count as usize)?;
-        // One allocation for the bounded count, so no superseded copy is left behind.
-        let mut keys = Self {
-            public_keys: Vec::with_capacity(count as usize),
-            binding_signature: None,
-        };
-        for _ in 0..count {
-            let key = d
-                .bytes()
-                .map_err(|_| Error::CborDecode)?
-                .try_into()
-                .map_err(|_| Error::InvalidFixedLength {
-                    expected: PQ_PUBLIC_KEY_BYTES,
-                })?;
-            keys.public_keys.push(key);
-        }
-        if d.position() != raw.len() {
-            return Err(Error::CborShape);
-        }
-        Ok(keys)
-    }
-}
-
-fn expect_key(d: &mut Decoder<'_>, expected: u8) -> Result<(), Error> {
-    if d.u8().map_err(|_| Error::CborDecode)? != expected {
-        return Err(Error::CborShape);
-    }
-    Ok(())
 }

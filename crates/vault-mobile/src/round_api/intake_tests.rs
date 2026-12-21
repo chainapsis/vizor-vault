@@ -7,7 +7,7 @@ use super::*;
 use sha2::Digest as _;
 use std::path::Path;
 use vault_protocol::{
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, QrFrameEncoder, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 
@@ -44,7 +44,7 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/signing-round-v1")
         .join(other)
-        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+        .join("base-ordinary-ironwood/rounds/000-request.pb");
     let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
         &std::fs::read(path).unwrap(),
     ));
@@ -94,7 +94,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/signing-round-v1")
         .join(other)
-        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+        .join("base-ordinary-ironwood/rounds/000-request.pb");
     let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
         &std::fs::read(path).unwrap(),
     ));
@@ -121,7 +121,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
 fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
-    let frames = fragments(&request);
+    let frames = fragments_with_size(&request, 420);
     assert!(frames.len() > 1);
     let initial = scan_status(&begun.scan).unwrap();
     assert_eq!(initial.phase, RoundScanPhase::Collecting);
@@ -138,8 +138,8 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     else {
         panic!("first multipart frame must remain incomplete")
     };
-    assert_eq!(unique_fragments, 1);
-    assert!(expected_fragments > 1);
+    assert_eq!(unique_fragments, 2);
+    assert_eq!(expected_fragments as usize, 2 * frames.len());
     let duplicate = scan_frame(&begun.scan, &frames[0]).unwrap();
     assert_eq!(
         duplicate.status,
@@ -157,7 +157,7 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     assert_eq!(
         ready.status,
         RoundScanFrameStatus::RequestReady {
-            unique_fragments: before_complete.unique_fragments + 1,
+            unique_fragments: before_complete.expected_fragments,
             expected_fragments: before_complete.expected_fragments,
         }
     );
@@ -166,7 +166,7 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     assert_eq!(
         (decoded.unique_fragments, decoded.expected_fragments),
         (
-            before_complete.unique_fragments + 1,
+            before_complete.expected_fragments,
             before_complete.expected_fragments
         )
     );
@@ -204,7 +204,7 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
 #[test]
 fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     const REQUEST: &[u8] =
-        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/request.cbor");
+        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/request.pb");
     const MANIFEST: &[u8] =
         include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/manifest.json");
     const FRAMES: &[u8] = include_bytes!(
@@ -220,7 +220,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|frame| frame.as_str().unwrap())
+        .map(|frame| serde_json::from_value::<Vec<u8>>(frame.clone()).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(manifest["schema"], "seal.source-part-boundary-fixtures.v2");
     assert_eq!(
@@ -235,8 +235,8 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     assert_eq!(manifest["sameCanonicalRequestForEveryCarrier"], true);
     assert_eq!(frame_set["schema"], "seal.source-part-carrier.v1");
     assert_eq!(
-        frame_set["urType"],
-        vault_protocol::UrMessageType::RoundRequest.as_str()
+        frame_set["kind"],
+        vault_protocol::MessageKind::RoundRequest as u32
     );
     assert_eq!(
         frame_set["primarySourceParts"],
@@ -260,7 +260,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
             .account_commitment
     );
     let mut reassembler =
-        vault_protocol::UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+        vault_protocol::QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     let mut completed = None;
     for (index, frame) in frames.iter().enumerate() {
         let status = reassembler
@@ -275,7 +275,7 @@ fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     };
     assert_eq!(*completed, request);
 
-    let first_fragment = frames[0];
+    let first_fragment = &frames[0];
     assert_eq!(
         manifest["cases"][0]["framesSha256"],
         hex::encode(sha2::Sha256::digest(FRAMES))
@@ -354,7 +354,7 @@ fn abi_receiving_reports_only_the_last_committed_progress_snapshot() {
 #[test]
 fn abi_single_part_completion_progress_is_one_of_one() {
     assert_eq!(
-        completed_progress(RoundScanProgress::default()).unwrap(),
+        completed_progress(RoundScanProgress::default()),
         RoundScanProgress {
             unique: 1,
             expected: 1
@@ -874,7 +874,7 @@ fn scan_reservation_keeps_explicit_policy_and_all_five_limits() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let mut policy = SpendPolicy::provisional(crate::selected_network());
-    policy.max_review_cbor_bytes -= 1;
+    policy.max_review_protobuf_bytes -= 1;
     let explicit_limits = SigningRoundLimits::new(7, 701, 31, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
     {
@@ -902,7 +902,7 @@ fn nondefault_policy_reaches_core_preparation_as_a_typed_failure() {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let mut policy = SpendPolicy::provisional(crate::selected_network());
-    policy.max_review_cbor_bytes = 1;
+    policy.max_review_protobuf_bytes = 1;
     let begun = scan_begin(policy, limits()).unwrap();
     feed(&begun.scan, &request);
     let hidden = camera_stopped(&begun.scan).unwrap().hidden;
@@ -2605,14 +2605,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     terminal_cancel(terminal).unwrap();
 }
 
-fn assert_decode_boundary_retains_predecessor(
-    fixture: fn() -> (
-        RoundScanBegin,
-        Vec<String>,
-        RoundResponseHandle,
-        RoundTerminalCancelToken,
-    ),
-) {
+fn assert_decode_boundary_retains_predecessor(fixture: fn() -> abi::NextRequest) {
     let _guard = crate::lock_process_owner_for_test();
     let (staged, fragments, response, _) = fixture();
     let original_metadata =
@@ -2734,13 +2727,7 @@ fn malformed_transport_and_concurrent_begin_retire_only_the_exact_scan() {
         Err(VaultNativeStatus::Pending)
     ));
     assert!(matches!(
-        scan_frame(
-            &begun.scan,
-            &format!(
-                "ur:{}/invalid",
-                vault_protocol::UrMessageType::RoundRequest.as_str()
-            )
-        ),
+        scan_frame(&begun.scan, &[8, 1, 16, 4, 0][..]),
         Err(VaultNativeStatus::InvalidInput)
     ));
     assert!(matches!(
@@ -2759,7 +2746,7 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
     )
     .unwrap();
     assert!(matches!(
-        scan_frame(&begun.scan, "ur:future-request/invalid"),
+        scan_frame(&begun.scan, b"not a frame"),
         Err(VaultNativeStatus::UnsupportedRequest)
     ));
     assert!(matches!(
@@ -2843,56 +2830,24 @@ fn independent_stream_refuses_foreign_network_and_account() {
 fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    // Both old numeric version values are invalid in the versionless body.
-    // These public maps include the transport CRC32; neither may enter review.
-    for (kind, fragment, expected) in [
+    for (fragment, expected) in [
+        (&[8, 1, 16, 4, 0][..], VaultNativeStatus::InvalidInput),
         (
-            "vv-round-request",
-            "oeadaobdaemwasgydn",
+            &[
+                8, 1, 16, 4, 24, 2, 37, 255, 18, 217, 65, 40, 1, 48, 0, 58, 2, 0, 0, 69, 139, 222,
+                173, 133,
+            ][..],
             VaultNativeStatus::InvalidInput,
         ),
-        (
-            "vv-round-request",
-            "oeadadbdaemtgwwsjp",
-            VaultNativeStatus::InvalidInput,
-        ),
-        (
-            "vv-future-round-request",
-            "public",
-            VaultNativeStatus::UnsupportedVersion,
-        ),
-        (
-            "vv-pq-request",
-            "not-a-body",
-            VaultNativeStatus::UnsupportedVersion,
-        ),
-        (
-            "vv-pq-response",
-            "not-a-body",
-            VaultNativeStatus::UnsupportedVersion,
-        ),
-        (
-            "vv-sign-request",
-            "not-a-body",
-            VaultNativeStatus::RetiredRequest,
-        ),
-        (
-            "vv-batch-request",
-            "not-a-body",
-            VaultNativeStatus::RetiredRequest,
-        ),
+        (&[8, 2, 16, 4][..], VaultNativeStatus::UnsupportedVersion),
+        (&[8, 1, 16, 255][..], VaultNativeStatus::UnsupportedVersion),
     ] {
         let begun = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
-        let fragment = format!("ur:{kind}/{fragment}");
-        assert_eq!(
-            scan_frame(&begun.scan, &fragment).err(),
-            Some(expected),
-            "{kind}"
-        );
+        assert_eq!(scan_frame(&begun.scan, fragment).err(), Some(expected));
         assert!(matches!(
             scan_status(&begun.scan),
             Err(VaultNativeStatus::InvalidHandle)
@@ -3191,7 +3146,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (131_073, 219);
+    let over_limit_geometry = (131_073, 149);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(

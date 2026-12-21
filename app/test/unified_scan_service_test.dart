@@ -528,7 +528,6 @@ void main() {
       'unsupported_qr',
       'unsupported_request',
       'unsupported_version',
-      'retired_request',
       'round_continuation_unavailable',
       'orchard_inflow',
       'external_sapling_recipient',
@@ -721,7 +720,6 @@ void main() {
         'unsupported_qr',
         'unsupported_request',
         'unsupported_version',
-        'retired_request',
         'one_time_address_verification_disabled',
       ]) {
         platformCode = 'vault_$code';

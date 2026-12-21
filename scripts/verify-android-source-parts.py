@@ -18,16 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c"
-REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
-REVIEW_ORACLE_SHA256 = "662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d"
-ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+MANIFEST_SHA256 = "2620e45b1c07564c130c57b1ce0b4de1dc257a10f3584905d66ec7312f747ae6"
+REQUEST_SHA256 = "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
+REVIEW_ORACLE_SHA256 = "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363"
+ACCOUNT_EXPORT_SHA256 = "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
+ACCOUNT_COMMITMENT = "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
 CASES = {
     "at-source-limit": (256, 258, "review", False),
-    "over-source-limit": (257, 257, "transport_limit", True),
+    "over-source-limit": (257, 258, "transport_limit", True),
     "recovery-request": (83, 800, "review", False),
 }
 EVIDENCE_ORDER = ["at_source_limit", "over_source_limit", "recovery_request"]
@@ -81,7 +81,7 @@ def verify_fixture(root):
     manifest = json.loads(manifest_bytes)
     expected_keys = {
         "schema", "syntheticOnly", "sourceBuilder", "referenceWallet", "sourceAccountExportSha256",
-        "urTypes",
+        "kinds",
         "accountCommitment", "requestBytes", "requestSha256", "reviewOracleSha256",
         "memberCount", "requiredSignatures", "sourcePartLimit",
         "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
@@ -96,18 +96,14 @@ def verify_fixture(root):
             digest(read_regular(ACCOUNT_EXPORT, 2048)) != ACCOUNT_EXPORT_SHA256 or \
             manifest["accountCommitment"] != ACCOUNT_COMMITMENT or \
             manifest["memberCount"] != 39 or manifest["requiredSignatures"] != 94 or \
-            manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 66025 or \
+            manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 65963 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
-    types = manifest["urTypes"]
-    namespace = types["account"].removesuffix("-account")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,6}[a-z0-9]", namespace) or types != {
-        "account": f"{namespace}-account",
-        "roundRequest": f"{namespace}-round-request",
-        "roundResponse": f"{namespace}-round-response",
-    }:
-        raise RuntimeError("Source-part UR family changed")
-    request = read_regular(root / "request.cbor", 128 * 1024)
+    types = manifest["kinds"]
+    if (types != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in types.values())):
+        raise RuntimeError("Invalid QR message kinds")
+    request = read_regular(root / "request.pb", 128 * 1024)
     review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
             manifest["requestSha256"] != REQUEST_SHA256 or digest(review) != REVIEW_ORACLE_SHA256 or \
@@ -116,7 +112,7 @@ def verify_fixture(root):
     oracle = json.loads(review)
     if not isinstance(oracle, dict) or oracle.get("schema") != "seal.signing-round-review-oracle.v1" or \
             oracle.get("profile") != "signing_request" or oracle.get("purpose") != "payment" or \
-            oracle.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18" or \
+            oracle.get("reviewBinding") != "8d5260affd9e8234e171e3ca05dc5adbb73e212927f1bd9ebf7145f3e108249e" or \
             oracle.get("accountCommitment") != ACCOUNT_COMMITMENT or oracle.get("memberCount") != 39 or \
             len(oracle.get("members", [])) != 39 or \
             sum(len(item.get("requiredSignatures", [])) for item in oracle.get("members", [])) != 94:
@@ -124,7 +120,7 @@ def verify_fixture(root):
     records = manifest["cases"]
     if not isinstance(records, list) or [item.get("case") for item in records] != list(CASES):
         raise RuntimeError("Source-part fixture cases are missing, duplicated or reordered")
-    files = {"manifest.json": manifest_bytes, "request.cbor": request,
+    files = {"manifest.json": manifest_bytes, "request.pb": request,
              "expected-review-oracle.json": review}
     for item in records:
         name = item["case"]
@@ -141,16 +137,16 @@ def verify_fixture(root):
             raise RuntimeError(f"Source-part carrier digest changed for {name}")
         value = json.loads(frame_bytes)
         if not isinstance(value, dict) or set(value) != {
-            "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes", "urType",
+            "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes", "kind",
         } or value["schema"] != "seal.source-part-carrier.v1" or \
                 value["syntheticOnly"] is not True or value["primarySourceParts"] != parts or \
-                value["fragmentDataBytes"] != data_bytes or value["urType"] != types["roundRequest"]:
+                value["fragmentDataBytes"] != data_bytes or value["kind"] != types["roundRequest"]:
             raise RuntimeError(f"Source-part carrier contract changed for {name}")
         frames = value["frames"]
         if not isinstance(frames, list) or len(frames) != parts or not all(
-            isinstance(frame, str) and 1 <= len(frame.encode("ascii")) <= 4096
-            and frame.startswith(f"ur:{types['roundRequest']}/{index}-{parts}/")
-            for index, frame in enumerate(frames, 1)
+            isinstance(frame, list) and len(frame) <= 1568 and frame[:4] == [8, 1, 16, 4]
+            and all(type(b) is int and 0 <= b <= 255 for b in frame)
+            for frame in frames
         ):
             raise RuntimeError(f"Source-part carrier frames are malformed for {name}")
         files[item["frames"]] = frame_bytes
@@ -182,9 +178,11 @@ def reject_sensitive(value):
         for nested in value.values():
             reject_sensitive(nested)
     elif isinstance(value, list):
+        if value[:3] == [8, 1, 16]:
+            raise RuntimeError("Source-part evidence contains a binary carrier")
         for nested in value:
             reject_sensitive(nested)
-    elif isinstance(value, str) and ("ur:" in value.lower() or len(value) > 512):
+    elif isinstance(value, str) and ("vq:" in value.lower() or len(value) > 512):
         raise RuntimeError("Source-part evidence contains a carrier or oversized value")
 
 
@@ -253,7 +251,7 @@ def source_identity():
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
         "app/android", "app/lib", "app/assets", "crates",
         str(CAPTURE.relative_to(ROOT)), str(ACCOUNT_EXPORT.relative_to(ROOT)),
-        "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor",
+        "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml",
         "app/pubspec.lock", "scripts/verify-android-source-parts.py",
         "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",

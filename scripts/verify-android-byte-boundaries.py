@@ -19,8 +19,8 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-SOURCE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-MANIFEST_SHA256 = "0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd"
+SOURCE_REQUEST_SHA256 = "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
+MANIFEST_SHA256 = "614c8d94098817eb225a5d40c93f06b75d05468d32cdf23a1f87623378af6a7f"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]
@@ -45,7 +45,7 @@ def verify_fixture(root):
                 if field != "expectedReview" or spec[field + "Sha256"] is not None:
                     raise RuntimeError("Unexpected absent fixture field")
                 continue
-            if relative != name + "/" + {"frames":"frames.json", "payload":"payload.cbor", "expectedReview":"expected-review.json"}[field]:
+            if relative != name + "/" + {"frames":"frames.json", "payload":"payload.pb", "expectedReview":"expected-review.json"}[field]:
                 raise RuntimeError("Byte-boundary fixture path changed")
             payload = read_regular(root / relative, limit)
             if digest(payload) != spec[field + "Sha256"]:
@@ -55,16 +55,18 @@ def verify_fixture(root):
         frames = carrier["frames"]
         if carrier["schema"] != "seal.byte-boundary-carrier.v1" or carrier["id"] != name or carrier["syntheticOnly"] is not True:
             raise RuntimeError("Byte-boundary carrier shape changed")
-        if not 1 <= len(frames) <= 256 or len(frames) != spec["deliveredAttempts"] or len(set(frames)) != len(frames):
+        if not 1 <= len(frames) <= 256 or spec["deliveredAttempts"] != (1 if name == "envelope-over-limit" else len(frames)):
             raise RuntimeError("Byte-boundary carrier count changed")
-        if any(not isinstance(f,str) or not f.isascii() or not 1 <= len(f) <= 4096 for f in frames):
+        if (any(not isinstance(f, list) or not 1 <= len(f) <= 1568 or any(
+                type(b) is not int or not 0 <= b <= 255 for b in f) for f in frames)
+                or len(set(map(bytes, frames))) != len(frames)):
             raise RuntimeError("Byte-boundary text bound changed")
         if len(frames) != carrier["sourceParts"] or len(frames) != spec["sourceParts"]:
             raise RuntimeError("Byte-boundary source count changed")
         if sum(map(len,frames)) != spec["cumulativeFrameBytes"] or sum(map(len,frames)) > 512 * 1024:
             raise RuntimeError("Byte-boundary cumulative bytes changed")
-        accepted = len(frames) if spec["expectedPacketCategory"] == "review" else len(frames) - 1
-        if spec["acceptedAttempts"] != accepted or spec["acceptedCumulativeBytes"] != sum(map(len,frames[:accepted])):
+        accepted = 0 if name == "envelope-over-limit" else len(frames) if spec["expectedPacketCategory"] == "review" else len(frames) - 1
+        if spec["acceptedAttempts"] != accepted or spec["acceptedCumulativeCost"] != sum(2 * len(f) + 3 for f in frames[:accepted]):
             raise RuntimeError("Byte-boundary accepted counters changed")
     actual = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
     if actual != set(files) or any(p.is_symlink() for p in root.rglob("*")):
@@ -101,7 +103,7 @@ def verify_evidence(value, manifest=None):
         raise RuntimeError("Byte-boundary coverage is incomplete")
     by_id = {x["id"]:x for x in manifest["cases"]}
     seen = set()
-    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeBytes", "nativeTerminal",
+    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeCost", "nativeTerminal",
         "nativeResponsesValidated", "runtime", "errorCopyObserved", "reviewMatchedExpected", "expectedReviewSha256", "authenticationEvents"}
     runtime_fields = {"requestOwnersAfter", "cameraOwnersAfter", "reviewProtectedReads", "signProtectedReads",
         "finishCalls", "renderCalls", "cameraStarts", "cameraStops", "deliveredFrames", "reviewNativeCalls",
@@ -118,7 +120,7 @@ def verify_evidence(value, manifest=None):
             raise RuntimeError("Byte-boundary owner is missing or reused")
         seen.add(owner)
         for key,wanted in {"nativeResponses":spec["deliveredAttempts"],"acceptedAttempts":spec["acceptedAttempts"],
-            "acceptedCumulativeBytes":spec["acceptedCumulativeBytes"],"nativeTerminal":"native" if spec["expectedTerminal"] == "invalid_input" else spec["expectedTerminal"],
+            "acceptedCumulativeCost":spec["acceptedCumulativeCost"],"nativeTerminal":"native" if spec["expectedTerminal"] == "invalid_input" else spec["expectedTerminal"],
             "nativeResponsesValidated":True,"errorCopyObserved":not reviews,"reviewMatchedExpected":reviews,
             "expectedReviewSha256":spec["expectedReviewSha256"],"authenticationEvents":0}.items(): equal(item[key],wanted)
         runtime = item["runtime"]

@@ -1,5 +1,5 @@
 use super::*;
-use vault_protocol::{AccountExport, UrFragmentEncoder};
+use vault_protocol::{AccountExport, QrFrameEncoder};
 
 fn edit_name(root: &[u8], current: &mut Reply, name: &str) {
     let staged = call(
@@ -39,7 +39,7 @@ fn edit_name(root: &[u8], current: &mut Reply, name: &str) {
 fn plain_account() -> (Zeroizing<Vec<u8>>, AccountExport) {
     let bytes = copied_native(crate::export_api::export_for_test(1));
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type("vv-account", &bytes).unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, &bytes).unwrap()
     else {
         panic!("account")
     };
@@ -57,9 +57,9 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         crate::viewing_api::wallet_selection::selected_display_identity(&session, &generation)
             .unwrap();
     let title = std::str::from_utf8(&projection[10..]).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(actual_display).unwrap();
-    let levels = std::iter::once(value["frames"].as_array().unwrap()).chain(
-        value["coarserFrames"]
+    let (value, _) = crate::display::split_display(actual_display);
+    let levels = std::iter::once(value["frameSizes"].as_array().unwrap()).chain(
+        value["coarserFrameSizes"]
             .as_array()
             .unwrap()
             .iter()
@@ -70,15 +70,11 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
     for (count, frames) in [2, 4, 8].into_iter().zip(levels) {
         assert_eq!(frames.len(), count);
         let piece = bytes.len().div_ceil(count);
-        let mut encoder = UrFragmentEncoder::for_account_multipart(&message, piece).unwrap();
+        let mut encoder = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();
         assert_eq!(encoder.fragment_count(), count);
-        carriers.push(serde_json::json!({"frames":count,"parts":(0..count).map(|_| encoder.next_fragment().unwrap().to_ascii_uppercase()).collect::<Vec<_>>()}));
-        assert!(
-            frames
-                .iter()
-                .all(|frame| frame["size"].as_u64().unwrap() <= 117)
-        );
-        densities.push(serde_json::json!({"frames": count, "piece_bytes": piece, "sides": frames.iter().map(|frame| frame["size"].as_u64().unwrap()).collect::<Vec<_>>() }));
+        carriers.push(serde_json::json!({"frames":count,"parts":(0..count).map(|_| encoder.next_frame().unwrap().to_vec()).collect::<Vec<_>>()}));
+        assert!(frames.iter().all(|frame| frame.as_u64().unwrap() <= 117));
+        densities.push(serde_json::json!({"frames": count, "piece_bytes": piece, "sides": frames.iter().map(|frame| frame.as_u64().unwrap()).collect::<Vec<_>>() }));
     }
     assert!(actual_display.len() <= 96 * 1024);
     assert!(value.get("walletStartHeight").is_none());
@@ -89,10 +85,10 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         // Only this test's explicitly public fixed BIP-39 fixture is written.
         let root = std::path::Path::new(&root);
         std::fs::create_dir_all(root).unwrap();
-        std::fs::write(root.join(format!("{id}.cbor")), &bytes).unwrap();
-        std::fs::write(root.join(format!("{id}.display.json")), actual_display).unwrap();
+        std::fs::write(root.join(format!("{id}.pb")), &bytes).unwrap();
+        std::fs::write(root.join(format!("{id}.display.bin")), actual_display).unwrap();
         std::fs::write(
-            root.join(format!("{id}.ur.json")),
+            root.join(format!("{id}.frames.json")),
             serde_json::to_vec_pretty(&carriers).unwrap(),
         )
         .unwrap();
@@ -164,8 +160,8 @@ fn assert_forms(
     let expected_message = Message::AccountExport(account.with_pq_keys(Some(keys)));
     let canonical = expected_message.encode_sensitive().unwrap();
     if id == "testnet-named64" {
-        assert_eq!(plain.len(), 660);
-        assert_eq!(canonical.len(), 780);
+        assert_eq!(plain.len(), 654);
+        assert_eq!(canonical.len(), 768);
     }
     let actual = copied_native(unsafe {
         // SAFETY: The test-owned protected record lives for this synchronous call.
@@ -292,7 +288,7 @@ fn mainnet_generated_and_named64_producers_keep_all_three_density_bounds() {
     edit_name(&root, &mut current, &name);
     let (plain, account) = plain_account();
     assert_eq!(account.display_name.as_deref(), Some(name.as_str()));
-    assert_eq!(plain.len(), 656);
+    assert_eq!(plain.len(), 650);
     record_vector(
         "mainnet-named64-plain",
         Message::AccountExport(account),

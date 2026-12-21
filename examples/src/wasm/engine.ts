@@ -20,9 +20,9 @@ import {
   SigningRoundResponse,
   VerificationResult,
   bytesToHex,
-  decodeSigningRoundRequestCbor,
-  encodeSigningRoundRequestCbor,
-  encodeSigningRoundResponseCbor,
+  decodeSigningRoundRequestProtobuf,
+  encodeSigningRoundRequestProtobuf,
+  encodeSigningRoundResponseProtobuf,
   hexToBytes,
 } from '../protocol/protocol';
 
@@ -37,7 +37,7 @@ export interface BuiltWasmRequest {
 }
 
 interface RawBuiltJson {
-  requestCborHex: string;
+  requestProtobufHex: string;
   roundDigestHex: string;
   pcztHex: string;
   recipientAddress: string;
@@ -109,8 +109,8 @@ export function zecStringToZatoshis(amountZec: string): bigint {
 }
 
 export function deriveReceiveAddress(account: AccountExport): string {
-  if (!initialized || !account.rawCbor) throw new Error('Account or WASM engine unavailable');
-  return derive_unified_address_from_account(account.rawCbor);
+  if (!initialized || !account.rawProtobuf) throw new Error('Account or WASM engine unavailable');
+  return derive_unified_address_from_account(account.rawProtobuf);
 }
 
 export function buildLiveOrchardRequest(params: {
@@ -120,18 +120,18 @@ export function buildLiveOrchardRequest(params: {
   wrongNetwork: boolean;
 }): BuiltWasmRequest {
   if (!initialized) throw new Error('WASM engine not initialized');
-  const rawCbor = params.account.rawCbor;
-  if (!rawCbor) throw new Error('Account is missing raw canonical CBOR');
+  const rawProtobuf = params.account.rawProtobuf;
+  if (!rawProtobuf) throw new Error('Account is missing raw canonical Protobuf');
 
   const amountZat = zecStringToZatoshis(params.amountZec);
   const rawJson = build_orchard_request_json(
-    rawCbor,
+    rawProtobuf,
     amountZat,
     params.memo.trim(),
     params.wrongNetwork
   );
   const parsed = JSON.parse(rawJson) as RawBuiltJson;
-  const request = decodeSigningRoundRequestCbor(hexToBytes(parsed.requestCborHex));
+  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestProtobufHex));
   return {
     request,
     recipientAddress: parsed.recipientAddress,
@@ -148,13 +148,13 @@ export function buildLiveQuantumRequest(params: {
   memo: string;
 }): BuiltWasmRequest {
   if (!initialized) throw new Error('WASM engine not initialized');
-  const rawCbor = params.account.rawCbor;
-  if (!rawCbor) throw new Error('Account is missing raw canonical CBOR');
+  const rawProtobuf = params.account.rawProtobuf;
+  if (!rawProtobuf) throw new Error('Account is missing raw canonical Protobuf');
 
   const amountZat = zecStringToZatoshis(params.amountZec);
-  const rawJson = build_quantum_request_json(rawCbor, amountZat, params.memo.trim());
+  const rawJson = build_quantum_request_json(rawProtobuf, amountZat, params.memo.trim());
   const parsed = JSON.parse(rawJson) as RawBuiltJson;
-  const request = decodeSigningRoundRequestCbor(hexToBytes(parsed.requestCborHex));
+  const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestProtobufHex));
   return {
     request,
     recipientAddress: parsed.recipientAddress,
@@ -172,10 +172,10 @@ export function verifyLiveRoundResponse(
   expectedPqPubKey?: Uint8Array
 ): VerificationResult {
   if (!initialized) throw new Error('WASM engine not initialized');
-  const reqCbor = encodeSigningRoundRequestCbor(request);
-  const respCbor = encodeSigningRoundResponseCbor(response);
+  const reqBytes = encodeSigningRoundRequestProtobuf(request);
+  const respBytes = encodeSigningRoundResponseProtobuf(response);
   const pqHex = expectedPqPubKey ? bytesToHex(expectedPqPubKey) : '';
-  const rawJson = verify_round_response_json(reqCbor, respCbor, pqHex);
+  const rawJson = verify_round_response_json(reqBytes, respBytes, pqHex);
   const parsed = JSON.parse(rawJson) as RawVerifyJson;
 
   return {

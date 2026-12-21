@@ -2,11 +2,6 @@
   "admission": "unchanged Root-accepted producer inputs and Android app response, real proof/extraction; independent Root host finalizer and app lifecycle acceptance remain separate",
   "effect_hash": "3cb943c107873bd9f0f9266aef597162089c04e45ab5210be5113c08c9be533e",
   "files": {
-    "account": {
-      "bytes": 481,
-      "path": "account-pairing.cbor",
-      "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
-    },
     "compact": {
       "bytes": 2001,
       "path": "compact.pczt",
@@ -21,16 +16,6 @@
       "bytes": 16740,
       "path": "proven-original.pczt",
       "sha256": "1c21546cf3fe5bd042d089be5b68f95618c428d7781834510412ad5b3ac12d10"
-    },
-    "request": {
-      "bytes": 2052,
-      "path": "request.cbor",
-      "sha256": "7bc7eeb0cc85b8aff8d9e9ee54159a4b5612318bd656ece865cbeebf41a89d89"
-    },
-    "response": {
-      "bytes": 347,
-      "path": "response.cbor",
-      "sha256": "6d5c182124257a3e3688851b53c3868a6bb10d89b3caa931e239ffa4800e2162"
     },
     "transaction": {
       "bytes": 12322,

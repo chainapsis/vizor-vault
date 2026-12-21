@@ -4,7 +4,7 @@ use vault_protocol::NetworkId;
 fn checked_in_mainnet_receive_catalog_reproduces_from_bound_inputs() {
     let account = include_bytes!(concat!(
         "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
-        "mainnet-account-export.cbor"
+        "mainnet-account-export.pb"
     ));
     let review = include_bytes!(concat!(
         "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",

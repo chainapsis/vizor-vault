@@ -1,3 +1,4 @@
+import 'response_schedule.dart';
 import 'packed_qr.dart';
 import 'independent_adapter_fixtures.dart';
 import 'wallet_context_fixture.dart';
@@ -332,9 +333,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
                 'phase': 'response',
                 'ownerId': roundOwnerId ?? id,
                 'displayId': sharedSpendFixtureDisplayId,
-                'frameCount': _responseFrameCounts[roundOwnerId ?? id] ?? 2,
-                'coarserFrameCounts': <int>[],
-                'repairFrameCount': 0,
+                ...responseSchedule(
+                  _responseFrameCounts[roundOwnerId ?? id] ?? 2,
+                ),
               }
             : adoptedReviewReply(id),
       'finishSharedSpend' => {
@@ -342,16 +343,17 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': _responseFrameCounts[id] ?? 2,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(_responseFrameCounts[id] ?? 2),
       },
       'sharedSpendResponseFrame' => {
         'version': 1,
         'id': id,
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': _responseFrameCounts[id] ?? 2,
+        'count': responseFrameCountForSlot(
+          _responseFrameCounts[id] ?? 2,
+          arguments['index'] as int,
+        ),
         'size': presentationFrame?['size'] ?? 21,
         'modules': packedQr(
           presentationFrame?['modules'] as String? ?? '0' * 441,
@@ -376,9 +378,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': _responseFrameCounts[id] ?? 2,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(_responseFrameCounts[id] ?? 2),
       },
       'cancelSharedSpendReview' => {
         'version': 1,

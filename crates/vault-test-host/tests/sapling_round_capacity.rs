@@ -174,10 +174,9 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         .unwrap();
     assert_eq!(prepared.review().fee_zat(), 510_000);
     assert_eq!(prepared.review().total_leaving_zat(), 510_000);
-    let projections: Vec<_> = [600, 200, 100]
-        .into_iter()
-        .map(|piece| (piece, prepared.response_projection(piece).unwrap()))
-        .collect();
+    let projection = prepared
+        .response_projection(policy::RESPONSE_FRAGMENT_BYTES)
+        .unwrap();
     let binding = prepared.review().binding();
     let operation = prepared.approve(binding).unwrap();
     let lease = *operation.lease_bytes();
@@ -202,20 +201,20 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
             SaplingProofKeyScope::Internal
         ]
     );
-    for ((piece, projection), cap) in
-        projections
-            .into_iter()
-            .zip([policy::ORDINARY_RESPONSE.frames, 128, 128])
-    {
-        assert_eq!(
-            projection.canonical_bytes(),
-            completed.canonical_response().len()
-        );
-        let encoder =
-            vault_protocol::UrFragmentEncoder::for_signing_round_response(response, piece).unwrap();
-        assert_eq!(projection.fragment_count(), encoder.fragment_count());
-        assert!(encoder.fragment_count() <= cap);
-    }
+    assert_eq!(
+        projection.canonical_bytes(),
+        completed.canonical_response().len()
+    );
+    let encoder = vault_protocol::QrFrameEncoder::for_signing_round_response(
+        response,
+        policy::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap();
+    assert_eq!(projection.fragment_count(), encoder.fragment_count());
+    assert!(encoder.fragment_count() <= policy::ORDINARY_RESPONSE.frames);
+    let coarse = encoder.with_packing(1).unwrap();
+    assert_eq!(coarse.fragment_count(), projection.fragment_count() * 2);
+    assert!(coarse.fragment_count() <= vault_protocol::MAX_FRAGMENT_COUNT as usize);
     let verified = prepare_request(&account, SpendPolicy::provisional(network), request, limits)
         .unwrap()
         .verify_response(completed.canonical_response())

@@ -780,9 +780,9 @@ extension SharedSpendTests {
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
     XCTAssertEqual(corpus["schema"] as? String, "vault.prepared-review-ios-fixture.v1")
     XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
-    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [[UInt8]]])?["ordinary"])
     XCTAssertEqual(frames.count, 8)
-    XCTAssertTrue(frames.allSatisfy { !$0.isEmpty && $0.utf8.count <= Int(VAULT_LIMIT_UR_FRAGMENT_BYTES) && $0.utf8.allSatisfy { $0 < 128 } })
+    XCTAssertTrue(frames.allSatisfy { !$0.isEmpty && $0.count <= Int(VAULT_LIMIT_QR_FRAME_BYTES) && $0.starts(with: [8, 1, 16, 4]) })
 
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let fixture = try VaultTests.realSigningRoundBridgeFixture(admission: admission, storageGate: gate)
@@ -846,7 +846,7 @@ extension SharedSpendTests {
       let replied = expectation(description: "frame \(index)")
       var response: [String: Any] = [:]
       onMain {
-        bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: acceptedHandle, fragment: fragment) { data, claim in
+        bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: acceptedHandle, fragment: IOSQrPayload(bytes: fragment)) { data, claim in
           bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
           response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
           replied.fulfill()

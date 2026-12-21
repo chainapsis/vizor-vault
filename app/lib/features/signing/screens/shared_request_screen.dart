@@ -376,10 +376,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     }
     final estimate = controller.expectedFragments == 0
         ? null
-        : (controller.uniqueFragments / controller.expectedFragments).clamp(
-            0.0,
-            0.95,
-          );
+        : (controller.uniqueFragments / controller.expectedFragments);
     final scanMessage = controller.cleanupDelayed
         ? ScreenCopy.closingTakingLonger
         : verifying
@@ -629,12 +626,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     platePadding: 16,
     preparing: preparing,
     semanticsIdentifierForPosition: VaultSemanticIds.qrResponseFrame,
-    onUnavailable: (failure) => _qrUnavailable(
-      response.id,
-      response.displayId,
-      ResponseFailureBoundary.responseFrame,
-      failure,
-    ),
+    onUnavailable: (failure) {
+      // Density changes keep the display ID. A retired player can still
+      // report its closed source before Flutter rebuilds the next player.
+      if (!identical(widget.controller.responseSource, source)) return;
+      _qrUnavailable(
+        response.id,
+        response.displayId,
+        ResponseFailureBoundary.responseFrame,
+        failure,
+      );
+    },
   );
 
   void _qrUnavailable(

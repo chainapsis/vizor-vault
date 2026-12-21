@@ -24,7 +24,7 @@ fn signing_request_clones_clear_owned_payload_and_explicit_transfer_keeps_owners
     assert!(transferred.is_empty());
 }
 #[test]
-fn round_cbor_and_digest_rejections_drop_fully_owned_children() {
+fn round_protobuf_and_digest_rejections_drop_fully_owned_children() {
     use crate::logical_manifest::LogicalOperationId;
     use crate::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
     let child = request();

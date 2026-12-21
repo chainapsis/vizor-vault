@@ -140,7 +140,7 @@ Map<String, dynamic> _review() => {
     'signer_pczt_bytes': 64000,
     'total_actions': 3,
     'required_signatures': 2,
-    'review_cbor_bytes': 2048,
+    'review_protobuf_bytes': 2048,
   },
 };
 
@@ -246,7 +246,7 @@ Map<String, dynamic> _shieldingReview() {
     'signer_pczt_bytes': 2048,
     'total_actions': 2,
     'required_signatures': 1,
-    'review_cbor_bytes': 1024,
+    'review_protobuf_bytes': 1024,
   };
   return value;
 }
@@ -366,7 +366,7 @@ void main() {
     expect(review.conventionalFeeZat, 100);
     expect(review.feeOverpayZat, 0);
     expect(review.changeIndexUnusual, isFalse);
-    expect(review.resourceUsage.reviewCborBytes, 2048);
+    expect(review.resourceUsage.reviewProtobufBytes, 2048);
     expect(review.externalPaymentZat, 1100);
     expect(review.externalDebitZat, 500);
     expect(review.outputs.first.memo?.displayText, 'hello');
@@ -681,7 +681,7 @@ void main() {
         'signer_pczt_bytes': 65536,
         'total_actions': 17,
         'required_signatures': 1,
-        'review_cbor_bytes': 8192,
+        'review_protobuf_bytes': 8192,
       };
 
       final review = SpendReview.fromVerifiedFacts(json);
@@ -766,9 +766,9 @@ void main() {
       (value) => value['fee_overpay_zat'] = 1.0,
       (value) => ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
       (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
-      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
-      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] =
-          ResponseLimits.maximumReviewCborBytes + 1,
+      (value) => (value['resource_usage'] as Map)['review_protobuf_bytes'] = 0,
+      (value) => (value['resource_usage'] as Map)['review_protobuf_bytes'] =
+          ResponseLimits.maximumReviewProtobufBytes + 1,
       (value) =>
           ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
     ]) {

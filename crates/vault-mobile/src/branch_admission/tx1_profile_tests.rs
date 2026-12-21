@@ -1,7 +1,7 @@
 use super::*;
 use vault_core::{RequestId, SigningRequest};
 use vault_protocol::{
-    Message, UrMessageType,
+    Message, MessageKind,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -10,9 +10,9 @@ use vault_protocol::{
 fn mainnet_voting_admission_uses_the_original_tx1_header_after_upgrades() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/governance-tx1-profile-v1");
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &crate::current_account::encoded(&std::fs::read(root.join("account-export.cbor")).unwrap()),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
+        &crate::current_account::encoded(&std::fs::read(root.join("account-export.pb")).unwrap()),
     )
     .unwrap() else {
         panic!("public synthetic Mainnet account export");

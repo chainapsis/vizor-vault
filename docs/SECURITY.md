@@ -62,7 +62,7 @@ Protected QR presentation sessions are bounded by payload size and lifetime. The
 
 ### Account profile and disclosure
 
-Account QR export (`vv-account`) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
+Account QR export (kind 1) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
 
 ### Receive address verification
 

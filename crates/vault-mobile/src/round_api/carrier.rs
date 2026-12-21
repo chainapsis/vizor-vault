@@ -12,7 +12,7 @@ impl RoundReassembler {
     }
     pub(super) fn receive(
         &mut self,
-        fragment: &str,
+        fragment: &[u8],
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
         self.0
@@ -150,7 +150,7 @@ impl RoundResponse {
         &self,
         expected: display::SigningRoundResponseGeometry,
         index: usize,
-    ) -> Result<display::SigningRoundQrFrame, crate::StableError> {
+    ) -> Result<display::QrFrame, crate::StableError> {
         display::ResponseEncoder::frame(&self.encoder, self.response(), expected, index)
     }
     pub(super) fn response(&self) -> &vault_protocol::signing_round::SigningRoundResponse {

@@ -10,7 +10,7 @@ ABI = runpy.run_path(str(Path(__file__).with_name("check-mobile-abi.py")))
 
 def account_parts(data):
     fields, offsets = ABI["decode_account_export"](data)
-    identity = b"\xa5" + data[1:offsets[4][1]]
+    identity = data[:offsets[3][1]]
     return identity, fields.get(21)
 
 

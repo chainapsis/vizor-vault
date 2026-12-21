@@ -8,7 +8,7 @@ extension NativeBridge {
     cameraId: UInt64,
     consumerEpoch: UInt64,
     handle: String,
-    fragment: String,
+    fragment: IOSQrPayload,
     completion: @escaping (Data, UInt64) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -20,11 +20,9 @@ extension NativeBridge {
     }
     let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
-      var bytes = Array(fragment.utf8)
-      defer { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
       let frame: VaultCameraFrameResult? = self.rustAdmission.dispatch(admissionTicket) {
         guard frameUse.isCurrent else { return nil }
-        return bytes.withUnsafeBufferPointer {
+        return fragment.withBytes {
           vault_camera_frame(cameraId, consumerEpoch, $0.baseAddress, $0.count)
         }
       } ?? nil

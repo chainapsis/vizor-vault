@@ -18,3 +18,8 @@ abstract class QrFrameSource {
   /// continue automatic playback.
   Future<QrFrame> load(int position);
 }
+
+/// A replacement can re-display the same logical shard with larger modules.
+abstract interface class DensityFrameSource implements QrFrameSource {
+  int positionAfterChange(QrFrameSource previous, int position);
+}

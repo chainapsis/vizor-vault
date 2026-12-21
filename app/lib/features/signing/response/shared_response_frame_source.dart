@@ -10,7 +10,7 @@ import '../native/signing_round_client.dart';
 /// The request controller owns native cancellation and hidden acknowledgement.
 /// This source tracks at most two issued module buffers while callers own and
 /// close each returned frame, never a response list.
-final class SharedResponseFrameSource implements QrFrameSource {
+final class SharedResponseFrameSource implements DensityFrameSource {
   SharedResponseFrameSource({required this.service, required this.response})
     : _density = 0,
       _frameOffset = 0,
@@ -60,7 +60,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
       service,
       response,
       _density + 1,
-      _frameOffset + frameCount,
+      response.primarySlots,
       _loading?.future ?? _previousLoad,
     );
   }
@@ -70,9 +70,20 @@ final class SharedResponseFrameSource implements QrFrameSource {
       ? response.frameCount
       : response.coarserFrameCounts[_density - 1];
 
-  /// Only the first cycle has them.
   @override
-  int get repairFrameCount => _density == 0 ? response.repairFrameCount : 0;
+  int get repairFrameCount =>
+      _density == 0 ? response.repairFrameCount : frameCount;
+
+  @override
+  int positionAfterChange(QrFrameSource previous, int position) {
+    if (previous is! SharedResponseFrameSource ||
+        !identical(response, previous.response) ||
+        previous._density != 0 ||
+        _density != 1) {
+      return 0;
+    }
+    return 2 * position;
+  }
 
   @override
   bool get isClosed => _closed;
@@ -97,9 +108,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
     if (_loading != null) throw const NativeFailure('response_frame_busy');
     _loadGeneration = generation;
     final load = _loading = Completer<void>();
-    final slot = position < frameCount
-        ? _frameOffset + position
-        : response.repairSlot + position - frameCount;
+    final slot = _frameOffset + position;
     try {
       if (_previousLoad case final previous?) await previous;
       if (_closed) throw const NativeFailure('response_closed');

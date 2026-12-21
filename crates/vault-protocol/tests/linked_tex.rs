@@ -3,8 +3,8 @@ mod round_messages;
 use std::time::Duration;
 
 use vault_protocol::{
-    AccountCommitment, Error, Message, NetworkId, RequestId, SigningRequest, UrMessageType,
-    UrReassembler, ur_message_type,
+    AccountCommitment, Error, Message, MessageKind, NetworkId, QrReassembler, RequestId,
+    SigningRequest, frame_kind,
 };
 
 fn signing_request() -> Message {
@@ -21,15 +21,15 @@ fn signing_request() -> Message {
 
 #[test]
 fn current_protocol_has_exactly_three_distinct_typed_families() {
-    let mut names = UrMessageType::ALL.map(UrMessageType::as_str).to_vec();
+    let mut names = MessageKind::ALL.map(|kind| kind as u8).to_vec();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), 3);
-    assert!(names.iter().all(|name| !name.is_empty()));
+    assert!(names.iter().all(|name| *name != 0));
 
-    for family in UrMessageType::ALL {
-        let fragment = format!("ur:{}/deadbeef", family.as_str());
-        assert_eq!(ur_message_type(&fragment), family);
+    for family in MessageKind::ALL {
+        let fragment = [8, 1, 16, family as u8];
+        assert_eq!(frame_kind(&fragment), family);
     }
 }
 
@@ -37,6 +37,9 @@ fn current_protocol_has_exactly_three_distinct_typed_families() {
 fn removed_and_generic_ur_families_are_unsupported_requests() {
     let removed = [
         "ur:bytes/deadbeef",
+        "ur:vv-round-request/deadbeef",
+        "ur:vv-account/deadbeef",
+        "ur:vv-round-response/deadbeef",
         "ur:vv-sign-request/deadbeef",
         "ur:vv-sign-response/deadbeef",
         "ur:vv-batch-request/deadbeef",
@@ -48,9 +51,9 @@ fn removed_and_generic_ur_families_are_unsupported_requests() {
         "ur:vv-account-pairing/deadbeef",
     ];
     for fragment in removed {
-        assert_eq!(ur_message_type(fragment), UrMessageType::Unknown);
+        assert_eq!(frame_kind(fragment.as_bytes()), MessageKind::Unknown);
         assert_eq!(
-            UrReassembler::new_requests().receive(fragment, Duration::ZERO),
+            QrReassembler::new_requests().receive(fragment.as_bytes(), Duration::ZERO),
             Err(Error::UnsupportedRequest),
             "{fragment}",
         );
@@ -66,12 +69,11 @@ fn old_array_envelopes_are_not_admitted_by_any_current_family() {
         vec![0x83, 0x01, 0x09, 0x40],
     ];
     for bytes in old_envelopes {
-        for family in UrMessageType::ALL {
-            assert_eq!(
-                Message::decode_for_ur_type(family.as_str(), &bytes),
-                Err(Error::CborShape),
-                "{} accepted an old array envelope",
-                family.as_str(),
+        for family in MessageKind::ALL {
+            assert!(
+                Message::decode_for_kind(family, &bytes).is_err(),
+                "{:?} accepted an old array envelope",
+                family,
             );
         }
     }
@@ -81,33 +83,31 @@ fn old_array_envelopes_are_not_admitted_by_any_current_family() {
 fn typed_body_cannot_be_reinterpreted_as_another_family() {
     let body = signing_request().encode().unwrap();
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
+        Message::decode_for_kind(MessageKind::RoundRequest, &body),
         Ok(signing_request()),
     );
-    for family in UrMessageType::ALL {
-        if family != UrMessageType::RoundRequest {
+    for family in MessageKind::ALL {
+        if family != MessageKind::RoundRequest {
             assert!(
-                Message::decode_for_ur_type(family.as_str(), &body).is_err(),
-                "{} reinterpreted a sign request",
-                family.as_str(),
+                Message::decode_for_kind(family, &body).is_err(),
+                "{:?} reinterpreted a sign request",
+                family,
             );
         }
     }
     assert_eq!(
-        Message::decode_for_ur_type("bytes", &body),
+        Message::decode_for_kind(MessageKind::Unknown, &body),
         Err(Error::UnsupportedRequest),
     );
 }
 
 #[test]
-fn each_typed_family_rejects_an_independent_version_change() {
+fn the_request_body_rejects_an_independent_version_field() {
     let mut body = signing_request().encode().unwrap();
-    assert_eq!(body[1], 2);
-    body[0] += 1;
-    body.splice(1..1, [1, 2]);
+    body.splice(..0, [8, 2]);
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
-        Err(Error::CborShape),
+        Message::decode_for_kind(MessageKind::RoundRequest, &body),
+        Err(Error::InvalidProtobuf),
     );
 }
 
@@ -121,5 +121,5 @@ fn round_response_is_a_distinct_current_family() {
             signature: [4; 64].into(),
         }],
     );
-    assert_eq!(response.message_type(), UrMessageType::RoundResponse);
+    assert_eq!(response.message_type(), MessageKind::RoundResponse);
 }

@@ -40,14 +40,14 @@ fn restored_pin_accepts_both_modes_and_all_metadata_shapes() {
         assert!(issued.public_keys() == old.public_keys());
         let max_name = "é".repeat(32);
         for (mode, keys, size) in [
-            (Mode::Plain, None, 446),
-            (Mode::Quantum, Some(&issued), 566),
+            (Mode::Plain, None, 438),
+            (Mode::Quantum, Some(&issued), 552),
         ] {
             for name in [None, Some(""), Some(max_name.as_str())] {
                 let frame = local.encode(name, keys).unwrap();
                 assert_eq!(
                     frame.len(),
-                    size + name.map_or(0, |s| if s.is_empty() { 2 } else { 67 })
+                    size + name.map_or(0, |s| if s.is_empty() { 3 } else { 67 })
                 );
                 let result = Admission::verify(&frame, &pin, mode).unwrap();
                 assert!(result.display_name() == name);
@@ -68,10 +68,10 @@ fn restored_pin_accepts_both_modes_and_all_metadata_shapes() {
                 if name.is_none() && keys.is_none() {
                     let digest = match network {
                         NetworkId::Mainnet => {
-                            "827a0eda46e01de5d0b51be2aca9cd1147153f6f97d08e75a9090ccf1433fcf1"
+                            "0ec1304ca1c0c9159fbaceaca27f5fccba5c17d99a0dd0152bcb4ad5b91d600c"
                         }
                         NetworkId::Testnet => {
-                            "8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939"
+                            "28f9625ebe4848196c9d8228f5923b97d59fd5674e174eec494c1ed67c5d242a"
                         }
                     };
                     assert!(hex::encode(Sha256::digest(&frame)) == digest);
@@ -92,7 +92,7 @@ fn neither_protocol_accepts_the_other_body() {
         let local = Projection::from_local(&export).unwrap();
         let frame = local.encode(None, None).unwrap();
         let product = Message::AccountExport(export);
-        assert!(Message::decode_for_ur_type(product.ur_type(), &frame).is_err());
+        assert!(Message::decode_for_kind(product.message_type(), &frame).is_err());
         assert!(
             Admission::verify(
                 &product.encode().unwrap(),
@@ -172,20 +172,20 @@ fn all_truncations_and_single_byte_mutations_of_unnamed_pq_body_fail() {
 }
 
 #[test]
-fn reject_noncanonical_maps_and_lengths_even_for_the_same_identity() {
+fn reject_noncanonical_fields_and_lengths_even_for_the_same_identity() {
     let local = Projection::from_local(&public_export(NetworkId::Mainnet, false)).unwrap();
     let pin = local.pin().unwrap();
     let frame = local.encode(None, None).unwrap();
-    // Replace only the five-byte prefix, leaving all values after index intact.
+    // Reject overlong tags and values, reordered, duplicate or explicit default fields.
     for prefix in [
-        &[0xb8, 5, 2, 1, 3, 0][..],
-        &[0xa5, 2, 0x18, 1, 3, 0],
-        &[0xa5, 3, 0, 2, 1],
-        &[0xa5, 2, 1, 2, 0],
-        &[0xa5, 2, 1, 3, 1],
-        &[0xbf, 2, 1, 3, 0],
+        &[0x90, 0, 1][..],
+        &[16, 0x81, 0],
+        &[24, 1, 16, 1],
+        &[16, 1, 16, 1],
+        &[16, 1, 24, 1],
+        &[16, 1, 24, 0],
     ] {
-        let changed = [prefix, &frame[5..]].concat();
+        let changed = [prefix, &frame[2..]].concat();
         assert!(matches!(
             Admission::verify(&changed, &pin, Mode::Plain),
             Err(Error::Format)
@@ -198,8 +198,7 @@ fn reject_noncanonical_maps_and_lengths_even_for_the_same_identity() {
         Err(Error::Format)
     ));
     let mut overlong = frame;
-    overlong[0] = 0xa6;
-    overlong.extend([21, 0x78, 65]);
+    overlong.extend([0xaa, 1, 65]);
     overlong.extend([b'a'; 65]);
     assert!(matches!(
         Admission::verify(&overlong, &pin, Mode::Plain),
@@ -217,10 +216,9 @@ fn missing_signature_or_reordered_receivers_are_rejected() {
     let local = Projection::from_local(&export).unwrap();
     let pin = local.pin().unwrap();
     let mut frame = local.encode(None, Some(&issue(&export))).unwrap();
-    let signature = frame.len() - 68;
-    assert!(frame[signature..].starts_with(&[0x18, 24, 0x58, 64]));
-    let mut partial = frame[..signature].to_vec();
-    partial[0] = 0xa6;
+    let signature = frame.len() - 67;
+    assert!(frame[signature..].starts_with(&[0xc2, 1, 64]));
+    let partial = frame[..signature].to_vec();
     assert!(Admission::verify(&partial, &pin, Mode::Quantum).is_err());
     frame[signature - 1] ^= 1;
     assert!(matches!(
@@ -230,7 +228,7 @@ fn missing_signature_or_reordered_receivers_are_rejected() {
 }
 
 // Rebuild the unnamed body from the independent reference layout. The
-// fingerprint contributes 35 bytes before tag 5. The ID is the last field.
+// fingerprint contributes 34 bytes before tag 5. The ID is the last field.
 #[test]
 fn self_consistent_scope_swap_still_fails_the_pin() {
     let export = public_export(NetworkId::Testnet, false);
@@ -238,15 +236,15 @@ fn self_consistent_scope_swap_still_fails_the_pin() {
     let pin = local.pin().unwrap();
     let mut frame = local.encode(None, None).unwrap();
     let mut input = identity_input(&export);
-    let (left, right) = input.split_at_mut(278);
-    left[179..275].swap_with_slice(&mut right[..96]);
-    frame[40..411].copy_from_slice(&input[5..]);
+    let (left, right) = input.split_at_mut(272);
+    left[174..270].swap_with_slice(&mut right[..96]);
+    frame[36..404].copy_from_slice(&input[2..]);
     assert!(matches!(
         Admission::verify(&frame, &pin, Mode::Plain),
         Err(Error::Commitment)
     ));
     let id = super::commitment::candidate_id(&input);
-    frame[414..].copy_from_slice(id.as_bytes());
+    frame[406..].copy_from_slice(id.as_bytes());
     assert!(matches!(
         Admission::verify(&frame, &pin, Mode::Plain),
         Err(Error::Identity)

@@ -1,17 +1,31 @@
 import Foundation
 import CoreGraphics
 import Vision
+import CoreImage
+
+// Vision's payloadData includes mode, length and padding codewords.
+// Extract the one Byte Mode segment without passing through a string decoder.
+private func qrBytes(_ observation: VNBarcodeObservation) -> Data? {
+  guard let qr = observation.barcodeDescriptor as? CIQRCodeDescriptor,
+        (1...40).contains(qr.symbolVersion) else { return nil }
+  let data = qr.errorCorrectedPayload
+  let offset = qr.symbolVersion < 10 ? 1 : 2
+  guard data.count > offset, data[0] >> 4 == 4 else { return nil }
+  let count = (1...offset).reduce(Int(data[0] & 15)) { ($0 << 8) | Int(data[$1]) } >> 4
+  guard (1...1568).contains(count), offset + count < data.count,
+        data[offset + count] & 15 == 0 else { return nil }
+  return Data((offset..<(offset + count)).map { data[$0] << 4 | data[$0 + 1] >> 4 })
+}
 import ImageIO
 
 // Host-only software decoder; this does not exercise a camera or iOS runtime.
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "artifacts/qr-fixture")
 let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("frames.json"))) as! [String: Any]
-let expected = manifest["frames"] as! [String]
+let expected = manifest["frames"] as! [[UInt8]]
 let mode = CommandLine.arguments.dropFirst(2).first
 let indexedAccount = mode == "--indexed-account"
 let accountCaptures = mode == "--account-captures" || indexedAccount
-// The native account renderer uses uppercase pixels for the encoder's UR text.
-let expectedCaptures = expected.map { $0.uppercased() }
+let expectedCaptures = expected
 let rasters: [URL]
 if accountCaptures {
   guard (1...6).contains(expected.count), Set(expected).count == expected.count else {
@@ -24,7 +38,7 @@ if accountCaptures {
 } else {
   rasters = expected.indices.map { root.appendingPathComponent(String(format: "frame-%03d.png", $0)) }
 }
-var decoded: [String] = []
+var decoded: [[UInt8]] = []
 for (index, png) in rasters.enumerated() {
   let image: CGImage
   if FileManager.default.fileExists(atPath: png.path) {
@@ -68,25 +82,25 @@ for (index, png) in rasters.enumerated() {
   request.symbologies = [.qr]
   try VNImageRequestHandler(cgImage: image).perform([request])
   guard let results = request.results, results.count == 1,
-        let payload = results[0].payloadStringValue,
+        let payload = qrBytes(results[0]).map({ Array($0) }),
         accountCaptures ? expectedCaptures.contains(payload) : payload == expected[index] else {
     fatalError("QR raster did not decode to its exact original fragment")
   }
   decoded.append(payload)
 }
 if accountCaptures {
-  guard Set(decoded) == Set(expectedCaptures) else { fatalError("Account captures omit an expected UR fragment") }
+  guard Set(decoded) == Set(expectedCaptures) else { fatalError("Account captures omit an expected binary fragment") }
   if indexedAccount && decoded != expectedCaptures {
     fatalError("Creation account QR pixels do not match their frame indices")
   }
   // Every sample matched an exact fragment, including its sequence/total.
-  // Supply one ordered cycle to the unchanged canonical-CBOR verifier.
+  // Supply one ordered cycle to the unchanged canonical-PROTOBUF verifier.
   let samples = decoded
   decoded = expectedCaptures.map { fragment in
-    samples.first(where: { $0 == fragment })!.lowercased()
+    samples.first(where: { $0 == fragment })!
   }
 }
 let result: [String: Any] = ["synthetic": true, "decoder": "macOS Vision QR software raster", "frames": decoded]
 try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
   .write(to: root.appendingPathComponent("decoded-frames.json"))
-print("Decoded \(decoded.count) generated QR rasters to exact UR fragments; camera behavior remains unverified.")
+print("Decoded \(decoded.count) generated QR rasters to exact binary fragments; camera behavior remains unverified.")

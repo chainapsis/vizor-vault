@@ -64,7 +64,7 @@ fn removes_only_explicit_retired_families() {
 #[test]
 fn refuses_noncanonical_paths_and_aliased_duplicates() {
     for files in [
-        vec![("fixtures//ordinary-send/request.cbor", b"x".as_slice())],
+        vec![("fixtures//ordinary-send/request.pb", b"x".as_slice())],
         vec![
             ("fixtures/a", b"x".as_slice()),
             ("fixtures//a", b"x".as_slice()),
@@ -122,7 +122,7 @@ fn refuses_cross_temporary_ancestors_and_case_aliases_before_any_write() {
             ("fixtures/a.fixture-tmp/child", b"x".as_slice()),
             ("fixtures/a", b"x".as_slice()),
         ],
-        vec![("fixtures/ORDINARY-SEND/request.cbor", b"x".as_slice())],
+        vec![("fixtures/ORDINARY-SEND/request.pb", b"x".as_slice())],
         vec![
             ("fixtures/A", b"x".as_slice()),
             ("fixtures/a", b"x".as_slice()),
@@ -143,7 +143,7 @@ fn replaces_a_published_owned_family_as_a_unit() {
     packet(source.path(), &[(current, b"current")]);
     let family = target.path().join("fixtures/governance-v3");
     fs::create_dir_all(family.join("nested")).unwrap();
-    fs::write(family.join("mainnet.pairing.cbor"), b"old").unwrap();
+    fs::write(family.join("mainnet.pairing.pb"), b"old").unwrap();
     fs::write(family.join("nested/bundle-0-keystone.pczt"), b"old").unwrap();
     let kept = [
         // Not owned: the family also holds files the generator does not write.
@@ -158,7 +158,7 @@ fn replaces_a_published_owned_family_as_a_unit() {
     }
     assert_eq!(install(source.path(), target.path()).unwrap(), 1);
     assert_eq!(fs::read(target.path().join(current)).unwrap(), b"current");
-    assert!(!family.join("mainnet.pairing.cbor").exists());
+    assert!(!family.join("mainnet.pairing.pb").exists());
     assert!(!family.join("nested/bundle-0-keystone.pczt").exists());
     for path in kept {
         assert_eq!(fs::read(target.path().join(path)).unwrap(), b"kept");

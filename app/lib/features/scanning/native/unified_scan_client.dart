@@ -319,7 +319,7 @@ sealed class UnifiedScanSelection {
   }
 }
 
-/// Actual decoder counters from adoption, never inferred from a UR prefix.
+/// Distinct accepted shards and the reconstruction threshold from Rust.
 final class UnifiedScanProgress {
   const UnifiedScanProgress._(this.uniqueFragments, this.expectedFragments);
   final int uniqueFragments;
@@ -341,6 +341,7 @@ final class UnifiedScanProgress {
         unique < 1 ||
         unique > maximumUniqueFragments ||
         expected < 1 ||
+        unique > expected ||
         expected > maximumExpectedFragments) {
       throw const NativeFailure('invalid_unified_scan_progress');
     }

@@ -147,10 +147,10 @@ pub(crate) mod tests {
     fn proof_key(byte: u8) -> sapling::ProofGenerationKey {
         use pasta_curves::group::ff::PrimeField;
         let vault_protocol::Message::AccountExport(export) =
-            vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::Account.as_str(),
+            vault_protocol::Message::decode_for_kind(
+                vault_protocol::MessageKind::Account,
                 &crate::current_account::encoded(include_bytes!(
-                    "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"
+                    "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.pb"
                 )),
             )
             .unwrap()

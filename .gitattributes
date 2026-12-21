@@ -1,6 +1,6 @@
 # Frozen wire vectors are binary, regardless of embedded text bytes.
 *.pczt binary
-*.cbor binary
+*.pb binary
 *.tx binary
 
 # Test vectors are generated data. GitHub collapses their diffs in pull

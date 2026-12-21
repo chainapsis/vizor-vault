@@ -353,7 +353,7 @@ class SigningUiGateTest(unittest.TestCase):
         rows = [{
             "suggestedHumanReadableName": f"native-producer-pq16-signed-response-frame-{n:03d}_0_{'a' * 36}.png",
             "isAssociatedWithFailure": False, "deviceId": "owned",
-        } for n in range(1, 210)]
+        } for n in range(1, 143)]
 
         def select(records):
             return ios["response_rows"](records, "pq16", "signed-response", "owned")
@@ -367,9 +367,9 @@ class SigningUiGateTest(unittest.TestCase):
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
         verify = ios["verify_response_cycle"]
         png_bytes = b"\x89PNG\r\n\x1a\n"
-        expected_frames = [f"ur:vv-res/1-{n}-part" for n in range(1, 7)]
+        expected_frames = [[8, 1, 16, 5, n, 0, 255] for n in range(1, 7)]
 
-        def run_cycle(file_map, *, fail_index=None, override_ur=None,
+        def run_cycle(file_map, *, fail_index=None, override_frame=None,
                       reject_order=False, remove_index=None):
             with tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -381,7 +381,7 @@ class SigningUiGateTest(unittest.TestCase):
                 for n, payload in enumerate(file_map, start=1):
                     name = f"frame-{n:03d}.png"
                     if n != remove_index:
-                        (exported / name).write_bytes(png_bytes + payload.encode())
+                        (exported / name).write_bytes(png_bytes + bytes(payload))
                     rows.append({"exportedFileName": name})
 
                 def fake_execute(arguments, *, timeout, stdout_path=None):
@@ -397,9 +397,9 @@ class SigningUiGateTest(unittest.TestCase):
                             return argparse.Namespace(returncode=1, stdout="", stderr="bad qr")
                         # Finish later frames earlier to prove parallel output stays ordered.
                         time.sleep(max(0.0, (len(file_map) - idx) * 0.005))
-                        frame = screenshot.read_bytes()[len(png_bytes):].decode()
-                        if override_ur and idx == override_ur[0]:
-                            frame = override_ur[1]
+                        frame = list(screenshot.read_bytes()[len(png_bytes):])
+                        if override_frame and idx == override_frame[0]:
+                            frame = override_frame[1]
                         decoded.write_text(json.dumps({
                             "synthetic": True,
                             "decoder": "stub",
@@ -423,7 +423,7 @@ class SigningUiGateTest(unittest.TestCase):
 
                 with mock.patch.dict(verify.__globals__, {"execute": fake_execute}):
                     result = verify(rows, exported, output, "ordinary", 0,
-                                    root / "verifier", "vv-res")
+                                    root / "verifier", 5)
                 decoded_frames = json.loads((output / "decoded-frames.json").read_text())
                 verification = json.loads(Path(result["path"]).read_text())
                 return decoded_frames, verification
@@ -434,14 +434,14 @@ class SigningUiGateTest(unittest.TestCase):
         self.assertEqual(len(verification["screenshots"]), len(expected_frames))
         self.assertEqual(
             [item["bytes"] for item in verification["screenshots"]],
-            [len(png_bytes) + len(f.encode()) for f in expected_frames],
+            [len(png_bytes) + len(f) for f in expected_frames],
         )
 
-        # Wrong frame: decoder failure and wrong UR type must both fail.
+        # Wrong frame: decoder failure and wrong frame kind must both fail.
         with self.assertRaises(ios["AdapterError"]):
             run_cycle(expected_frames, fail_index=3)
         with self.assertRaises(ios["AdapterError"]):
-            run_cycle(expected_frames, override_ur=(2, "ur:wrong/1-2-part"))
+            run_cycle(expected_frames, override_frame=(2, [8, 1, 16, 4, 0]))
 
         # Missing frame: missing screenshot attachment must fail.
         with self.assertRaises(FileNotFoundError):

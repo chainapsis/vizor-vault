@@ -89,16 +89,16 @@ void main() {
     (
       false,
       'sapling-payment-transparent-native-review.json',
-      '76a13d34e2a9115c292479296ba6aa2ef829c4a94eb2425a65bfec26f2d94f83',
-      6428,
-      '011cbb7f8e256f28a863bfc9e9a50e8866dabf61ddd2fa7428ddfb565423cb90',
+      '7422c1d26748cb1d360d744f9e73a483fc7cfaf0175f9550e322a1e75a31b691',
+      6432,
+      'ab684d3c406aec043f39b97cd3059fd6942f8120c88a6f41445dc2348417d6c1',
     ),
     (
       true,
       'sapling-payment-owned-transparent-native-review.json',
-      '570e84f778362e658b4c2db37fa825631c0081fe47beee60666f41c0ee47971c',
-      6437,
-      'c96cfe6cc1604924d9a89d53912a00e4d197ef7f2ee8e96952a60b5bb4fd8bf1',
+      'e222915879d3830fc2e0802e6fda69cea934ba81a2a2c9a4f88d076fdd2f264c',
+      6441,
+      '67434546d1e6a92adb2e71510a86343b07fe540491c01ec06f7477f917f6a9db',
     ),
   ]) {
     test(
@@ -129,7 +129,7 @@ void main() {
         expect(file.lengthSync(), bytes);
         expect(
           hashOf(provenanceFile),
-          'c323ca1ec33cc0a04e7aa59a135924d6ac660676585ef5649831774e5a4d6ef2',
+          'd3bf64f655ea4191518579b2c8d67f1fa960102a8aecd18f8e573113e1e92dbe',
         );
         expect(provenance['syntheticOnly'], isTrue);
         expect(provenance['source'], 'core-only e1e686ff');
@@ -175,15 +175,15 @@ void main() {
     }
 
     const expected =
-        '12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca';
+        'f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab';
     expect(hashOf(file), expected);
-    expect(file.lengthSync(), 9518);
+    expect(file.lengthSync(), 9522);
     expect(
       hashOf(provenanceFile),
-      '01850019c70edc6d8d1a8ec500fa74f20e6e6f108eeec208361aae1b5749e94e',
+      'dc421ec7ae8eef7883fd2c03f57de3885ae5867de352a4e26dfb3cbda21925c0',
     );
     expect(provenance['sha256'], expected);
-    expect(provenance['bytes'], 9518);
+    expect(provenance['bytes'], 9522);
     expect(provenance['publicSyntheticOnly'], isTrue);
     expect(provenance['factsEdited'], isFalse);
     expect(
@@ -196,7 +196,7 @@ void main() {
     );
     expect(
       provenance['request'],
-      'fixtures/sapling-self-only/ironwood/round-request.cbor',
+      'fixtures/sapling-self-only/ironwood/round-request.pb',
     );
     final old = jsonDecode(source) as Map<String, dynamic>;
     expect(old['schema_version'], 2);

@@ -12,13 +12,12 @@ fn vault_material() -> vault_store::native_vault::VaultMaterial {
 fn request() -> vault_protocol::SigningRequest {
     let bytes = match selected_network() {
         NetworkId::Testnet => {
-            include_bytes!("../../../../fixtures/native-vault/request.cbor").as_slice()
+            include_bytes!("../../../../fixtures/native-vault/request.pb").as_slice()
         }
         NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
     };
     let Message::SigningRoundRequest(round) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::RoundRequest.as_str(), bytes)
-            .unwrap()
+        Message::decode_for_kind(vault_protocol::MessageKind::RoundRequest, bytes).unwrap()
     else {
         panic!("kind-2 request")
     };

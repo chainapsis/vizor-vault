@@ -1,7 +1,7 @@
 {
-  "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+  "account_commitment": "52a787d0e81926a2222c62c547a16c0518754f6ac503263eb1ed8228908a8244",
   "account_index": 0,
-  "admission": "request.cbor admitted by the vault-core round validator",
+  "admission": "request.pb admitted by the vault-core round validator",
   "base": {
     "bytes": 41028,
     "sha256": "931460a96bb8de4d8796d43404e652b1bad244816cb016665a8d1e89d58ba4a0"
@@ -33,8 +33,8 @@
   },
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "request": {
-    "bytes": 20829,
-    "sha256": "af33859540b6a9b3bd28ed626de483a25e3135bde6b0be0258bbed66ed18997c"
+    "bytes": 20823,
+    "sha256": "ce1409b983c29ee628589f44adfaaf628297af2a4edf9b9a012519b5456ed91a"
   },
   "resolved_signer": {
     "bytes": 22409,

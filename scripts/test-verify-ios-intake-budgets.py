@@ -54,7 +54,7 @@ def failure_owner(case, handle, identifier):
         "phaseCounts": ({"error": 1} if accepted == 0 else {"scanProgress": accepted, "error": 1}),
         "firstProgress": None if accepted == 0 else event_progress(1, source_parts),
         "lastProgress": None if accepted == 0 else event_progress(unique, source_parts),
-        "scanReady": None, "review": None, "error": {"code": "resource_limit"}, "revoked": None,
+        "scanReady": None, "review": None, "error": {"code": "native" if name == "conflicting-shard" else "resource_limit"}, "revoked": None,
         "nativeCompletions": 0 if accepted == 0 else delivered,
         "cameraEmissions": delivered if accepted == 0 else accepted,
         "firstResponse": first, "lastResponse": {"ok": False, "error": camera_error},
@@ -114,15 +114,15 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864")
+                         "d5fd737c2a0653bf7e990448439064010cabe8cd433a7cf9640eb477964d01ca")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],
-                         ["IngestAttemptLimit", "CumulativeByteLimit", "UniqueFragmentLimit",
-                          "UrFragmentTooLarge(4097)"])
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
-            "decodedAsciiBytes": 4096, "ingestAttempts": 1024, "uniqueFragments": 512})
-        request = (self.fixture / "request.cbor").read_bytes()
+                         ["IngestAttemptLimit", "CumulativeByteLimit", "MixedSession",
+                          "QrFrameTooLarge(1569)"])
+        self.assertEqual(manifest["limits"], {"cumulativeFrameCost": 1572864,
+            "decodedFrameBytes": 1568, "ingestAttempts": 1024, "uniqueFragments": 512})
+        request = (self.fixture / "request.pb").read_bytes()
         self.assertEqual((len(request), hashlib.sha256(request).hexdigest()),
                          (manifest["requestBytes"], manifest["requestSha256"]))
         review = (self.fixture / "expected-review.json").read_bytes()
@@ -206,7 +206,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "reused a native owner"):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
-    def test_unique_limit_requires_all_256_accepted_fragments(self):
+    def test_conflict_requires_two_distinct_accepted_shards(self):
         value = evidence(self.manifest, self.review)
         value["owners"][4]["lastProgress"]["uniqueFragments"] = 255
         with self.assertRaisesRegex(RuntimeError, "Failure progress aggregate changed"):

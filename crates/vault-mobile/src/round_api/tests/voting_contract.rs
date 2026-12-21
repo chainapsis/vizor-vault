@@ -107,9 +107,9 @@ fn capture_voting_with_authority_faults(
             .account_commitment
     );
     let identity = RoundRequestIdentity::from_request(&request).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200).unwrap();
     let fragments: Vec<_> = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect();
     assert!(fragments.len() > 1);
     // The app's neutral-camera adoption path, then camera-stop and hidden ACK.
@@ -233,7 +233,7 @@ fn capture_voting_with_authority_faults(
         VaultNativeStatus::Ok
     );
     json!({"family": if index == 0 { "single" } else { "multi" },
-        "binding_proof": proof, "review": projected, "request_cbor_sha256": hex::encode(Sha256::digest(request.encode().unwrap())),
+        "binding_proof": proof, "review": projected, "request_protobuf_sha256": hex::encode(Sha256::digest(request.encode().unwrap())),
         "source_manifest_sha256": hex::encode(Sha256::digest(source.manifest.as_bytes())),
         "source_pczt_sha256": source.pczts.iter().map(|bytes| hex::encode(Sha256::digest(bytes))).collect::<Vec<_>>()})
 }

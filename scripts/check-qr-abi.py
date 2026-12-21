@@ -87,8 +87,8 @@ def check_round_frame(value):
 # package_signing_round_app_e2e projects the stored round onto the current
 # account and wire format. Pin the projected review independently of the
 # supplied frames, while still checking payment facts against the source.
-APP_BINDING = "e0e92ccd479b3a7e3589f7a56d1f62373612e649fc2d45a470ea29a80a13a3f5"
-APP_MEMBER_HASH = "778bfa10199afc784629a796df620594c61040bd6038f5379b59debe49f6c1fc"
+APP_BINDING = "8b5883d5ba364f30c9a69a47d653fea471a1e14ec4e1a50075ac59a2a04df09b"
+APP_MEMBER_HASH = "c579b1effd56490595717d056d3d2012273abef9bdb94bac0d2d2cc205c50ee0"
 
 
 def check_app_binding(value, binding):
@@ -101,8 +101,8 @@ def main():
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "artifacts/qr-fixture/frames.json"
     frames = json.loads(source.read_text())["frames"]
     assert 1 < len(frames) <= mobile_abi.LIMITS["requestSourceParts"]
-    assert all(isinstance(frame, str) and frame.startswith("ur:vv-round-request/")
-               and len(frame.encode("ascii")) <= 4096 for frame in frames)
+    assert all(isinstance(frame, list) and frame[:4] == [8, 1, 16, 4]
+               and len(frame) <= 1568 and all(type(b) is int and 0 <= b <= 255 for b in frame) for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     library_path = ROOT / "target/debug" / ("libvault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
@@ -151,7 +151,7 @@ def main():
         assert lifecycle(62, 30, camera).status == 0
         assert library.vault_camera_snapshot(0).ticket == 0
     def feed(scan, fragment):
-        raw = fragment.encode("ascii")
+        raw = bytes(fragment)
         argument = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
         return library.vault_round_scan_frame(scan, argument, len(argument))
     frozen = json.loads((ROOT / "fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json").read_text())
@@ -203,7 +203,7 @@ def main():
         malformed_work, malformed_scan, malformed_camera = begin_scan()
         active_work = malformed_work
         active_scan = malformed_scan
-        assert feed(malformed_scan, "not a UR").status not in (0, 4)
+        assert feed(malformed_scan, [8, 1, 16, 4, 0]).status not in (0, 4)
         assert library.vault_round_cancel_intake(malformed_scan) in (0, 2)
         close_camera(malformed_camera)
         assert library.vault_work_end(malformed_work) == 0

@@ -266,7 +266,7 @@ enum IOSSigningFaultE2E {
     return true
   }
 
-  static func cameraInput(owner: String) -> [String]? {
+  static func cameraInput(owner: String) -> [[UInt8]]? {
     guard isEnabled else { return nil }
     precondition(!owner.isEmpty && !cameraOwners.contains(owner) && cameraOwners.count < 2)
     let url = Bundle.main.url(
@@ -284,9 +284,9 @@ enum IOSSigningFaultE2E {
       && object["maxFragmentDataBytes"] as? Int == 800
       && object["message"] as? String == "SigningRequest"
       && object["synthetic"] as? Bool == true)
-    let frames = object["frames"] as! [String]
+    let frames = object["frames"] as! [[UInt8]]
     precondition(frames.count == 5 && frames.allSatisfy {
-      IOSQrFrameValidator.isValidFragment($0) && $0.canBeConverted(to: .ascii)
+      IOSQrFrameValidator.isValidFragment($0)
     })
     precondition(inputFramesSha256 == nil || inputFramesSha256 == digest)
     inputFramesSha256 = digest

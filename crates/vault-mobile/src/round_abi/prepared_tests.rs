@@ -4,7 +4,7 @@ use std::mem::{align_of, offset_of, size_of};
 
 type Fixture = fn() -> (
     round_api::RoundScanBegin,
-    Vec<String>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
     RoundResponseHandle,
     round_api::RoundTerminalCancelToken,
 );

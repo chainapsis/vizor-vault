@@ -119,7 +119,7 @@ void main() {
     final projection = _expectRustProjection(
       'signing_round_one_time_mixed_review.json',
       expectedProjectionSha256:
-          '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
+          '5f6f1fa128fa942cd4862a815f880188c3bcc07f315052332b192b3574076656',
     );
     expect(projection['sha256'], provenance['sha256']);
     expect(provenance['source'], 'wire-compaction-provenance.json');
@@ -217,7 +217,7 @@ void main() {
       final projection = _expectRustProjection(
         'signing_round_schema2_review.json',
         expectedProjectionSha256:
-            '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b',
+            '28497d694040cb5f55e9cc6571dd46bfe3d2b326de0a9d0c320ef1031ae1411b',
       );
       expect(projection['sha256'], provenance['sha256']);
       final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
@@ -874,7 +874,7 @@ void main() {
     _expectRustProjection(
       'signing_round_owned_transparent_review.json',
       expectedProjectionSha256:
-          '8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31',
+          'dad743353839a469b22ddac1d114e99835265cfa1f08a92778db888952f5e238',
     );
     final review = _ownedTransparentReview();
     final content = review['content'] as Map;

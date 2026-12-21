@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 // permits native-only ephemeral Created drafts; their randomly generated words must
 // never leave native memory.
 internal data class E2ECameraRuntimeObservation(
-    val lastFragment: String?,
+    val lastFragment: ByteArray?,
     val closed: Boolean,
     val analyzing: Boolean,
     val runtime: org.json.JSONObject,
@@ -713,7 +713,7 @@ class E2EMainActivity : MainActivity() {
     private var productionTransitionSampling = false
     private val productionCameraMain = Handler(Looper.getMainLooper())
     private val appFaultCameraLock = Any()
-    private var appFaultRetiredCamera: Pair<CameraAdmission, String>? = null
+    private var appFaultRetiredCamera: Pair<CameraAdmission, ByteArray>? = null
     private var appFaultReplacementCamera: CameraAdmission? = null
     private val appFaultPauseReplacementFrames = AtomicBoolean()
     @Volatile internal var recoveryNativeOverride: RecoveryNative? = null
@@ -1012,7 +1012,7 @@ class E2EMainActivity : MainActivity() {
 
     private fun cameraOwnerCount(): Int = if (RustCameraAdapter.activeLease != null) 1 else 0
 
-    internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: String) {
+    internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: ByteArray) {
         check(appFaultScenario != null)
         synchronized(appFaultCameraLock) {
             val retired = appFaultRetiredCamera
@@ -1201,7 +1201,7 @@ class E2EMainActivity : MainActivity() {
             .put("windowVisibility", view.windowVisibility)
             .put("childType", view.getChildAt(0)?.javaClass?.simpleName ?: "ABSENT")
         E2ECameraRuntimeObservation(
-            lastFragment = field("lastFragment").get(delegated) as? String,
+            lastFragment = field("lastFragment").get(delegated) as? ByteArray,
             closed = field("closed").getBoolean(delegated),
             analyzing = analyzing,
             runtime = runtime,
@@ -1536,7 +1536,7 @@ class E2EMainActivity : MainActivity() {
 
     internal fun allUnifiedCapturesReleased(): Boolean = unifiedCaptures.allReleased()
 
-    @Volatile internal var twoAppRequestFrames: List<String>? = null
+    @Volatile internal var twoAppRequestFrames: List<ByteArray>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
     private fun ensureE2EWalletStorage(): Boolean =
@@ -1678,7 +1678,7 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             // The coordinator owns one export lease. Only ACCOUNT returns pairing
-            // CBOR. RECEIVE_ADDRESS returns the native display packet directly.
+            // PROTOBUF. RECEIVE_ADDRESS returns the native display packet directly.
             @Volatile private var activeExportKind = 0
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
                 val context = checkNotNull(nativeVault.walletContext())

@@ -55,11 +55,7 @@ Future<void> loadCaptureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
   final youngSerif = FontLoader('Young Serif')
     ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf'));
-  await Future.wait([
-    geist.load(),
-    geistMono.load(),
-    youngSerif.load(),
-  ]);
+  await Future.wait([geist.load(), geistMono.load(), youngSerif.load()]);
 }
 
 void configureCaptureViewport(

@@ -203,7 +203,7 @@ pub struct RoundResponseSnapshot {
 }
 
 pub struct RoundResponseFrameSnapshot {
-    pub(super) frame: Option<display::SigningRoundQrFrame>,
+    pub(super) frame: Option<display::QrFrame>,
     pub(super) claim: Option<RoundWorkerClaim>,
     pub(super) index: usize,
     pub(super) frame_count: usize,
