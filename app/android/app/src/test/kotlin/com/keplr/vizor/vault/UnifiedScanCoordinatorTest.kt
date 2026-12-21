@@ -299,7 +299,9 @@ internal class ScriptedUnifiedNative(
                 lastFlowFailure = value to extra
                 if (phase < UnifiedPhase.CLOSING) {
                     guidance = value
-                    val cover = if (value == FlowCode.STORAGE) LifecycleEffect.UNIFIED_COVER else 0
+                    val refusal = extra in unifiedRefusalStatuses ||
+                        value == FlowCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED
+                    val cover = if (refusal && value != FlowCode.STORAGE) 0 else LifecycleEffect.UNIFIED_COVER
                     phase = UnifiedPhase.CLOSING
                     deliver(cover or LifecycleEffect.UNIFIED_RETIRE or ScanSignal.UNIFIED_CHANGED)
                 } else deliver(0)
@@ -720,6 +722,7 @@ class UnifiedScanCoordinatorTest {
     @Test fun cameraFailureReleasesWakeBeforeItsCaptureDrains() {
         val f = Fixture(); f.start(); assertTrue(f.awake)
         f.coordinator.cameraFailure(f.alias, VaultFailureCode.UNAVAILABLE)
+        assertEquals(1, f.protections)
         assertFalse(f.awake)
         assertTrue(f.coordinator.hasOwner)
     }

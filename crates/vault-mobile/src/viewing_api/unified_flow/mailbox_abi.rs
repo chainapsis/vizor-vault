@@ -520,10 +520,12 @@ pub(super) fn close_flow_with_code(
     code: u32,
     native_status: u32,
 ) -> u32 {
-    let reason = if matches!(code, FLOW_CODE_INACTIVE | FLOW_CODE_CONTEXT_CHANGED) {
-        CloseReason::Protect
-    } else {
+    let is_refusal = (native_status != 0 && unified_refusal_status(native_status))
+        || code == FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED;
+    let reason = if is_refusal && owner.lifecycle.private_work.live(ticket) {
         CloseReason::Refused
+    } else {
+        CloseReason::Protect
     };
     let effects = close_flow(owner, VaultNativeStatus::Ok, reason, code);
     if let Some(flow) = owner.scans.unified_flows.exact(ticket) {

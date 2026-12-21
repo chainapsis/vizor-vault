@@ -674,7 +674,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     }
 
     fun coverReviewDisplay(required: Boolean) {
-        if (required || !host.isForeground || !host.screenIsInteractive() || host.appPrivacyCover.held) {
+        if (required || !host.isForeground || !host.screenIsInteractive() ||
+            host.appPrivacyCover.held || host.custodyFault) {
             host.appPrivacyCover.protectForOsTransition()
         }
     }

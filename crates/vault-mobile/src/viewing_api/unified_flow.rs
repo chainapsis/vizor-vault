@@ -737,6 +737,7 @@ fn step(
     } else {
         None
     };
+    let safe_foreground = camera_refusal.is_none() && facts & VAULT_FACT_FOREGROUND != 0;
     let Some(flow_phase) = owner
         .scans
         .unified_flows
@@ -826,7 +827,7 @@ fn step(
             }
             if let Some(deliberate) = flow.adopt_pending_cancel.take() {
                 let _ = flow.candidate.take();
-                let user = deliberate != 0;
+                let user = deliberate != 0 && safe_foreground;
                 result.merge_scan(close_flow(
                     owner,
                     VaultNativeStatus::Ok,
@@ -870,9 +871,8 @@ fn step(
                 return;
             };
             let failure = flow.adopt_failure.take();
-            let reason = if failure.is_some()
-                && camera_refusal.is_none()
-                && facts & VAULT_FACT_FOREGROUND != 0
+            let reason = if failure.is_some_and(|status| unified_refusal_status(status as u32))
+                && safe_foreground
             {
                 CloseReason::Refused
             } else {
@@ -890,7 +890,7 @@ fn step(
                 result.status = VaultNativeStatus::InvalidHandle;
                 return;
             };
-            let deliberate = facts & VAULT_FACT_DELIBERATE != 0;
+            let deliberate = facts & VAULT_FACT_DELIBERATE != 0 && safe_foreground;
             if flow.phase == UNIFIED_PHASE_TRANSFERRING {
                 flow.adopt_pending_cancel = Some(u32::from(deliberate));
                 if deliberate {

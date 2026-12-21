@@ -132,6 +132,7 @@ final class UnifiedScanTests: XCTestCase {
     let store: IOSMultiWalletStore
     let directory: URL
     var ticket: UInt64?
+    var privacyWindow: VaultTests.PrivacyWindowContext?
 
     init(bridge: NativeBridge, vault: IOSVaultCoordinator, messenger: NativeBridgeTestMessenger,
          store: IOSMultiWalletStore, directory: URL) {
@@ -141,22 +142,28 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   private func makeUnifiedBridgeFixture(
-    sessionSnapshot: IOSSessionSnapshot? = nil
+    sessionSnapshot: IOSSessionSnapshot? = nil, bindWindow: Bool = false
   ) throws -> UnifiedBridgeFixture {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(
       admission: admission, storageGate: storageGate, sessionSnapshot: sessionSnapshot)
     let messenger = NativeBridgeTestMessenger()
-    onMain {
-      messenger.configure(fixture.bridge, presenter: nil)
-      fixture.bridge.didBecomeActive()
-      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
-    }
-    return UnifiedBridgeFixture(bridge: fixture.bridge, vault: fixture.vault, messenger: messenger,
+    let result = UnifiedBridgeFixture(bridge: fixture.bridge, vault: fixture.vault, messenger: messenger,
       store: fixture.store, directory: fixture.directory)
+    if bindWindow {
+      result.privacyWindow = try VaultTests().privacyWindow(fixture.bridge, messenger)
+    } else {
+      onMain {
+        messenger.configure(fixture.bridge, presenter: nil)
+        fixture.bridge.didBecomeActive()
+      }
+    }
+    onMain { NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge) }
+    return result
   }
 
   private func tearDownUnifiedBridgeFixture(_ fixture: UnifiedBridgeFixture) {
+    defer { onMain { fixture.privacyWindow?.close() } }
     endLiveUnifiedTickets(fixture.bridge, extra: fixture.ticket)
     onMain { fixture.vault.stop() }
     let cleaned = expectation(description: "native cleanup")
@@ -348,8 +355,9 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testUnifiedMalformedSinglePartRequestRefusalAllowsNextScan() throws {
-    let fixture = try makeUnifiedBridgeFixture()
+    let fixture = try makeUnifiedBridgeFixture(bindWindow: true)
     defer { tearDownUnifiedBridgeFixture(fixture) }
+    onMain { XCTAssertFalse(fixture.bridge.requiresPrivacyCover) }
     let started = try startOpenUnifiedScan(fixture, scanId: id)
     var response: [String: Any] = [:]
     let replied = expectation(description: "malformed request classified as candidate")
@@ -374,12 +382,14 @@ final class UnifiedScanTests: XCTestCase {
     let details = try XCTUnwrap(error.details as? [String: Any])
     XCTAssertEqual(details["nativeStatus"] as? UInt32, 1)
     XCTAssertNotEqual(error.code, "vault_storage")
+    onMain { XCTAssertFalse(fixture.bridge.privacyCoverHeld) }
     XCTAssertFalse(fixture.bridge.unifiedScans.hasCleanupFault)
     XCTAssertEqual((channelCall(fixture.messenger, "cancelUnifiedScan", command) as? [String: Any])?["status"] as? String, "revoked")
     let hidden = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command)
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "closed")
     XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
     XCTAssertFalse(fixture.bridge.cameraAdapter.hasCamera)
+    onMain { XCTAssertFalse(fixture.bridge.requiresPrivacyCover) }
     let nextId = String(repeating: "b", count: 64)
     let next = try startOpenUnifiedScan(fixture, scanId: nextId)
     XCTAssertEqual(next.handle.count, 64)

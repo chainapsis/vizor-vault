@@ -1133,7 +1133,9 @@ fn native_failure_report_closes_with_its_local_code_or_storage_fault() {
     let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_UNAVAILABLE, 0);
     assert_eq!(
         failed.scan_commands(),
-        LIFECYCLE_EFFECT_UNIFIED_RETIRE | SCAN_SIGNAL_UNIFIED_CHANGED
+        LIFECYCLE_EFFECT_UNIFIED_COVER
+            | LIFECYCLE_EFFECT_UNIFIED_RETIRE
+            | SCAN_SIGNAL_UNIFIED_CHANGED
     );
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
@@ -1730,4 +1732,108 @@ fn cleanup_fault_wins_over_simultaneous_adoption_refusal() {
     assert_ne!(crate::vault_work_faults(), 0);
     finish_close(ticket, false, false);
     crate::viewing_api::private_work::reset_for_test();
+}
+
+fn retire_scan_work() {
+    healthy_lock()
+        .unwrap()
+        .lifecycle
+        .private_work
+        .retire_all(crate::viewing_api::private_work::VAULT_WORK_RETIRE_LOCK);
+}
+
+#[test]
+fn only_live_typed_or_purpose_refusals_skip_the_cover() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let binding = VaultNativeStatus::BindingMismatch as u32;
+    for (code, status, retired, protect) in [
+        (FLOW_CODE_NATIVE, 0, false, true),
+        (FLOW_CODE_EXPIRED, 0, false, true),
+        (FLOW_CODE_CANCELLED, 0, false, true),
+        (FLOW_CODE_NATIVE, binding, false, false),
+        (FLOW_CODE_NATIVE, binding, true, true),
+        (FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED, 0, false, false),
+        (FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED, 0, true, true),
+    ] {
+        let (ticket, _) = start(false);
+        if retired {
+            retire_scan_work();
+        }
+        let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, code, status);
+        assert_eq!(
+            failed.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER != 0,
+            protect,
+            "code={code} status={status} retired={retired}"
+        );
+        assert_eq!(snapshot(ticket).refusal, status);
+        assert_eq!(snapshot(ticket).guidance, code);
+        finish_close(ticket, false, false);
+        assert_eq!(crate::vault_work_faults(), 0);
+    }
+}
+
+#[test]
+fn operational_adoption_failures_cover_even_in_foreground() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    for status in [
+        VaultNativeStatus::ViewingStale,
+        VaultNativeStatus::Unavailable,
+        VaultNativeStatus::ViewingUnavailable,
+    ] {
+        let (ticket, _) = start(false);
+        request_candidate(ticket);
+        drop(begin_round_adopt(ticket).unwrap());
+        round_adopt_failed(ticket, status);
+        let failed = event(ticket, LIFECYCLE_UNIFIED_WORK_FAILED, FRONT);
+        assert_ne!(failed.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+        assert_eq!(snapshot(ticket).refusal, status as u32);
+        finish_close(ticket, false, false);
+        assert_eq!(crate::vault_work_faults(), 0);
+    }
+}
+
+#[test]
+fn deliberate_cancel_requires_live_foreground_at_cancel_and_transfer_completion() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let address = own_address();
+    for (transfer, cancel_facts, selected_facts, retire, protect) in [
+        (false, 0, FRONT, false, true),
+        (false, FRONT, FRONT, true, true),
+        (true, FRONT, FRONT, false, false),
+        (true, 0, FRONT, false, true),
+        (true, FRONT, 0, false, true),
+        (true, FRONT, FRONT, true, true),
+    ] {
+        let (ticket, _) = start(false);
+        if transfer {
+            address_candidate(ticket, &address);
+            adopt_address(ticket).unwrap();
+        }
+        if retire && !transfer {
+            retire_scan_work();
+        }
+        let cancel = event(
+            ticket,
+            LIFECYCLE_UNIFIED_CANCEL,
+            cancel_facts | VAULT_FACT_DELIBERATE,
+        );
+        let close = if transfer {
+            assert_eq!(cancel.scan_commands(), 0);
+            if retire {
+                retire_scan_work();
+            }
+            event(ticket, LIFECYCLE_UNIFIED_SELECTED, selected_facts)
+        } else {
+            cancel
+        };
+        assert_ne!(close.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE, 0);
+        assert_eq!(
+            close.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER != 0,
+            protect
+        );
+        finish_close(ticket, false, false);
+    }
 }

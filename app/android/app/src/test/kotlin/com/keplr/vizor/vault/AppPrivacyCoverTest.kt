@@ -24,19 +24,32 @@ class AppPrivacyCoverTest {
             fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
                 .apply { isAccessible = true }.set(activity, value)
             field("appPrivacyCover\$delegate", lazyOf(f.owner)); field("isForeground", true)
+            // Robolectric has no native camera snapshot, which production treats
+            // as a custody fault. Control just that input for both branches.
+            val host = AndroidCameraSession::class.java.getDeclaredField("host")
+                .apply { isAccessible = true }.get(activity.scanSession) as AndroidScanSession.Host
+            var faulted = false
+            val scan = AndroidScanSession(activity, object : AndroidScanSession.Host by host {
+                override val custodyFault get() = faulted
+            })
             val power = shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
             power.setIsInteractive(true)
             shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
             fun release() { assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"]) }
-            release(); activity.scanSession.coverReviewDisplay(required = false)
+            release(); scan.coverReviewDisplay(required = false)
             assertFalse(f.owner.held)
-            activity.scanSession.coverReviewDisplay(required = true); assertTrue(f.owner.held)
-            val held = f.events.last(); activity.scanSession.coverReviewDisplay(required = false)
+            faulted = true
+            scan.coverReviewDisplay(required = false)
+            assertTrue("Custody fault must protect even in the foreground", f.owner.held)
+            faulted = false
+            release()
+            scan.coverReviewDisplay(required = true); assertTrue(f.owner.held)
+            val held = f.events.last(); scan.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
             assertEquals("stale", f.owner.ready(f.engine, held).fields()["status"])
-            release(); field("isForeground", false); activity.scanSession.coverReviewDisplay(required = false)
+            release(); field("isForeground", false); scan.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
-            release(); field("isForeground", true); power.setIsInteractive(false); activity.scanSession.coverReviewDisplay(required = false)
+            release(); field("isForeground", true); power.setIsInteractive(false); scan.coverReviewDisplay(required = false)
             assertTrue(f.owner.held)
         }
     }
