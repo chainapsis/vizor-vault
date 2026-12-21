@@ -106,7 +106,10 @@ let currentFrameSeq = 1;
 let lastVerification: VerificationResult | null = null;
 let selectedCameraId: string | null = null;
 let requestStageEpoch = 0;
-const wasmReadyPromise = initWasmEngine();
+let wasmInitSettled = false;
+const wasmReadyPromise = initWasmEngine().finally(() => {
+  wasmInitSettled = true;
+});
 
 function syncCameraSelectors(devices: CameraDevice[], activeDeviceId: string | null): void {
   if (selectedCameraId && !devices.some((d) => d.deviceId === selectedCameraId)) {
@@ -295,9 +298,10 @@ function rebuildRequestStage(): void {
     return;
   }
 
-  // Wait for async WASM initialization before displaying a signing request so
-  // we never silently swap an already-displayed QR mid-scan.
-  if (!isWasmReady() && connectedAccount.rawCbor) {
+  // Wait once for async WASM initialization before displaying a signing request
+  // so we never silently swap an already-displayed QR mid-scan; if init fails,
+  // leave the waiting path permanently and fall through to the fallback.
+  if (!wasmInitSettled && !isWasmReady() && connectedAccount.rawCbor) {
     qrControls.hidden = false;
     qrReadout.textContent = 'Preparing request…';
     void wasmReadyPromise.then(() => {
