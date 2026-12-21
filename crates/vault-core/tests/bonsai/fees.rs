@@ -82,3 +82,40 @@ fn move_in_fee_boundaries_include_the_v7_sighash_record() {
         }
     }
 }
+
+#[test]
+fn multiple_external_payments_preserve_addresses_values_and_fee() {
+    for network in NETWORKS {
+        let (wallet, _) = selected(network);
+        let mut payment = wallet.payment().unwrap();
+        let change = payment.outputs.pop().unwrap();
+        payment.outputs = vec![
+            Output {
+                to: Receiver::P2sh,
+                value: Some(1234),
+                origin: None,
+            },
+            Output {
+                to: Receiver::PqTransparent([7; 32]),
+                value: Some(4321),
+                origin: None,
+            },
+            change,
+        ];
+        let unsigned = wallet.build(&payment).unwrap();
+        let spend = validate(&wallet, network, &unsigned.pczt);
+        let review = spend.review();
+        let external: Vec<_> = review
+            .outputs
+            .iter()
+            .filter(|row| row.role == vault_core::spend::OutputRole::ExternalPayment)
+            .collect();
+        assert_eq!(external.len(), 2);
+        assert_ne!(external[0].address, external[1].address);
+        assert_eq!(external[0].amount_zat, 1234);
+        assert_eq!(external[1].amount_zat, 4321);
+        assert_eq!(external.iter().map(|row| row.amount_zat).sum::<u64>(), 5555);
+        assert_eq!(review.external_payment_zat + review.fee_zat, 1_500_000);
+        assert_eq!(review.fee_zat, unsigned.fee);
+    }
+}

@@ -311,9 +311,6 @@ fn map_signing(error: VaultPqError) -> VaultNativeStatus {
         VaultPqError::IdentityMismatch => VaultNativeStatus::BindingMismatch,
         VaultPqError::Request(PqError::WrongNetwork) => VaultNativeStatus::NetworkMismatch,
         VaultPqError::Request(PqError::NotOwned) => VaultNativeStatus::PqTransparentNotOwned,
-        VaultPqError::Request(PqError::MultipleExternalRecipients) => {
-            VaultNativeStatus::MultipleExternalRecipients
-        }
         VaultPqError::Material(_) | VaultPqError::Request(_) => VaultNativeStatus::SigningFailed,
     }
 }

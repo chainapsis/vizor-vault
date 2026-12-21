@@ -34,7 +34,7 @@ Version 7 coin-funded (Quantum-Safe / Bonsai) members carry explicit input/outpu
 
 #### Quantum-safe outputs (version 7)
 
-Quantum-safe outputs are bound to verified account ownership or disclosed as external recipients (at most one external recipient per Quantum-Safe payment).
+Quantum-safe outputs are bound to verified account ownership or disclosed as external recipients within the bounded review, including multiple external payments.
 
 #### Linked TEX payment
 
