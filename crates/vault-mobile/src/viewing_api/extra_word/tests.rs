@@ -960,6 +960,98 @@ fn transient_inactive_preserves_unsubmitted_input_while_background_cancels_it() 
 }
 
 #[test]
+fn inactivity_during_preparing_or_committing_expires_published_hidden_account_after_15s() {
+    for during_commit in [false, true] {
+        for return_expired in [true, false] {
+            let _global = crate::global_c_abi_test_guard();
+            let (ticket, payload) = setup_base(1_000);
+            crate::viewing_api::set_auto_lock_delay_seconds(60);
+            assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+            let token = read_token(ticket);
+            assert_eq!(submit(ticket, &token, b"alpha", b"alpha", 1_100).reply, 0);
+            assert_eq!(
+                vault_extra_word_snapshot(ticket).phase,
+                VAULT_EXTRA_WORD_PHASE_PREPARING
+            );
+            let inactive_at = if during_commit { 2_100 } else { 2_000 };
+            if !during_commit {
+                let inactive = vault_lifecycle_event(
+                    LIFECYCLE_INACTIVE,
+                    inactive_at,
+                    VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+                assert_eq!(inactive.status, VaultNativeStatus::Ok);
+                assert!(
+                    !healthy_lock()
+                        .unwrap()
+                        .lifecycle
+                        .session_control
+                        .lock_pending()
+                );
+                assert!(inactive.wake_ms > 0 && inactive.wake_ms <= 15_000);
+            }
+            let rev = vault_extra_word_snapshot(ticket).revision;
+            assert_eq!(prepare(ticket, rev, &payload, 2_050).reply, 0);
+            assert_eq!(
+                vault_extra_word_snapshot(ticket).phase,
+                VAULT_EXTRA_WORD_PHASE_COMMITTING
+            );
+            if during_commit {
+                let inactive = vault_lifecycle_event(
+                    LIFECYCLE_INACTIVE,
+                    inactive_at,
+                    VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+                assert_eq!(inactive.status, VaultNativeStatus::Ok);
+                assert!(
+                    !healthy_lock()
+                        .unwrap()
+                        .lifecycle
+                        .session_control
+                        .lock_pending()
+                );
+                assert!(inactive.wake_ms > 0 && inactive.wake_ms <= 15_000);
+            }
+            let rev = vault_extra_word_snapshot(ticket).revision;
+            let committed = vault_extra_word_commit(ticket, rev, 2_200);
+            assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+            assert!(committed.wake_ms > 0 && committed.wake_ms <= 15_000);
+            assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
+            finish_clean(ticket);
+
+            let return_at = if return_expired {
+                inactive_at + 15_000
+            } else {
+                inactive_at + 14_999
+            };
+            let returned = vault_lifecycle_event(LIFECYCLE_ACTIVE, return_at, FRONT, 0);
+            assert_eq!(returned.status, VaultNativeStatus::Ok);
+            if return_expired {
+                assert!(
+                    healthy_lock()
+                        .unwrap()
+                        .lifecycle
+                        .session_control
+                        .lock_pending()
+                );
+                assert_ne!(returned.effects & LIFECYCLE_EFFECT_RETIRE, 0);
+            } else {
+                assert!(
+                    !healthy_lock()
+                        .unwrap()
+                        .lifecycle
+                        .session_control
+                        .lock_pending()
+                );
+                assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
+            }
+        }
+    }
+}
+
+#[test]
 fn lock_background_and_destroy_wipe_capability_and_context() {
     for event in [LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW, LIFECYCLE_DETACHED] {
         let _global = crate::global_c_abi_test_guard();

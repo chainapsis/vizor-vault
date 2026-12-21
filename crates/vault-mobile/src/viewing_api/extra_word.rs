@@ -449,6 +449,14 @@ impl ExtraWordFlows {
             .map(|flow| flow.ticket)
     }
 
+    pub(super) fn opening_in_flight(&self) -> bool {
+        self.flow.as_ref().is_some_and(|flow| {
+            !flow.retired
+                && matches!(flow.phase, Phase::Preparing | Phase::Committing)
+                && flow.cancel_reason.is_none()
+        })
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(ExtraWordFlow::active)
     }

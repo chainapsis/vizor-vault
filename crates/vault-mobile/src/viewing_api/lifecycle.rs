@@ -822,12 +822,13 @@ fn decide(
     let prompt = owner.scans.camera_permission.pending()
         || owner.flows.operation.biometric_prompt_pending()
         || owner.settings.biometric_settings.biometric_prompt_pending();
-    owner.lifecycle.auto_lock.observe_hidden(
-        event,
-        now_ms,
-        owner.selection.active_hidden.is_some(),
-        prompt,
-    );
+    let hidden = owner.selection.active_hidden.is_some()
+        || owner.selection.pending_hidden.is_some()
+        || owner.flows.extra_word.opening_in_flight();
+    owner
+        .lifecycle
+        .auto_lock
+        .observe_hidden(event, now_ms, hidden, prompt);
     let decision = owner
         .lifecycle
         .auto_lock
