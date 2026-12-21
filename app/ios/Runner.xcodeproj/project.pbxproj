@@ -76,7 +76,6 @@
 		80F49AF4AB8C47E79132FEC3 /* SelectedWalletPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE53DAB32793488E8067F254 /* SelectedWalletPresentation.swift */; };
 		DD19C72C05C64C8D9318E3ED /* CapabilityProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F61DE68A6FB4D71A76C81F9 /* CapabilityProbe.swift */; };
 		7D5345414C00000100000002 /* QRCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000002 /* QRCameraView.swift */; };
-		B15000000000000100000001 /* ISO18004BinaryQRParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000200000001 /* ISO18004BinaryQRParser.swift */; };
 		7D5345414C0000010000000C /* RustCameraAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000C /* RustCameraAdapter.swift */; };
 		C016CA044C00000100000002 /* AddressVerificationData.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA044C00000200000002 /* AddressVerificationData.swift */; };
 		C016CA034C00000100000002 /* UnifiedScanInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA034C00000200000002 /* UnifiedScanInput.swift */; };
@@ -154,7 +153,6 @@
 		A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000002 /* ScanPreviewRenderer.swift */; };
 		F25000000000000100000001 /* SelectedScanState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000001 /* SelectedScanState.swift */; };
 		F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000002 /* SelectedScanStateTests.swift */; };
-		B15000000000000100000002 /* ISO18004BinaryQRParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000200000002 /* ISO18004BinaryQRParserTests.swift */; };
 		F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */; };
 		EE84085E9841E380F04CEAB9 /* KeyboardToolbarHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */; };
 		83CDED8BEC3CEBD072706EBC /* KeyboardToolbarHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */; };
@@ -265,7 +263,6 @@
 		CE53DAB32793488E8067F254 /* SelectedWalletPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SelectedWalletPresentation.swift"; sourceTree = "<group>"; };
 		8F61DE68A6FB4D71A76C81F9 /* CapabilityProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityProbe.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000002 /* QRCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCameraView.swift; sourceTree = "<group>"; };
-		B15000000000000200000001 /* ISO18004BinaryQRParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO18004BinaryQRParser.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000C /* RustCameraAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustCameraAdapter.swift; sourceTree = "<group>"; };
 		C016CA044C00000200000002 /* AddressVerificationData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressVerificationData.swift; sourceTree = "<group>"; };
 		C016CA034C00000200000002 /* UnifiedScanInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanInput.swift; sourceTree = "<group>"; };
@@ -347,7 +344,6 @@
 		A52500000000000200000002 /* ScanPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewRenderer.swift; sourceTree = "<group>"; };
 		F25000000000000200000001 /* SelectedScanState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanState.swift; sourceTree = "<group>"; };
 		F25000000000000200000002 /* SelectedScanStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanStateTests.swift; sourceTree = "<group>"; };
-		B15000000000000200000002 /* ISO18004BinaryQRParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO18004BinaryQRParserTests.swift; sourceTree = "<group>"; };
 		F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyCoverAppearanceTests.swift; sourceTree = "<group>"; };
 		820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandler.swift; sourceTree = "<group>"; };
 		5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandlerTests.swift; sourceTree = "<group>"; };
@@ -399,7 +395,6 @@
 				7D5345414C000002000000A1 /* SigningRoundSelectionChangeTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
 				F25000000000000200000002 /* SelectedScanStateTests.swift */,
-				B15000000000000200000002 /* ISO18004BinaryQRParserTests.swift */,
 				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
 				19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */,
 				19BE12D04B7E0ABF35DBE402 /* batch-review.json */,
@@ -533,7 +528,6 @@
 				C016BA430000000200000002 /* UnifiedScanTransfer.swift */,
 				F25000000000000200000001 /* SelectedScanState.swift */,
 				7D5345414C00000200000002 /* QRCameraView.swift */,
-				B15000000000000200000001 /* ISO18004BinaryQRParser.swift */,
 				7D5345414C0000020000000C /* RustCameraAdapter.swift */,
 				C016CA044C00000200000002 /* AddressVerificationData.swift */,
 				C016CA034C00000200000002 /* UnifiedScanInput.swift */,
@@ -864,7 +858,6 @@
 				7D5345414C000001000000A1 /* SigningRoundSelectionChangeTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
 				F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */,
-				B15000000000000100000002 /* ISO18004BinaryQRParserTests.swift in Sources */,
 				F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
@@ -918,7 +911,6 @@
 				C016BA430000000100000002 /* UnifiedScanTransfer.swift in Sources */,
 				F25000000000000100000001 /* SelectedScanState.swift in Sources */,
 				7D5345414C00000100000002 /* QRCameraView.swift in Sources */,
-				B15000000000000100000001 /* ISO18004BinaryQRParser.swift in Sources */,
 				7D5345414C0000010000000C /* RustCameraAdapter.swift in Sources */,
 				C016CA044C00000100000002 /* AddressVerificationData.swift in Sources */,
 				C016CA034C00000100000002 /* UnifiedScanInput.swift in Sources */,

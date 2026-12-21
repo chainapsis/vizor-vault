@@ -11,22 +11,6 @@ extension NativeBridge {
     fragment: String,
     completion: @escaping (Data, UInt64) -> Void
   ) {
-    submitScanFrameBytes(
-      cameraId: cameraId,
-      consumerEpoch: consumerEpoch,
-      handle: handle,
-      fragment: Data(fragment.utf8),
-      completion: completion
-    )
-  }
-
-  func submitScanFrameBytes(
-    cameraId: UInt64,
-    consumerEpoch: UInt64,
-    handle: String,
-    fragment: Data,
-    completion: @escaping (Data, UInt64) -> Void
-  ) {
     precondition(Thread.isMainThread)
     guard accountDisplayIsSafe, cameraAuthorized else {
       completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
@@ -36,7 +20,7 @@ extension NativeBridge {
     }
     let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
-      var bytes = Array(fragment)
+      var bytes = Array(fragment.utf8)
       defer { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
       let frame: VaultCameraFrameResult? = self.rustAdmission.dispatch(admissionTicket) {
         guard frameUse.isCurrent else { return nil }

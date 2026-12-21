@@ -122,7 +122,6 @@ pub(crate) fn fragment_for_epoch(
     }
     result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS;
     let ascii = bytes.iter().all(u8::is_ascii);
-    let is_binary_frame = vault_protocol::is_binary_qr_frame_prefix(bytes);
     let bounded = bytes.len() <= MAX_FRAGMENT_BYTES;
     let message_type = crate::native_ur_message_type(bytes);
     if message_type == crate::UR_RETIRED_PROTOCOL {
@@ -146,10 +145,11 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     let round_request = vault_protocol::UrMessageType::RoundRequest as u32;
-    let is_request = bounded
+    let is_request = ascii
+        && bounded
         && message_type == round_request
-        && (is_binary_frame || (ascii && !bytes.iter().any(u8::is_ascii_uppercase)));
-    if (is_binary_frame || ascii) && bounded && message_type == round_request && address_only {
+        && !bytes.iter().any(u8::is_ascii_uppercase);
+    if ascii && bounded && message_type == round_request && address_only {
         result.merge_scan(close_flow(
             &mut owner,
             VaultNativeStatus::Ok,
@@ -159,7 +159,7 @@ pub(crate) fn fragment_for_epoch(
         result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
-    if (is_binary_frame || ascii)
+    if ascii
         && bounded
         && message_type != round_request
         && message_type != vault_protocol::UrMessageType::Unknown as u32
