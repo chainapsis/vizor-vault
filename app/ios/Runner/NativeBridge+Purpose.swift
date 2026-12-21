@@ -791,7 +791,9 @@ extension NativeBridge {
       if routing.accountRevealId == id { routing.accountRevealId = nil }
       if failure == .storage { storageGate.block(); root.block() }
       let snap = vault_protected_reveal_snapshot(slotTicket)
-      if snap.ticket == slotTicket && (snap.phase == VAULT_REVEAL_PHASE_RENDERING || snap.phase == VAULT_REVEAL_PHASE_CANCELLING) {
+      // A held authorization has no render worker to finish. Cancel the slot directly.
+      if snap.ticket == slotTicket, snap.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING != 0,
+         snap.phase == VAULT_REVEAL_PHASE_RENDERING || snap.phase == VAULT_REVEAL_PHASE_CANCELLING {
         _ = relay.revealStep(ticket: slotTicket, step: failure == .storage
           ? VAULT_REVEAL_STEP_RENDER_UNCERTAIN : VAULT_REVEAL_STEP_RENDER_FAILED)
       }

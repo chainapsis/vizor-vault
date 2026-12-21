@@ -8818,6 +8818,106 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testShieldedAccountExportWaitsForRustActivationAfterFaceID() throws {
+    try exerciseInactiveAccountAuthorization(.resume)
+  }
+
+  func testCancelRetiresParkedAccountExport() throws {
+    try exerciseInactiveAccountAuthorization(.cancel)
+  }
+
+  func testBackgroundRetiresParkedAccountExport() throws {
+    try exerciseInactiveAccountAuthorization(.background)
+  }
+
+  func testStopRetiresParkedAccountExport() throws {
+    try exerciseInactiveAccountAuthorization(.stop)
+  }
+
+  func testExpiredParkedAccountExportDoesNotRunOnActivation() throws {
+    try exerciseInactiveAccountAuthorization(.expire)
+  }
+
+  private enum InactiveAccountExit { case resume, cancel, stop, background, expire }
+
+  private func exerciseInactiveAccountAuthorization(_ exit: InactiveAccountExit) throws {
+    let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    let clock = VaultTestClock()
+    clock.set(IOSMonotonicClock.now())
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission, now: clock.now)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true },
+      testCameraAuthorized: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    awaitPrivacyTuple(messenger)
+    let args: [String: Any] = ["version": 1, "id": String(repeating: "c", count: 64)]
+    let delivered = expectation(description: "one account result")
+    delivered.assertForOverFulfill = true
+    var replied = false
+    installFixedSelectedReauthorization(on: coordinator, store: store,
+      slotTicket: { bridge.testRustProtectedRelay.activeTicket },
+      beforeVerificationDelivery: { bridge.willResignActive() })
+    onMain {
+      bridge.testAllScenesBackground = { true }
+      messenger.call("revealAccount", arguments: args) { value in
+        replied = true
+        if exit == .resume {
+          XCTAssertNotNil(bridge.lifecycleGate.ticketIfActive())
+          let packet = value as? [String: Any]
+          XCTAssertEqual(packet?["id"] as? String, args["id"] as? String)
+          XCTAssertFalse((packet?["display"] as? FlutterStandardTypedData)?.data.isEmpty ?? true)
+        } else {
+          XCTAssertEqual((value as? FlutterError)?.code, exit == .expire ? "vault_expired" : "vault_cancelled")
+        }
+        delivered.fulfill()
+      }
+    }
+    waitForVaultCondition(timeout: 5) { self.onMainValue { coordinator.testAccountExportParked || replied } }
+    onMain {
+      XCTAssertTrue(coordinator.testAccountExportParked)
+      XCTAssertFalse(replied)
+      XCTAssertNil(bridge.lifecycleGate.ticketIfActive())
+      let ticket = bridge.testRustProtectedRelay.activeTicket
+      XCTAssertNotEqual(ticket, 0)
+      let held = vault_protected_reveal_snapshot(ticket)
+      XCTAssertEqual(held.phase, VAULT_REVEAL_PHASE_RENDERING)
+      XCTAssertEqual(held.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING, 0)
+      XCTAssertEqual(sessions.pairingExports, 0)
+      XCTAssertEqual(sessions.pairingRenders, 0)
+      if exit == .background { bridge.didEnterBackground() }
+      if exit == .stop { coordinator.stop() }
+      if exit == .expire { clock.set(clock.now() + IOSProtectedAction.seconds + 1) }
+    }
+    if exit == .cancel {
+      let close = bridgeCall(messenger, "cancelAccountReveal", args) as? [String: Any]
+      XCTAssertEqual(close?["status"] as? String, "closed")
+    }
+    if exit != .resume && exit != .expire {
+      waitForVaultCondition(timeout: 5) { self.onMainValue { !coordinator.testAccountExportParked } }
+    }
+    onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    wait(for: [delivered], timeout: 5)
+    if exit == .resume {
+      let close = bridgeCall(messenger, "cancelAccountReveal", args) as? [String: Any]
+      XCTAssertEqual(close?["status"] as? String, "closed")
+      XCTAssertNoThrow(try TestAccountExport(XCTUnwrap(sessions.renderedPairings.first)))
+    }
+    onMain {
+      XCTAssertFalse(coordinator.testAccountExportParked)
+      XCTAssertEqual(bridge.testRustProtectedRelay.activeTicket, 0)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertFalse(bridge.storageGate.hasCleanupFault)
+      XCTAssertEqual(sessions.pairingExports, exit == .resume ? 1 : 0)
+      XCTAssertEqual(sessions.pairingRenders, exit == .resume ? 1 : 0)
+      XCTAssertEqual(sessions.pairingExportCancels, exit == .resume ? 0 : 1)
+    }
+  }
+
   func testAccountRevealWaitsForActiveSceneAfterAuthentication() throws {
     let admission = IOSRustAdmission()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(

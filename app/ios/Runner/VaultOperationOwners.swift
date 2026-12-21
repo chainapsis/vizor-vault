@@ -49,6 +49,8 @@ extension IOSVaultCoordinator {
     var phraseRead: (() -> Void)?
     var cancelPhraseRead: (() -> Void)?
     var accountAuthorizationPending = false
+    // Only the continuation is parked. No QR bytes are produced until ACTIVE.
+    var pendingAccountExport: (slot: UInt64, dispatch: () -> Void)?
     var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
