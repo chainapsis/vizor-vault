@@ -67,9 +67,9 @@ fn enrollment_requires_a_separate_source_and_a_confirmed_operation() {
         let mut hybrid = plain.clone();
         let mut input = super::identity_input(&public_export(network, false));
         let alternate = super::identity_input(&other);
-        input[278..374].copy_from_slice(&alternate[278..374]);
-        hybrid[40..411].copy_from_slice(&input[5..]);
-        hybrid[414..].copy_from_slice(super::super::commitment::candidate_id(&input).as_bytes());
+        input[272..368].copy_from_slice(&alternate[272..368]);
+        hybrid[36..404].copy_from_slice(&input[2..]);
+        hybrid[406..].copy_from_slice(super::super::commitment::candidate_id(&input).as_bytes());
         assert!(enroll(network, Mode::Plain, &hybrid).is_err());
     }
 }
@@ -224,10 +224,8 @@ fn full_viewing_containers_are_never_recovery_inputs() {
             // Try to attach the container to an otherwise genuine body
             // under a fresh optional-looking field, preserving its ID.
             let mut augmented = plain.clone();
-            assert_eq!(augmented[0], 0xa5);
-            augmented[0] = 0xa6;
-            let mut e = minicbor::Encoder::new(&mut augmented);
-            e.u8(22).unwrap().bytes(payload).unwrap();
+            let extra = vault_protocol::protobuf::encode(2048, |w| w.bytes(22, payload)).unwrap();
+            augmented.extend_from_slice(&extra);
             assert!(
                 authority
                     .resume(authority.confirmed().ok(), &augmented)

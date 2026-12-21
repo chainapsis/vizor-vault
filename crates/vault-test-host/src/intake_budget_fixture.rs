@@ -5,16 +5,16 @@
 
 use std::{fs, path::Path, time::Duration};
 
+use crate::binary_qr;
 use anyhow::{Context, Result, ensure};
-use qrcode::{EcLevel, QrCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_protocol::{
-    Error, MAX_SEQUENCE_NUMBER,
-    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
+    Error, MAX_QR_FRAME_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST as MAX_CUMULATIVE_QR_COST,
     MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS as MAX_INGEST_ATTEMPTS,
-    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, MAX_UR_FRAGMENT_BYTES,
-    Message, ReceiveStatus, UrFragmentEncoder, UrMessageType, UrReassembler,
+    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, Message, QrFrameEncoder,
+    QrReassembler, ReceiveStatus,
 };
 
 use crate::native_immediate_corpus::{self, NativeImmediateCase};
@@ -22,25 +22,24 @@ use crate::native_immediate_corpus::{self, NativeImmediateCase};
 const ATTEMPT_FRAGMENT_DATA_BYTES: usize = 200;
 const CUMULATIVE_FRAGMENT_DATA_BYTES: usize = 1024;
 const RECOVERY_FRAGMENT_DATA_BYTES: usize = 200;
-const DECODED_ASCII_BYTES: usize = MAX_UR_FRAGMENT_BYTES + 1;
-const OMITTED_UNIQUE_SOURCE_INDEX: usize = 0;
+const DECODED_FRAME_BYTES: usize = MAX_QR_FRAME_BYTES + 1;
 
 struct AlternatingCarrier {
-    frames: [String; 2],
+    frames: [zeroize::Zeroizing<Vec<u8>>; 2],
     source_parts: usize,
     accepted_attempts: usize,
-    accepted_bytes: usize,
+    accepted_cost: usize,
     rejected_frame_index: usize,
 }
 
 struct Carriers {
     message: Message,
-    ur_payload: Vec<u8>,
+    canonical_payload: Vec<u8>,
     attempt: AlternatingCarrier,
     cumulative: AlternatingCarrier,
-    unique: Vec<String>,
-    recovery: Vec<String>,
-    decoded_ascii: String,
+    conflict: [zeroize::Zeroizing<Vec<u8>>; 3],
+    recovery: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    decoded_frame: zeroize::Zeroizing<Vec<u8>>,
 }
 
 fn carriers() -> Result<Carriers> {
@@ -50,43 +49,43 @@ fn carriers() -> Result<Carriers> {
         validated.review.required_signatures.len() == 17,
         "producer fixture no longer requires 17 signatures"
     );
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
+    let message = Message::decode_for_kind(
+        vault_protocol::MessageKind::RoundRequest,
         source.request_bytes(),
     )?;
     ensure!(
         message.encode()? == source.request_bytes(),
         "producer request is not canonical"
     );
-    let ur_payload = source.request_bytes().to_vec();
+    let canonical_payload = source.request_bytes().to_vec();
 
     let (attempt_frames, attempt_source_parts) =
         first_two_primary(&message, ATTEMPT_FRAGMENT_DATA_BYTES)?;
     ensure!(
-        alternating_bytes(&attempt_frames, MAX_INGEST_ATTEMPTS)
-            + attempt_frames[MAX_INGEST_ATTEMPTS % 2].len()
-            <= MAX_CUMULATIVE_UR_BYTES,
+        alternating_cost(&attempt_frames, MAX_INGEST_ATTEMPTS)
+            + vault_protocol::frame_cost(attempt_frames[MAX_INGEST_ATTEMPTS % 2].len())
+            <= MAX_CUMULATIVE_QR_COST,
         "attempt carrier would hit the cumulative limit first"
     );
-    let attempt_bytes = alternating_bytes(&attempt_frames, MAX_INGEST_ATTEMPTS);
+    let attempt_cost = alternating_cost(&attempt_frames, MAX_INGEST_ATTEMPTS);
     let attempt = AlternatingCarrier {
         frames: attempt_frames,
         source_parts: attempt_source_parts,
         accepted_attempts: MAX_INGEST_ATTEMPTS,
-        accepted_bytes: attempt_bytes,
+        accepted_cost: attempt_cost,
         rejected_frame_index: MAX_INGEST_ATTEMPTS % 2,
     };
 
     let (cumulative_frames, cumulative_source_parts) =
         first_two_primary(&message, CUMULATIVE_FRAGMENT_DATA_BYTES)?;
     let mut cumulative_attempts = 0;
-    let mut cumulative_bytes = 0;
+    let mut cumulative_cost = 0;
     loop {
         let frame = &cumulative_frames[cumulative_attempts % 2];
-        if cumulative_bytes + frame.len() > MAX_CUMULATIVE_UR_BYTES {
+        if cumulative_cost + vault_protocol::frame_cost(frame.len()) > MAX_CUMULATIVE_QR_COST {
             break;
         }
-        cumulative_bytes += frame.len();
+        cumulative_cost += vault_protocol::frame_cost(frame.len());
         cumulative_attempts += 1;
     }
     ensure!(
@@ -97,7 +96,7 @@ fn carriers() -> Result<Carriers> {
         frames: cumulative_frames,
         source_parts: cumulative_source_parts,
         accepted_attempts: cumulative_attempts,
-        accepted_bytes: cumulative_bytes,
+        accepted_cost: cumulative_cost,
         rejected_frame_index: cumulative_attempts % 2,
     };
 
@@ -106,47 +105,53 @@ fn carriers() -> Result<Carriers> {
         recovery.len() == 105,
         "ordinary producer recovery no longer has 105 source parts"
     );
-    let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
-    let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
-    let decoded_ascii = format!("{prefix}{}", "x".repeat(DECODED_ASCII_BYTES - prefix.len()));
-
+    // Completion occurs at K distinct indices, before the 512 unique-frame
+    // guard can fire. Exercise a long duplicate stream and then a CRC-valid
+    // conflicting repeat without synthesizing private decoder state.
+    let conflict = [
+        recovery[0].clone(),
+        recovery[1].clone(),
+        binary_qr::conflict(&recovery[0])?,
+    ];
+    let mut decoded_frame = zeroize::Zeroizing::new(vec![0xff; DECODED_FRAME_BYTES]);
+    decoded_frame[..4].copy_from_slice(&[8, 1, 16, 4]);
     for frame in attempt
         .frames
         .iter()
         .chain(&cumulative.frames)
-        .chain(&unique)
+        .chain(&conflict)
         .chain(&recovery)
     {
         ensure!(
-            frame.len() <= MAX_UR_FRAGMENT_BYTES,
-            "UR fixture frame exceeds the decoded-text cap"
+            frame.len() <= MAX_QR_FRAME_BYTES,
+            "QR fixture frame exceeds the decoded-frame cap"
         );
-        QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-            .context("UR fixture frame is not QR-renderable at level M")?;
+        binary_qr::render(frame).context("QR fixture frame is not QR-renderable at level M")?;
     }
 
     Ok(Carriers {
         message,
-        ur_payload,
+        canonical_payload,
         attempt,
         cumulative,
-        unique,
+        conflict,
         recovery,
-        decoded_ascii,
+        decoded_frame,
     })
 }
 
-fn primary_frames(message: &Message, fragment_data_bytes: usize) -> Result<Vec<String>> {
-    let mut encoder = UrFragmentEncoder::new(message, fragment_data_bytes)?;
-    (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().map_err(Into::into))
-        .collect()
+fn primary_frames(
+    message: &Message,
+    fragment_data_bytes: usize,
+) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
+    let body = binary_qr::body(QrFrameEncoder::new(message, fragment_data_bytes)?)?;
+    binary_qr::originals(4, &body, body.len().div_ceil(fragment_data_bytes), 1)
 }
 
 fn first_two_primary(
     message: &Message,
     fragment_data_bytes: usize,
-) -> Result<([String; 2], usize)> {
+) -> Result<([zeroize::Zeroizing<Vec<u8>>; 2], usize)> {
     let frames = primary_frames(message, fragment_data_bytes)?;
     ensure!(
         frames.len() > 2,
@@ -159,72 +164,10 @@ fn first_two_primary(
     Ok(([frames[0].clone(), frames[1].clone()], frames.len()))
 }
 
-fn alternating_bytes(frames: &[String; 2], attempts: usize) -> usize {
-    (0..attempts).map(|index| frames[index % 2].len()).sum()
-}
-
-fn non_completing_fountain_frames(
-    payload: &[u8],
-    fragment_data_bytes: usize,
-) -> Result<Vec<String>> {
-    let mut ur_encoder = ur::Encoder::new(
-        payload,
-        fragment_data_bytes,
-        UrMessageType::RoundRequest.as_str(),
-    )
-    .map_err(|error| anyhow::anyhow!("create upstream UR encoder: {error:?}"))?;
-    let mut fountain_encoder = ur::fountain::Encoder::new(payload, fragment_data_bytes)
-        .map_err(|error| anyhow::anyhow!("create upstream fountain encoder: {error:?}"))?;
-    ensure!(
-        ur_encoder.fragment_count() == fountain_encoder.fragment_count(),
-        "upstream encoders disagree on source-part count"
-    );
-    let expected_fragments = ur_encoder.fragment_count();
-    ensure!(
-        expected_fragments == 105,
-        "unique-budget carrier no longer has 105 source parts"
-    );
-
-    let mut frames = Vec::with_capacity(MAX_UNIQUE_FRAGMENTS + 1);
-    for sequence in 1..=MAX_SEQUENCE_NUMBER as usize {
-        let frame = ur_encoder
-            .next_part()
-            .map_err(|error| anyhow::anyhow!("encode upstream UR part: {error:?}"))?;
-        let part = fountain_encoder.next_part();
-        ensure!(
-            ur_encoder.current_index() == sequence
-                && fountain_encoder.current_sequence() == sequence,
-            "upstream encoders lost sequence alignment"
-        );
-        if !part.indexes().contains(&OMITTED_UNIQUE_SOURCE_INDEX) {
-            frames.push(frame);
-            if frames.len() == MAX_UNIQUE_FRAGMENTS + 1 {
-                break;
-            }
-        }
-    }
-    ensure!(
-        frames.len() == MAX_UNIQUE_FRAGMENTS + 1,
-        "upstream fountain stream cannot causally exercise the unique-fragment limit"
-    );
-    ensure!(
-        frames
-            .iter()
-            .map(String::as_str)
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            == frames.len(),
-        "unique-budget carrier contains duplicate UR text"
-    );
-    ensure!(
-        frames.iter().map(String::len).sum::<usize>() < MAX_CUMULATIVE_UR_BYTES,
-        "unique-budget carrier would hit the cumulative limit first"
-    );
-    ensure!(
-        frames.len() < MAX_INGEST_ATTEMPTS,
-        "unique-budget carrier would hit the attempt limit first"
-    );
-    Ok(frames)
+fn alternating_cost(frames: &[zeroize::Zeroizing<Vec<u8>>; 2], attempts: usize) -> usize {
+    (0..attempts)
+        .map(|index| vault_protocol::frame_cost(frames[index % 2].len()))
+        .sum()
 }
 
 pub fn write_fixtures(destination: &Path) -> Result<()> {
@@ -236,7 +179,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         crate::spend_review::encode(&validated.review, validated.review_hash.as_bytes())?;
 
     fs::create_dir(destination).context("intake-budget fixture destination must be fresh")?;
-    fs::write(destination.join("request.cbor"), source.request_bytes())?;
+    fs::write(destination.join("request.pb"), source.request_bytes())?;
     fs::write(destination.join("expected-review.json"), &expected_review)?;
 
     let recovery = json!({
@@ -262,40 +205,35 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         &carriers.cumulative,
         "CumulativeByteLimit",
     );
-    let unique = json!({
+    let conflict = json!({
         "schema": "seal.intake-budget-carrier.v1",
         "syntheticOnly": true,
-        "id": "unique-fragment-limit",
+        "id": "conflicting-shard",
         "producerDerived": true,
         "qrMRenderable": true,
         "fragmentDataBytes": RECOVERY_FRAGMENT_DATA_BYTES,
         "sourceParts": carriers.recovery.len(),
-        "fragments": carriers.unique,
-        "schedule": (0..carriers.unique.len()).collect::<Vec<_>>(),
-        "acceptedUniqueFragments": MAX_UNIQUE_FRAGMENTS,
-        "rejectedFrameIndex": MAX_UNIQUE_FRAGMENTS,
-        "expectedError": "UniqueFragmentLimit",
-        "causalConstruction": {
-            "upstreamEncoder": "keystone-ur 0.1.1",
-            "unmodifiedFountainParts": true,
-            "omittedSourceIndex": OMITTED_UNIQUE_SOURCE_INDEX,
-            "completionPreventedWithoutStateMutation": true,
-        },
+        "fragments": carriers.conflict,
+        "schedule": conflict_schedule().chain([2]).collect::<Vec<_>>(),
+        "acceptedUniqueFragments": 2,
+        "rejectedFrameIndex": 2,
+        "expectedError": "MixedSession",
+        "causalConstruction": "Two alternating source shards and a conflicting copy with a correct frame CRC",
         "recovery": "../recovery-request/frames.json",
         "freshReassemblerRequired": true,
     });
-    let decoded_ascii = json!({
+    let decoded_frame = json!({
         "schema": "seal.intake-budget-carrier.v1",
         "syntheticOnly": true,
-        "id": "decoded-ascii-limit",
-        "fragments": [carriers.decoded_ascii],
+        "id": "decoded-frame-limit",
+        "fragments": [carriers.decoded_frame],
         "schedule": [0],
         "sourceParts": null,
         "fragmentDataBytes": null,
-        "decodedAsciiBytes": DECODED_ASCII_BYTES,
-        "expectedError": {"variant": "UrFragmentTooLarge", "actual": DECODED_ASCII_BYTES},
+        "decodedFrameBytes": DECODED_FRAME_BYTES,
+        "expectedError": {"variant": "QrFrameTooLarge", "actual": DECODED_FRAME_BYTES},
         "cameraBound": true,
-        "syntheticMalformedText": true,
+        "syntheticMalformedFrame": true,
         "qrMRenderable": false,
         "producerDerived": false,
         "recovery": "../recovery-request/frames.json",
@@ -306,14 +244,14 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         ("recovery-request", recovery),
         ("ingest-attempt-limit", attempt),
         ("cumulative-byte-limit", cumulative),
-        ("unique-fragment-limit", unique),
-        ("decoded-ascii-limit", decoded_ascii),
+        ("conflicting-shard", conflict),
+        ("decoded-frame-limit", decoded_frame),
     ];
     let mut hashes = std::collections::BTreeMap::new();
     for (name, value) in files {
         let directory = destination.join(name);
         fs::create_dir(&directory)?;
-        let bytes = serde_json::to_vec_pretty(&value)?;
+        let bytes = serde_json::to_vec(&value)?;
         fs::write(directory.join("frames.json"), &bytes)?;
         hashes.insert(name, hex::encode(Sha256::digest(&bytes)));
     }
@@ -324,7 +262,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             hashes["ingest-attempt-limit"].as_str(),
             "IngestAttemptLimit",
             carriers.attempt.accepted_attempts,
-            carriers.attempt.accepted_bytes,
+            carriers.attempt.accepted_cost,
             carriers.attempt.frames[carriers.attempt.rejected_frame_index].len(),
             2,
             Some(carriers.attempt.source_parts),
@@ -337,7 +275,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             hashes["cumulative-byte-limit"].as_str(),
             "CumulativeByteLimit",
             carriers.cumulative.accepted_attempts,
-            carriers.cumulative.accepted_bytes,
+            carriers.cumulative.accepted_cost,
             carriers.cumulative.frames[carriers.cumulative.rejected_frame_index].len(),
             2,
             Some(carriers.cumulative.source_parts),
@@ -346,28 +284,27 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             true,
         ),
         failure_record(
-            "unique-fragment-limit",
-            hashes["unique-fragment-limit"].as_str(),
-            "UniqueFragmentLimit",
+            "conflicting-shard",
+            hashes["conflicting-shard"].as_str(),
+            "MixedSession",
             MAX_UNIQUE_FRAGMENTS,
-            carriers.unique[..MAX_UNIQUE_FRAGMENTS]
-                .iter()
-                .map(String::len)
+            conflict_schedule()
+                .map(|i| vault_protocol::frame_cost(carriers.conflict[i].len()))
                 .sum(),
-            carriers.unique[MAX_UNIQUE_FRAGMENTS].len(),
-            MAX_UNIQUE_FRAGMENTS,
+            carriers.conflict[2].len(),
+            2,
             Some(carriers.recovery.len()),
             Some(RECOVERY_FRAGMENT_DATA_BYTES),
             true,
             true,
         ),
         failure_record(
-            "decoded-ascii-limit",
-            hashes["decoded-ascii-limit"].as_str(),
-            "UrFragmentTooLarge(4097)",
+            "decoded-frame-limit",
+            hashes["decoded-frame-limit"].as_str(),
+            "QrFrameTooLarge(1569)",
             0,
             0,
-            DECODED_ASCII_BYTES,
+            DECODED_FRAME_BYTES,
             0,
             None,
             None,
@@ -387,15 +324,15 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             "requestSha256": hex::encode(Sha256::digest(source.request_bytes())),
             "expectedReviewSha256": hex::encode(Sha256::digest(&expected_review)),
             "requiredSignatures": validated.review.required_signatures.len(),
-            "urBytesPayloadSha256": hex::encode(Sha256::digest(&carriers.ur_payload)),
+            "canonicalPayloadSha256": hex::encode(Sha256::digest(&carriers.canonical_payload)),
             "canonicalRequestRoundTrip": true,
-            "upstreamUrPayloadMatchesProducerRequest": true,
-            "sameCanonicalRequestForEveryUrCarrier": true,
+            "decodedPayloadMatchesProducerRequest": true,
+            "sameCanonicalRequestForEveryCarrier": true,
             "limits": {
-                "decodedAsciiBytes": MAX_UR_FRAGMENT_BYTES,
+                "decodedFrameBytes": MAX_QR_FRAME_BYTES,
                 "uniqueFragments": MAX_UNIQUE_FRAGMENTS,
                 "ingestAttempts": MAX_INGEST_ATTEMPTS,
-                "cumulativeUrBytes": MAX_CUMULATIVE_UR_BYTES,
+                "cumulativeFrameCost": MAX_CUMULATIVE_QR_COST,
             },
             "failureCases": failure_cases,
             "recovery": {
@@ -409,7 +346,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
                 "qrMRenderable": true,
                 "exactProducerRequest": true,
             },
-            "scope": "host-only causal admission fixtures for decoded text, unique fragments, ingest attempts, cumulative UR bytes, and fresh recovery",
+            "scope": "host-only causal admission fixtures for decoded bytes, conflicting shards, ingest attempts, cumulative QR cost, and fresh recovery",
             "notEstablished": [
                 "maximum-byte PCZT or envelope acceptance",
                 "camera decode or throughput",
@@ -436,11 +373,11 @@ fn alternating_json(
         "sourceParts": carrier.source_parts,
         "fragments": carrier.frames,
         "schedule": (0..=carrier.accepted_attempts).map(|index| index % 2).collect::<Vec<_>>(),
-        "acceptedCumulativeBytes": carrier.accepted_bytes,
-        "rejectedCumulativeBytes": carrier.accepted_bytes
-            + carrier.frames[carrier.rejected_frame_index].len(),
+        "acceptedCumulativeCost": carrier.accepted_cost,
+        "rejectedCumulativeCost": carrier.accepted_cost
+            + vault_protocol::frame_cost(carrier.frames[carrier.rejected_frame_index].len()),
         "acceptedUniqueFragments": 2,
-        "noConsecutiveDuplicateText": true,
+        "noConsecutiveDuplicateFrames": true,
         "expectedError": expected_error,
         "recovery": "../recovery-request/frames.json",
         "freshReassemblerRequired": true,
@@ -453,7 +390,7 @@ fn failure_record(
     frames_sha256: &str,
     expected_error: &str,
     accepted_attempts: usize,
-    accepted_cumulative_bytes: usize,
+    accepted_cumulative_cost: usize,
     rejected_frame_bytes: usize,
     unique_before_rejection: usize,
     source_parts: Option<usize>,
@@ -468,7 +405,7 @@ fn failure_record(
         "expectedError": expected_error,
         "acceptedAttempts": accepted_attempts,
         "deliveredAttempts": accepted_attempts + 1,
-        "acceptedCumulativeBytes": accepted_cumulative_bytes,
+        "acceptedCumulativeCost": accepted_cumulative_cost,
         "rejectedFrameBytes": rejected_frame_bytes,
         "uniqueBeforeRejection": unique_before_rejection,
         "sourceParts": source_parts,
@@ -480,18 +417,34 @@ fn failure_record(
 
 fn verify_carriers(carriers: &Carriers) -> Result<()> {
     verify_attempt_limit(&carriers.attempt)?;
-    verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
+    verify_recovery(
+        &carriers.message,
+        &carriers.canonical_payload,
+        &carriers.recovery,
+    )?;
     verify_cumulative_limit(&carriers.cumulative)?;
-    verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
-    verify_unique_limit(&carriers.unique)?;
-    verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
-    let mut decoded = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+    verify_recovery(
+        &carriers.message,
+        &carriers.canonical_payload,
+        &carriers.recovery,
+    )?;
+    verify_conflicting_shard(&carriers.conflict)?;
+    verify_recovery(
+        &carriers.message,
+        &carriers.canonical_payload,
+        &carriers.recovery,
+    )?;
+    let mut decoded = QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     ensure!(
-        decoded.receive(&carriers.decoded_ascii, Duration::ZERO)
-            == Err(Error::UrFragmentTooLarge(DECODED_ASCII_BYTES)),
-        "decoded ASCII fixture did not hit its exact text limit"
+        decoded.receive(&carriers.decoded_frame, Duration::ZERO)
+            == Err(Error::QrFrameTooLarge(DECODED_FRAME_BYTES)),
+        "decoded QR fixture did not hit its exact byte limit"
     );
-    verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)
+    verify_recovery(
+        &carriers.message,
+        &carriers.canonical_payload,
+        &carriers.recovery,
+    )
 }
 
 fn verify_attempt_limit(carrier: &AlternatingCarrier) -> Result<()> {
@@ -499,7 +452,7 @@ fn verify_attempt_limit(carrier: &AlternatingCarrier) -> Result<()> {
         carrier.accepted_attempts == MAX_INGEST_ATTEMPTS,
         "attempt carrier has the wrong accepted count"
     );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+    let mut reassembler = QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -522,12 +475,13 @@ fn verify_attempt_limit(carrier: &AlternatingCarrier) -> Result<()> {
 
 fn verify_cumulative_limit(carrier: &AlternatingCarrier) -> Result<()> {
     ensure!(
-        carrier.accepted_bytes <= MAX_CUMULATIVE_UR_BYTES
-            && carrier.accepted_bytes + carrier.frames[carrier.rejected_frame_index].len()
-                > MAX_CUMULATIVE_UR_BYTES,
+        carrier.accepted_cost <= MAX_CUMULATIVE_QR_COST
+            && carrier.accepted_cost
+                + vault_protocol::frame_cost(carrier.frames[carrier.rejected_frame_index].len())
+                > MAX_CUMULATIVE_QR_COST,
         "cumulative carrier does not straddle the byte limit"
     );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+    let mut reassembler = QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -548,38 +502,38 @@ fn verify_cumulative_limit(carrier: &AlternatingCarrier) -> Result<()> {
     Ok(())
 }
 
-fn verify_unique_limit(frames: &[String]) -> Result<()> {
-    ensure!(
-        frames.len() == MAX_UNIQUE_FRAGMENTS + 1,
-        "unique carrier has the wrong frame count"
-    );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
-    for (index, frame) in frames[..MAX_UNIQUE_FRAGMENTS].iter().enumerate() {
+fn conflict_schedule() -> impl Iterator<Item = usize> {
+    (0..MAX_UNIQUE_FRAGMENTS).map(|i| i % 2)
+}
+
+fn verify_conflicting_shard(frames: &[zeroize::Zeroizing<Vec<u8>>; 3]) -> Result<()> {
+    let mut reassembler = QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
+    for (index, slot) in conflict_schedule().enumerate() {
+        let frame = &frames[slot];
         ensure!(
             matches!(
                 reassembler.receive(frame, Duration::ZERO)?,
-                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 105 }
-                    if unique_fragments == index + 1
+                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 105 } | ReceiveStatus::Duplicate { unique_fragments, expected_fragments: 105 }
+                    if unique_fragments == (index + 1).min(2)
             ),
-            "unique carrier did not remain incomplete at accepted frame {}",
+            "conflicting-shard carrier did not remain incomplete at accepted frame {}",
             index + 1
         );
     }
     ensure!(
-        reassembler.receive(&frames[MAX_UNIQUE_FRAGMENTS], Duration::ZERO)
-            == Err(Error::UniqueFragmentLimit),
-        "unique carrier did not hit UniqueFragmentLimit"
+        reassembler.receive(&frames[2], Duration::ZERO) == Err(Error::MixedSession),
+        "conflicting-shard carrier did not hit MixedSession"
     );
     Ok(())
 }
 
-fn verify_recovery(message: &Message, payload: &[u8], frames: &[String]) -> Result<()> {
-    let mut upstream = ur::Decoder::default();
-    let mut bounded = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+fn verify_recovery(
+    message: &Message,
+    payload: &[u8],
+    frames: &[zeroize::Zeroizing<Vec<u8>>],
+) -> Result<()> {
+    let mut bounded = QrReassembler::new_for(vault_protocol::MessageKind::RoundRequest);
     for (index, frame) in frames.iter().enumerate() {
-        upstream
-            .receive(frame)
-            .map_err(|error| anyhow::anyhow!("upstream recovery decode: {error:?}"))?;
         let result = bounded.receive(frame, Duration::ZERO)?;
         if index + 1 == frames.len() {
             ensure!(
@@ -593,14 +547,9 @@ fn verify_recovery(message: &Message, payload: &[u8], frames: &[String]) -> Resu
             );
         }
     }
-    ensure!(upstream.complete(), "upstream recovery did not complete");
     ensure!(
-        upstream
-            .message()
-            .map_err(|error| anyhow::anyhow!("read upstream recovery: {error:?}"))?
-            .as_deref()
-            == Some(payload),
-        "upstream recovery payload differs from the producer request wrapper"
+        message.encode()? == payload,
+        "reconstructed message changed"
     );
     Ok(())
 }

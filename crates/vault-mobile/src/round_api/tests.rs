@@ -5,7 +5,7 @@ use fixture_tests::{
     nfkd_hidden_request, retained_round_fixture,
 };
 use vault_protocol::{
-    PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
+    PoolId, QrFrameEncoder, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 use vault_store::signing_round_capacity_fixture::{
@@ -76,7 +76,7 @@ fn with_round_zero_intake_context<T>(
     apply(context)
 }
 
-fn adopt_unified_first(fragment: &str) -> VaultRoundScanResult {
+fn adopt_unified_first(fragment: &[u8]) -> VaultRoundScanResult {
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(fragment));
     crate::viewing_api::unified_flow::test_adopt_round(ticket)
 }
@@ -431,8 +431,8 @@ fn write_new_artifact(path: &std::path::Path, bytes: &[u8]) {
 impl CapturedRoundReview {
     fn write_new(&self, path: impl AsRef<std::path::Path>) {
         let path = path.as_ref();
-        write_new_artifact(&path.with_extension("request.cbor"), &self.request);
-        write_new_artifact(&path.with_extension("account.cbor"), &self.account);
+        write_new_artifact(&path.with_extension("request.pb"), &self.request);
+        write_new_artifact(&path.with_extension("account.pb"), &self.account);
         write_new_artifact(
             &path.with_extension("binding-proof.json"),
             &serde_json::to_vec_pretty(&self.proof).unwrap(),
@@ -479,8 +479,8 @@ fn export_actual_round_review_artifact() {
         serde_json::to_vec_pretty(&captured.proof).unwrap(),
     )
     .unwrap();
-    std::fs::write(output.with_extension("account.cbor"), captured.account).unwrap();
-    std::fs::write(output.with_extension("request.cbor"), captured.request).unwrap();
+    std::fs::write(output.with_extension("account.pb"), captured.account).unwrap();
+    std::fs::write(output.with_extension("request.pb"), captured.request).unwrap();
 }
 
 fn ordinary_send_adapter_contract() -> serde_json::Value {
@@ -617,8 +617,8 @@ fn mainnet_plain_transparent_external_payment_projects_native_review() {
     assert_eq!(request.network(), NetworkId::Mainnet);
     assert!(request.account_commitment() == selection.account_commitment);
 
-    // The retained envelope supplies the signer PCZT and child facts. Its hash
-    // identifies the independent request. Only the live owner supplies the binding.
+    // The manifest pins the canonical envelope, including its operation ID.
+    // Only the live owner supplies the review binding.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/transparent-operations")
         .join(fixture.label);
@@ -635,7 +635,9 @@ fn mainnet_plain_transparent_external_payment_projects_native_review() {
         "external"
     );
     let files = &manifest["files"];
-    assert!(files["request.cbor"]["sha256"] == hex::encode(request.operation_id().as_bytes()));
+    let canonical = request.encode().unwrap();
+    assert_eq!(files["request.pb"]["bytes"], canonical.len() as u64);
+    assert!(files["request.pb"]["sha256"] == hex::encode(Sha256::digest(&canonical)));
     let base = std::fs::read(root.join("base.pczt")).unwrap();
     assert_eq!(files["base.pczt"]["bytes"], base.len() as u64);
     assert!(files["base.pczt"]["sha256"] == hex::encode(Sha256::digest(&base)));
@@ -727,7 +729,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
     let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
-        "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
+        "../../../../fixtures/sapling-self-only/ironwood/round-request.pb"
     ));
     let begun = prepare_request(
         request.clone(),
@@ -752,7 +754,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
             .iter()
             .all(|s| s["pool"] == "sapling")
     );
-    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 422);
+    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 419);
     assert_eq!(value["projected_response_geometry"]["fragment_count"], 1);
     assert!(!value.to_string().contains("sapling_proof_keys"));
     drop(snapshot);
@@ -765,7 +767,7 @@ fn sapling_consolidation_projects_owned_nonzero_outputs() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
     let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
-        "../../../../fixtures/sapling-self-only/sapling/round-request.cbor"
+        "../../../../fixtures/sapling-self-only/sapling/round-request.pb"
     ));
     let begun = prepare_request(
         request.clone(),
@@ -805,26 +807,26 @@ fn sapling_payments_project_native_destination_and_debit() {
         (
             "external-ironwood",
             include_bytes!(
-                "../../../../fixtures/sapling-payments/external-ironwood/round-request.cbor"
+                "../../../../fixtures/sapling-payments/external-ironwood/round-request.pb"
             )
             .as_slice(),
         ),
         (
             "transparent",
-            include_bytes!("../../../../fixtures/sapling-payments/transparent/round-request.cbor")
+            include_bytes!("../../../../fixtures/sapling-payments/transparent/round-request.pb")
                 .as_slice(),
         ),
         (
             "owned-transparent",
             include_bytes!(
-                "../../../../fixtures/sapling-payments/owned-transparent/round-request.cbor"
+                "../../../../fixtures/sapling-payments/owned-transparent/round-request.pb"
             )
             .as_slice(),
         ),
         (
             "transparent-script-hash",
             include_bytes!(
-                "../../../../fixtures/sapling-payments/transparent-script-hash/round-request.cbor"
+                "../../../../fixtures/sapling-payments/transparent-script-hash/round-request.pb"
             )
             .as_slice(),
         ),
@@ -939,12 +941,12 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::BONSAI_RESPONSE_LIMIT;
     for (shape, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 12),
-        (SigningRoundCapacityShape::HighIndices, 12),
-        (SigningRoundCapacityShape::WiderIndices, 12),
+        (SigningRoundCapacityShape::LowIndices, 8),
+        (SigningRoundCapacityShape::HighIndices, 8),
+        (SigningRoundCapacityShape::WiderIndices, 9),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
-        let count = UrFragmentEncoder::for_signing_round_response(
+        let count = QrFrameEncoder::for_signing_round_response(
             &fixture.response,
             display::SPEND_RESPONSE_FRAGMENT_BYTES,
         )
@@ -956,7 +958,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
             Ok(())
         );
     }
-    for (limit, frames) in [(ordinary, 96), (pq, 219)] {
+    for (limit, frames) in [(ordinary, 66), (pq, 149)] {
         assert_eq!(
             validate_projected_response_fragment_count(frames, limit),
             Ok(())
@@ -972,7 +974,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::BONSAI_RESPONSE_LIMIT;
-    for (limit, bytes, frames) in [(ordinary, 57_570, 96), (pq, 131_072, 219)] {
+    for (limit, bytes, frames) in [(ordinary, 57_570, 66), (pq, 131_072, 149)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
             Ok(())
@@ -982,7 +984,7 @@ fn direct_body_one_byte_boundary_is_enforced_before_approval() {
             Err(VaultNativeStatus::ResponseLimit)
         );
         assert_eq!(
-            validate_projected_response_geometry(bytes + 1, (bytes + 1).div_ceil(600), limit),
+            validate_projected_response_geometry(bytes + 1, (bytes + 1).div_ceil(882), limit),
             Err(VaultNativeStatus::ResponseLimit)
         );
         assert_eq!(
@@ -1000,8 +1002,8 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
     // The first case is one byte over the ordinary ceiling. The second mirrors
-    // the synthetic Dart reply: both fields fit, but 1,201 bytes need three frames.
-    for geometry in [(57_571, 96), (1_201, 2)] {
+    // the synthetic Dart reply: both fields fit, but 1,765 bytes need three frames.
+    for geometry in [(57_571, 66), (1_765, 2)] {
         PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(geometry)));
         assert!(matches!(
             prepare_request(
@@ -1034,7 +1036,7 @@ fn an_ordinary_round_accepts_its_response_limit_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((57_570, 96))));
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((57_570, 66))));
     let admitted = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
@@ -1050,13 +1052,13 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     let selection = install_base_selection();
 
     for (shape, expected_bytes, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
+        (SigningRoundCapacityShape::LowIndices, 6_946, 8),
+        (SigningRoundCapacityShape::HighIndices, 7_042, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_330, 9),
     ] {
         let capacity = signing_round_capacity_fixture(shape);
         assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
-        let actual_count = UrFragmentEncoder::for_signing_round_response(
+        let actual_count = QrFrameEncoder::for_signing_round_response(
             &capacity.response,
             display::SPEND_RESPONSE_FRAGMENT_BYTES,
         )
@@ -1485,7 +1487,7 @@ fn run_owned_dependent_positive(
     if let Some(path) = export_path {
         // Keep funding provenance separate from the independent payment request.
         write_new_artifact(
-            &path.with_extension("funding-request.cbor"),
+            &path.with_extension("funding-request.pb"),
             &first_request.encode().unwrap(),
         );
         capture.write_new(path);
@@ -1846,8 +1848,8 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     assert_eq!(last.frame_count(), count);
     assert!(last.side() <= max_side);
     drop(last);
-    // Every slot of the schedule Rust sends: the coarser cycles, then the primary
-    // cycle's repair tail. The slot after it is refused.
+    // Every slot of the schedule Rust sends: primary repairs followed by
+    // each coarser cycle and its repairs. The slot after it is refused.
     let coarser: Vec<usize> = value["coarserFrameCounts"]
         .as_array()
         .unwrap()
@@ -1857,9 +1859,9 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     let repair = value["repairFrameCount"].as_u64().unwrap() as usize;
     let cycles = coarser
         .iter()
-        .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle));
+        .flat_map(|&cycle| std::iter::repeat_n(cycle, 2 * cycle));
     let mut index = count;
-    for cycle_count in cycles.chain(std::iter::repeat_n(count, repair)) {
+    for cycle_count in std::iter::repeat_n(count, repair).chain(cycles) {
         let shown = response_frame(&response, index).unwrap();
         assert_eq!(shown.index(), index);
         assert_eq!(shown.frame_count(), cycle_count);
@@ -2455,9 +2457,8 @@ pub(super) fn install_one_time_testnet_selection() -> fixture_tests::InstalledSe
 }
 
 fn retained_one_time_child(bytes: &[u8]) -> SigningRequest {
-    // Only the test host may extract the original PCZT from the retired envelope.
-    assert!(SigningRoundRequest::decode(bytes).is_err());
-    let round = vault_test_host::round_fixture::retained_public_request(bytes);
+    let round = SigningRoundRequest::decode(bytes).unwrap();
+    assert!(round.encode().unwrap() == bytes);
     let [child] = round.children() else {
         panic!("expected one public one-time member")
     };
@@ -2470,10 +2471,9 @@ fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
     for bytes in [
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor").as_slice(),
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.receive.cbor")
-            .as_slice(),
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.cbor").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.pb").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.receive.pb").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.pb").as_slice(),
     ] {
         let child = retained_one_time_child(bytes);
         let result = prepare_request(
@@ -2505,10 +2505,9 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
         .request()
         .clone();
     for bytes in [
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor").as_slice(),
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.receive.cbor")
-            .as_slice(),
-        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.cbor").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.pb").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.receive.pb").as_slice(),
+        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.pb").as_slice(),
     ] {
         let child = retained_one_time_child(bytes);
         let batch = SigningRoundRequest::new(
@@ -2522,9 +2521,9 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
         )
         .unwrap();
         for request in [final_one_child_round(child), batch] {
-            let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200).unwrap();
             let fragments = (0..encoder.fragment_count())
-                .map(|_| encoder.next_fragment().unwrap())
+                .map(|_| encoder.next_frame().unwrap())
                 .collect::<Vec<_>>();
             let adopted = adopt_unified_first(&fragments[0]);
             assert_eq!(adopted.status, VaultNativeStatus::Pending);
@@ -2613,7 +2612,7 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
         .request()
         .clone();
     let later = retained_one_time_child(include_bytes!(
-        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+        "../../../../fixtures/mobile/one-time-mixed-request.pb"
     ));
     let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x71; 32]),
@@ -2641,7 +2640,7 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
 
 fn one_time_review_request() -> SigningRoundRequest {
     final_one_child_round(retained_one_time_child(include_bytes!(
-        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+        "../../../../fixtures/mobile/one-time-mixed-request.pb"
     )))
 }
 
@@ -2791,7 +2790,7 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     let selection = install_one_time_testnet_selection();
     let selected = crate::viewing_api::snapshot().unwrap();
     let child = retained_one_time_child(include_bytes!(
-        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+        "../../../../fixtures/mobile/one-time-mixed-request.pb"
     ));
     assert_eq!(child.network, crate::selected_network());
     assert_eq!(
@@ -4172,8 +4171,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             };
             (worker, request_retire)
         } else {
-            let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 80).unwrap();
-            let fragment = encoder.next_fragment().unwrap();
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 80).unwrap();
+            let fragment = encoder.next_frame().unwrap();
             let scan_handle = scan.scan.clone();
             let worker = PausedWorker::start(&INTAKE_RECEIVE_PAUSE, move || {
                 scan_frame(&scan_handle, &fragment).map(|_| ())
@@ -5303,7 +5302,7 @@ fn signing_display_grace_excludes_actual_sapling_proof_keys() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_one_time_testnet_selection();
     let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
-        "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
+        "../../../../fixtures/sapling-self-only/ironwood/round-request.pb"
     ));
     let (begun, response) = publish_round_zero_predecessor(&selection, request);
     drop(redisplay(&response, NOW_MS).unwrap());

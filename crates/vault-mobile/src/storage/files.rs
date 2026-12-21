@@ -417,8 +417,8 @@ impl Directory {
                         )
                     } == 0
                     {
-                        let mode = stat.st_mode as u32;
-                        let regular = (mode & libc::S_IFMT as u32) == libc::S_IFREG as u32;
+                        let mode = stat.st_mode;
+                        let regular = (mode & libc::S_IFMT) == libc::S_IFREG;
                         let own = stat.st_uid == unsafe { libc::getuid() };
                         let private = stat.st_nlink == 1 && mode & 0o077 == 0;
                         let readable = mode & 0o400 != 0;

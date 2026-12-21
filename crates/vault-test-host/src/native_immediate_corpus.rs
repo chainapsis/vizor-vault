@@ -26,7 +26,7 @@ use vault_core::{
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 use vault_store::native_vault::VaultDraft;
 
-use crate::{fixture::txid_from_io_finalized_pczt, retained_response_facts};
+use crate::fixture::txid_from_io_finalized_pczt;
 
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
 
@@ -65,14 +65,14 @@ macro_rules! corpus {
                 $bindings,
                 "native-immediate-producer/",
                 $case,
-                "/request.cbor"
+                "/request.pb"
             )),
             response: include_bytes!(concat!(
                 "../../../fixtures/",
                 $bindings,
                 "native-immediate-producer/",
                 $case,
-                "/response.cbor"
+                "/response.pb"
             )),
             review: include_bytes!(concat!(
                 "../../../fixtures/native-immediate-producer/",
@@ -201,29 +201,29 @@ impl NativeImmediateCase {
         match self {
             Self::MainnetThree => [
                 ("main-immediate-3/original.pczt", bytes.original),
-                ("main-immediate-3/request.cbor", bytes.request),
-                ("main-immediate-3/response.cbor", bytes.response),
+                ("main-immediate-3/request.pb", bytes.request),
+                ("main-immediate-3/response.pb", bytes.response),
                 ("main-immediate-3/review.json", bytes.review),
                 ("main-immediate-3/transaction.bin", bytes.transaction),
             ],
             Self::MainnetSeventeen => [
                 ("main-immediate-17/original.pczt", bytes.original),
-                ("main-immediate-17/request.cbor", bytes.request),
-                ("main-immediate-17/response.cbor", bytes.response),
+                ("main-immediate-17/request.pb", bytes.request),
+                ("main-immediate-17/response.pb", bytes.response),
                 ("main-immediate-17/review.json", bytes.review),
                 ("main-immediate-17/transaction.bin", bytes.transaction),
             ],
             Self::TestnetThree => [
                 ("test-immediate-3/original.pczt", bytes.original),
-                ("test-immediate-3/request.cbor", bytes.request),
-                ("test-immediate-3/response.cbor", bytes.response),
+                ("test-immediate-3/request.pb", bytes.request),
+                ("test-immediate-3/response.pb", bytes.response),
                 ("test-immediate-3/review.json", bytes.review),
                 ("test-immediate-3/transaction.bin", bytes.transaction),
             ],
             Self::TestnetSeventeen => [
                 ("test-immediate-17/original.pczt", bytes.original),
-                ("test-immediate-17/request.cbor", bytes.request),
-                ("test-immediate-17/response.cbor", bytes.response),
+                ("test-immediate-17/request.pb", bytes.request),
+                ("test-immediate-17/response.pb", bytes.response),
                 ("test-immediate-17/review.json", bytes.review),
                 ("test-immediate-17/transaction.bin", bytes.transaction),
             ],
@@ -236,8 +236,8 @@ fn current_public_corpus(case: NativeImmediateCase) -> Result<CorpusBytes> {
     let index: ProducerIndex = serde_json::from_slice(INDEX_BYTES)?;
     for (name, body) in [
         ("original.pczt", bytes.original),
-        ("request.cbor", bytes.request),
-        ("response.cbor", bytes.response),
+        ("request.pb", bytes.request),
+        ("response.pb", bytes.response),
         ("review.json", bytes.review),
         ("transaction.bin", bytes.transaction),
     ] {
@@ -265,26 +265,19 @@ fn current_public_corpus(case: NativeImmediateCase) -> Result<CorpusBytes> {
         crate::round_fixture::limits(),
     )
     .map_err(|error| anyhow::anyhow!("public Immediate admission: {error:?}"))?;
-    let facts = retained_response_facts::structural_response(bytes.response, &request);
-    ensure!(
-        facts.sapling_proof_keys().is_empty(),
-        "Immediate proof-key inventory"
-    );
-    let response = vault_protocol::signing_round::SigningRoundResponse::new(
-        &request,
-        ReviewHash::new(*prepared.review().binding().as_bytes()),
-        facts.children().to_vec(),
-    )?
-    .encode()?;
-    // Verify real signatures and original-PCZT continuity before publishing the
-    // current public transport input. No retained header enters product decode.
-    let request = request.encode()?;
-    validate_case_bytes(case, case.network(), bytes.original, &request, &response)?;
-    // The producer index pins the source. The separate domain captures must
-    // match both freshly verified independent envelopes byte for byte.
+    prepared
+        .verify_response(bytes.response)
+        .map_err(|_| anyhow::anyhow!("public Immediate response"))?;
+    validate_case_bytes(
+        case,
+        case.network(),
+        bytes.original,
+        bytes.request,
+        bytes.response,
+    )?;
     let captured = case.current_capture();
     ensure!(
-        captured.request == request.as_slice() && captured.response == response.as_slice(),
+        captured.request == bytes.request && captured.response == bytes.response,
         "public Immediate domain capture differs"
     );
     Ok(captured)
@@ -338,8 +331,8 @@ fn load_staged_case(root: &Path, case: NativeImmediateCase) -> CorpusBytes {
     };
     CorpusBytes {
         original: read("original.pczt"),
-        request: read("request.cbor"),
-        response: read("response.cbor"),
+        request: read("request.pb"),
+        response: read("response.pb"),
         review: read("review.json"),
         transaction: read("transaction.bin"),
     }

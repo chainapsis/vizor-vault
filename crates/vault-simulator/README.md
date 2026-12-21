@@ -44,14 +44,18 @@ selects a zero-based index within that cycle.
 
 ## Signing rounds
 
-Feed one UR string at a time in the ur field of op feed. To test fountain loss,
-omit a primary, reorder or duplicate others and continue with repair frames.
-The progress event reports unique and expected fragment counts. Use cancel to
+Send one frame per `feed` command. Its JSON field `frame` is an array of
+integers from 0 to 255 and contains the exact Protobuf bytes read from the QR.
+Each frame is at most 1,568 bytes. To test Reed-Solomon recovery, omit a
+primary frame, reorder or duplicate others and continue with repair frames.
+The progress event reports unique and expected shard counts. Use cancel to
 end a partial scan. The reviewed event includes the original review_json string
 (parse it as JSON), purpose (payment or voting_delegation) and binding.
 Use review to read it again, reject to return to idle, or approve with the
 observed binding. Read response_ready.frame_count primary slots using next
-with render text, png or both. The simulator reads the actual mobile QR grid.
+with `render` set to `bytes`, `png` or `both`. The simulator reads the actual
+mobile QR grid. It returns the decoded byte array in `frame`, the Base64
+image in `png`, or both fields.
 Use redisplay to restart the response or done to retire it and return to idle.
 
 Terminal refused replies (exit 10) carry stage, code policy and the specific

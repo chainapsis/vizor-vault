@@ -475,7 +475,7 @@ mod tests {
                 signer_pczt_bytes: 1,
                 total_actions: 1,
                 required_signatures: 1,
-                review_cbor_bytes: 1,
+                review_protobuf_bytes: 1,
             },
         }
     }

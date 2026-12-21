@@ -10,7 +10,7 @@ use vault_core::{
     SupportedConsensusBranch, signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vault_protocol::{
-    Message, NetworkId, UrFragmentEncoder as Encoder, signing_limits::*, signing_round::*,
+    Message, NetworkId, QrFrameEncoder as Encoder, signing_limits::*, signing_round::*,
 };
 use vault_store::{
     native_operation::PreparedSigningRound,
@@ -18,10 +18,10 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 use zeroize::Zeroizing;
-#[path = "vault_ur_peer/parity.rs"]
+#[path = "vault_qr_peer/parity.rs"]
 mod parity;
 const PAY: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
 );
 const N: NetworkId = NetworkId::Testnet;
 const SIZE: usize = RESPONSE_FRAGMENT_BYTES;
@@ -36,7 +36,7 @@ struct Command {
     #[serde(default, deserialize_with = "present")]
     case: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    ur: Option<Zeroizing<String>>,
+    frame: Option<Zeroizing<Vec<u8>>>,
     #[serde(default, deserialize_with = "present")]
     review_seq: Option<u32>,
 }
@@ -128,19 +128,19 @@ impl Peer {
         }
         Ok(encoder)
     }
-    fn feed(&mut self, seq: u32, ur: &str) -> R<&'static str> {
-        if ur.len() > 4096 || !ur.is_ascii() {
+    fn feed(&mut self, seq: u32, frame: &[u8]) -> R<&'static str> {
+        if frame.len() > vault_protocol::MAX_QR_FRAME_BYTES || frame.is_empty() {
             return Err(FRAME);
         }
         self.state = State::Receiving;
         if self.parity.is_some() {
-            return self.feed_parity(seq, ur);
+            return self.feed_parity(seq, frame);
         }
         let (prepared, len, count, limit) = match self.case.as_str() {
             "pay-one" | "ordinary-review" | "tex-review" => {
                 let SigningRoundRequestReceiveStatus::Complete(req) = self
                     .pay
-                    .receive(ur, self.clock.elapsed())
+                    .receive(frame, self.clock.elapsed())
                     .map_err(|_| FRAME)?
                 else {
                     return Ok("progress");
@@ -164,7 +164,7 @@ impl Peer {
                         SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
                     )
                     .map_err(|_| REVIEW)?;
-                let expected=SigningRoundResponse::decode(include_bytes!("../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor")).map_err(|_|DENY)?;
+                let expected=SigningRoundResponse::decode(include_bytes!("../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.pb")).map_err(|_|DENY)?;
                 if self.case != "pay-one" {
                     if p.review().total_leaving_zat() != 100_000 + p.review().fee_zat()
                         || p.review().verified_intermediates().len()
@@ -194,7 +194,7 @@ impl Peer {
         Ok("reviewed")
     }
     /// Reviews one parity request against its case's pinned facts.
-    fn feed_parity(&mut self, seq: u32, ur: &str) -> R<&'static str> {
+    fn feed_parity(&mut self, seq: u32, frame: &[u8]) -> R<&'static str> {
         let Some((case, _)) = self.parity.as_ref() else {
             return Err(BAD);
         };
@@ -205,7 +205,7 @@ impl Peer {
         let (prepared, projected) = {
             let SigningRoundRequestReceiveStatus::Complete(req) = self
                 .pay
-                .receive(ur, self.clock.elapsed())
+                .receive(frame, self.clock.elapsed())
                 .map_err(|_| FRAME)?
             else {
                 return Ok("progress");
@@ -284,9 +284,15 @@ impl Peer {
         self.state = State::Sending(encoder);
         Ok(())
     }
-    fn step(&mut self, c: Command) -> R<(&'static str, Option<Zeroizing<String>>)> {
+    fn step(&mut self, c: Command) -> R<(&'static str, Option<Zeroizing<Vec<u8>>>)> {
         use State::*;
-        let event = match (&mut self.state, c.op.as_str(), c.case, c.ur, c.review_seq) {
+        let event = match (
+            &mut self.state,
+            c.op.as_str(),
+            c.case,
+            c.frame,
+            c.review_seq,
+        ) {
             (Start, "open", Some(id), None, None) => {
                 if !matches!(
                     id.as_str(),
@@ -313,16 +319,13 @@ impl Peer {
                 "account_ready"
             }
             (Export(e) | Sending(e), "next", None, None, None) => {
-                return Ok((
-                    "frame",
-                    Some(Zeroizing::new(e.next_fragment().map_err(|_| LIMIT)?)),
-                ));
+                return Ok(("frame", Some(e.next_frame().map_err(|_| LIMIT)?)));
             }
             (Export(_), "end_export", None, None, None) => {
                 self.state = Ready;
                 "ready"
             }
-            (Ready | Receiving, "feed", None, Some(ur), None) => self.feed(c.seq, &ur)?,
+            (Ready | Receiving, "feed", None, Some(frame), None) => self.feed(c.seq, &frame)?,
             (Review(..) | ParityReview(..), "approve", None, None, Some(n)) => {
                 self.approve(n)?;
                 "response_ready"
@@ -416,7 +419,7 @@ fn run() -> Result<u8, ()> {
             Err(BAD)
         };
         let mut exit = None;
-        let (event, ur) = match reply {
+        let (event, frame) = match reply {
             Ok(v) => v,
             Err((stage, code, status)) => {
                 writeln!(out,"{{\"v\":1,\"seq\":{seq},\"event\":\"error\",\"stage\":\"{stage}\",\"code\":\"{code}\"}}").map_err(|_|())?;
@@ -428,11 +431,11 @@ fn run() -> Result<u8, ()> {
             exit = Some(0)
         }
         write!(out, "{{\"v\":1,\"seq\":{seq},\"event\":\"{event}\"").map_err(|_| ())?;
-        if let Some(frame) = ur {
-            if frame.len() > 4096 {
+        if let Some(frame) = frame {
+            if frame.len() > vault_protocol::MAX_QR_FRAME_BYTES {
                 return Ok(30);
             }
-            write!(out, ",\"ur\":").map_err(|_| ())?;
+            write!(out, ",\"frame\":").map_err(|_| ())?;
             serde_json::to_writer(&mut out, &*frame).map_err(|_| ())?
         }
         writeln!(out, "}}")
@@ -457,6 +460,22 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     #[test]
+    fn feed_requires_a_binary_array_with_in_range_octets() {
+        let mut command = serde_json::json!({"v":1,"seq":1,"op":"feed","frame":[8,1,16,4,0,255]});
+        let parsed: Command = serde_json::from_value(command.clone()).unwrap();
+        assert!(parsed.frame.unwrap().as_slice() == [8, 1, 16, 4, 0, 255]);
+        for invalid in [
+            serde_json::json!("text"),
+            serde_json::json!([256]),
+            serde_json::json!([-1]),
+            serde_json::Value::Null,
+        ] {
+            command["frame"] = invalid;
+            assert!(serde_json::from_value::<Command>(command.clone()).is_err());
+        }
+    }
+
+    #[test]
     fn review_public_requests() {
         {
             let mut p = fresh();
@@ -465,7 +484,7 @@ mod tests {
                 Encoder::for_signing_round_request(&SigningRoundRequest::decode(PAY).unwrap(), 300)
                     .unwrap();
             for n in 1..=e.fragment_count() {
-                let result = p.feed(n as u32, &e.next_fragment().unwrap());
+                let result = p.feed(n as u32, &e.next_frame().unwrap());
                 assert_eq!(
                     result,
                     Ok(if n == e.fragment_count() {

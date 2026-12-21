@@ -11,7 +11,7 @@ fn main() -> Result<()> {
     let args = env::args().collect::<Vec<_>>();
     ensure!(
         args.len() == 4,
-        "usage: finalize_native_producer_spend <profile> <response.cbor> <proven-original.pczt>"
+        "usage: finalize_native_producer_spend <profile> <response.pb> <proven-original.pczt>"
     );
     let profile = NativeProducerProfile::parse(&args[1])?;
     let response =

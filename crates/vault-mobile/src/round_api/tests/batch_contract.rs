@@ -83,9 +83,9 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
         limits(),
     )
     .unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&wrong_request, 80).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&wrong_request, 80).unwrap();
     for index in 0..encoder.fragment_count() {
-        let result = scan_frame(&rejected.scan, &encoder.next_fragment().unwrap());
+        let result = scan_frame(&rejected.scan, &encoder.next_frame().unwrap());
         if index + 1 == encoder.fragment_count() {
             assert!(matches!(result, Err(VaultNativeStatus::BindingMismatch)));
         } else {

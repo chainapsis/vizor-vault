@@ -41,30 +41,15 @@ const SWIFT_LIMITS: [&str; 5] = [
 fn response_limits_fixture_matches_rust() {
     let ordinary = SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = BONSAI_RESPONSE_LIMIT;
-    // Measure the shape bounds over every admitted size. A single coarser cycle
-    // can be longer than the first of a pair (e.g. a three-signature response).
-    let mut first_of_pair = 0;
-    let mut slots_per_fragment = 0;
+    let slots_per_fragment = 1;
     for bytes in 1..=ordinary.bytes.max(pq.bytes) {
         let schedule = ResponseSchedule::new(bytes).unwrap();
-        let originals = schedule.primary + schedule.coarser_frame_counts().sum::<usize>();
-        assert!(originals + schedule.repair_frames <= vault_protocol::MAX_SIGNING_RESPONSE_SLOTS);
-        assert!(
-            originals + schedule.repair_budget
-                <= vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS
-        );
-        if schedule.coarser_len == 2 {
-            first_of_pair = first_of_pair.max(schedule.coarser[0].1);
-        }
-        if schedule.repair_budget > 0 {
-            slots_per_fragment = slots_per_fragment.max(
-                schedule
-                    .repair_frame_count()
-                    .div_ceil(schedule.repair_budget),
-            );
-        } else {
-            assert_eq!(schedule.repair_frame_count(), 0);
-        }
+        let slots =
+            schedule.primary + schedule.repair_frame_count() + 2 * schedule.coarse.unwrap_or(0);
+        assert!(slots <= vault_protocol::MAX_SIGNING_RESPONSE_SLOTS);
+        assert!(slots <= vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS);
+        assert!(schedule.slot(slots - 1).is_some());
+        assert!(schedule.slot(slots).is_none());
     }
     let review = serde_json::json!({
         "maximumResponseBytes": ordinary.bytes.max(pq.bytes),
@@ -75,7 +60,7 @@ fn response_limits_fixture_matches_rust() {
         "maximumPqInputs": policy::MAX_PQ_INPUTS,
         "maximumPqOutputs": policy::MAX_PQ_OUTPUTS,
         "maximumMemberJsonBytes": policy::MEMBER_JSON_BYTES,
-        "maximumReviewCborBytes": policy::MAX_REVIEW_CBOR_BYTES,
+        "maximumReviewProtobufBytes": policy::MAX_REVIEW_PROTOBUF_BYTES,
         "maximumSignerPcztBytes": vault_protocol::MAX_PCZT_BYTES,
         "maximumActionsPerPool": policy::MAX_ACTIONS_PER_POOL,
         "maximumTotalActions": policy::MAX_TOTAL_ACTIONS,
@@ -104,7 +89,6 @@ fn response_limits_fixture_matches_rust() {
             "maximumResponseSlots": vault_protocol::MAX_SIGNING_RESPONSE_SLOTS,
             "maximumCycleFrames": vault_protocol::MAX_FRAGMENT_COUNT,
             "maximumCoarserCycles": COARSER_PIECE_BYTES.len(),
-            "maximumFirstOfPair": first_of_pair,
             "maximumSequenceNumber": vault_protocol::MAX_SEQUENCE_NUMBER,
             "responseUniqueFragments": vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
             "repairSlotsPerFragment": slots_per_fragment,

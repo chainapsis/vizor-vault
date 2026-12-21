@@ -13,7 +13,7 @@ fn dynamic_voting_response_verifies_originals_and_rejects_changed_mapping() {
         let f = fixture(case).unwrap();
         let request = recoverable::request(f);
         let request_bytes = request.encode().unwrap();
-        let response = fs::read(output.join(case).join("rounds/000-response.cbor")).unwrap();
+        let response = fs::read(output.join(case).join("rounds/000-response.pb")).unwrap();
         let pairing = current_pairing_bytes(f).unwrap();
         let receipt = verify(&pairing, &request_bytes, &response, f.pczts).unwrap();
         assert!(receipt.get("syntheticOnly").is_none());
@@ -165,13 +165,13 @@ fn dynamic_voting_response_rejects_payment_continuation_and_wrong_kinds() {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1/testnet");
     let ordinary = root.join("base-ordinary-ironwood");
-    let pairing = fs::read(ordinary.join("account-export.cbor")).unwrap();
-    let request = fs::read(ordinary.join("rounds/000-request.cbor")).unwrap();
-    let response = fs::read(ordinary.join("rounds/000-response.cbor")).unwrap();
+    let pairing = fs::read(ordinary.join("account-export.pb")).unwrap();
+    let request = fs::read(ordinary.join("rounds/000-request.pb")).unwrap();
+    let response = fs::read(ordinary.join("rounds/000-response.pb")).unwrap();
     let original = fs::read(ordinary.join("members/000-original.pczt")).unwrap();
     assert!(verify(&pairing, &request, &response, &[&original]).is_err());
     let continuation =
-        fs::read(root.join("base-independent-two-round/rounds/001-request.cbor")).unwrap();
+        fs::read(root.join("base-independent-two-round/rounds/001-request.pb")).unwrap();
     assert!(verify(&pairing, &continuation, &response, &[&original]).is_err());
     assert!(verify(&request, &request, &response, &[&original]).is_err());
 }
@@ -184,9 +184,9 @@ fn app_packages_recoverable_single_and_multiple_members_and_rejects_changed_sign
         .iter()
         .flat_map(|(case, _)| {
             [
-                "account-export.cbor",
-                "rounds/000-request.cbor",
-                "rounds/000-response.cbor",
+                "account-export.pb",
+                "rounds/000-request.pb",
+                "rounds/000-response.pb",
                 "rounds/000-review.json",
                 "rounds/000-request-frames.json",
             ]
@@ -206,7 +206,7 @@ fn app_packages_recoverable_single_and_multiple_members_and_rejects_changed_sign
         assert_eq!(file["sha256"], sha256(&bytes));
     }
     for (case, _) in CASES {
-        let path = directory.path().join(case).join("rounds/000-response.cbor");
+        let path = directory.path().join(case).join("rounds/000-response.pb");
         let bytes = fs::read(path).unwrap();
         let receipt = verify_response(case, &bytes).unwrap();
         assert_eq!(

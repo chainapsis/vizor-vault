@@ -324,7 +324,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'l
         let Ok(length) = env.get_array_length(&fragment) else {
             return ptr::null_mut();
         };
-        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        if length <= 0 || length as usize > vault_protocol::MAX_QR_FRAME_BYTES {
             return round_scan_packet(&env, unsafe {
                 vault_round_scan_frame(scan, ptr::null(), length.max(0) as usize)
             });
@@ -332,7 +332,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'l
         let Ok(fragment) = env.convert_byte_array(&fragment) else {
             return ptr::null_mut();
         };
-        // SAFETY: The owned public UR fragment remains readable through the call.
+        let fragment = zeroize::Zeroizing::new(fragment);
+        // SAFETY: The owned QR frame remains readable through the call.
         round_scan_packet(&env, unsafe {
             vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len())
         })
@@ -548,28 +549,28 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundResponseFram
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_urMessageType<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrFrameKind<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     fragment: JByteArray<'local>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(length) = env.get_array_length(&fragment) else {
-            return vault_protocol::UrMessageType::Unknown as jint;
+            return vault_protocol::MessageKind::Unknown as jint;
         };
         if length <= 0 {
-            return vault_protocol::UrMessageType::Unknown as jint;
+            return vault_protocol::MessageKind::Unknown as jint;
         }
-        let read_len = (length as usize).min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES);
-        let mut prefix = [0_i8; vault_protocol::MAX_UR_TYPE_HEADER_BYTES];
+        let read_len = (length as usize).min(vault_protocol::MAX_FRAME_HEADER_BYTES);
+        let mut prefix = [0_i8; vault_protocol::MAX_FRAME_HEADER_BYTES];
         if env
             .get_byte_array_region(&fragment, 0, &mut prefix[..read_len])
             .is_err()
         {
-            return vault_protocol::UrMessageType::Unknown as jint;
+            return vault_protocol::MessageKind::Unknown as jint;
         }
         let prefix = prefix.map(|byte| byte as u8);
-        crate::native_ur_message_type(&prefix[..read_len]) as jint
+        crate::native_qr_frame_kind(&prefix[..read_len]) as jint
     }))
-    .unwrap_or(vault_protocol::UrMessageType::Unknown as jint)
+    .unwrap_or(vault_protocol::MessageKind::Unknown as jint)
 }

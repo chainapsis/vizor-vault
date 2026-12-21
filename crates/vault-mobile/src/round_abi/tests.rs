@@ -211,12 +211,12 @@ fn token_from_scan(scan: round_api::RoundScanHandle) -> VaultNativeToken {
     scan.into_token()
 }
 
-fn adopt_first(fragment: &str) -> VaultRoundScanResult {
+fn adopt_first(fragment: &[u8]) -> VaultRoundScanResult {
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(fragment));
     crate::viewing_api::unified_flow::test_adopt_round(ticket)
 }
 
-fn unified_ticket_after_fragment(fragment: &str) -> (u64, crate::VaultLifecycleResult) {
+fn unified_ticket_after_fragment(fragment: &[u8]) -> (u64, crate::VaultLifecycleResult) {
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
     // SAFETY: The owned fragment remains readable for this call.
     let result = unsafe { crate::vault_flow_fragment(ticket, fragment.as_ptr(), fragment.len()) };
@@ -281,14 +281,13 @@ fn unified_one_frame_adoption_returns_ready_without_fabricating_stop_receipts() 
 
 #[test]
 fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
-    use vault_protocol::{Message, UrFragmentEncoder};
+    use vault_protocol::{Message, QrFrameEncoder};
 
     let _guard = crate::global_c_abi_test_guard();
-    let valid = round_api::intake_tests::abi_unified_fragments(80);
-
-    // A non-request UR closes the unified flow at classification; no round
+    let _ = round_api::intake_tests::abi_unified_fragments(80); // Install the selected account.
+    // A non-request QR closes the unified flow at classification; no round
     // owner is created and a fresh flow remains available afterwards.
-    let (ticket, _) = unified_ticket_after_fragment("ur:unknown/example");
+    let (ticket, _) = unified_ticket_after_fragment(&[8, 1, 16, 5][..]);
     assert_eq!(
         crate::vault_unified_flow_snapshot(ticket).phase,
         crate::viewing_api::unified_flow::UNIFIED_PHASE_CLOSING
@@ -303,16 +302,16 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     );
     crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
 
-    let account = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+    let account = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         &crate::current_account::encoded(include_bytes!(
-            "../../../../fixtures/native-vault/account-export.cbor"
+            "../../../../fixtures/native-vault/account-export.pb"
         )),
     )
     .unwrap();
-    let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
+    let mut encoder = QrFrameEncoder::new(&account, 400).unwrap();
     assert_eq!(encoder.fragment_count(), 1);
-    let account_fragment = encoder.next_fragment().unwrap();
+    let account_fragment = encoder.next_frame().unwrap();
     let (ticket, _) = unified_ticket_after_fragment(&account_fragment);
     assert_eq!(
         crate::vault_unified_flow_snapshot(ticket).refusal,
@@ -326,11 +325,11 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
 
     // A structurally valid request whose expected-part count exceeds the
     // closed round limit fails during replay and returns no fresh token.
-    let body = valid[0].split('/').next_back().unwrap();
-    let resource_fragment = format!(
-        "ur:vv-round-request/1-{}/{body}",
-        vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
-    );
+    let over: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/hash-domains-v1/source-part-boundary/over-source-limit/frames.json"
+    ))
+    .unwrap();
+    let resource_fragment: Vec<u8> = serde_json::from_value(over["frames"][0].clone()).unwrap();
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&resource_fragment));
     let resource = crate::viewing_api::unified_flow::test_adopt_round(ticket);
     assert_eq!(resource.status, VaultNativeStatus::ResourceLimit);
@@ -350,8 +349,8 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
 
     // Inputs that are not request candidates leave the neutral owner scanning
     // under guidance instead of transferring into the round.
-    for ignored in ["not-a-ur", "UR:BYTES/TEST"] {
-        let (ticket, result) = unified_ticket_after_fragment(ignored);
+    for ignored in ["unrelated", "plain-text"] {
+        let (ticket, result) = unified_ticket_after_fragment(ignored.as_bytes());
         assert_eq!(result.status, VaultNativeStatus::Ok);
         let state = crate::vault_unified_flow_snapshot(ticket);
         assert!(
@@ -368,11 +367,11 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
         crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
     }
 
-    for retired in ["ur:vv-sign-request/public", "UR:VV-BATCH-REQUEST/PUBLIC"] {
-        let (ticket, _) = unified_ticket_after_fragment(retired);
+    for unsupported in [&[8, 2, 16, 4][..], &[8, 1, 16, 127][..]] {
+        let (ticket, _) = unified_ticket_after_fragment(unsupported);
         assert_eq!(
             crate::vault_unified_flow_snapshot(ticket).refusal,
-            VaultNativeStatus::RetiredRequest as u32
+            VaultNativeStatus::UnsupportedVersion as u32
         );
         assert_eq!(
             crate::vault_unified_scan_adopt_round(ticket).status,
@@ -391,7 +390,7 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
         crate::vault_flow_fragment(
             ticket,
             valid[0].as_ptr(),
-            vault_protocol::MAX_UR_FRAGMENT_BYTES + 1,
+            vault_protocol::MAX_QR_FRAME_BYTES + 1,
         )
     };
     assert_ne!(
@@ -542,7 +541,7 @@ fn c_round_review_copy_failure_is_empty_and_retryable() {
 }
 
 #[test]
-fn c_round_frame_rejects_pointer_length_and_utf8_before_codec_with_zero_payload() {
+fn c_round_frame_rejects_pointer_length_and_non_frame_before_codec_with_zero_payload() {
     let bad = [0xff];
     for (result, expected_status) in [
         // SAFETY: null is rejected before dereference.
@@ -557,12 +556,10 @@ fn c_round_frame_rejects_pointer_length_and_utf8_before_codec_with_zero_payload(
         ),
         // SAFETY: the length cap is rejected before dereference.
         (
-            unsafe {
-                vault_round_scan_frame(empty_token(), bad.as_ptr(), MAX_UR_FRAGMENT_BYTES + 1)
-            },
+            unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), MAX_QR_FRAME_BYTES + 1) },
             VaultNativeStatus::ResourceLimit,
         ),
-        // SAFETY: the one-byte region is readable; UTF-8 validation rejects it.
+        // SAFETY: the one-byte region is readable; it is not a protocol frame.
         (
             unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), 1) },
             VaultNativeStatus::InvalidInput,
@@ -885,8 +882,8 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
             .is_some_and(|side| side <= crate::display::MAX_SIDE as u64)
     );
 
-    // Every slot of the schedule Rust sends: the coarser cycles, then the primary
-    // cycle's repair tail. The slot after it is refused.
+    // Every slot of the schedule Rust sends: primary repairs, then the coarser
+    // originals and their repairs. The slot after it is refused.
     let count_of = |value: &serde_json::Value| u32::try_from(value.as_u64().unwrap()).unwrap();
     let coarser: Vec<u32> = metadata["coarserFrameCounts"]
         .as_array()
@@ -897,9 +894,9 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     let repair = count_of(&metadata["repairFrameCount"]);
     let cycles = coarser
         .iter()
-        .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle as usize));
+        .flat_map(|&cycle| std::iter::repeat_n(cycle, 2 * cycle as usize));
     let mut slot = frame_count;
-    for count in cycles.chain(std::iter::repeat_n(frame_count, repair as usize)) {
+    for count in std::iter::repeat_n(frame_count, repair as usize).chain(cycles) {
         let frame = vault_round_response_frame(finished.response.clone(), slot);
         assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {slot}");
         assert_eq!(frame.index, slot);
@@ -1243,7 +1240,7 @@ fn c_round_redisplay_worker_blocks_loss_retirement_until_exact_drain() {
         VaultNativeStatus::Ok
     );
 }
-fn feed_next_request(scan: VaultNativeToken, fragments: &[String]) {
+fn feed_next_request(scan: VaultNativeToken, fragments: &[zeroize::Zeroizing<Vec<u8>>]) {
     for fragment in fragments {
         // SAFETY: each owned string is readable for this call.
         let result =

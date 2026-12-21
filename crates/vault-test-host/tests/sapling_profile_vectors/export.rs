@@ -1,6 +1,6 @@
 use super::public_export;
 use vault_protocol::{
-    Message, NetworkId, RequestId, SigningRequest, UrMessageType,
+    Message, MessageKind, NetworkId, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -19,7 +19,7 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
         let selected = Projection::from_local(&reference).unwrap().pin().unwrap();
         let current = reference.pq_keys.as_ref().unwrap();
         let label = "é".repeat(32);
-        for (mode, size) in [(Mode::Plain, 446), (Mode::Quantum, 566)] {
+        for (mode, size) in [(Mode::Plain, 438), (Mode::Quantum, 552)] {
             for name in [None, Some(label.as_str())] {
                 let candidate = SyntheticExport::restore(network, &selected, mode, name).unwrap();
                 assert_eq!(
@@ -37,16 +37,13 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                         assert!(issued.binding_signature() != current.binding_signature());
                     }
                 }
-                assert!(
-                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), candidate.body())
-                        .is_err()
-                );
+                assert!(Message::decode_for_kind(MessageKind::Account, candidate.body()).is_err());
                 let measurements = candidate.measure().unwrap();
                 let expected = match (mode, name.is_some()) {
-                    (Mode::Plain, false) => [(2, 498, 73), (4, 276, 57), (8, 164, 45)],
-                    (Mode::Plain, true) => [(2, 568, 77), (4, 310, 57), (8, 182, 49)],
-                    (Mode::Quantum, false) => [(2, 620, 81), (4, 336, 61), (8, 194, 49)],
-                    (Mode::Quantum, true) => [(2, 688, 85), (4, 370, 65), (8, 212, 49)],
+                    (Mode::Plain, false) => [(2, 248, 61), (4, 135, 49), (8, 79, 37)],
+                    (Mode::Plain, true) => [(2, 280, 65), (4, 152, 49), (8, 87, 41)],
+                    (Mode::Quantum, false) => [(2, 304, 69), (4, 164, 53), (8, 93, 41)],
+                    (Mode::Quantum, true) => [(2, 336, 73), (4, 180, 53), (8, 101, 41)],
                 };
                 assert_eq!(
                     measurements.map(|d| (d.frames, d.max_fragment_bytes, d.max_side)),
@@ -158,8 +155,8 @@ fn restore_rechecks_the_selected_network_origin_and_profile_before_release() {
 }
 
 #[test]
-fn calibrate_host_fountain_against_current_account_encoder() {
-    use vault_protocol::UrFragmentEncoder;
+fn different_account_densities_repack_the_same_eight_shards() {
+    use vault_protocol::QrFrameEncoder;
     for network in NETWORKS {
         for pq in [false, true] {
             let account = public_export(network, pq)
@@ -169,13 +166,16 @@ fn calibrate_host_fountain_against_current_account_encoder() {
             let body = message.encode().unwrap();
             for count in [2, 4, 8] {
                 let piece = body.len().div_ceil(count);
-                let mut product =
-                    UrFragmentEncoder::for_account_multipart(&message, piece).unwrap();
-                let mut reference = ur::Encoder::new(&body, piece, message.ur_type()).unwrap();
+                let mut product = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();
                 assert_eq!(product.fragment_count(), count);
-                assert_eq!(reference.fragment_count(), count);
+                assert_eq!(product.packing(), 8 / count);
+                let mut reference =
+                    QrFrameEncoder::for_account_multipart(&message, body.len().div_ceil(2))
+                        .unwrap()
+                        .with_packing(8 / count)
+                        .unwrap();
                 for _ in 0..count {
-                    assert!(product.next_fragment().unwrap() == reference.next_part().unwrap());
+                    assert!(product.next_frame().unwrap() == reference.next_frame().unwrap());
                 }
             }
         }

@@ -68,9 +68,9 @@ fn run() -> Result<()> {
             let path = args
                 .next()
                 .map(PathBuf::from)
-                .context("usage: vault-test-host verify-vault-shared-response <response.cbor>")?;
+                .context("usage: vault-test-host verify-vault-shared-response <response.pb>")?;
             if args.next().is_some() {
-                bail!("usage: vault-test-host verify-vault-shared-response <response.cbor>");
+                bail!("usage: vault-test-host verify-vault-shared-response <response.pb>");
             }
             vault_test_host::shared_spend_fixture::verify_response(&read_mobile_response(path)?)?;
             println!(
@@ -82,14 +82,14 @@ fn run() -> Result<()> {
             let path = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected public shared response.cbor")?;
+                .context("expected public shared response.pb")?;
             let destination = args
                 .next()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("artifacts/shared-response-qr"));
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host shared-response-qr-fixture <response.cbor> [destination]"
+                    "usage: vault-test-host shared-response-qr-fixture <response.pb> [destination]"
                 );
             }
             vault_test_host::qr_fixture::write_shared_response_fixture(
@@ -122,14 +122,14 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             let destination = args
                 .next()
                 .map(PathBuf::from)
                 .context("expected destination")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host native-producer-response-qr-fixture <profile> <response.cbor> <destination>"
+                    "usage: vault-test-host native-producer-response-qr-fixture <profile> <response.pb> <destination>"
                 );
             }
             let profile =
@@ -151,10 +151,10 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor>"
+                    "usage: vault-test-host verify-native-producer-response-frames <profile> <decoded-frames.json> <response.pb>"
                 );
             }
             let profile =
@@ -186,14 +186,14 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             let destination = args
                 .next()
                 .map(PathBuf::from)
                 .context("expected destination")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host native-corpus-response-qr-fixture <case> <response.cbor> <destination>"
+                    "usage: vault-test-host native-corpus-response-qr-fixture <case> <response.pb> <destination>"
                 );
             }
             let case = vault_test_host::native_producer_corpus::NativeCorpusCase::parse(&case)?;
@@ -212,10 +212,10 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor>"
+                    "usage: vault-test-host verify-native-corpus-response-frames <case> <decoded-frames.json> <response.pb>"
                 );
             }
             let case = vault_test_host::native_producer_corpus::NativeCorpusCase::parse(&case)?;
@@ -258,14 +258,14 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             let destination = args
                 .next()
                 .map(PathBuf::from)
                 .context("expected destination")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host immediate-corpus-response-qr-fixture <case> <response.cbor> <destination>"
+                    "usage: vault-test-host immediate-corpus-response-qr-fixture <case> <response.pb> <destination>"
                 );
             }
             let case = vault_test_host::native_immediate_corpus::NativeImmediateCase::parse(&case)?;
@@ -284,10 +284,10 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor>"
+                    "usage: vault-test-host verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.pb>"
                 );
             }
             let case = vault_test_host::native_immediate_corpus::NativeImmediateCase::parse(&case)?;
@@ -316,10 +316,10 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host finalize-immediate-corpus-response <case> <response.cbor>"
+                    "usage: vault-test-host finalize-immediate-corpus-response <case> <response.pb>"
                 );
             }
             let case = vault_test_host::native_immediate_corpus::NativeImmediateCase::parse(&case)?;
@@ -351,10 +351,10 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-shared-response-frames <decoded-frames.json> <response.cbor>"
+                    "usage: vault-test-host verify-shared-response-frames <decoded-frames.json> <response.pb>"
                 );
             }
             vault_test_host::qr_fixture::verify_shared_response_frames(
@@ -370,10 +370,10 @@ fn run() -> Result<()> {
             let account_export = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected account-export.cbor")?;
+                .context("expected account-export.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-account-export-frames <decoded-frames.json> <account-export.cbor>"
+                    "usage: vault-test-host verify-account-export-frames <decoded-frames.json> <account-export.pb>"
                 );
             }
             vault_test_host::qr_fixture::verify_account_export_frames(
@@ -389,10 +389,10 @@ fn run() -> Result<()> {
             let account = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected account-export.cbor")?;
+                .context("expected account-export.pb")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.cbor>"
+                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.pb>"
                 );
             }
             vault_test_host::qr_fixture::verify_vault_account_context_frames(
@@ -467,22 +467,22 @@ fn run() -> Result<()> {
             let path = args
                 .next()
                 .map(PathBuf::from)
-                .context("usage: vault-test-host verify-mobile-response <response.cbor>")?;
+                .context("usage: vault-test-host verify-mobile-response <response.pb>")?;
             if args.next().is_some() {
-                bail!("usage: vault-test-host verify-mobile-response <response.cbor>");
+                bail!("usage: vault-test-host verify-mobile-response <response.pb>");
             }
             verify_mobile_response(path, false)
         }
         Some("verify-vault-response") => {
             let first = args.next().context(
-                "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+                "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.pb>",
             )?;
             let (network, path) = if first == "--network" {
                 let network = parse_vault_network(&args.next().context(
-                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.pb>",
                 )?)?;
                 let path = args.next().map(PathBuf::from).context(
-                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.pb>",
                 )?;
                 (network, path)
             } else {
@@ -490,7 +490,7 @@ fn run() -> Result<()> {
             };
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>"
+                    "usage: vault-test-host verify-vault-response [--network testnet|mainnet] <response.pb>"
                 );
             }
             verify_vault_response(path, network)
@@ -544,13 +544,13 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             let destination = args
                 .next()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("artifacts/response-qr/expected"));
             if args.next().is_some() {
-                bail!("usage: vault-test-host response-qr-fixture <response.cbor> [destination]");
+                bail!("usage: vault-test-host response-qr-fixture <response.pb> [destination]");
             }
             let bytes = read_mobile_response(response)?;
             verify_mobile_response_bytes(&bytes, true)?;
@@ -564,9 +564,9 @@ fn run() -> Result<()> {
             let response = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected response.cbor")?;
+                .context("expected response.pb")?;
             if args.next().is_some() {
-                bail!("usage: vault-test-host {command} <decoded-frames.json> <response.cbor>");
+                bail!("usage: vault-test-host {command} <decoded-frames.json> <response.pb>");
             }
             let bytes = read_mobile_response(response)?;
             vault_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
@@ -577,7 +577,7 @@ fn run() -> Result<()> {
             }
         }
         _ => bail!(
-            "usage: vault-test-host <companion-account-vectors <destination.json> | qr-fixture [destination] | round-qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-account-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-account-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-account-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-account-export-frames <decoded-frames.json> <account-export.cbor> | verify-account-context-frames <decoded-frames.json> <account-export.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: vault-test-host <companion-account-vectors <destination.json> | qr-fixture [destination] | round-qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.pb> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.pb> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.pb> <destination> | verify-native-corpus-account-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.pb> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.pb> <destination> | verify-immediate-corpus-account-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.pb> | finalize-immediate-corpus-response <case> <response.pb> | vault-account-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.pb> [destination] | verify-response-frames <decoded-frames.json> <response.pb> | verify-response-transport <decoded-frames.json> <response.pb> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-account-export-frames <decoded-frames.json> <account-export.pb> | verify-account-context-frames <decoded-frames.json> <account-export.pb> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.pb> | verify-vault-response [--network testnet|mainnet] <response.pb> | vault-shared-fixture [destination] | verify-shared-response-frames <decoded-frames.json> <response.pb>>"
         ),
     }
 }

@@ -35,19 +35,19 @@ use crate::native_producer_finalization::verify_and_finalize_bound_proven_origin
 const ROOT: &str = "../../fixtures/approved-schedule-producer/consolidation";
 const PUBLIC_SDK_SEED: [u8; 32] = [0; 32];
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
-const PAIRING_SHA256: &str = "c3ccb5d6e58c14a28bd159a4572e2cb65bf76407733ffc1d12df11c0dc7869e4";
+const PAIRING_SHA256: &str = "78307440a78f02d9eaf4231c9c469f8e6e794acb1cd7a4cdbf2c2fe6182555ff";
 const PARENT_ORIGINAL_SHA256: &str =
     "067ca6f70ea6ed43dd8abf41362647664244d473df2cd6f21d15f45f6655eb19";
 const PARENT_COMPACT_SHA256: &str =
     "2f750b3c4397d0bc9a0889f6a227ee72196e5e001b9f2094ffbb42f43397f153";
 const PARENT_REQUEST_SHA256: &str =
-    "29a8aad48ba6260c2e273bcba901d766ea78bd91a40d87781b1d1aac82747d1e";
+    "fe8f7a787ab100a87a7f5aeedf5e07722f6f1e7a34b522d7a8e0120db8ff86ce";
 const CHILD_ORIGINAL_SHA256: &str =
     "7ad63d4f196fffc334ca9fe194bd2d69d77246e66ee7d16b02ecd2d3b139e03e";
 const CHILD_COMPACT_SHA256: &str =
     "638dc53e2040f91ce0e00a844903bd172dd40a3957b87d9ed4fecec4f5c1b347";
 const CHILD_REQUEST_SHA256: &str =
-    "e49a247ed4258300f463540b53c3cc3335eadd03b8b278c0b7a2dbf28fbdc5ac";
+    "c6e011141310383c26c9bdfcf3fad4d831f60710a7bfc0afcbfa911f2a75aac3";
 const FROZEN_EFFECT: [u8; 32] = [
     0xba, 0x09, 0x8c, 0x30, 0x34, 0xeb, 0x1d, 0x66, 0x75, 0xb1, 0xec, 0xc7, 0x5e, 0xf4, 0xa2, 0x3b,
     0x49, 0x12, 0x0e, 0xa6, 0x88, 0x22, 0x29, 0x42, 0x7a, 0xf0, 0x19, 0xc8, 0xcf, 0xe5, 0xd1, 0xc8,
@@ -94,16 +94,16 @@ fn read_bound(relative: &str, sha256: &str) -> Vec<u8> {
 
 // Check canonical encoding on the current wire after verifying the complete
 // retained source against its capture hash and pinned domain bindings.
-fn canonical_message(bytes: &[u8], ur_type: vault_protocol::UrMessageType) -> Message {
-    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes).unwrap();
+fn canonical_message(bytes: &[u8], message_kind: vault_protocol::MessageKind) -> Message {
+    let message = Message::decode_for_kind(message_kind, bytes).unwrap();
     assert_eq!(message.encode().unwrap(), bytes);
     message
 }
 
 fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     let Message::AccountExport(pairing) = canonical_message(
-        &crate::current_account::encoded(&read_bound("account-export.cbor", PAIRING_SHA256)),
-        vault_protocol::UrMessageType::Account,
+        &crate::current_account::encoded(&read_bound("account-export.pb", PAIRING_SHA256)),
+        vault_protocol::MessageKind::Account,
     ) else {
         panic!("retained account is not an account export")
     };
@@ -141,11 +141,11 @@ fn load_node(
 ) -> LoadedNode {
     let original = read_bound(&format!("{root}/original.pczt"), original_sha256);
     let compact = read_bound(&format!("{root}/compact.pczt"), compact_sha256);
-    let captured = read_bound(&format!("{root}/single-request.cbor"), request_sha256);
+    let captured = read_bound(&format!("{root}/single-request.pb"), request_sha256);
     let current = crate::round_fixture::retained_public_request(&captured);
     let Message::SigningRoundRequest(round) = canonical_message(
         &current.encode().unwrap(),
-        vault_protocol::UrMessageType::RoundRequest,
+        vault_protocol::MessageKind::RoundRequest,
     ) else {
         panic!("retained request is not a sign-request")
     };
