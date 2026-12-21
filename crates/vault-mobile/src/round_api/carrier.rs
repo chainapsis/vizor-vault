@@ -5,19 +5,76 @@ use zeroize::Zeroize as _;
 
 pub(super) type RoundRequest = Box<SigningRoundRequest>;
 pub(super) type RoundReceived = SigningRoundRequestReceiveStatus;
-pub(super) struct RoundReassembler(Box<SigningRoundRequestReassembler>);
+
+enum ReassemblerKind {
+    Unset,
+    Ur(Box<SigningRoundRequestReassembler>),
+    Binary(Box<vault_protocol::BinaryQrReassembler>),
+}
+
+pub(super) struct RoundReassembler(ReassemblerKind);
+
 impl RoundReassembler {
     pub(super) fn new() -> Self {
-        Self(Box::new(SigningRoundRequestReassembler::new_untimed()))
+        Self(ReassemblerKind::Unset)
     }
-    pub(super) fn receive(
+
+    pub(super) fn receive_bytes(
         &mut self,
-        fragment: &str,
+        bytes: &[u8],
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
-        self.0
-            .receive(fragment, now)
-            .map_err(|error| intake::map_receive(fragment, error))
+        let is_binary = vault_protocol::is_binary_qr_frame_prefix(bytes);
+        if matches!(self.0, ReassemblerKind::Unset) {
+            self.0 = if is_binary {
+                ReassemblerKind::Binary(Box::new(vault_protocol::BinaryQrReassembler::for_family(
+                    vault_protocol::UrMessageType::RoundRequest,
+                    false,
+                    false,
+                )))
+            } else {
+                ReassemblerKind::Ur(Box::new(SigningRoundRequestReassembler::new_untimed()))
+            };
+        }
+        match &mut self.0 {
+            ReassemblerKind::Ur(ur_rx) => {
+                let Ok(fragment) = std::str::from_utf8(bytes) else {
+                    return Err(VaultNativeStatus::InvalidInput);
+                };
+                ur_rx
+                    .receive(fragment, now)
+                    .map_err(|error| intake::map_receive(fragment, error))
+            }
+            ReassemblerKind::Binary(bin_rx) => {
+                if !is_binary {
+                    return Err(VaultNativeStatus::InvalidInput);
+                }
+                match bin_rx.receive_bytes(bytes, now) {
+                    Ok(vault_protocol::BinaryQrReceiveStatus::Incomplete {
+                        unique_fragments,
+                        expected_fragments,
+                    }) => Ok(SigningRoundRequestReceiveStatus::Pending {
+                        unique_fragments,
+                        expected_fragments,
+                    }),
+                    Ok(vault_protocol::BinaryQrReceiveStatus::Duplicate {
+                        unique_fragments,
+                        expected_fragments,
+                    }) => Ok(SigningRoundRequestReceiveStatus::Duplicate {
+                        unique_fragments,
+                        expected_fragments,
+                    }),
+                    Ok(vault_protocol::BinaryQrReceiveStatus::Complete(
+                        vault_protocol::Message::SigningRoundRequest(req),
+                    )) => Ok(SigningRoundRequestReceiveStatus::Complete(req)),
+                    Ok(vault_protocol::BinaryQrReceiveStatus::Complete(_)) => {
+                        Err(VaultNativeStatus::UnsupportedRequest)
+                    }
+                    Err(error) => Err(intake::map_receive_bytes(bytes, error)),
+                }
+            }
+            ReassemblerKind::Unset => unreachable!("initialized above"),
+        }
     }
 }
 pub type RoundReviewBinding = SigningRoundReviewBinding;

@@ -223,7 +223,10 @@ final class IOSQrFrameCoordinator {
   typealias Stop = () -> Void
   typealias StopAsync = (@escaping () -> Void) -> Void
 
+  typealias SubmitBytes = (Data, @escaping (Data, UInt64) -> Void) -> Void
+
   private let submit: Submit
+  private let submitBytes: SubmitBytes?
   private let deliver: Deliver
   private let emit: Emit
   private let stop: Stop
@@ -238,6 +241,7 @@ final class IOSQrFrameCoordinator {
 
   init(
     submit: @escaping Submit,
+    submitBytes: SubmitBytes? = nil,
     deliver: @escaping Deliver = { _, _ in },
     emit: @escaping Emit,
     stop: @escaping Stop,
@@ -245,18 +249,41 @@ final class IOSQrFrameCoordinator {
     stopSharedSpend: @escaping StopAsync = { _ in },
     stopUnified: @escaping StopAsync = { _ in }
   ) {
-    self.submit = submit; self.deliver = deliver; self.emit = emit
+    self.submit = submit; self.submitBytes = submitBytes; self.deliver = deliver; self.emit = emit
     self.stop = stop; self.stopAddress = stopAddress
     self.stopSharedSpend = stopSharedSpend; self.stopUnified = stopUnified
   }
 
   func receive(_ scanned: String, release: @escaping () -> Void = {}) {
+    receiveWith(release: release) { completion in
+      self.submit(scanned, completion)
+    }
+  }
+
+  func receiveBytes(_ scanned: Data, release: @escaping () -> Void = {}) {
+    guard let submitBytes else {
+      if let text = String(data: scanned, encoding: .utf8) {
+        receive(text, release: release)
+      } else {
+        release()
+      }
+      return
+    }
+    receiveWith(release: release) { completion in
+      submitBytes(scanned, completion)
+    }
+  }
+
+  private func receiveWith(
+    release: @escaping () -> Void,
+    dispatch: (@escaping (Data, UInt64) -> Void) -> Void
+  ) {
     guard active, !inFlight else { release(); return }
     let releaseOnce = IOSQrFrameRelease(release)
     currentRelease = releaseOnce
     inFlight = true
     let ticket = generation
-    submit(scanned) { [weak self] response, claim in
+    dispatch { [weak self] response, claim in
       guard let self, self.active, self.generation == ticket else {
         if claim != 0 { self?.deliver(claim, false) }
         releaseOnce.run()
