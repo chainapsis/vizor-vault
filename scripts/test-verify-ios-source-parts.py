@@ -2,6 +2,7 @@
 """Focused regressions for the iOS source-part boundary verifier."""
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -247,6 +248,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             environment["VAULT_PROTOCOL_V1_STAGED_ROOT"] = str(staged_root)
         with patch.dict(os.environ, environment, clear=True), \
                 patch("subprocess.run", side_effect=fake_command), \
+                patch("sys.stdout", new_callable=io.StringIO), \
                 patch("shutil.copyfile", side_effect=record_copy):
             runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
         return root / "Runner.app/vault-app-e2e", copied_sources, commands

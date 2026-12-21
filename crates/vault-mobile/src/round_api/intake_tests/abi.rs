@@ -2,14 +2,20 @@
 
 use super::*;
 
-pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>) {
+type Frames = Vec<zeroize::Zeroizing<Vec<u8>>>;
+pub(super) type NextRequest = (
+    RoundScanBegin,
+    Frames,
+    RoundResponseHandle,
+    RoundTerminalCancelToken,
+);
+
+pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Frames) {
     let (_selection, request, begun) = begin_base();
     (begun, fragments(&request))
 }
 
-pub(crate) fn abi_unified_fragments(
-    fragment_data_bytes: usize,
-) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+pub(crate) fn abi_unified_fragments(fragment_data_bytes: usize) -> Frames {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     fragments_with_size(&request, fragment_data_bytes)
@@ -36,14 +42,12 @@ pub(crate) fn abi_unified_single_fragment() -> zeroize::Zeroizing<Vec<u8>> {
     fragments.into_iter().next().unwrap()
 }
 
-pub(crate) fn abi_begin_fragments_and_record()
--> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
+pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let (selection, request, begun) = begin_base();
     (begun, fragments(&request), selection.payload.to_vec())
 }
 
-pub(crate) fn abi_begin_app_fragments_and_record()
--> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
+pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let selection = install_base_selection();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
     let begun = scan_begin(
@@ -58,11 +62,8 @@ pub(crate) fn abi_begin_app_fragments_and_record()
     )
 }
 
-pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record() -> (
-    RoundScanBegin,
-    [Vec<zeroize::Zeroizing<Vec<u8>>>; 2],
-    Vec<u8>,
-) {
+pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
+-> (RoundScanBegin, [Frames; 2], Vec<u8>) {
     let selection = install_base_selection();
     let first = app_fixture_request("base-owned-transparent-two-round", 0);
     let second = app_fixture_request("base-owned-transparent-two-round", 1);
@@ -81,8 +82,7 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record() -> (
     )
 }
 
-pub(crate) fn abi_begin_nonfinal_fragments_and_record()
--> (RoundScanBegin, Vec<zeroize::Zeroizing<Vec<u8>>>, Vec<u8>) {
+pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let selection = install_base_selection();
     let request = independent_rounds().first;
     let begun = scan_begin(
@@ -133,12 +133,7 @@ pub(crate) fn abi_release_redisplay_pause() {
     release_pause(&REDISPLAY_PAUSE);
 }
 
-pub(crate) fn abi_next_request_successor() -> (
-    RoundScanBegin,
-    Vec<zeroize::Zeroizing<Vec<u8>>>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_successor() -> NextRequest {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
@@ -158,12 +153,7 @@ pub(crate) fn abi_next_request_successor() -> (
     (staged, fragments(&next), response, terminal.clone())
 }
 
-pub(crate) fn abi_next_request_replay() -> (
-    RoundScanBegin,
-    Vec<zeroize::Zeroizing<Vec<u8>>>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_replay() -> NextRequest {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
@@ -182,12 +172,7 @@ pub(crate) fn abi_next_request_replay() -> (
     (staged, fragments(&rounds.first), response, terminal.clone())
 }
 
-pub(crate) fn abi_next_request_replacement() -> (
-    RoundScanBegin,
-    Vec<zeroize::Zeroizing<Vec<u8>>>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_replacement() -> NextRequest {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(

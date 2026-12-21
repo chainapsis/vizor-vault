@@ -2605,14 +2605,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     terminal_cancel(terminal).unwrap();
 }
 
-fn assert_decode_boundary_retains_predecessor(
-    fixture: fn() -> (
-        RoundScanBegin,
-        Vec<zeroize::Zeroizing<Vec<u8>>>,
-        RoundResponseHandle,
-        RoundTerminalCancelToken,
-    ),
-) {
+fn assert_decode_boundary_retains_predecessor(fixture: fn() -> abi::NextRequest) {
     let _guard = crate::lock_process_owner_for_test();
     let (staged, fragments, response, _) = fixture();
     let original_metadata =

@@ -465,7 +465,8 @@ fn the_wallet_receivers_complete_from_repair_frames() {
     let round_bytes = round.encode().unwrap();
     type Scan<'a> =
         &'a dyn Fn(&[Zeroizing<Vec<u8>>], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
-    let cases: [(&[Zeroizing<Vec<u8>>], Scan<'_>, &[u8], usize); 2] = [
+    type PlaybackCase<'a> = (&'a [Zeroizing<Vec<u8>>], Scan<'a>, &'a [u8], usize);
+    let cases: [PlaybackCase<'_>; 2] = [
         (
             &pq_playback,
             &pq_scan,
