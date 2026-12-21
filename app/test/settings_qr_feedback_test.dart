@@ -189,7 +189,7 @@ void main() {
             expect(changes, 1);
             expect(tester.widget<Switch>(toggle).value, enabled);
             expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
-            final code = biometricChangeFailedAppMessage(name);
+            const code = AppMessage.securityChangeExpired;
             expect(rig.app.walletSecurityMessage, code);
             expect(find.byKey(_toast), findsOneWidget);
             expect(find.text(ShellCopy.notice), findsNothing);

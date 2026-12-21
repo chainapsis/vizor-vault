@@ -91,10 +91,16 @@ final class NativeFailureInfo {
     NativeFailureKind.networkMismatch || NativeFailureKind.invalidInventory =>
       operation == NativeOperation.inventory,
     NativeFailureKind.refused
-        when !const {
+        when const {
           'vault_screen_capture_active',
           'vault_screenshot_taken',
           'vault_invalid_input',
+        }.contains(failure.code) =>
+      operation == NativeOperation.account ||
+          operation == NativeOperation.phrase ||
+          operation == NativeOperation.passphrase,
+    NativeFailureKind.refused
+        when !const {
           'invalid_argument',
           'vault_native',
         }.contains(failure.code) =>

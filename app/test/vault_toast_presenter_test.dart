@@ -281,10 +281,10 @@ void main() {
       await _paint(tester);
       expect(
         rig.app.walletSecurityMessage,
-        AppMessage.vaultBiometricsChangeFailed,
+        AppMessage.securityChangeExpired,
       );
       expect(
-        find.text(AppCopy.message(AppMessage.vaultBiometricsChangeFailed)),
+        find.text(AppCopy.message(AppMessage.securityChangeExpired)),
         findsOneWidget,
       );
       expect(timing.calls, attempt);

@@ -218,7 +218,10 @@ final class _WalletAddition {
     // An unconfirmed addition cleanup has the same retry owner as failed Lock.
     _app.sessionProjection.requireAuthentication();
     if (confirmed && _retryable(failure)) {
-      _app.requests.acceptVerifiedWalletLock();
+      // Inactive controllers defer the presentation reset to cold entry.
+      if (_app.requests.canAcceptVerifiedRetirement) {
+        _app.requests.acceptVerifiedWalletLock();
+      }
       _app.recoveryMessage = AppMessage.walletChangeBusy;
       _app._dispatch(AppEvent.walletEntryClosed);
       _app._inventoryReads.queueColdEntry();

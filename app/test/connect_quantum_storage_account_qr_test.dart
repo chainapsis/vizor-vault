@@ -460,7 +460,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await tester.pumpAndSettle();
-      expect(plain.controller.accountMessage, AppMessage.accountRevealStorage);
+      expect(plain.controller.accountMessage, AppMessage.accountRevealActive);
     },
   );
 
