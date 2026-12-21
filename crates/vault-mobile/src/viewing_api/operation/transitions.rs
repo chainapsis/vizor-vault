@@ -369,7 +369,7 @@ pub(super) unsafe fn credential_submit_impl(
             && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT
             && !flow.deadline_started
         {
-            // The current credential submission opens the one 120-second
+            // The current credential submission opens the one 300-second
             // change window. A wrong credential returns to Current and clears
             // this candidate again; later phases never renew it.
             flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);

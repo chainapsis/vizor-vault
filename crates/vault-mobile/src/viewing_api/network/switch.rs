@@ -215,7 +215,7 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
                 .network
                 .pending
                 .as_ref()
-                .is_some_and(|pending| pending.opened_at.elapsed() >= INSTALL_TIMEOUT)
+                .is_some_and(|pending| pending.opened_at.elapsed() >= crate::SESSION_TIMEOUT)
             {
                 owner.flows.network.expired =
                     owner.flows.network.pending.take().map(|value| value.token);

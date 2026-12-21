@@ -1155,7 +1155,8 @@ internal object QuizOutcome {
 }
 
 internal object VaultLimits {
-    const val PROTECTED_ACTION_MS = 120000L
+    const val PROTECTED_ACTION_MS = 300000L
+    const val CLEANUP_MS = 120000L
     const val CAMERA_START_MS = 10000L
     const val SETUP_DRAFT_MS = 300000L
     const val WALLET_DOCUMENT_BYTES = 1652

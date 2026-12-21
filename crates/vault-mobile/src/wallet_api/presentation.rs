@@ -106,7 +106,7 @@ pub const VAULT_RETIREMENT_OUTCOME_UNAVAILABLE: u32 = 13;
 /// not final. Native latches a cleanup fault only when this bit is clear.
 pub const VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING: u32 = 1;
 
-const PRESENTATION_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
+const PRESENTATION_TIMEOUT_MS: u64 = 120_000;
 const ROOT_RECORD_BYTES: usize = vault_store::multi_wallet::ROOT_RECORD_BYTES;
 const WALLET_COUNTER_BYTES: usize = vault_store::multi_wallet::COUNTER_BYTES;
 const WALLET_DOCUMENT_BYTES: usize = vault_store::multi_wallet::DOCUMENT_BYTES;

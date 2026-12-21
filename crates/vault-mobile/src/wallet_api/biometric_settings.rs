@@ -1,7 +1,7 @@
 //! Biometric settings, enrollment changes and the signing-policy write.
 //!
 //! Rust owns the toggle order, the policy write and its mandatory readback, the
-//! 120-second sleep-inclusive deadline from admission, the explicit outcome and
+//! 300-second sleep-inclusive deadline from admission, the explicit outcome and
 //! the action revision. Native keeps the OS biometric prompt/enrollment,
 //! Keychain/Keystore record reads and writes, the credential prompt buffers and
 //! protected-root reads. An unreadable or missing record never selects the

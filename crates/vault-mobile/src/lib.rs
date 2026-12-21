@@ -199,9 +199,11 @@ use zeroize::{Zeroize, Zeroizing};
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_BYTES: usize = vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 const HANDLE_BYTES: usize = 32;
-/// The protected-action cap. The session drain budget derives from it, and
-/// native_status_tables_match_rust generates the C and Kotlin values.
-const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+/// Sleep-inclusive action budgets are mirrored in the generated native limits.
+/// Never extend internal drain or cancellation retries with the user window.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
+const CLEANUP_TIMEOUT_MS: u64 = CLEANUP_TIMEOUT.as_millis() as u64;
 
 /// Each protected action owns a finite budget independently of presentation.
 fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {

@@ -8,7 +8,7 @@ use crate::viewing_api::*;
 use std::cell::Cell;
 
 const NOW: u64 = 1_000_000;
-const DEADLINE: u64 = NOW + 120_000;
+const DEADLINE: u64 = NOW + 300_000;
 const FRONT: u32 = 1
     | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
     | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;

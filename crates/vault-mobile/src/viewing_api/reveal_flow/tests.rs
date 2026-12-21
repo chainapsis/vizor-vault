@@ -395,7 +395,7 @@ fn cancel_inactive_background_lock_and_expiry_erase_payload_and_show_no_account(
         let _ = vault_work_end(ticket);
     }
 
-    // Sleep-skipping 120s deadline via now_ms WAKE on a fresh unlocked wallet.
+    // Sleep-skipping 300s deadline via now_ms WAKE on a fresh unlocked wallet.
     let _root2 = setup_real_wallet();
     let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 20, FOREGROUND, 0);
     let t_exp = vault_work_begin(VAULT_WORK_CREDENTIAL);

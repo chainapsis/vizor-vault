@@ -45,7 +45,7 @@ final class IOSMultiWalletStore {
   ) -> Bool {
     outcome != .ok || !identityRequired || identity != nil
   }
-  private let ackDeadline = IOSProtectedAction.seconds
+  private let ackDeadline = IOSProtectedAction.cleanupSeconds
   private let rootInspectionLock = NSRecursiveLock()
   #if DEBUG
   var testAfterSetupDocumentCommit: (() -> Void)?

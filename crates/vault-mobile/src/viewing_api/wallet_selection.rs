@@ -109,7 +109,7 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: &ReadScope) -> bool {
                     .is_some_and(|pending| {
                         *pending.token == token.bytes
                             && pending.authorization.is_some()
-                            && pending.opened_at.elapsed() < INSTALL_TIMEOUT
+                            && pending.opened_at.elapsed() < crate::SESSION_TIMEOUT
                     })
         }
         ReadScope::Ordinary => !selection_mutation_pending(owner),

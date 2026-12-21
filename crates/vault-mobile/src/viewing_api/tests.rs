@@ -245,7 +245,7 @@ fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
     {
         let mut owner = healthy_lock().unwrap();
         owner.selection.pending_hidden.as_mut().unwrap().opened_at =
-            Instant::now() - INSTALL_TIMEOUT;
+            Instant::now() - crate::SESSION_TIMEOUT;
     }
     let owner = healthy_lock().unwrap();
     assert!(owner.selection.pending_hidden.is_none());

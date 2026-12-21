@@ -345,7 +345,7 @@ fn step(
             Some(refusal) => ends = Some((refusal, true)),
             None => {
                 flow.phase = FLOW_VERIFYING;
-                flow.expires = now_ms.saturating_add(crate::SESSION_TIMEOUT.as_millis() as u64);
+                flow.expires = now_ms.saturating_add(120_000);
                 flow.worker = true;
                 result.merge_scan(LIFECYCLE_EFFECT_ADDRESS_VERIFY);
             }

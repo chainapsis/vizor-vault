@@ -7,7 +7,7 @@ use crate::wallet_api::tests::{call, open_seeded_wallet};
 use vault_protocol::NetworkId;
 
 const NOW: u64 = 1_000_000;
-const DEADLINE: u64 = NOW + 120_000;
+const DEADLINE: u64 = NOW + 300_000;
 const PIN: &[u8] = b"012345";
 const FOREGROUND: u32 = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
 
@@ -2961,7 +2961,7 @@ fn enable_bind_taken_waits_for_interruptions_and_late_retirement() {
 }
 
 #[test]
-fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
+fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_298s_away() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     let ticket = new_ticket();
@@ -2976,7 +2976,7 @@ fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
     let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
     let commit = step(ticket, NOW + 2_000);
     assert_eq!(commit.reply, VAULT_SETTINGS_OUTCOME_NONE);
-    assert_eq!(commit.wake_ms, 118_000);
+    assert_eq!(commit.wake_ms, 298_000);
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_SETTINGS_ACTION_STEP);
     assert_eq!(snap.retry_delay_ms, 0, "the ACK STEP is due at once");

@@ -99,7 +99,7 @@ fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
         );
         result
     };
-    let fresh = stage(INSTALL_TIMEOUT / 2);
+    let fresh = stage(crate::SESSION_TIMEOUT / 2);
     assert_eq!(fresh.requires_read, 1);
     assert_eq!(
         prepare(fresh.token.clone(), mainnet.as_slice()),
@@ -115,7 +115,7 @@ fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
         vault_network_switch_commit(back.token),
         VaultNativeStatus::Ok
     );
-    let cached = stage(INSTALL_TIMEOUT / 2);
+    let cached = stage(crate::SESSION_TIMEOUT / 2);
     assert_eq!(cached.requires_read, 0);
     assert_eq!(
         vault_network_switch_cancel(cached.token),
@@ -124,7 +124,7 @@ fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
     let expired = begin_with_verified_fixture_at(
         NetworkId::Testnet as u32,
         &[1; 32],
-        Instant::now() - INSTALL_TIMEOUT,
+        Instant::now() - crate::SESSION_TIMEOUT,
     );
     assert_eq!(expired.status, VaultNativeStatus::InvalidLease);
     assert!(healthy_lock().unwrap().flows.network.pending.is_none());
@@ -253,7 +253,7 @@ fn expired_cleanup_cannot_cancel_a_successor_switch() {
         .pending
         .as_mut()
         .unwrap()
-        .opened_at = Instant::now() - INSTALL_TIMEOUT;
+        .opened_at = Instant::now() - crate::SESSION_TIMEOUT;
     let next = begin(NetworkId::Testnet, &[1; 32]);
     assert_eq!(next.status, VaultNativeStatus::Ok);
     assert_eq!(
@@ -281,7 +281,7 @@ fn network_expired_staging_does_not_change_the_prior_context() {
         .pending
         .as_mut()
         .unwrap()
-        .opened_at = Instant::now() - INSTALL_TIMEOUT;
+        .opened_at = Instant::now() - crate::SESSION_TIMEOUT;
     assert_eq!(
         vault_network_switch_commit(target.token.clone()),
         VaultNativeStatus::InvalidLease

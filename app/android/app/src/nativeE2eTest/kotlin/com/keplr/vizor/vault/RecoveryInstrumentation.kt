@@ -1651,7 +1651,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
                     val heldAt = checkNotNull(activity.signingFaultControl.heldAtElapsedMs)
-                    val releaseAt = heldAt + 120_250L
+                    val releaseAt = heldAt + VaultLimits.PROTECTED_ACTION_MS + 250L
                     val waitMs = releaseAt - SystemClock.elapsedRealtime()
                     if (waitMs > 0) Thread.sleep(waitMs)
                     activity.signingFaultControl.releaseHeldFinish()
@@ -1665,10 +1665,10 @@ class RecoveryInstrumentation : Instrumentation() {
                         scenario,
                         "expired",
                         listOf("Review payment", message),
-                        configuredDeadlineMs = 120_000,
+                        configuredDeadlineMs = VaultLimits.PROTECTED_ACTION_MS.toInt(),
                         releasedAfterDeadline = checkNotNull(
                             activity.signingFaultControl.releasedAtElapsedMs,
-                        ) - heldAt >= 120_000,
+                        ) - heldAt >= VaultLimits.PROTECTED_ACTION_MS,
                     ))
                 }
                 SigningFaultScenario.CAMERA_PERMISSION_DENIED,

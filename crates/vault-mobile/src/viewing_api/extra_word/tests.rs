@@ -321,7 +321,7 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
 }
 
 #[test]
-fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
+fn input_is_untimed_and_300s_attempt_expires_on_sleep_inclusive_clock() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, payload) = setup_base(1_000);
     assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
@@ -334,20 +334,21 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
         VAULT_EXTRA_WORD_PHASE_INPUT
     );
 
-    // Submitting at t = 36_000_000 starts the 120s attempt deadline.
+    // Submitting at t = 36_000_000 starts the 300s attempt deadline.
     let sub = submit(ticket, &token, b"sleep test", b"sleep test", 36_000_000);
-    assert_eq!(sub.wake_ms, 120_000);
+    assert_eq!(sub.wake_ms, 300_000);
+    assert_eq!(CANCEL_TIMEOUT_MS, 120_000);
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_PREPARING);
 
-    // Jump now_ms past 120s while Instant barely moves.
-    let expired = vault_lifecycle_event(LIFECYCLE_WAKE, 36_120_000, FRONT, 0);
+    // Jump now_ms past 300s while Instant barely moves.
+    let expired = vault_lifecycle_event(LIFECYCLE_WAKE, 36_300_000, FRONT, 0);
     assert_ne!(
         expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
         0
     );
     assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
-    let done = effects_done(ticket, 0, 36_120_001);
+    let done = effects_done(ticket, 0, 36_300_001);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -356,7 +357,7 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     assert_eq!(
         vault_work_faults(),
         0,
-        "a plain 120-second expiry whose cleanup completed must not latch a fault"
+        "a plain 300-second expiry whose cleanup completed must not latch a fault"
     );
     assert_eq!(
         vault_extra_word_snapshot(ticket).flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN,
@@ -373,12 +374,12 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     let prep = prepare(ticket2, rev, &payload, 50_000_005);
     assert_eq!(prep.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
     let commit_rev = vault_extra_word_snapshot(ticket2).revision;
-    let commit_exp = vault_extra_word_commit(ticket2, commit_rev, 50_120_000);
+    let commit_exp = vault_extra_word_commit(ticket2, commit_rev, 50_300_000);
     assert_eq!(commit_exp.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
     assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
     assert!(healthy_lock().unwrap().selection.active_hidden.is_none());
     assert_eq!(
-        effects_done(ticket2, 0, 50_120_001).reply,
+        effects_done(ticket2, 0, 50_300_001).reply,
         VAULT_EXTRA_WORD_OUTCOME_EXPIRED
     );
     finish_clean(ticket2);
@@ -2183,7 +2184,7 @@ fn wake_only_driver_past_commit_deadline_ends_the_extra_word_flow() {
     let prep_rev = vault_extra_word_snapshot(ticket).revision;
     assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
     let commit_rev = vault_extra_word_snapshot(ticket).revision;
-    let deadline = 1_001 + 120_000;
+    let deadline = 1_001 + 300_000;
     healthy_lock().unwrap().selection.export_worker_claims = 1;
     let pending = vault_extra_word_commit(ticket, commit_rev, deadline - 5);
     assert_eq!(pending.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);

@@ -5336,7 +5336,7 @@ fn an_approval_window_counts_the_time_the_phone_sleeps() {
     .unwrap();
     let binding = review(begun.review()).unwrap().review_binding();
     let started = Instant::now();
-    let slept = NOW_MS + 120_000;
+    let slept = NOW_MS + 300_000;
     let first = approve(begun.review(), binding, NOW_MS).unwrap();
     let stale = RoundLease(first.lease.0.clone());
 
@@ -5384,7 +5384,7 @@ fn a_signature_that_outlived_its_window_asleep_is_never_shown() {
         response_frame(&signed.response, 0).err(),
         Some(VaultNativeStatus::ViewingStale)
     );
-    for now_ms in [NOW_MS + 120_000, NOW_MS] {
+    for now_ms in [NOW_MS + 300_000, NOW_MS] {
         assert_eq!(
             redisplay(&signed.response, now_ms).err(),
             Some(VaultNativeStatus::Expired)
@@ -5515,15 +5515,15 @@ fn lifecycle_wakes_at_the_approval_deadline_and_repeats_until_rollback() {
     let wake_at = NOW_MS + 20_000;
     let armed = event(LIFECYCLE_WAKE, wake_at);
     assert!(!expires(&armed));
-    assert_eq!(armed.wake_ms, NOW_MS + 120_000 - wake_at);
+    assert_eq!(armed.wake_ms, NOW_MS + 300_000 - wake_at);
     // The timer slept too, so a foreground return reports the jump first.
     for source in [LIFECYCLE_ACTIVE, LIFECYCLE_WAKE, LIFECYCLE_WAKE] {
-        let expired = event(source, NOW_MS + 120_000);
+        let expired = event(source, NOW_MS + 300_000);
         assert!(expires(&expired));
         assert_ne!(expired.wake_ms, 0);
     }
     rollback_authorization(lease).unwrap();
-    let settled = event(LIFECYCLE_WAKE, NOW_MS + 120_000);
+    let settled = event(LIFECYCLE_WAKE, NOW_MS + 300_000);
     assert!(!expires(&settled));
     assert_eq!(settled.wake_ms, 0);
     terminal_cancel(begun.terminal_cancel()).unwrap();
@@ -5558,7 +5558,7 @@ fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
         let ActiveRoundPhase::Approving(value) = &round.phase else {
             panic!("approving phase")
         };
-        assert_eq!(value.deadline, NOW_MS + 120_000);
+        assert_eq!(value.deadline, NOW_MS + 300_000);
         value.deadline
     };
     release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
@@ -5627,7 +5627,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
         .unwrap()
         .scans
         .round
-        .observe_clock(NOW_MS + 120_000);
+        .observe_clock(NOW_MS + 300_000);
     release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     assert_eq!(
         worker.join().unwrap().err(),
@@ -5681,7 +5681,7 @@ fn atomic_time_finish_expiry_exports_no_response() {
         .unwrap()
         .scans
         .round
-        .observe_clock(NOW_MS + 120_000);
+        .observe_clock(NOW_MS + 300_000);
     release_signing_pause();
     assert_eq!(
         worker.join().unwrap().err(),

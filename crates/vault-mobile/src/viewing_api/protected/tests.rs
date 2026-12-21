@@ -247,7 +247,7 @@ impl RealSlotHarness {
                 assert_ne!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
                 assert_eq!(vault_protected_is_slot_free(), 0);
             } else {
-                // The 120 s total limit ended lost native work: CLEANUP_UNCERTAIN,
+                // The 300 s total limit ended lost native work: CLEANUP_UNCERTAIN,
                 // RELEASE_PENDING cleared and the slot is free even though the
                 // native worker never answered.
                 assert_eq!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL, "{snap:?}");
@@ -500,7 +500,7 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
     );
     assert_eq!(begun.reply, VAULT_PROTECTED_OUTCOME_NONE);
 
-    // Jump now_ms past 120s (sleep-skipping: Instant barely moved).
+    // Jump now_ms past 300s (sleep-skipping: Instant barely moved).
     let wake = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
     assert_ne!(
         wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED,
@@ -629,6 +629,7 @@ fn release_pending_waits_with_retry_delay_and_clears_with_new_revision() {
     );
     let _ = vault_protected_cancel(ticket, VAULT_PROTECTED_REASON_USER, NOW + 20);
     let snap = vault_protected_snapshot(ticket);
+    assert_eq!(snap.deadline_ms, NOW + 20 + 120_000);
     assert_eq!(snap.phase, VAULT_PROTECTED_PHASE_CANCELLING);
     assert_eq!(snap.action, VAULT_PROTECTED_ACTION_CANCEL);
     assert_eq!(snap.retry_delay_ms, 0);

@@ -27,7 +27,7 @@
 //!   clean terminal outcome.
 //! - The first cancel/expiry/background/Lock/detach reason wins, matching the
 //!   shared release state.
-//! - The 120-second sleep-inclusive total limit ends lost native work as
+//! - The 300-second sleep-inclusive total limit ends lost native work as
 //!   `CLEANUP_UNCERTAIN`, requests a Lock and frees the slot; a late worker
 //!   result cannot resurrect it.
 //! - Slot begin refuses while an ended credential/settings/rename release or
@@ -103,7 +103,7 @@ pub const VAULT_PROTECTED_FLAG_HIDDEN_CLOSING: u32 = 4;
 pub const VAULT_PROTECTED_FLAG_RETIRED: u32 = 8;
 pub const VAULT_PROTECTED_FLAG_SLOT_FREE: u32 = 16;
 
-/// Sleep-inclusive 120-second protected-action deadline cap.
+/// Sleep-inclusive 300-second protected-action deadline cap.
 pub(super) const PROTECTED_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
 pub(in crate::viewing_api) use crate::wallet_api::release::{RETRY_FIRST_MS, next_retry_delay};
 
@@ -378,6 +378,10 @@ impl SlotEntry {
             // Never report a clean outcome while a worker/release is still in flight.
             let was_cancelling = self.phase == Phase::Cancelling;
             self.phase = Phase::Cancelling;
+            // Cancellation can shorten the original action, never renew it.
+            self.deadline_ms = self
+                .deadline_ms
+                .min(now_ms.saturating_add(crate::CLEANUP_TIMEOUT_MS));
             if !was_cancelling || reason_upgraded {
                 // Announce CANCEL immediately with delay 0; keep RELEASE_PENDING set.
                 self.clear_retry();
@@ -563,7 +567,7 @@ impl ProtectedSlot {
     }
 
     /// Runs the non-round-sign expiry rule inside the caller's `ViewingOwner` lock.
-    /// When the 120-second total limit passes while native work/release is
+    /// When the 300-second total limit passes while native work/release is
     /// still lost, the slot ends CLEANUP_UNCERTAIN, requests a Lock and frees
     /// itself instead of waiting for ever.
     pub(in crate::viewing_api) fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {

@@ -23,7 +23,7 @@ pub const ROUND_PHASE_RESPONSE: u32 = 7;
 pub const ROUND_PHASE_CLOSING: u32 = 8;
 
 const POLL_MS: u64 = 10;
-const NOTICE_MS: u64 = SESSION_TIMEOUT.as_millis() as u64;
+const NOTICE_MS: u64 = 120_000;
 /// Keeps these tickets apart from Lock attempts, and positive in JNI.
 const TICKETS: u64 = 1 << 62;
 

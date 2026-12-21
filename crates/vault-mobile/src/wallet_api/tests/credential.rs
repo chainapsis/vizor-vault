@@ -10,7 +10,7 @@ use crate::viewing_api::lifecycle::{
 use crate::viewing_api::*;
 
 const NOW: u64 = 1_000_000;
-const DEADLINE: u64 = NOW + 120_000;
+const DEADLINE: u64 = NOW + 300_000;
 const FOREGROUND: u32 = 1;
 const PIN: &[u8] = b"012345";
 
@@ -1455,7 +1455,7 @@ fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
         .map(|value| value.to_vec());
     // Native refuses to start the delete step (for example a refused log-area
     // install) and cancels instead of sending a commit that would retry on
-    // STORAGE/Unchanged until the 120 s deadline.
+    // STORAGE/Unchanged until the 300 s deadline.
     let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     let snap = snapshot(ticket);
@@ -3528,7 +3528,7 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
 }
 
 #[test]
-fn sleep_skip_120s_expires_without_renewal_at_prompt_and_mid_attempt() {
+fn sleep_skip_300s_expires_without_renewal_at_prompt_and_mid_attempt() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _session, ticket) = selected_phrase_flow();
     drive_to_prompt(ticket, &root, &[]);
@@ -5354,18 +5354,18 @@ fn cleanup_release_pending_with_a_free_gate_retries_off_main_and_succeeds() {
 }
 
 #[test]
-fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
+fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_298s_away() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _session, ticket) = selected_phrase_flow();
     reach_phrase_commit(ticket, &root);
     let commit = crate::vault_credential_step(ticket, NOW + 2_000);
     assert_eq!(commit.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(commit.wake_ms, 118_000);
+    assert_eq!(commit.wake_ms, 298_000);
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_STEP);
     assert_eq!(
         snap.retry_delay_ms, 0,
-        "the ACK STEP is due at once although the deadline is 118 s away"
+        "the ACK STEP is due at once although the deadline is 298 s away"
     );
     let acknowledged = crate::vault_credential_step(ticket, NOW + 2_000);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);

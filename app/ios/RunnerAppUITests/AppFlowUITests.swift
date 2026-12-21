@@ -2140,7 +2140,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     if scenario == "expired_held_sign_completion" {
-      Thread.sleep(forTimeInterval: 120.25)
+      Thread.sleep(forTimeInterval: 300.25)
       DarwinSignal.post(release)
       wait("Request expired. Scan it again to start a new review.")
       try proveSigningFaultReplacement(expired: true)

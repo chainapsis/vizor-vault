@@ -14,6 +14,8 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 ## Wallet custody and authorization
 
+Interactive credential, signing approval, settings authorization, protected reveal and submitted extra-word attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
 - All sensitive actions (signing, recovery-phrase display, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
