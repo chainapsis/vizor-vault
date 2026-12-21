@@ -15,7 +15,7 @@ cargo run --locked --offline -p vault-test-host --bin publish_protocol_v1_fixtur
 
 ## Adapter contracts
 
-Checked-in adapter contracts under `fixtures/mobile/` and `fixtures/app/` are verified against live Rust owners by `cargo nextest run --locked -p vault-mobile` and `fvm flutter test`.
+Review fixtures live under `fixtures/adapter-contracts/`. The generated `fixtures/hash-domains-v1/adapter-contracts/packet-sentinels.json` checks field ordering and high bits across native packet codecs. Checked-in adapter contracts under `fixtures/mobile/` and `fixtures/app/` are verified against live Rust owners by `cargo nextest run --locked -p vault-mobile` and `fvm flutter test`.
 
 ## Captured facts that regeneration cannot replace
 
