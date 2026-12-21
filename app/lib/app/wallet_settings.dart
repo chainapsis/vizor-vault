@@ -40,6 +40,7 @@ final class _WalletSettings {
   void cancelNavigation() => _navigation = null;
 
   void resetPresentation() {
+    message = null;
     discardPresentation();
     cancelNavigation();
   }

@@ -143,6 +143,7 @@ Future<void> openAccountNameEditor(WidgetTester tester) async {
   await pumpProductFrames(tester);
   await tester.ensureVisible(_settingsProfile);
   await tester.tap(vaultControl(VaultSemanticIds.settingsName));
+  await tester.tap(vaultControl(VaultSemanticIds.settingsName));
   await pumpProductFrames(tester);
   expect(find.byType(WalletNamePage), findsOneWidget);
   final app = tester

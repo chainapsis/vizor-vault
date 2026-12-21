@@ -97,8 +97,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     closeAccountObservation()
                     qrPresentation.revoke(id)
                     accountDisplayId = null
-                    appPrivacyCover.reconsiderSafety()
-                    finishScope(ScopeKind.ACCOUNT, id, true) { result.success(mapOf("version" to 1, "status" to "closed")) }
+                    finishScope(ScopeKind.ACCOUNT, id, true) {
+                        appPrivacyCover.reconsiderSafety()
+                        result.success(mapOf("version" to 1, "status" to "closed"))
+                    }
                 } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
                 else {
                     closeAccountObservation()
@@ -106,7 +108,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     activity.nativeVault.cancel { cleanup ->
                         finishScope(ScopeKind.ACCOUNT, id, cleanup.isSuccess) {
                             if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            else result.success(mapOf("version" to 1, "status" to "closed"))
+                            else {
+                                appPrivacyCover.reconsiderSafety()
+                                result.success(mapOf("version" to 1, "status" to "closed"))
+                            }
                         }
                     }
                 }

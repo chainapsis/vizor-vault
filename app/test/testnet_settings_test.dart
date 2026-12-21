@@ -214,7 +214,13 @@ void main() {
         expect(state(tester).enabled, isTrue);
         final pending = Completer<Object?>();
         reply = (_) => pending.future;
+        calls.clear();
         await tester.tap(vaultControl(VaultSemanticIds.settingsTestnet));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsTestnet));
+        expect(
+          calls.where((c) => c.method == 'walletSelectionSession'),
+          hasLength(1),
+        );
         await tester.pump();
         expect(app.networkBusy, isTrue);
         expect(state(tester).toggled, isFalse);
@@ -259,7 +265,9 @@ void main() {
       (tester) async {
         final app = await makeApp();
         await finish(tester, app.switchNetwork(true));
+        app.networkSwitchFailed = true;
         await finish(tester, app.openPassphraseWallet());
+        expect(app.networkSwitchFailed, isFalse);
         await mount(tester, app, platform);
         expect(app.hasPassphraseWallet, isTrue);
         expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');

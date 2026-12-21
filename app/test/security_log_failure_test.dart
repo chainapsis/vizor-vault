@@ -99,6 +99,7 @@ void main() {
     expect(row.hitTestable(), findsOneWidget);
     final reads = captureCalls;
     await tester.tap(row.hitTestable());
+    if (pendingCapture != null) await tester.tap(row.hitTestable());
     await tester.pump();
     expect(captureCalls, reads + 1);
   }

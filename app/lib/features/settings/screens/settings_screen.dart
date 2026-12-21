@@ -98,7 +98,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _themeFocus = FocusNode();
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
-  bool _networkSelectionFailed = false;
+  Object? _networkFailureContext;
+  bool _switchingNetwork = false;
   ({int epoch, _ProfileSummary profile, String walletName})? _networkProfile;
   bool get _retainingNetworkProfile =>
       _networkProfile?.epoch == controller.walletPresentationEpoch &&
@@ -188,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
-      _networkSelectionFailed = false;
+      _networkFailureContext = null;
       oldWidget.controller.removeListener(_loadUnlockSettingsWhenAvailable);
       _unlockRead = null;
       _unlockSettings = null;
@@ -217,6 +218,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    if (_networkFailureContext != controller.walletDisplayContextToken) {
+      _networkFailureContext = null;
+    }
     // Native owns a temporary network transition, not a new selected vault.
     // Keep confirmed row values until its target context can be read again.
     if (controller.networkBusy) return;
@@ -378,17 +382,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   );
 
-  Future<void> _push(Widget screen) async {
-    if (!mounted || _pushing || controller.busy) return;
+  // Acquire before selection/metadata reads, and keep through route dismissal.
+  Future<T?> _present<T>(Future<T?> Function() open) async {
+    if (!mounted || _pushing || _switchingNetwork || controller.busy) {
+      return null;
+    }
     _pushing = true;
     try {
-      await Navigator.of(context).push<void>(_settingsRoute(screen));
+      return await open();
     } finally {
       _pushing = false;
     }
   }
 
-  Future<void> _editProfile() async {
+  Future<void> _push(Widget screen) => _present<void>(() => _pushRoute(screen));
+
+  Future<void> _pushRoute(Widget screen) async {
+    if (!mounted || controller.busy) return;
+    await Navigator.of(context).push<void>(_settingsRoute(screen));
+  }
+
+  Future<void> _editProfile() => _present<void>(() async {
     final epoch = controller.walletPresentationEpoch;
     if (!controller.accountNameAvailable) {
       await controller.refreshAccountName();
@@ -404,17 +418,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         !controller.accountNames.canBeginEdit) {
       return;
     }
-    unawaited(_push(WalletNamePage(controller: controller)));
-  }
+    await _pushRoute(WalletNamePage(controller: controller));
+  });
 
   Future<void> _switchNetwork(bool testnet) async {
-    if (!controller.canSwitchNetwork ||
+    if (_switchingNetwork ||
+        _pushing ||
+        !controller.canSwitchNetwork ||
         testnet == (kSignerNetwork == 'testnet')) {
       return;
     }
     final epoch = controller.walletPresentationEpoch;
+    final token = controller.walletDisplayContextToken;
+    _switchingNetwork = true;
     setState(() {
-      _networkSelectionFailed = false;
+      _networkFailureContext = null;
       // The native switch keeps this exact vault selected. Retain only public
       // profile paint while inventory and target-network metadata are reread.
       // A derived base-empty persona belongs only to the live context DTO.
@@ -429,17 +447,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     try {
       final session = await controller.captureNetworkEdit();
-      if (!mounted || epoch != controller.walletPresentationEpoch) return;
+      if (!mounted || token != controller.walletDisplayContextToken) return;
       await controller.switchNetwork(
         testnet,
         session: session,
         presentationEpoch: epoch,
       );
     } catch (_) {
-      if (mounted && epoch == controller.walletPresentationEpoch) {
-        setState(() => _networkSelectionFailed = true);
+      if (mounted && token == controller.walletDisplayContextToken) {
+        setState(() => _networkFailureContext = token);
       }
     } finally {
+      _switchingNetwork = false;
       if (mounted) setState(() => _networkProfile = null);
     }
   }
@@ -793,7 +812,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? (on) => unawaited(_switchNetwork(on))
                       : null,
                 ),
-                if (_networkSelectionFailed || controller.networkSwitchFailed)
+                if (_networkFailureContext ==
+                        controller.walletDisplayContextToken ||
+                    controller.networkSwitchFailed)
                   const _PreferenceNotice(
                     text: 'The network could not be changed. Try again.',
                   ),

@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -206,6 +208,12 @@ void main() {
         ),
       ];
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<StepScaffold>(find.byType(StepScaffold))
+            .handlesSystemBack,
+        isFalse,
+      );
       for (final target in [back, find.text('Notice'), message, close]) {
         final rect = tester.getRect(target);
         expect(rect.left, greaterThanOrEqualTo(left));
