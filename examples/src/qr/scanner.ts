@@ -71,22 +71,35 @@ export class WebcamQrScanner {
 
     this.running = true;
     this.callbacks.onStatus?.('Starting camera');
+    const fallbackConstraint: MediaTrackConstraints = {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+    };
     const videoConstraint: MediaTrackConstraints = deviceId
       ? {
           deviceId: { exact: deviceId },
           width: { ideal: 1280 },
           height: { ideal: 720 },
         }
-      : {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        };
+      : fallbackConstraint;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraint,
-        audio: false,
-      });
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: false,
+        });
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : (err as Error)?.name;
+        if (deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
+          this.stream = await navigator.mediaDevices.getUserMedia({
+            video: fallbackConstraint,
+            audio: false,
+          });
+        } else {
+          throw err;
+        }
+      }
       if (!this.running) {
         this.stopStream();
         return;

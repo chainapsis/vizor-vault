@@ -5,6 +5,7 @@
 //! and performs real cryptographic RedPallas & Bonsai signature verification
 //! on signed `vv-round-response` QRs returned by Vizor Vault.
 
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use incrementalmerkletree::Retention;
@@ -684,6 +685,18 @@ pub fn verify_round_response(
                     format!("Failed to derive v7 PQ sighashes: {e:?}"),
                 ));
             }
+            if messages.is_empty() {
+                return Ok(fail_verify(
+                    &req,
+                    sig_digest_hex,
+                    primary_pool,
+                    "v3 PQ PCZT has no unsigned PQ inputs",
+                ));
+            }
+            let expected_coords: BTreeSet<(u8, u32)> = (0..messages.len())
+                .map(|i| (PoolId::QuantumSafe as u8, i as u32))
+                .collect();
+            let mut actual_coords: BTreeSet<(u8, u32)> = BTreeSet::new();
             for sig in resp_child.signatures() {
                 if sig.pool != PoolId::QuantumSafe {
                     return Ok(fail_verify(
@@ -693,6 +706,28 @@ pub fn verify_round_response(
                         "Mixed non-PQ signature in Quantum-Safe response",
                     ));
                 }
+                if !actual_coords.insert((sig.pool as u8, sig.action_index)) {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        "Duplicate PQ signature coordinate",
+                    ));
+                }
+            }
+            if actual_coords != expected_coords {
+                return Ok(fail_verify(
+                    &req,
+                    sig_digest_hex,
+                    primary_pool,
+                    format!(
+                        "Signature set mismatch: expected {} PQ signatures, got {}",
+                        expected_coords.len(),
+                        actual_coords.len()
+                    ),
+                ));
+            }
+            for sig in resp_child.signatures() {
                 let idx = sig.action_index as usize;
                 let Some((pk, digest, ctx)) = messages.get(idx) else {
                     return Ok(fail_verify(
@@ -733,6 +768,50 @@ pub fn verify_round_response(
                     ));
                 }
             };
+            // Derive the exact set of unsigned spend coordinates required by the request PCZT.
+            let mut expected_coords: BTreeSet<(u8, u32)> = BTreeSet::new();
+            for (idx, action) in pczt.orchard().actions().iter().enumerate() {
+                if action.spend().spend_auth_sig().is_none() {
+                    expected_coords.insert((PoolId::Orchard as u8, idx as u32));
+                }
+            }
+            for (idx, action) in pczt.ironwood().actions().iter().enumerate() {
+                if action.spend().spend_auth_sig().is_none() {
+                    expected_coords.insert((PoolId::Ironwood as u8, idx as u32));
+                }
+            }
+            if expected_coords.is_empty() {
+                return Ok(fail_verify(
+                    &req,
+                    sig_digest_hex,
+                    primary_pool,
+                    "PCZT has no unsigned shielded spend actions",
+                ));
+            }
+            let mut actual_coords: BTreeSet<(u8, u32)> = BTreeSet::new();
+            for sig in resp_child.signatures() {
+                if !actual_coords.insert((sig.pool as u8, sig.action_index)) {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        "Duplicate signature coordinate",
+                    ));
+                }
+            }
+            if actual_coords != expected_coords {
+                return Ok(fail_verify(
+                    &req,
+                    sig_digest_hex,
+                    primary_pool,
+                    format!(
+                        "Signature set mismatch: expected {} required spends, got {}",
+                        expected_coords.len(),
+                        actual_coords.len()
+                    ),
+                ));
+            }
+
             let mut signer = match Signer::new(pczt) {
                 Ok(s) => s,
                 Err(e) => {
@@ -929,21 +1008,23 @@ mod tests {
             .filter_map(|(idx, a)| a.spend().spend_auth_sig().is_none().then_some(idx))
             .collect();
         let mut signer = Signer::new(pczt).unwrap();
-        for idx in unsigned_indices {
+        for &idx in &unsigned_indices {
             signer.sign_ironwood(idx, &ask).unwrap();
         }
         let signed_pczt = signer.finish();
 
         let mut sigs = Vec::new();
-        for (idx, action) in signed_pczt.ironwood().actions().iter().enumerate() {
-            if let Some(sig) = action.spend().spend_auth_sig() {
-                let raw: [u8; 64] = (*sig).into();
-                sigs.push(ActionSignature {
-                    pool: PoolId::Ironwood,
-                    action_index: idx as u32,
-                    signature: raw.into(),
-                });
-            }
+        for &idx in &unsigned_indices {
+            let sig = signed_pczt.ironwood().actions()[idx]
+                .spend()
+                .spend_auth_sig()
+                .unwrap();
+            let raw: [u8; 64] = sig.into();
+            sigs.push(ActionSignature {
+                pool: PoolId::Ironwood,
+                action_index: idx as u32,
+                signature: raw.into(),
+            });
         }
         assert!(!sigs.is_empty(), "expected at least one signed Ironwood action");
 
@@ -1050,5 +1131,166 @@ mod tests {
         let bad = verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), Some(&pq_pk0))
             .unwrap();
         assert!(!bad.ok && !bad.crypto_verified, "tampered Bonsai must fail");
+    }
+
+    #[test]
+    fn partial_signature_subset_fails_closed() {
+        // Build a 2-spend Ironwood PCZT requiring 2 distinct RedPallas signatures,
+        // sign both spends, and verify that dropping 1 valid signature fails closed.
+        let seed = [0x55u8; 32];
+        let params = schedule(NetworkId::Testnet);
+        let sk = SpendingKey::from_zip32_seed(
+            &seed,
+            params.network_type().coin_type(),
+            zip32::AccountId::ZERO,
+        )
+        .unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let ask = SpendAuthorizingKey::from(&sk);
+
+        let mut tree =
+            ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
+        let mut notes = Vec::new();
+        for i in 0u32..2 {
+            let addr = fvk.address_at(i, Scope::External);
+            let value = orchard::value::NoteValue::from_raw(300_000);
+            let mut counter = 0u32;
+            let rho = loop {
+                let mut h = Sha256::new();
+                h.update(b"partial-subset-test-rho");
+                h.update(i.to_le_bytes());
+                h.update(counter.to_le_bytes());
+                let cand: [u8; 32] = h.finalize().into();
+                if let Some(r) = Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&cand)) {
+                    break r;
+                }
+                counter += 1;
+            };
+            let rseed_bytes: [u8; 32] = Sha256::digest([i as u8; 32]).into();
+            let rseed = orchard::note::RandomSeed::from_bytes(rseed_bytes, &rho)
+                .into_option()
+                .unwrap();
+            let note = orchard::Note::from_parts(addr, value, rho, rseed, orchard::note::NoteVersion::V3)
+                .into_option()
+                .unwrap();
+            let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+            tree.append(MerkleHashOrchard::from_cmx(&cmx), Retention::Marked).unwrap();
+            notes.push(note);
+        }
+        tree.checkpoint(TARGET_HEIGHT - 1).unwrap();
+        let path0: orchard::tree::MerklePath = tree.witness_at_checkpoint_depth(0u64.into(), 0).unwrap().unwrap().into();
+        let path1: orchard::tree::MerklePath = tree.witness_at_checkpoint_depth(1u64.into(), 0).unwrap().unwrap().into();
+        let anchor: orchard::Anchor = path0.root(notes[0].commitment().into()).into();
+
+        let recipient_fvk = FullViewingKey::from(
+            &SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, params.network_type().coin_type(), zip32::AccountId::ZERO).unwrap(),
+        );
+        let make_b = |change: u64| {
+            let mut b = Builder::new(
+                params,
+                TARGET_HEIGHT.into(),
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(anchor),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            );
+            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[0], path0.clone()).unwrap();
+            b.add_ironwood_spend::<Infallible>(fvk.clone(), notes[1], path1.clone()).unwrap();
+            b.add_ironwood_output::<Infallible>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient_fvk.address_at(1u32, Scope::External),
+                Zatoshis::const_from_u64(400_000),
+                MemoBytes::empty(),
+            ).unwrap();
+            b.add_ironwood_output::<Infallible>(
+                Some(fvk.to_ovk(Scope::Internal)),
+                fvk.address_at(0u32, Scope::Internal),
+                Zatoshis::from_u64(change).unwrap(),
+                MemoBytes::empty(),
+            ).unwrap();
+            b
+        };
+        let rule = FeeRule::standard();
+        let fee = make_b(0).get_fee(&rule).unwrap().into_u64();
+        let built = make_b(600_000 - 400_000 - fee)
+            .build_for_pczt(StdRng::from_seed([0x33; 32]), &rule)
+            .unwrap();
+        let pczt = IoFinalizer::new(Creator::build_from_parts(built.pczt_parts).unwrap())
+            .finalize_io()
+            .unwrap();
+        let pczt_bytes = pczt.serialize().unwrap();
+
+        let (acct_cbor, _) = arbitrary_testnet_account(seed, false);
+        let acct = decode_account(&acct_cbor).unwrap();
+        let signing_req = SigningRequest::new(
+            RequestId::new([0x44; 32]),
+            NetworkId::Testnet,
+            acct.account_commitment,
+            pczt_bytes.clone(),
+        ).unwrap();
+        let round_req = SigningRoundRequest::new(
+            LogicalOperationId::new([0x45; 32]),
+            NetworkId::Testnet,
+            acct.account_commitment,
+            vec![SigningRoundRequestChild::new(0, signing_req)],
+        ).unwrap();
+        let req_cbor = round_req.encode().unwrap();
+
+        let parsed = pczt::Pczt::parse(&pczt_bytes).unwrap();
+        let unsigned: Vec<usize> = parsed
+            .ironwood()
+            .actions()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| a.spend().spend_auth_sig().is_none().then_some(i))
+            .collect();
+        assert_eq!(unsigned.len(), 2, "expected 2 unsigned spends");
+
+        let mut signer = Signer::new(parsed).unwrap();
+        for idx in &unsigned {
+            signer.sign_ironwood(*idx, &ask).unwrap();
+        }
+        let signed = signer.finish();
+        let all_sigs: Vec<ActionSignature> = unsigned
+            .iter()
+            .map(|&idx| {
+                let raw: [u8; 64] = signed.ironwood().actions()[idx]
+                    .spend()
+                    .spend_auth_sig()
+                    .unwrap()
+                    .into();
+                ActionSignature {
+                    pool: PoolId::Ironwood,
+                    action_index: idx as u32,
+                    signature: raw.into(),
+                }
+            })
+            .collect();
+
+        // Full 2-signature set passes.
+        let full_resp = SigningRoundResponse::new(
+            &round_req,
+            ReviewHash([0x66; 32]),
+            vec![SigningRoundResponseItem::new(all_sigs.clone())],
+        ).unwrap();
+        let full_res = verify_round_response(&req_cbor, &full_resp.encode().unwrap(), None).unwrap();
+        assert!(full_res.ok && full_res.crypto_verified);
+
+        // Partial 1-signature subset MUST fail closed!
+        let partial_resp = SigningRoundResponse::new(
+            &round_req,
+            ReviewHash([0x66; 32]),
+            vec![SigningRoundResponseItem::new(vec![all_sigs[0].clone()])],
+        ).unwrap();
+        let partial_res = verify_round_response(&req_cbor, &partial_resp.encode().unwrap(), None).unwrap();
+        assert!(!partial_res.ok && !partial_res.crypto_verified);
+        assert!(
+            partial_res.reason.as_deref().unwrap_or("").contains("Signature set mismatch"),
+            "unexpected reason: {:?}",
+            partial_res.reason
+        );
     }
 }

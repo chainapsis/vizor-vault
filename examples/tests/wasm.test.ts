@@ -48,13 +48,38 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
       memo: 'Tamper check',
       wrongNetwork: false,
     });
-    const forgedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
-    const result = verifyLiveRoundResponse(built.request, forgedResp);
+    // The Ironwood builder shuffles the 2 actions (1 real spend + 1 dummy); check whichever index is the real spend.
+    let hitRedPallas = false;
+    for (const actionIndex of [0, 1]) {
+      const forgedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
+      forgedResp.children[0][0].actionIndex = actionIndex;
+      const result = verifyLiveRoundResponse(built.request, forgedResp);
+      expect(result.ok).toBe(false);
+      expect(result.cryptoVerified).toBe(false);
+      expect(result.roundDigestHex).toBe(bytesToHex(built.request.roundDigest));
+      if (result.reason?.includes('RedPallas')) {
+        hitRedPallas = true;
+      }
+    }
+    expect(hitRedPallas).toBe(true);
+  });
+
+  it('rejects partial or mismatched signature coordinate sets fail-closed', () => {
+    const account = loadSampleTestnetAccount();
+    const built = buildLiveOrchardRequest({
+      account,
+      amountZec: '0.25',
+      memo: 'Coordinate set check',
+      wrongNetwork: false,
+    });
+    // Build a response with a wrong action index (e.g., actionIndex 99 instead of required spend).
+    const mismatchedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
+    mismatchedResp.children[0][0].actionIndex = 99;
+    const result = verifyLiveRoundResponse(built.request, mismatchedResp);
 
     expect(result.ok).toBe(false);
     expect(result.cryptoVerified).toBe(false);
-    expect(result.reason).toContain('RedPallas');
-    expect(result.roundDigestHex).toBe(bytesToHex(built.request.roundDigest));
+    expect(result.reason).toContain('Signature set mismatch');
   });
 
   it('fails cleanly when building a Quantum-Safe request for a shielded-only account without PQ keys', () => {

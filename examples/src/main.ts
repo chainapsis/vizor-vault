@@ -105,9 +105,13 @@ let fountainTimer: number | null = null;
 let currentFrameSeq = 1;
 let lastVerification: VerificationResult | null = null;
 let selectedCameraId: string | null = null;
+let requestStageEpoch = 0;
+const wasmReadyPromise = initWasmEngine();
 
 function syncCameraSelectors(devices: CameraDevice[], activeDeviceId: string | null): void {
-  if (activeDeviceId && !selectedCameraId) {
+  if (selectedCameraId && !devices.some((d) => d.deviceId === selectedCameraId)) {
+    selectedCameraId = activeDeviceId ?? null;
+  } else if (activeDeviceId && !selectedCameraId) {
     selectedCameraId = activeDeviceId;
   }
   const show = devices.length > 1;
@@ -261,6 +265,7 @@ function renderRequestFrame(): void {
 }
 
 function rebuildRequestStage(): void {
+  const stageEpoch = ++requestStageEpoch;
   stopFountain();
   if (!connectedAccount) {
     connectedAccount = loadSampleTestnetAccount();
@@ -287,6 +292,19 @@ function rebuildRequestStage(): void {
       'On Vizor Vault, open Check address and scan this QR to verify ownership offline.';
     scanResponseBtn.innerHTML = '<span>Continue to verify</span><span aria-hidden="true">→</span>';
     activeEncoder = null;
+    return;
+  }
+
+  // Wait for async WASM initialization before displaying a signing request so
+  // we never silently swap an already-displayed QR mid-scan.
+  if (!isWasmReady() && connectedAccount.rawCbor) {
+    qrControls.hidden = false;
+    qrReadout.textContent = 'Preparing request…';
+    void wasmReadyPromise.then(() => {
+      if (currentStep === 2 && stageEpoch === requestStageEpoch) {
+        rebuildRequestStage();
+      }
+    });
     return;
   }
 
@@ -530,13 +548,6 @@ simulateVerifyBtn.addEventListener('click', () => {
 tryAnotherBtn.addEventListener('click', () => {
   lastVerification = null;
   setStep(2);
-});
-
-// Initialize WASM engine asynchronously (re-renders Step 2 with live PCZT once ready)
-void initWasmEngine().then((ready) => {
-  if (ready && currentStep === 2) {
-    rebuildRequestStage();
-  }
 });
 
 // Initialize from URL query parameters (?step=1|2|3&demo=verified)
