@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
@@ -1024,9 +1025,7 @@ void main() {
             'id': id,
             'phase': 'response',
             'displayId': displayId,
-            'frameCount': 3,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
+            ...responseSchedule(3),
           };
         }
         if (call.method == 'sharedSpendResponseFrame') {

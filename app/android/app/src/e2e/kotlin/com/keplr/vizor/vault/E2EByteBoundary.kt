@@ -41,7 +41,9 @@ internal class E2EByteBoundaryInput private constructor(
             check(carrier.getString("id") == name && carrier.getInt("sourceParts") == expected.getInt("sourceParts"))
             check(carrier.getInt("fragmentDataBytes") == if (recovery) 200 else 1024)
             val array = carrier.getJSONArray("frames")
-            check(array.length() in 1..ResponseLimits.requestSourceParts && array.length() == expected.getInt("deliveredAttempts"))
+            check(array.length() in 1..ResponseLimits.requestSourceParts)
+            val delivered = expected.getInt("deliveredAttempts")
+            check(delivered == if (id == "envelope-over-limit") 1 else array.length())
             val frames = List(array.length()) { index -> array.getString(index).also { frame ->
                 check(frame.length in 1..4096 && frame.all { it.code < 128 } && E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
@@ -53,7 +55,7 @@ internal class E2EByteBoundaryInput private constructor(
                 read(assets, path, 32 * 1024).also { check(sha256(it) == expected.getString("expectedReviewSha256")) }
             } else null
             check((review != null) == (id == "pczt-at-limit" || recovery))
-            return E2EByteBoundaryInput(id, expected, frames, review)
+            return E2EByteBoundaryInput(id, expected, frames.take(delivered), review)
         }
 
         fun read(assets: AssetManager, path: String, maximum: Int): ByteArray {

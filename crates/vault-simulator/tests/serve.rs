@@ -77,7 +77,7 @@ fn only_loopback_can_host_a_device() {
                 ),
                 (check, json!({"event":"address_verified","verdict":1})),
                 (
-                    json!({"op":"feed","ur":"ur:unknown/abcd"}),
+                    json!({"op":"feed","ur":"VQ:08011005"}),
                     json!({"event":"refused","status":"UnsupportedRequest"}),
                 ),
             ],

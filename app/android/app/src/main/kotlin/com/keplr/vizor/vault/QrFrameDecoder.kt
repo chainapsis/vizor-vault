@@ -20,19 +20,26 @@ internal class QrFrameDecoder {
 
     // A single capture always gets the full recovery pass. Only the serial
     // CameraX analyzer has another frame on which to retry a fast miss.
-    fun decode(image: ImageProxy): String? = fast.qr(image) ?: thorough.qr(image)
+    fun decode(image: ImageProxy): ByteArray? = fast.qr(image) ?: thorough.qr(image)
 
-    fun decodeLive(image: ImageProxy): String? =
+    fun decodeLive(image: ImageProxy): ByteArray? =
         cadence.decode(fast.qr(image)) { thorough.qr(image) }
 
-    private fun BarcodeReader.qr(image: ImageProxy): String? =
-        read(image).firstOrNull { it.format == BarcodeReader.Format.QR_CODE }?.text
+    private fun BarcodeReader.qr(image: ImageProxy): ByteArray? {
+        val candidates = read(image)
+        try {
+            val result = candidates.firstOrNull { it.format == BarcodeReader.Format.QR_CODE }
+            return result?.bytes?.let(::cameraFrameBytes)
+        } finally {
+            candidates.forEach { it.bytes?.fill(0) }
+        }
+    }
 }
 
 internal class LiveQrCadence {
     private var missed = false
 
-    fun decode(fast: String?, recover: () -> String?): String? {
+    fun <T> decode(fast: T?, recover: () -> T?): T? {
         if (fast != null) {
             missed = false
             return fast
@@ -40,4 +47,28 @@ internal class LiveQrCadence {
         missed = !missed
         return if (missed) null else recover()
     }
+}
+
+// The QR carries the protobuf bytes themselves. Hex exists only across the
+// native ASCII boundary. Never let a printed bridge string impersonate a frame.
+internal fun cameraFrameBytes(payload: ByteArray): ByteArray? {
+    if (payload.isEmpty()) return null
+    if (payload[0].toInt() != 0x08) {
+        if (payload.size >= 3 && payload[0].toInt().toChar().uppercaseChar() == 'V' &&
+            payload[1].toInt().toChar().uppercaseChar() == 'Q' && payload[2].toInt().toChar() == ':'
+        ) return null
+        return payload.copyOf() // Plain address; Rust owns validation.
+    }
+    if (payload.size > (4096 - 3) / 2) return null
+    val result = ByteArray(3 + payload.size * 2)
+    result[0] = 'V'.code.toByte()
+    result[1] = 'Q'.code.toByte()
+    result[2] = ':'.code.toByte()
+    val digits = "0123456789abcdef"
+    payload.forEachIndexed { index, value ->
+        val byte = value.toInt() and 0xff
+        result[3 + index * 2] = digits[byte ushr 4].code.toByte()
+        result[4 + index * 2] = digits[byte and 15].code.toByte()
+    }
+    return result
 }

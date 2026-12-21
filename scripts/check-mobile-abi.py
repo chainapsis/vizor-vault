@@ -28,16 +28,10 @@ def response_slots(metadata):
     repair = metadata["repairFrameCount"]
     assert type(count) is int and 1 <= count <= LIMITS["maximumFrames"]
     assert isinstance(coarser, list) and len(coarser) <= LIMITS["maximumCoarserCycles"]
-    previous = count
-    for cycle in coarser:
-        assert type(cycle) is int and previous < cycle <= LIMITS["maximumCycleFrames"]
-        previous = cycle
-    if len(coarser) == 2:
-        assert coarser[0] <= LIMITS["maximumFirstOfPair"]
-    budget = LIMITS["responseUniqueFragments"] - count - sum(coarser)
-    assert type(repair) is int and 0 <= repair <= LIMITS["repairSlotsPerFragment"] * budget
-    assert count + sum(coarser) + repair <= LIMITS["maximumResponseSlots"]
-    return [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
+    assert coarser == ([2 * count] if 2 * count <= LIMITS["maximumCycleFrames"] else [])
+    assert type(repair) is int and repair == (count if count > 1 else 0)
+    assert count + repair + 2 * sum(coarser) <= LIMITS["maximumResponseSlots"]
+    return [count] * (count + repair) + [cycle for cycle in coarser for _ in range(2 * cycle)]
 
 
 def canonical_cbor_head(data, offset, major):

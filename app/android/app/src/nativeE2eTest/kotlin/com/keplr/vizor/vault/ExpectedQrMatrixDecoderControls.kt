@@ -3,7 +3,7 @@ package com.keplr.vizor.vault
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Focused host-JVM controls for matrix and decoded-text policy without loading JNI. */
+/** Focused host-JVM controls for matrix and decoded-frame policy without loading JNI. */
 internal object ExpectedQrMatrixDecoderControls {
     private data class Fixture(val expected: String, val size: Int, val modules: String)
 
@@ -33,10 +33,10 @@ internal object ExpectedQrMatrixDecoderControls {
         val pureBarcode = fixture(root.resolve("pure-barcode-response-matrix.txt"))
         var passed = 0
         ExpectedQrMatrixDecoder.validate(native.size, native.modules)
-        check(ExpectedQrMatrixDecoder.requireUr(native.expected) == native.expected)
+        check(ExpectedQrMatrixDecoder.requireFrame(native.expected) == native.expected)
         passed++
         ExpectedQrMatrixDecoder.validate(pureBarcode.size, pureBarcode.modules)
-        check(ExpectedQrMatrixDecoder.requireUr(pureBarcode.expected) == pureBarcode.expected)
+        check(ExpectedQrMatrixDecoder.requireFrame(pureBarcode.expected) == pureBarcode.expected)
         passed++
         for (size in listOf(0, 20, 178, Int.MAX_VALUE)) {
             rejected("matrix size") { ExpectedQrMatrixDecoder.validate(size, "") }
@@ -52,7 +52,7 @@ internal object ExpectedQrMatrixDecoderControls {
         passed++
         rejected("blank matrix") { ExpectedQrMatrixDecoder.validate(21, "0".repeat(21 * 21)) }
         passed++
-        rejected("non-UR QR") { ExpectedQrMatrixDecoder.requireUr("https://example.invalid") }
+        rejected("non-response QR") { ExpectedQrMatrixDecoder.requireFrame("https://example.invalid") }
         passed++
         println("Expected native QR matrix controls: $passed passed")
     }

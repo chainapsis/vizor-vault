@@ -14,14 +14,14 @@ fn pq16_display_cycle_verifies_original_and_rejects_partial_capture() {
         .unwrap()
         .fragment_count();
     assert_eq!((count, unsigned.fee), (18, 795_000));
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
+    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 882).unwrap();
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(frames.len(), 209);
+    assert_eq!(frames.len(), 142);
     let check =
         |frames: &[String]| verify_frames("pq16", 0, frames, |_, _, _| panic!("ordinary verifier"));
-    assert!(check(&frames[..208]).is_err());
+    assert!(check(&frames[..141]).is_err());
     assert_eq!(check(&frames).unwrap().signature_count, 16);
     let mut duplicated = frames;
     duplicated[1] = duplicated[0].clone();
@@ -67,7 +67,7 @@ fn oversized_input_is_rejected_before_parsing_or_reassembly() {
             .contains("too large")
     );
 
-    let too_many = vec![String::from("ur:vv-round-response/x"); ORDINARY_RESPONSE.frames + 1];
+    let too_many = vec![String::from("VQ:08011005"); ORDINARY_RESPONSE.frames + 1];
     assert!(check_frame_bounds(&too_many).is_err());
     let too_long = vec!["x".repeat(MAX_UR_FRAGMENT_BYTES + 1)];
     assert!(check_frame_bounds(&too_long).is_err());

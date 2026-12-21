@@ -20,7 +20,7 @@ run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
 SOURCE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-MANIFEST_SHA256 = "0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd"
+MANIFEST_SHA256 = "4289c9f18640e1d138a9ed6638be2a8985afe457a398bde768d305fd1fbb4060"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]
@@ -55,7 +55,7 @@ def verify_fixture(root):
         frames = carrier["frames"]
         if carrier["schema"] != "seal.byte-boundary-carrier.v1" or carrier["id"] != name or carrier["syntheticOnly"] is not True:
             raise RuntimeError("Byte-boundary carrier shape changed")
-        if not 1 <= len(frames) <= 256 or len(frames) != spec["deliveredAttempts"] or len(set(frames)) != len(frames):
+        if not 1 <= len(frames) <= 256 or spec["deliveredAttempts"] != (1 if name == "envelope-over-limit" else len(frames)) or len(set(frames)) != len(frames):
             raise RuntimeError("Byte-boundary carrier count changed")
         if any(not isinstance(f,str) or not f.isascii() or not 1 <= len(f) <= 4096 for f in frames):
             raise RuntimeError("Byte-boundary text bound changed")
@@ -63,7 +63,7 @@ def verify_fixture(root):
             raise RuntimeError("Byte-boundary source count changed")
         if sum(map(len,frames)) != spec["cumulativeFrameBytes"] or sum(map(len,frames)) > 512 * 1024:
             raise RuntimeError("Byte-boundary cumulative bytes changed")
-        accepted = len(frames) if spec["expectedPacketCategory"] == "review" else len(frames) - 1
+        accepted = 0 if name == "envelope-over-limit" else len(frames) if spec["expectedPacketCategory"] == "review" else len(frames) - 1
         if spec["acceptedAttempts"] != accepted or spec["acceptedCumulativeBytes"] != sum(map(len,frames[:accepted])):
             raise RuntimeError("Byte-boundary accepted counters changed")
     actual = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}

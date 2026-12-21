@@ -630,9 +630,6 @@ abstract final class ScreenCopy {
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const retiredRequestRefusal = 'Update Vizor Wallet';
-  static const retiredRequestRefusalDetail =
-      'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.';
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';

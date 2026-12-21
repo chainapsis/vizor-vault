@@ -41,7 +41,7 @@ class QrDecoderInstrumentation : Instrumentation() {
                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val image = FixtureImageProxy(bytes, fixture.width, fixture.height, fixture.rotation)
                 val decoded = try {
-                    decoder.decode(image)
+                    decoder.decode(image)?.decodeToString()
                 } finally {
                     image.close()
                     bytes.fill(0)

@@ -7,10 +7,10 @@ fn real_producer_carriers_hit_each_exact_budget_and_recover_fresh() {
 }
 
 #[test]
-fn unique_budget_uses_real_unmodified_non_completing_fountain_parts() {
+fn matching_shards_do_not_advance_progress_and_conflicts_fail_closed() {
     let carriers = carriers().unwrap();
-    assert_eq!(carriers.unique.len(), MAX_UNIQUE_FRAGMENTS + 1);
-    verify_unique_limit(&carriers.unique).unwrap();
+    assert_eq!(carriers.conflict.len(), MAX_UNIQUE_FRAGMENTS + 1);
+    verify_conflicting_shard(&carriers.conflict).unwrap();
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn fixture_output_is_deterministic_and_never_replaces_a_destination() {
         "recovery-request/frames.json",
         "ingest-attempt-limit/frames.json",
         "cumulative-byte-limit/frames.json",
-        "unique-fragment-limit/frames.json",
+        "conflicting-shard/frames.json",
         "decoded-ascii-limit/frames.json",
     ] {
         assert_eq!(

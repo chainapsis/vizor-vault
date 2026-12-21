@@ -284,11 +284,10 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     use vault_protocol::{Message, UrFragmentEncoder};
 
     let _guard = crate::global_c_abi_test_guard();
-    let valid = round_api::intake_tests::abi_unified_fragments(80);
-
-    // A non-request UR closes the unified flow at classification; no round
+    let _ = round_api::intake_tests::abi_unified_fragments(80); // Install the selected account.
+    // A non-request QR closes the unified flow at classification; no round
     // owner is created and a fresh flow remains available afterwards.
-    let (ticket, _) = unified_ticket_after_fragment("ur:unknown/example");
+    let (ticket, _) = unified_ticket_after_fragment("VQ:08011005");
     assert_eq!(
         crate::vault_unified_flow_snapshot(ticket).phase,
         crate::viewing_api::unified_flow::UNIFIED_PHASE_CLOSING
@@ -326,12 +325,12 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
 
     // A structurally valid request whose expected-part count exceeds the
     // closed round limit fails during replay and returns no fresh token.
-    let body = valid[0].split('/').next_back().unwrap();
-    let resource_fragment = format!(
-        "ur:vv-round-request/1-{}/{body}",
-        vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
-    );
-    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&resource_fragment));
+    let over: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/hash-domains-v1/source-part-boundary/over-source-limit/frames.json"
+    ))
+    .unwrap();
+    let resource_fragment = over["frames"][0].as_str().unwrap();
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(resource_fragment));
     let resource = crate::viewing_api::unified_flow::test_adopt_round(ticket);
     assert_eq!(resource.status, VaultNativeStatus::ResourceLimit);
     assert_eq!(resource.scan.bytes, [0; 32]);
@@ -368,11 +367,11 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
         crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
     }
 
-    for retired in ["ur:vv-sign-request/public", "UR:VV-BATCH-REQUEST/PUBLIC"] {
-        let (ticket, _) = unified_ticket_after_fragment(retired);
+    for unsupported in ["VQ:08021004", "VQ:0801107f"] {
+        let (ticket, _) = unified_ticket_after_fragment(unsupported);
         assert_eq!(
             crate::vault_unified_flow_snapshot(ticket).refusal,
-            VaultNativeStatus::RetiredRequest as u32
+            VaultNativeStatus::UnsupportedVersion as u32
         );
         assert_eq!(
             crate::vault_unified_scan_adopt_round(ticket).status,
@@ -885,8 +884,8 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
             .is_some_and(|side| side <= crate::display::MAX_SIDE as u64)
     );
 
-    // Every slot of the schedule Rust sends: the coarser cycles, then the primary
-    // cycle's repair tail. The slot after it is refused.
+    // Every slot of the schedule Rust sends: primary repairs, then the coarser
+    // originals and their repairs. The slot after it is refused.
     let count_of = |value: &serde_json::Value| u32::try_from(value.as_u64().unwrap()).unwrap();
     let coarser: Vec<u32> = metadata["coarserFrameCounts"]
         .as_array()
@@ -897,9 +896,9 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     let repair = count_of(&metadata["repairFrameCount"]);
     let cycles = coarser
         .iter()
-        .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle as usize));
+        .flat_map(|&cycle| std::iter::repeat_n(cycle, 2 * cycle as usize));
     let mut slot = frame_count;
-    for count in cycles.chain(std::iter::repeat_n(frame_count, repair as usize)) {
+    for count in std::iter::repeat_n(frame_count, repair as usize).chain(cycles) {
         let frame = vault_round_response_frame(finished.response.clone(), slot);
         assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {slot}");
         assert_eq!(frame.index, slot);

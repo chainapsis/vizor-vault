@@ -219,7 +219,8 @@ fn wide_indices_and_both_scopes_fit_at_every_density() {
     );
     let bytes = value.encode_sensitive().unwrap();
     assert_eq!(bytes.len(), 7334);
-    for (piece, count, cap) in [(600, 13, 219), (200, 37, 128), (100, 74, 128)] {
+    let protobuf_bytes = 7431;
+    for (piece, count, cap) in [(600, 13, 219), (200, 38, 128), (100, 75, 128)] {
         let encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
         let profile = QrTransportProfile {
             fragment_data_bytes: piece,
@@ -232,7 +233,7 @@ fn wide_indices_and_both_scopes_fit_at_every_density() {
             max_ingest_attempts: 1024,
             max_cumulative_fragment_bytes: 1_572_864,
         };
-        assert_eq!(profile.shape(bytes.len()).unwrap().primary_parts, count);
+        assert_eq!(profile.shape(protobuf_bytes).unwrap().primary_parts, count);
         assert_eq!(encoder.fragment_count(), count);
         let limit = profile.max_transport_bytes.min(piece * cap);
         assert_eq!(profile.shape(limit).unwrap().primary_parts, cap);

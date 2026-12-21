@@ -54,7 +54,7 @@ class AccountQrCaptureTests(unittest.TestCase):
             for index, png in enumerate(self.captures, 1)
         )
         (self.output / "frames.json").write_text(json.dumps({
-            "frames": ["UR:VV-ACCOUNT/1-2/AAAA", "UR:VV-ACCOUNT/2-2/BBBB"],
+            "frames": ["VQ:080110011880042500000000280830003a020000", "VQ:080110011880042500000000280830043a020000"],
         }))
         (self.output / "account-export.cbor").write_bytes(
             (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes())
@@ -71,9 +71,9 @@ class AccountQrCaptureTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, "Missing or unexpected"):
                 self.verifier["write_account_qr_captures"](raw, self.output)
 
-    def test_rejects_single_part_wrong_case_and_wrong_order_manifests(self):
+    def test_rejects_single_part_legacy_and_wrong_order_manifests(self):
         for frames in [["UR:VV-ACCOUNT/AAAA"], ["ur:vv-account/1-2/aaaa", "ur:vv-account/2-2/bbbb"],
-                       ["UR:VV-ACCOUNT/2-2/BBBB", "UR:VV-ACCOUNT/1-2/AAAA"], []]:
+                       ["VQ:080110011880042500000000280830043a020000", "VQ:080110011880042500000000280830003a020000"], []]:
             (self.output / "frames.json").write_text(json.dumps({"frames": frames}))
             with self.subTest(frames=frames), self.assertRaises(RuntimeError):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)

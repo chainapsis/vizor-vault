@@ -846,7 +846,7 @@ extension SharedSpendTests {
       let replied = expectation(description: "frame \(index)")
       var response: [String: Any] = [:]
       onMain {
-        bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: acceptedHandle, fragment: fragment) { data, claim in
+        bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: acceptedHandle, fragment: IOSQrPayload(bridge: fragment)) { data, claim in
           bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
           response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
           replied.fulfill()

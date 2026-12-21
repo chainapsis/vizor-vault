@@ -121,7 +121,7 @@ fn product_begin() -> RoundScanHandle {
 
 /// Feeds the request as the Wallet's Desktop profile sends it.
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 600).unwrap();
+    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 882).unwrap();
     let count = encoder.fragment_count();
     for index in 0..count {
         let result = scan_frame(scan, &encoder.next_fragment().unwrap()).unwrap();
@@ -892,7 +892,7 @@ fn pq16_round_plays_every_primary_frame() {
     let metadata = redisplay(&signed.response, NOW_MS).unwrap();
     let value: serde_json::Value = serde_json::from_slice(metadata.metadata()).unwrap();
     let count = value["frameCount"].as_u64().unwrap() as usize;
-    assert_eq!(count, 209);
+    assert_eq!(count, 142);
     drop(metadata);
     let start = std::time::Instant::now();
     for i in 0..count {

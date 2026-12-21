@@ -46,16 +46,16 @@ def review_owner(case, phase, handle, identifier, spec, review):
 
 
 def failure_owner(case, handle, identifier):
-    count = case["sourceParts"]
+    count = case["deliveredAttempts"]
     code = "native" if case["category"] == "invalid_input" else "resource_limit"
     return {
         "case": case["id"], "phase": "boundary", "category": case["category"],
         "handle": handle, "id": identifier, "eventCount": count,
-        "phaseCounts": {"scanProgress": count - 1, "error": 1},
-        "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
+        "phaseCounts": {"scanProgress": count - 1, "error": 1} if count > 1 else {"error": 1},
+        "firstProgress": event_progress(1, count) if count > 1 else None, "lastProgress": event_progress(count - 1, count) if count > 1 else None,
         "scanReady": None, "review": None, "error": {"code": code}, "revoked": None,
         "nativeCompletions": count, "cameraEmissions": count - 1,
-        "firstResponse": response_progress(handle, 1, count),
+        "firstResponse": response_progress(handle, 1, count) if count > 1 else {"ok": False, "error": "camera_native"},
         "lastResponse": {"ok": False, "error": "camera_native"},
         "terminalResponse": {"ok": False, "error": "camera_native"}, "terminal": True,
     }
@@ -116,12 +116,12 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd")
+                         "4289c9f18640e1d138a9ed6638be2a8985afe457a398bde768d305fd1fbb4060")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],
                          ["preflightComplete", "resource_limit", "invalid_input", "resource_limit"])
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
+        self.assertEqual(manifest["limits"], {"cumulativeBridgeBytes": 1572864,
             "envelopeBytes": 131072, "fragmentDataBytes": 1024,
             "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 256})
         self.assertEqual([record["pcztBytes"] for record in manifest["cases"]],

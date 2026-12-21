@@ -1,23 +1,23 @@
 {
-  "accountCommitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+  "accountCommitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
   "cases": [
     {
       "appAdmission": "review",
       "case": "at-source-limit",
       "firstFrameRejects": false,
-      "fragmentDataBytes": 385,
+      "fragmentDataBytes": 258,
       "frames": "at-source-limit/frames.json",
-      "framesSha256": "45d49086ccee02e42bd9e789d20644404d9e8b00120add7aec02dea0b8a3de2f",
-      "primarySourceParts": 180
+      "framesSha256": "f63b43a5353ad5b24b105e8342c9d76915eef3470d0a409ab2cac3a57f7b78bd",
+      "primarySourceParts": 256
     },
     {
       "appAdmission": "transport_limit",
       "case": "over-source-limit",
       "firstFrameRejects": true,
-      "fragmentDataBytes": 382,
+      "fragmentDataBytes": 258,
       "frames": "over-source-limit/frames.json",
-      "framesSha256": "b46ba6086cfc918d1e90e5f1e3c3416f56e7b32cd777f87422f4e07ee60851b6",
-      "primarySourceParts": 181
+      "framesSha256": "a49f770c1e3c0017717c913fbdf37b43d7a55beea21b5d5b13c1232dcde25e9c",
+      "primarySourceParts": 257
     },
     {
       "appAdmission": "review",
@@ -25,8 +25,8 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 800,
       "frames": "recovery-request/frames.json",
-      "framesSha256": "acdae26d84dcaa094f5450c3d38335894de23b81a3fbee028b8d8d0c45fe494c",
-      "primarySourceParts": 87
+      "framesSha256": "74b9c09acfcb02e13f0f0ac4d4aed573a09f3ad18c4ddac248be7dfef186b19e",
+      "primarySourceParts": 83
     }
   ],
   "memberCount": 39,
@@ -36,16 +36,16 @@
     "physical device support"
   ],
   "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
-  "requestBytes": 68925,
-  "requestSha256": "c0c5a7838da25bf1ab53e0678d430b41b2a5ed1b463a33350b7b8c796600339d",
+  "requestBytes": 66025,
+  "requestSha256": "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263",
   "requiredSignatures": 94,
-  "reviewOracleSha256": "c9acc830c96ccef1f0c33d54e984edf77e83778a4a04bf8f73804556252a681f",
+  "reviewOracleSha256": "6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a",
   "sameCanonicalRequestForEveryCarrier": true,
   "schema": "seal.source-part-boundary-fixtures.v2",
   "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
-  "sourceAccountExportSha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c",
+  "sourceAccountExportSha256": "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf",
   "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
-  "sourcePartLimit": 180,
+  "sourcePartLimit": 256,
   "syntheticOnly": true,
   "urTypes": {
     "account": "vv-account",

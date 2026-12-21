@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use qrcode::{Color, EcLevel, QrCode, render::svg};
+use qrcode::{Color, QrCode, render::svg};
 use serde_json::json;
 use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMessageType};
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
@@ -86,7 +86,7 @@ pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
     );
     let mut frames = Vec::with_capacity(ACCOUNT_PRIMARY_FRAME_COUNT);
     for _ in 0..ACCOUNT_PRIMARY_FRAME_COUNT {
-        frames.push(encoder.next_fragment()?.to_ascii_uppercase());
+        frames.push(encoder.next_fragment()?);
     }
     write_frames(
         destination,
@@ -136,7 +136,7 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             single.fragment_count() == 1,
             "account exceeds single vector cap"
         );
-        let single_ur = single.next_fragment()?;
+        let frame = vault_protocol::qr_frame_bytes(&single.next_fragment()?)?;
         cases.push(json!({
             "name": name,
             "envelope_hex": hex::encode(&bytes),
@@ -145,8 +145,8 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             "account_index": account.account_index,
             "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),
             "account_commitment": hex::encode(account.account_commitment.as_bytes()),
-            "ur_type": UrMessageType::Account.as_str(),
-            "single_ur": single_ur,
+            "kind": UrMessageType::Account as u32,
+            "frame_hex": hex::encode(frame.as_slice()),
         }));
     }
     fs::write(
@@ -206,7 +206,7 @@ pub fn write_native_producer_response_fixture(
     write_message(
         destination,
         bytes,
-        400,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
         UrMessageType::RoundResponse,
         "NativeProducerSigningResponse",
     )?;
@@ -289,7 +289,7 @@ pub fn write_native_corpus_response_fixture(
     write_message(
         &qr,
         response,
-        400,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
         UrMessageType::RoundResponse,
         "NativeCorpusSigningResponse",
     )?;
@@ -458,7 +458,7 @@ pub fn write_native_immediate_response_fixture(
     write_message(
         &qr,
         response,
-        400,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
         UrMessageType::RoundResponse,
         "ImmediateSigningResponse",
     )?;
@@ -520,13 +520,13 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     )
 }
 
-/// Pieces of 400 bytes. A receiver accepts any size.
+/// Match the native response display and its QR geometry.
 pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(bytes)?;
     write_message(
         destination,
         bytes,
-        400,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
         UrMessageType::RoundResponse,
         "SigningRoundResponse",
     )?;
@@ -535,13 +535,16 @@ pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result
 
 fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Result<()> {
     let message = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), bytes)?;
-    let mut encoder = UrFragmentEncoder::new(&message, 400)?;
+    let mut encoder = UrFragmentEncoder::new(
+        &message,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )?;
     let count = encoder.fragment_count();
     ensure!(count <= 12, "{label} exceeds native frame bound");
     let frames = (0..count)
         .map(|index| {
             let fragment = encoder.next_fragment()?;
-            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+            let code = crate::binary_qr::render(&fragment)?;
             let size = code.width();
             ensure!(size <= 117, "{label} exceeds native matrix bound");
             let modules: String = code
@@ -773,7 +776,7 @@ fn write_frames(
     let mut images = Vec::with_capacity(count);
     fs::create_dir_all(destination)?;
     for (index, fragment) in frames.iter().enumerate() {
-        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+        let code = crate::binary_qr::render(fragment)?;
         let image = code
             .render::<svg::Color>()
             .dark_color(svg::Color("#000000"))
@@ -870,11 +873,7 @@ fn verify_frames(
     for (index, frame) in frames.iter().enumerate() {
         let frame = frame.as_str().context("invalid decoded fragment")?;
         ensure!(frame.len() <= 2048, "decoded fragment exceeds bound");
-        // Native matrices encode uppercase QR text. Raster verification checks
-        // that exact text; UR reassembly consumes its case-insensitive form.
-        if let ReceiveStatus::Complete(message) =
-            receiver.receive(&frame.to_ascii_lowercase(), Duration::ZERO)?
-        {
+        if let ReceiveStatus::Complete(message) = receiver.receive(frame, Duration::ZERO)? {
             ensure!(
                 index + 1 == frames.len(),
                 "unexpected frames after completion"

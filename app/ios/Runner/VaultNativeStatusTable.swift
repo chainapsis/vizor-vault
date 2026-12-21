@@ -31,7 +31,6 @@ enum VaultStatusCode {
   static let expiryOutOfRange: UInt32 = 31
   static let pqTransparentNotOwned: UInt32 = 33
   static let multipleExternalRecipients: UInt32 = 34
-  static let retiredRequest: UInt32 = 35
 }
 
 enum VaultNativeStatusCategory {
@@ -85,7 +84,6 @@ enum VaultNativeStatusTable {
     VaultNativeStatusRow(status: 31, category: .refusal, channelCode: "vault_expiry_out_of_range", refusalCause: "expiry_out_of_range"), // ExpiryOutOfRange
     VaultNativeStatusRow(status: 33, category: .refusal, channelCode: "vault_pq_transparent_not_owned", refusalCause: "pq_transparent_not_owned"), // PqTransparentNotOwned
     VaultNativeStatusRow(status: 34, category: .refusal, channelCode: "vault_multiple_external_recipients", refusalCause: "multiple_external_recipients"), // MultipleExternalRecipients
-    VaultNativeStatusRow(status: 35, category: .refusal, channelCode: "vault_retired_request", refusalCause: "retired_request"), // RetiredRequest
   ]
 
   static let addressVerdictLabels: [UInt32: String] = [
@@ -125,9 +123,9 @@ enum VaultNativeStatusTable {
     5: "notChecked",
   ]
 
-  static let unifiedPacketStatuses: Set<UInt32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34, 35]
+  static let unifiedPacketStatuses: Set<UInt32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34]
 
-  static let unifiedRefusalStatuses: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34, 35]
+  static let unifiedRefusalStatuses: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34]
 
   static let roundInvalidatingRefusals: Set<UInt32> = [3, 11]
 
@@ -193,7 +191,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -232,7 +229,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -271,7 +267,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -310,7 +305,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return nil // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return nil
     }
   }
@@ -349,7 +343,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -388,7 +381,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -427,7 +419,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -466,7 +457,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -505,7 +495,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -544,7 +533,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -583,7 +571,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .storage
     }
   }
@@ -622,7 +609,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return .native
     }
   }
@@ -661,7 +647,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -700,7 +685,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -739,7 +723,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -778,7 +761,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -817,7 +799,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -856,7 +837,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -895,7 +875,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -934,7 +913,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -973,7 +951,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 34: return .native // MultipleExternalRecipients
-    case 35: return .native // RetiredRequest
     default: return .native
     }
   }
@@ -1012,7 +989,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -1051,7 +1027,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -1090,7 +1065,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -1129,7 +1103,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 34: return .storage // MultipleExternalRecipients
-    case 35: return .storage // RetiredRequest
     default: return .storage
     }
   }
@@ -1152,7 +1125,6 @@ enum VaultNativeStatusTable {
     "mixed_purpose",
     "expiry_out_of_range",
     "multiple_external_recipients",
-    "retired_request",
   ]
 }
 
@@ -1191,7 +1163,6 @@ extension IOSVaultFailure {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 34: return .rustStatus(status) // MultipleExternalRecipients
-    case 35: return .rustStatus(status) // RetiredRequest
     default: return nil
     }
   }
@@ -1217,7 +1188,6 @@ extension IOSVaultFailure {
     case .expiryOutOfRange: return "expiry_out_of_range"
     case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     case .multipleExternalRecipients: return "multiple_external_recipients"
-    case .retiredRequest: return "retired_request"
     default: return nil
     }
   }
@@ -1243,7 +1213,6 @@ extension IOSVaultFailure {
     case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .pqTransparentNotOwned: return "vault_pq_transparent_not_owned"
     case .multipleExternalRecipients: return "vault_multiple_external_recipients"
-    case .retiredRequest: return "vault_retired_request"
     default: return nil
     }
   }
@@ -1267,7 +1236,6 @@ extension IOSVaultFailure {
     "expiry_out_of_range",
     "pq_transparent_not_owned",
     "multiple_external_recipients",
-    "retired_request",
   ]
 }
 
@@ -1279,7 +1247,6 @@ enum VaultUrMessageType: UInt32, CaseIterable {
   case roundRequest = 4
   case roundResponse = 5
   case unsupportedProtocol = 8
-  case retiredProtocol = 9
 }
 
 enum IOSVaultNetwork: UInt32, CaseIterable {

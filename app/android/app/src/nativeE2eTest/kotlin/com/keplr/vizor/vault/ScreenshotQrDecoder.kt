@@ -40,8 +40,8 @@ internal object ScreenshotQrDecoder {
                         "QR geometry outside screenshot crop"
                     }
                 }
-            operation = "decoded text"
-            Attempt(result.text?.let(::fixtureLowercaseUr), null, operation)
+            operation = "decoded payload"
+            Attempt(result.bytes?.let(::decodedFixture), null, operation)
         } catch (failure: Throwable) {
             Attempt(null, failure, operation)
         } finally {

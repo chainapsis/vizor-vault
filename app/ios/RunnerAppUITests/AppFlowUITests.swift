@@ -1732,7 +1732,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.review.approve")
     // The second output pays our own external address. Neither output is verified return.
     enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 16 * 1_500_000, fee: 795_000))
-    XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq16", suffix: "signed-response"), 209)
+    XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq16", suffix: "signed-response"), 142)
     tap(identifier: "vault.response.done")
     assertCleanUsableHomeAfterDone()
     waitForLockedHome()
@@ -2482,10 +2482,15 @@ final class AppFlowUITests: XCTestCase {
     for index in 0..<4 {
       tap(identifier: "vault.action.scan_request")
       if index == 0 { allowCameraIfPrompted() }
-      wait("Return to Vizor Wallet to prepare a new request.")
-      tap(identifier: "vault.action.close_request")
-      waitForLockedHome()
-      tap(identifier: "vault.action.scan_request")
+      if index == 2 {
+        wait("Couldn't verify this request")
+        tap(identifier: "vault.action.retry")
+      } else {
+        wait("Return to Vizor Wallet to prepare a new request.")
+        tap(identifier: "vault.action.close_request")
+        waitForLockedHome()
+        tap(identifier: "vault.action.scan_request")
+      }
       authenticate("Allow", timeout: 30)
       waitForScreen(identifier: "vault.screen.review", expectedText: "Review migration")
       tap(identifier: "vault.request.cancel")
@@ -3593,7 +3598,7 @@ final class AppFlowUITests: XCTestCase {
       return (Int(text[first])!, Int(text[second])!)
     }
     guard let initial = position(),
-          (profile == "pq16" ? initial.1 == 209 : (1...12).contains(initial.1)) else {
+          (profile == "pq16" ? initial.1 == 142 : (1...12).contains(initial.1)) else {
       XCTFail("Missing bounded native-producer QR frame position")
       return 0
     }
@@ -4058,11 +4063,11 @@ final class AppFlowUITests: XCTestCase {
   func testWalletJourneyPasswordChange() { changeJourney(password: true) }
   func testWalletJourneyDurableLock() { changeJourney(password: false) }
 
-  private func decodeVisibleQR(_ element: XCUIElement) throws -> String {
+  private func decodeVisibleQR(_ element: XCUIElement) throws -> CIQRCodeFeature {
     let image = try XCTUnwrap(CIImage(image: element.screenshot().image))
     let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
       options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
-    let features = detector.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    let features = detector.features(in: image).compactMap { $0 as? CIQRCodeFeature }
     XCTAssertEqual(features.count, 1)
     return try XCTUnwrap(features.first)
   }
@@ -4243,7 +4248,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.receive.address.kind.quantum_safe")
     wait(identifier: "vault.receive_address.qr")
     XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
-    let decoded = try decodeVisibleQR(element(identifier: "vault.receive_address.qr"))
+    let decoded = try XCTUnwrap(decodeVisibleQR(element(identifier: "vault.receive_address.qr")).messageString)
     XCTAssertTrue(!decoded.isEmpty && element(identifier: "vault.receive_address.value").label.contains(decoded))
     try receiveAddressDockFrames().doneButton.tap()
     tap(identifier: "vault.home.connect_wallet")
@@ -4257,11 +4262,19 @@ final class AppFlowUITests: XCTestCase {
     let frame = waitForQrFrame(identifierPrefix: prefix)
     let count = try XCTUnwrap(Int(frame.label.split(separator: " ")[5].dropLast()))
     XCTAssertTrue((1...12).contains(count))
-    var frames = Set<String>()
+    var frames = Set<Data>()
     let deadline = Date().addingTimeInterval(30)
     while frames.count < count && Date() < deadline {
-      let payload = try decodeVisibleQR(waitForQrFrame(identifierPrefix: prefix)).lowercased()
-      XCTAssertTrue(payload.hasPrefix("ur:"))
+      let qr = try decodeVisibleQR(waitForQrFrame(identifierPrefix: prefix))
+      let descriptor = try XCTUnwrap(qr.symbolDescriptor)
+      let payload = descriptor.errorCorrectedPayload
+      let start = descriptor.symbolVersion <= 9 ? 1 : 2
+      guard payload.count >= start + 5, payload[0] >> 4 == 4 else {
+        return XCTFail("Expected QR byte mode")
+      }
+      // The version-dependent length field ends halfway through a codeword.
+      let header = (start..<(start + 4)).map { (payload[$0] << 4) | (payload[$0 + 1] >> 4) }
+      XCTAssertTrue(header == [8, 1, 16, 1])
       frames.insert(payload)
     }
     XCTAssertEqual(frames.count, count)

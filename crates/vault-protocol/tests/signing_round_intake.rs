@@ -1,8 +1,8 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
-    Error, MAX_SEQUENCE_NUMBER, Message, ReceiveStatus, SESSION_TIMEOUT, UrFragmentEncoder,
-    UrMessageType, UrReassembler, signing_round::SigningRoundRequest,
+    Error, Message, ReceiveStatus, SESSION_TIMEOUT, UrFragmentEncoder, UrMessageType,
+    UrReassembler, signing_round::SigningRoundRequest,
 };
 
 #[path = "../../test-support/domain_capture.rs"]
@@ -109,14 +109,14 @@ fn duplicate_fragment_does_not_advance_round_progress() {
     else {
         panic!("multipart fixture")
     };
-    assert_eq!(unique_fragments, 1);
+    assert_eq!(unique_fragments, 2);
     assert!(expected_fragments > 1);
     assert_eq!(
         receiver
             .receive(&fragments[0], Duration::from_millis(1))
             .unwrap(),
         ReceiveStatus::Duplicate {
-            unique_fragments: 1,
+            unique_fragments: 2,
             expected_fragments,
         },
     );
@@ -124,17 +124,15 @@ fn duplicate_fragment_does_not_advance_round_progress() {
 
 #[test]
 fn round_receiver_rejects_other_current_and_removed_families() {
-    let request = &fixture_requests()[0];
-    let round = fragments(request, 128);
-    let sign = round[0].replacen(UrMessageType::RoundRequest.as_str(), "vv-sign-request", 1);
-    let legacy = round[0].replacen(UrMessageType::RoundRequest.as_str(), "bytes", 1);
+    let sign = "ur:vv-sign-request/deadbeef";
+    let legacy = "ur:vv-round-request/deadbeef";
     let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
     assert_eq!(
-        receiver.receive(&sign, Duration::ZERO),
+        receiver.receive(sign, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
     assert_eq!(
-        receiver.receive(&legacy, Duration::ZERO),
+        receiver.receive(legacy, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
 }
@@ -176,14 +174,13 @@ fn round_request_timeout_and_clock_regression_are_enforced() {
 }
 
 #[test]
-fn excessive_round_sequence_is_rejected_before_fountain_decode() {
-    let first = fragments(&fixture_requests()[0], 128)[0].clone();
-    let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
-    let rest = first.strip_prefix(&prefix).unwrap();
-    let (_, body) = rest.split_once('/').unwrap();
-    let excessive = format!("{prefix}{}-1/{body}", MAX_SEQUENCE_NUMBER.saturating_add(1));
-    assert_eq!(
-        UrReassembler::new_for(UrMessageType::RoundRequest).receive(&excessive, Duration::ZERO),
-        Err(Error::SequenceNumberLimit(MAX_SEQUENCE_NUMBER + 1)),
-    );
+fn out_of_range_shard_sequence_is_rejected() {
+    let encoder =
+        UrFragmentEncoder::for_signing_round_request(&fixture_requests()[0], 128).unwrap();
+    for invalid in [0, 2 * encoder.fragment_count() as u32 + 1, u32::MAX] {
+        assert_eq!(
+            encoder.fragment_with_sequence(invalid),
+            Err(Error::SequenceNumberLimit(invalid))
+        );
+    }
 }

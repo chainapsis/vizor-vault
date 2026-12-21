@@ -115,8 +115,8 @@ fn camera_fragment(mut ur: String) -> Result<String> {
     if ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
         return Err(VaultNativeStatus::ResourceLimit);
     }
-    // Match Rust camera frame normalization, including its case-sensitive prefix.
-    if ur.starts_with("UR:") {
+    // Match Rust camera frame normalization, without modifying ordinary addresses.
+    if ur.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("VQ:")) {
         ur.make_ascii_lowercase();
     }
     Ok(ur)
@@ -176,7 +176,6 @@ fn scan_first(bytes: &[u8], facts: u32, kind: u32) -> Result<(Work, u64)> {
     if snapshot.refusal != 0 {
         use VaultNativeStatus::*;
         return Err([
-            RetiredRequest,
             UnsupportedVersion,
             UnsupportedRequest,
             ResourceLimit,
@@ -528,11 +527,7 @@ mod tests {
 
     #[test]
     fn camera_case_matches_android() {
-        for (input, expected) in [
-            ("UR:ABC", "ur:abc"),
-            ("Ur:ABC", "Ur:ABC"),
-            ("ur:ABC", "ur:ABC"),
-        ] {
+        for (input, expected) in [("VQ:AB", "vq:ab"), ("vq:AB", "vq:ab"), ("Test", "Test")] {
             assert_eq!(camera_fragment(input.into()).unwrap(), expected);
         }
     }

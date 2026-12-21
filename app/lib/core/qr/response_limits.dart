@@ -3,18 +3,18 @@ abstract final class ResponseLimits {
   static const maximumAccountedReviewBytes = 2787347;
   static const maximumActionsPerPool = 64;
   static const maximumBallots = 168000000;
-  static const maximumCoarserCycles = 2;
+  static const maximumCoarserCycles = 1;
   static const maximumCycleFrames = 128;
   static const maximumEnvelopeBytes = 131072;
   static const maximumFacts = 5120;
-  static const maximumFirstOfPair = 64;
-  static const maximumFrames = 219;
+  static const maximumFirstOfPair = 0;
+  static const maximumFrames = 149;
   static const maximumIntermediates = 64;
   static const maximumMemberJsonBytes = 276480;
   static const maximumMembers = 64;
   static const maximumMetadataBytes = 4096;
   static const maximumMoney = 2100000000000000;
-  static const maximumPlaybackFrames = 219;
+  static const maximumPlaybackFrames = 149;
   static const maximumPqInputs = 16;
   static const maximumPqOutputs = 16;
   static const maximumRequiredSignatures = 64;
@@ -31,10 +31,10 @@ abstract final class ResponseLimits {
   static const maximumSignatures = 817;
   static const maximumSignerPcztBytes = 65536;
   static const maximumTotalActions = 128;
-  static const repairSlotsPerFragment = 2;
+  static const repairSlotsPerFragment = 1;
   static const requestSourceParts = 256;
   static const requestUniqueFragments = 512;
-  static const responseFragmentBytes = 600;
+  static const responseFragmentBytes = 882;
   static const responseUniqueFragments = 512;
   static const votingUnitZat = 12500000;
 }

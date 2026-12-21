@@ -67,9 +67,8 @@ fn account_index_is_checked_on_import_and_reencoding() {
 
 #[test]
 fn single_account_producers_match_the_receiver_data_limit() {
-    // The review's structural fixture: an 893-byte UFVK, 64-byte name and ten
-    // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
-    for ufvk_bytes in [892usize, 893] {
+    // The Protobuf body reserves 633 bytes for all fields except the UFVK.
+    for ufvk_bytes in [903usize, 904] {
         let message = Message::AccountExport(
             AccountExport::new(
                 NetworkId::Testnet,
@@ -90,15 +89,16 @@ fn single_account_producers_match_the_receiver_data_limit() {
             UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600),
             UrFragmentEncoder::new(&message, 600),
         ] {
-            if body.len() == 1537 {
-                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1537)));
+            if ufvk_bytes == 904 {
+                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1538)));
             } else {
                 let mut encoder = producer.unwrap();
                 assert_eq!(encoder.fragment_count(), 1);
                 let frame = encoder.next_fragment().unwrap();
-                let (kind, data) = ur::decode(&frame).unwrap();
-                assert_eq!(kind, ur::ur::Kind::SinglePart);
-                assert_eq!(data.len(), 1536);
+                assert_eq!(
+                    vault_protocol::ur_message_type(&frame),
+                    UrMessageType::Account
+                );
                 assert!(matches!(
                     UrReassembler::new_untimed().receive(&frame, Duration::ZERO),
                     Ok(ReceiveStatus::Complete(_))
@@ -151,33 +151,22 @@ fn accounts_encode_exactly_as_recorded() {
     }
 }
 
-/// Earlier versions sent a wallet-start height as key 22.
 #[test]
-fn an_account_qr_with_a_start_height_is_the_same_account() {
-    let former = fixture("mainnet-named-former-start-height");
-    let current = fixture("mainnet-named");
-    let frame = ur::encode(&former, UrMessageType::Account.as_str());
-    let mut receiver = UrReassembler::new_for(UrMessageType::Account);
-    let ReceiveStatus::Complete(Message::AccountExport(account)) =
-        receiver.receive(&frame, Duration::ZERO).unwrap()
-    else {
-        panic!("the fixture is one account QR")
-    };
-    let Message::AccountExport(expected) = decode(&current).unwrap() else {
-        panic!("the fixture is an account")
-    };
-    assert_eq!(account, expected);
-    assert_eq!(account.account_commitment, expected.account_commitment);
-    assert_eq!(account.display_name, expected.display_name);
-    assert_eq!(Message::AccountExport(account).encode().unwrap(), current);
+fn undeclared_account_information_is_rejected_at_the_qr_boundary() {
+    let mut body = fixture("mainnet-named");
+    body[0] += 1;
+    body.extend_from_slice(&[22, 0x61, b'x']);
+    assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600).is_err());
+}
 
-    // Its key 22, whatever it holds, is now unknown information.
-    let mut unusual = current;
-    unusual[0] += 1;
-    unusual.extend_from_slice(&[22, 0x61, b'x']);
-    assert_eq!(decode(&unusual), decode(&former));
-    unusual.push(0);
-    assert_eq!(decode(&unusual), Err(Error::TrailingCbor));
+fn receive(frame: &str) -> Message {
+    let ReceiveStatus::Complete(msg) = UrReassembler::new_for(UrMessageType::Account)
+        .receive(frame, Duration::ZERO)
+        .unwrap()
+    else {
+        panic!("single frame did not complete")
+    };
+    msg
 }
 
 fn account(message: Message) -> AccountExport {
@@ -251,7 +240,10 @@ fn binding_digest_covers_the_canonical_value_without_either_field_tag() {
 fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
     let with_keys = paired_fixture();
     let current = fixture("testnet");
-    let frame = ur::encode(&with_keys, UrMessageType::Account.as_str());
+    let frame = UrFragmentEncoder::for_account(&decode(&with_keys).unwrap())
+        .unwrap()
+        .next_fragment()
+        .unwrap();
     let mut receiver = UrReassembler::new_for(UrMessageType::Account);
     let ReceiveStatus::Complete(Message::AccountExport(received)) =
         receiver.receive(&frame, Duration::ZERO).unwrap()
@@ -318,7 +310,7 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
                 UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &bytes, 100)
                     .unwrap();
             assert_eq!(
-                ur::decode(&encoder.next_fragment().unwrap()).unwrap().1,
+                receive(&encoder.next_fragment().unwrap()).encode().unwrap(),
                 bytes
             );
         }
@@ -452,7 +444,7 @@ fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
     let message = decode(&bytes).unwrap();
     let mut default = UrFragmentEncoder::for_account(&message).unwrap();
     let single = default.next_fragment().unwrap();
-    assert_eq!(single, ur::encode(&bytes, UrMessageType::Account.as_str()));
+    assert!(receive(&single).encode().unwrap() == bytes);
 
     let collect = |mut encoder: UrFragmentEncoder| {
         (0..encoder.fragment_count())
@@ -475,19 +467,29 @@ fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
                     ReceiveStatus::Incomplete { .. }
                 ));
             }
+            let retained = partial * 8 / other.len();
             for (index, frame) in target.iter().enumerate() {
+                let end = (index + 1) * 8 / target.len();
                 let result = receiver.receive(frame, Duration::ZERO).unwrap();
-                if index + 1 == target.len() {
+                if end == 8 {
                     let ReceiveStatus::Complete(actual) = result else {
                         panic!("account did not complete")
                     };
-                    assert_eq!(actual.encode().unwrap(), bytes);
+                    assert!(actual.encode().unwrap() == bytes);
+                } else if end <= retained {
+                    assert_eq!(
+                        result,
+                        ReceiveStatus::Duplicate {
+                            unique_fragments: retained,
+                            expected_fragments: 8
+                        }
+                    );
                 } else {
                     assert_eq!(
                         result,
                         ReceiveStatus::Incomplete {
-                            unique_fragments: index + 1,
-                            expected_fragments: target.len() as u32,
+                            unique_fragments: end,
+                            expected_fragments: 8
                         }
                     );
                 }
@@ -495,10 +497,9 @@ fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
         }
         let mut receiver = UrReassembler::new_for(UrMessageType::Account);
         receiver.receive(&target[0], Duration::ZERO).unwrap();
-        let ReceiveStatus::Complete(completed) = receiver.receive(&single, Duration::ZERO).unwrap()
-        else {
-            panic!("single-frame account must complete");
-        };
-        assert_eq!(completed, message);
+        assert_eq!(
+            receiver.receive(&single, Duration::ZERO),
+            Err(Error::MixedSession)
+        );
     }
 }

@@ -453,7 +453,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 self.assertEqual(carrier["urType"], "vv-round-request")
                 self.assertEqual(len(carrier["frames"]), count)
                 for frame in carrier["frames"]:
-                    self.assertTrue(frame.startswith("ur:vv-round-request/"))
+                    self.assertTrue(frame.startswith("VQ:08011004"))
                     self.assertLessEqual(len(frame.encode("ascii")), 4096)
             review_bytes = (fixture / "expected-review-oracle.json").read_bytes()
             self.assertEqual(hashlib.sha256(review_bytes).hexdigest(), expected["reviewOracleSha256"])

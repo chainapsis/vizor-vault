@@ -343,7 +343,7 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
     let text = std::str::from_utf8(bytes)
         .context("account input is neither canonical CBOR nor UTF-8 QR text")?
         .trim();
-    if !text.starts_with('[') && !text.starts_with("ur:") && !text.contains('\n') {
+    if !text.starts_with('[') && !text.starts_with("VQ:") && !text.contains('\n') {
         let params = network_params(expected_network);
         UnifiedFullViewingKey::decode(&params, text)
             .map_err(|error| anyhow::anyhow!("decode raw account UFVK: {error}"))?;
@@ -825,7 +825,7 @@ fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, 
     ensure!(
         frames.iter().map(String::len).sum::<usize>()
             <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-        "request cumulative UR limit"
+        "request cumulative bridge limit"
     );
     ensure!(
         frames
@@ -833,7 +833,7 @@ fn request_frames(request: &SigningRoundRequest) -> Result<(Vec<String>, usize, 
             .collect::<std::collections::HashSet<_>>()
             .len()
             == frames.len(),
-        "finite request cycle contains duplicate UR text"
+        "finite request cycle contains duplicate QR frames"
     );
     let mut reassembler = SigningRoundRequestReassembler::new();
     let mut completed = None;

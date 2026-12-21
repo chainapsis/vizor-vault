@@ -10,18 +10,37 @@ fn shared_combined_pczt_and_child_vectors_keep_resource_status() {
     let mut checked = 0;
     for line in fixture.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<_> = line.split('\t').collect();
-        assert_eq!(fields.len(), 7);
+        assert_eq!(fields.len(), 5);
         if !matches!(fields[1], "combined_pczt" | "children") {
             continue;
         }
-        let body = hex::decode(fields[6]).unwrap();
+        let body = hex::decode(fields[4]).unwrap();
         let result = SigningRoundRequest::decode(&body);
-        if fields[4] == "complete" {
-            assert!(result.is_ok(), "{}", fields[0]);
+        if fields[3] == "complete" {
+            let request = result.unwrap();
+            let mut tx =
+                vault_protocol::UrFragmentEncoder::for_signing_round_request(&request, 600)
+                    .unwrap();
+            let mut rx =
+                vault_protocol::signing_round::SigningRoundRequestReassembler::new_untimed();
+            let count = tx.fragment_count();
+            for n in 1..=count {
+                let frame = tx.next_fragment().unwrap();
+                let received = rx.receive(&frame, std::time::Duration::ZERO).unwrap();
+                assert_eq!(
+                    matches!(
+                        received,
+                        vault_protocol::signing_round::SigningRoundRequestReceiveStatus::Complete(
+                            _
+                        )
+                    ),
+                    n == count
+                );
+            }
         } else {
-            assert_eq!(fields[4], "resource_limit");
+            assert_eq!(fields[3], "resource_limit");
             assert_eq!(
-                map_receive("ur:vv-round-request/", result.unwrap_err()),
+                map_intake_transport(result.unwrap_err()),
                 VaultNativeStatus::ResourceLimit,
                 "{}",
                 fields[0]

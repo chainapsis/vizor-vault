@@ -55,7 +55,7 @@ fn check_geometry(
     assert_eq!(expected["canonical_bytes"], geometry.canonical_bytes);
     assert_eq!(expected["fragment_count"], geometry.fragment_count);
     assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
-    assert_eq!(frames, [bytes.div_ceil(300), bytes.div_ceil(600)]);
+    assert!(frames[0] >= frames[1] && frames[1] > 0);
     let review_bytes = serde_json::to_vec(review).unwrap().len();
     assert!(review_bytes <= crate::MAX_OUTPUT_BYTES);
     println!(
@@ -89,10 +89,21 @@ fn check_round(name: &str, request: SigningRoundRequest, review: &Value) {
     for child in decoded.children() {
         assert!(pczt::Pczt::parse(child.request().pczt()).is_ok());
     }
-    let frames = [300, 600].map(|piece| {
-        UrFragmentEncoder::for_signing_round_request(&decoded, piece)
-            .unwrap()
-            .fragment_count()
+    let frames = [420, 882].map(|piece| {
+        let encoder = UrFragmentEncoder::for_signing_round_request(&decoded, piece).unwrap();
+        let frame =
+            vault_protocol::qr_frame_bytes(&encoder.fragment_with_sequence(1).unwrap()).unwrap();
+        // Read Frame.message_length independently of the encoder's splitting algorithm.
+        assert_eq!(frame[4], 24);
+        let mut length = 0usize;
+        for (shift, b) in [0, 7, 14].into_iter().zip(&frame[5..]) {
+            length |= usize::from(b & 127) << shift;
+            if b & 128 == 0 {
+                break;
+            }
+        }
+        assert_eq!(encoder.fragment_count(), length.div_ceil(piece));
+        encoder.fragment_count()
     });
     let members = review["content"]["members"].as_array().unwrap();
     let items = members

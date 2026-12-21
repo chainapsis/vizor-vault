@@ -7,16 +7,16 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 258,
       "frames": "at-source-limit/frames.json",
-      "framesSha256": "da3be7ba22ce1e0ff99471c5c2b200468a266c80c4bb7faee2ec304a824e0b08",
+      "framesSha256": "f63b43a5353ad5b24b105e8342c9d76915eef3470d0a409ab2cac3a57f7b78bd",
       "primarySourceParts": 256
     },
     {
       "appAdmission": "transport_limit",
       "case": "over-source-limit",
       "firstFrameRejects": true,
-      "fragmentDataBytes": 257,
+      "fragmentDataBytes": 258,
       "frames": "over-source-limit/frames.json",
-      "framesSha256": "062d40548b92461fcd2ddb4044ed5991d2052645f8e1423948f5b31bdec3ee16",
+      "framesSha256": "a49f770c1e3c0017717c913fbdf37b43d7a55beea21b5d5b13c1232dcde25e9c",
       "primarySourceParts": 257
     },
     {
@@ -25,7 +25,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 800,
       "frames": "recovery-request/frames.json",
-      "framesSha256": "af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7",
+      "framesSha256": "74b9c09acfcb02e13f0f0ac4d4aed573a09f3ad18c4ddac248be7dfef186b19e",
       "primarySourceParts": 83
     }
   ],
@@ -39,7 +39,7 @@
   "requestBytes": 66025,
   "requestSha256": "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263",
   "requiredSignatures": 94,
-  "reviewOracleSha256": "662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d",
+  "reviewOracleSha256": "6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a",
   "sameCanonicalRequestForEveryCarrier": true,
   "schema": "seal.source-part-boundary-fixtures.v2",
   "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",

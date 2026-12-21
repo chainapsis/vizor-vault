@@ -139,8 +139,8 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let (_, signed, original) = vault_test_host::pq_wallet::pq16_fixture().unwrap();
     let r = round(&c, &[&original.pczt]);
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
-    let projected = checked.response_projection(600).unwrap();
-    assert_eq!(projected.fragment_count(), 209);
+    let projected = checked.response_projection(882).unwrap();
+    assert_eq!(projected.fragment_count(), 142);
     let signatures = signed.children()[0].signatures().to_vec();
     let member = || {
         c.validate_member(p, r.children()[0].request(), SpendScope::Single)
@@ -184,17 +184,17 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let mut body = response.encode().unwrap();
     assert_eq!(body.len(), projected.canonical_bytes());
     let encoder =
-        vault_protocol::UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
+        vault_protocol::UrFragmentEncoder::for_signing_round_response(&response, 882).unwrap();
     let mut ordinary = SigningRoundResponseReassembler::for_pending_untimed(false);
     let mut wide = SigningRoundResponseReassembler::for_pending_untimed(true);
     let now = std::time::Duration::ZERO;
-    for n in 1..=209 {
+    for n in 1..=142 {
         let frame = Zeroizing::new(encoder.fragment_with_sequence(n).unwrap());
         if n == 1 {
             assert!(ordinary.receive(&frame, now).is_err());
         }
         let result = wide.receive(&frame, now).unwrap();
-        if n == 209 {
+        if n == 142 {
             assert!(matches!(result,SigningRoundResponseReceiveStatus::Complete(r) if *r==response))
         }
     }
@@ -414,7 +414,7 @@ fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
         let r = round(&c, &[a, b]);
         let checked = prepare_request(&c, p, r, l).unwrap();
         assert_eq!(
-            checked.response_projection(600).unwrap().canonical_bytes(),
+            checked.response_projection(882).unwrap().canonical_bytes(),
             if count == 1 { 8034 } else { 125304 }
         );
         assert_eq!(
@@ -458,8 +458,8 @@ fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
         );
         if count == 16 {
             assert_eq!(
-                checked.response_projection(600).unwrap().fragment_count(),
-                209
+                checked.response_projection(882).unwrap().fragment_count(),
+                143
             );
         }
         let r = round(&c, &[a, b]);
@@ -540,7 +540,7 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     let mut body = response.encode().unwrap();
     assert_eq!(
         body.len(),
-        checked.response_projection(600).unwrap().canonical_bytes()
+        checked.response_projection(882).unwrap().canonical_bytes()
     );
     assert_eq!(
         response.limit(),

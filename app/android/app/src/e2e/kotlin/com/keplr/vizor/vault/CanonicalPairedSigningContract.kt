@@ -64,7 +64,6 @@ internal class CanonicalPairedSigningContract private constructor(
         private val namespacePattern = Regex("^[a-f0-9]{32}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
         private val gitPattern = Regex("^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
-        private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_CONTROL_BYTES = 512 * 1024L
         private const val MAX_REQUEST_BYTES = 64 * 1024L
 
@@ -127,20 +126,13 @@ internal class CanonicalPairedSigningContract private constructor(
             require(source == profile.requestSource) { "invalid_request_source" }
         }
 
-        internal fun validatePrimaryCycle(frames: List<String>): List<String> {
+        internal fun validatePrimaryCycle(frames: List<String>, kind: Int = 4): List<String> {
             require(frames.size in 1..128) { "invalid_frame_count" }
             frames.forEachIndexed { index, frame ->
-                require(frame.length in 1..4096) { "invalid_ur_frame" }
-                val match = multipartUrPattern.matchEntire(frame) ?: error("invalid_ur_frame")
-                require(match.groupValues[1].toIntOrNull() == index + 1) {
-                    "invalid_ur_frame_order"
+                require(E2ECameraFixturePolicy.isSourceFrame(frame, kind, index + 1, frames.size)) {
+                    "invalid_primary_frame"
                 }
-                require(match.groupValues[2].toIntOrNull() == frames.size) {
-                    "invalid_ur_frame_count"
-                }
-                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
             }
-            require(frames.toSet().size == frames.size) { "duplicate_ur_frame" }
             return frames.toList()
         }
 
@@ -395,7 +387,7 @@ internal class CanonicalPairedSigningContract private constructor(
         authenticationEventDelta: Int,
     ): Long {
         val frames = List(decodedFrames.length()) { index -> decodedFrames.getString(index) }
-        validatePrimaryCycle(frames)
+        validatePrimaryCycle(frames, kind = 5)
         require(pixelEvidence.getInt("frameCount") == frames.size &&
             pixelEvidence.getBoolean("matchesNativeMatrixFragments")) { "invalid_pixel_evidence" }
         return atomicJson(

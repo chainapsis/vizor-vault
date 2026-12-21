@@ -669,7 +669,7 @@ fn scan_frame_inner(
             )
         }
         RoundReceived::Complete(request) => {
-            context.progress = completed_progress(context.progress)?;
+            context.progress = completed_progress(context.progress);
             let request_identity = RoundRequestIdentity::from_request(&request)?;
             (
                 RoundScanFrameStatus::RequestReady {

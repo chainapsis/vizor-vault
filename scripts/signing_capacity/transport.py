@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 
-REQUESTS = ("vv-round-request",)
-RESPONSES = ("vv-round-response",)
-WIDE, MOBILE = 600, 300
-BODY, PARTS, UNIQUE, SEQUENCE = 131072, 256, 512, 1024
+REQUEST, RESPONSE = 4, 5
+WIDE, MOBILE = 882, 420
+BODY, PARTS, UNIQUE = 131072, 256, 512
 ATTEMPTS, TEXT, INTERVAL_MS = 1024, 1572864, 167
 DATA_LIMIT, FRAME_LIMIT = 1536, 4096
+QR_LIMIT = 997  # One Byte segment at version 25, EC level M, 117 modules.
 COARSE_LIMIT = 128
-COARSE = (200, 100)
 
 
 def ceil_div(n, d):
@@ -17,176 +16,166 @@ def ceil_div(n, d):
 
 
 def width(x):
+    """Canonical local CBOR, for SDK admission and response scheduling."""
     if type(x) is not int or not 0 <= x <= 0xffffffff:
         raise ValueError("u32")
     return 1 if x < 24 else 2 if x < 256 else 3 if x < 65536 else 5
 
 
-def density(family, narrow):
-    if family in REQUESTS:
-        return MOBILE if narrow else WIDE
-    if family in RESPONSES:
-        return WIDE
-    raise ValueError("outside signing profile")
+def varint(x):
+    if type(x) is not int or not 0 <= x <= 0xffffffff:
+        raise ValueError("u32")
+    return max(1, ceil_div(x.bit_length(), 7))
 
 
 def fits(size, piece):
     return 0 < size <= BODY and ceil_div(size, piece) <= PARTS
 
 
-def check_header(size, count, chunk, sequence):
-    """Multipart framing only. Sender density is checked separately."""
-    if not 1 <= sequence <= SEQUENCE:
-        raise ValueError("sequence")
-    if not 1 <= count <= PARTS:
-        raise ValueError("source parts")
+def shard_size(size, k):
+    # Even lengths are required by GF(2^16).
+    return 2 * ceil_div(size, 2 * k)
+
+
+def check_header(size, k, payload, first):
     if not 1 <= size <= BODY:
         raise ValueError("body")
-    if not 1 <= chunk <= DATA_LIMIT:
+    if not 1 <= k <= min(PARTS, ceil_div(size, 2)):
+        raise ValueError("source parts")
+    if not 1 <= payload <= DATA_LIMIT:
         raise ValueError("data")
-    if not (count - 1) * chunk < size <= count * chunk:
+    packing, extra = divmod(payload, shard_size(size, k))
+    if extra:
         raise ValueError("padding")
+    if (not 0 <= first < 2 * k or first % k + packing > k
+            or (k == 1 and first != 0)):
+        raise ValueError("row")
+
+
+def frame_size(size, k, packing, first):
+    """Exact QR bytes. Eight one-byte tags, version, kind and two fixed32s."""
+    payload = shard_size(size, k) * packing
+    check_header(size, k, payload, first)
+    return 18 + varint(size) + varint(k) + varint(first) + varint(payload) + payload
 
 
 class Intake:
-    """One simulated scan. Duplicate callbacks still cost attempts and text."""
+    """One simulated scan. Track row identities across changes in packing."""
 
-    def __init__(self, family):
-        density(family, False)
+    def __init__(self, family, k):
         self.family = family
+        self.k = k
         self.seen = set()
-        self.attempts = self.text = 0
+        self.attempts = self.text = self.unique = 0
 
-    def charge(self, family, geometry, sequence, text):
+    def charge(self, family, first, packing, text):
         if family != self.family:
             raise ValueError("family")
-        if not 1 <= sequence <= SEQUENCE:
-            raise ValueError("sequence")
         if not 1 <= text <= FRAME_LIMIT:
             raise ValueError("frame")
         if self.attempts >= ATTEMPTS:
             raise ValueError("attempts")
         if self.text + text > TEXT:
             raise ValueError("text")
-        identity = (geometry, sequence)
-        if len(self.seen) == UNIQUE and identity not in self.seen:
-            raise ValueError("unique")
+        rows = set(range(first, first + packing))
+        if (not rows or first < 0 or first >= 2 * self.k
+                or first % self.k + packing > self.k or (self.k == 1 and first)):
+            raise ValueError("row")
         self.attempts += 1
         self.text += text
-        self.seen.add(identity)
+        if rows - self.seen:
+            self.unique += 1
+            self.seen.update(rows)
 
-
-def text_bound(family, size, count, sequence=SEQUENCE, crc=0xffffffff):
-    """UR ASCII length, exact with actual sequence and CRC, otherwise a bound."""
-    if count == 1:
-        return len("ur:/") + len(family) + 2 * (size + 4)
-    chunk = ceil_div(size, count)
-    overhead = 1 + sum(map(width, (sequence, count, size, crc, chunk)))
-    return len(f"ur:{family}/{sequence}-{count}/") + 2 * (overhead + chunk + 4)
-
-
-def request_slots(k):
-    return 1 if k == 1 else k + min(k, UNIQUE - k)
+    @property
+    def progress(self):
+        return min(len(self.seen), self.k)
 
 
 @dataclass(frozen=True)
 class Schedule:
+    # Each density has its own playback cycle. Reducing packing keeps k fixed.
     k: int
-    coarse: tuple
-    interval: int
-    groups: int
-    raw: int
+    packing: int
+
+    @property
+    def primary(self):
+        return self.k // self.packing
 
     @property
     def slots(self):
-        return self.k + sum(self.coarse) + self.interval * self.groups
+        return 1 if self.primary == 1 else 2 * self.primary
 
     @property
-    def unique(self):
-        return self.slots - self.groups
+    def coarse(self):
+        return Schedule(self.k, 1) if self.packing > 1 else None
 
     def sample(self):
-        return dict(k=self.k, c=sum(self.coarse), m=self.interval, g=self.groups,
-                    total=self.slots, unique=self.unique, raw=self.raw)
+        return dict(sourceRows=self.k, packing=self.packing, primary=self.primary,
+                    slots=self.slots, coarseSlots=self.coarse.slots if self.coarse else 0)
 
     def frames(self):
-        """Stress sparse sequence IDs up to 1024. No fountain degree simulation."""
-        for seq in range(1, self.k + 1):
-            yield self.k, seq
-        repair = SEQUENCE
-        for group in range(self.groups):
-            yield self.k, group % self.k + 1
-            for _ in range(self.interval - 1):
-                yield self.k, repair
-                repair -= 1
-        for count in self.coarse:
-            for seq in range(1, count + 1):
-                yield count, seq
+        for slot in range(self.slots):
+            yield slot * self.packing, self.packing
+
+    def largest(self, wire_bytes):
+        return frame_size(wire_bytes, self.k, self.packing, (self.slots - 1) * self.packing)
 
 
-def response_schedule(size):
-    if not fits(size, WIDE):
+def request_schedule(wire_bytes, piece):
+    if piece not in (MOBILE, WIDE) or not fits(wire_bytes, piece):
+        raise ValueError("request")
+    count = ceil_div(wire_bytes, piece)
+    packing = 2 if 1 < count <= PARTS // 2 else 1
+    return Schedule(count * packing, packing)
+
+
+def response_schedule(canonical_bytes):
+    if not 1 <= canonical_bytes <= BODY:
         raise ValueError("response")
-    k = ceil_div(size, WIDE)
-    coarse = []
-    previous = k
-    for piece in COARSE:
-        count = ceil_div(size, piece)
-        if count > COARSE_LIMIT:
-            break
-        if count > previous:
-            coarse.append(count)
-            previous = count
-    base = k + sum(coarse)
-    m = max(2, (2 * k + 7) // 14)
-    raw_groups = min(UNIQUE - base, SEQUENCE - k) // (m - 1) if k > 1 else 0
-    groups = min(raw_groups, (ATTEMPTS // 2 - base) // m)
-    if groups < 0:
-        raise ValueError("base cycles exceed budget")
-    return Schedule(k, tuple(coarse), m, groups, base + raw_groups * m)
+    count = ceil_div(canonical_bytes, WIDE)
+    packing = 2 if count * 2 <= COARSE_LIMIT else 1
+    return Schedule(count * packing, packing)
 
 
 def sweep():
-    """Check every admitted length. Enumerate each distinct schedule once."""
+    """Check every length and both playback options, with two full cycles."""
     checked = set()
-    unsafe = max_raw = max_slots = max_text = 0
+    max_slots = max_text = max_bytes = 0
+
+    def check(schedule, size):
+        nonlocal max_slots, max_text, max_bytes
+        for s in (schedule, schedule.coarse):
+            if s is None:
+                continue
+            raw = s.largest(size)
+            bridge = 3 + 2 * raw
+            total = 2 * s.slots * bridge
+            if raw > QR_LIMIT or bridge > FRAME_LIMIT or total > TEXT:
+                raise AssertionError((size, s))
+            max_slots = max(max_slots, s.slots)
+            max_bytes = max(max_bytes, raw)
+            max_text = max(max_text, total)
+            if s not in checked:
+                frames = list(s.frames())
+                if (len(set(frames)) != s.slots or s.slots > UNIQUE
+                        or 2 * s.slots > ATTEMPTS):
+                    raise AssertionError((size, s))
+                checked.add(s)
+
     requests = {}
     for piece in (WIDE, MOBILE):
         limit = min(BODY, PARTS * piece)
         for size in range(1, limit + 1):
-            k = ceil_div(size, piece)
-            slots = request_slots(k)
-            frame = text_bound(REQUESTS[0], size, k)
-            check_header(size, k, ceil_div(size, k), slots)
-            if (slots > UNIQUE or 2 * slots > ATTEMPTS or frame > FRAME_LIMIT
-                    or 2 * slots * frame > TEXT):
-                raise AssertionError((piece, size))
-        requests[piece] = dict(lengths=limit, originals=k, slots=slots,
-                               primaryMs=k * INTERVAL_MS)
-    for size in range(1, BODY + 1):
-        s = response_schedule(size)
-        unsafe += 2 * s.raw > ATTEMPTS
-        max_raw = max(max_raw, s.raw)
-        max_slots = max(max_slots, s.slots)
-        bound = 0
-        for count in (s.k, *s.coarse):
-            check_header(size, count, ceil_div(size, count), SEQUENCE)
-            bound = max(bound, text_bound(RESPONSES[0], size, count))
-        max_text = max(max_text, 2 * s.slots * bound)
-        if bound > FRAME_LIMIT or 2 * s.slots * bound > TEXT:
-            raise AssertionError(size)
-        if s in checked:
-            continue
-        checked.add(s)
-        frames = list(s.frames())
-        if (len(frames) != s.slots or len(set(frames)) != s.unique
-                or s.unique > UNIQUE or 2 * s.slots > ATTEMPTS
-                or any(not 1 <= seq <= SEQUENCE for _, seq in frames)):
-            raise AssertionError(size)
-        if (s.k > 1 and s.unique + s.interval - 1 <= UNIQUE
-                and s.k + (s.groups + 1) * (s.interval - 1) <= SEQUENCE
-                and 2 * (s.slots + s.interval) <= ATTEMPTS):
-            raise AssertionError(("incomplete group allocation", size))
-    return dict(requests=requests, lengths=BODY, schedules=len(checked),
-                unsafeLengths=unsafe, maxUnsafeSlots=max_raw,
-                maxSlots=max_slots, maxTwoLoopTextBound=max_text)
+            schedule = request_schedule(size, piece)
+            check(schedule, size)
+        requests[piece] = dict(lengths=limit, **schedule.sample())
+    # Responses use the canonical local length to select their geometry.
+    # Allow six extra wire bytes per member for nested and packed field
+    # headers. Each member contains at least one signature (70 local bytes).
+    # Even an otherwise empty single-frame response requires two GF16 rows.
+    for size in range(3, BODY + 1):
+        wire_bound = min(BODY, size + 6 * min(64, size // 70))
+        check(response_schedule(size), wire_bound)
+    return dict(requests=requests, responseLengths=BODY - 2, schedules=len(checked),
+                maxSlots=max_slots, maxFrameBytes=max_bytes, maxTwoLoopTextBound=max_text)

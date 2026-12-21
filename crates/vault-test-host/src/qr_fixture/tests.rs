@@ -45,7 +45,7 @@ fn signing_round_qr_fixture_preserves_the_frozen_request() {
     let mut complete = None;
     for (index, frame) in value["frames"].as_array().unwrap().iter().enumerate() {
         let fragment = frame.as_str().unwrap();
-        assert!(fragment.starts_with("ur:vv-round-request/"));
+        assert!(fragment.starts_with("VQ:08011004"));
         if let ReceiveStatus::Complete(message) = decoder
             .receive(fragment, Duration::from_millis(index as u64))
             .unwrap()
@@ -90,20 +90,17 @@ fn companion_account_vectors_reproduce_both_public_accounts() {
             case["envelope_sha256"],
             hex::encode(crate::fixture::sha256(original))
         );
-        assert_eq!(case["ur_type"], UrMessageType::Account.as_str());
+        assert_eq!(case["kind"], UrMessageType::Account as u32);
         assert!(case.get("fragment_data_bytes").is_none());
         assert!(case.get("primary_frames").is_none());
-        assert!(case.get("fountain_frames").is_none());
-        let single_ur = case["single_ur"].as_str().unwrap();
-        assert_eq!(
-            vault_protocol::ur_message_type(single_ur),
-            UrMessageType::Account
-        );
+        let raw = hex::decode(case["frame_hex"].as_str().unwrap()).unwrap();
+        let frame = vault_protocol::qr_frame_text(&raw).unwrap();
+        assert_eq!(vault_protocol::ur_message_type(&frame), UrMessageType::Account);
         let mut receiver = UrReassembler::new_for(UrMessageType::Account);
         let ReceiveStatus::Complete(message) =
-            receiver.receive(single_ur, Duration::ZERO).unwrap()
+            receiver.receive(&frame, Duration::ZERO).unwrap()
         else {
-            panic!("single account UR must complete immediately")
+            panic!("single account QR must complete immediately")
         };
         assert_eq!(message.encode().unwrap(), original);
     }
@@ -509,7 +506,7 @@ fn generated_frames_reassemble_exact_frozen_request_and_have_white_quiet_zone() 
             };
             assert_eq!(message.encode().unwrap(), REQUEST);
         }
-        let code = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M).unwrap();
+        let code = crate::binary_qr::render(frame).unwrap();
         let pgm = fs::read(destination.path().join(format!("frame-{index:03}.pgm"))).unwrap();
         let width = (code.width() + 2 * QUIET) * SCALE;
         let header = format!("P5\n{width} {width}\n255\n");
@@ -653,16 +650,13 @@ fn protected_vault_account_fixture_matches_native_primary_cycle() {
     let mut native =
         UrFragmentEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
     for frame in frames {
-        assert_eq!(
-            frame.as_str().unwrap(),
-            native.next_fragment().unwrap().to_ascii_uppercase()
-        );
+        assert_eq!(frame.as_str().unwrap(), native.next_fragment().unwrap());
     }
     verify_vault_account_context_frames(&path, &expected).unwrap();
 }
 
 #[test]
-fn protected_vault_account_fixture_uses_native_qr_case() {
+fn protected_vault_account_fixture_uses_binary_header() {
     let directory = tempfile::tempdir().unwrap();
     write_vault_account_context_fixture(directory.path()).unwrap();
     let manifest: serde_json::Value =
@@ -670,8 +664,8 @@ fn protected_vault_account_fixture_uses_native_qr_case() {
     for frame in manifest["frames"].as_array().unwrap() {
         let frame = frame.as_str().unwrap();
         assert!(
-            frame == frame.to_ascii_uppercase(),
-            "native QR matrices encode uppercase UR text"
+            frame.starts_with("VQ:08011001"),
+            "native account QR frame header"
         );
     }
 }

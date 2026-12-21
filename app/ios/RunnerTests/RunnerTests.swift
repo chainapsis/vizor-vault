@@ -1,4 +1,5 @@
 import Flutter
+import CoreImage
 import LocalAuthentication
 import Security
 import UIKit
@@ -6,6 +7,26 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testByteSegmentsPreserveBinaryWithoutReadingText() throws {
+    for version in [4, 10] {
+      var payload: [UInt8] = [0x40, 0x70, 0x80, 0x11, 0x00, 0x40, 0x0f, 0xf8, 0x00]
+      if version == 10 { payload.insert(0, at: 1) }
+      func read(_ data: [UInt8]) throws -> IOSQrPayload? {
+        let descriptor = try XCTUnwrap(CIQRCodeDescriptor(
+          payload: Data(data), symbolVersion: version, maskPattern: 0, errorCorrectionLevel: .levelM))
+        return IOSQrPayload.read(descriptor, text: nil)
+      }
+      let frame = try XCTUnwrap(read(payload))
+      XCTAssertEqual(frame.withBytes { String(decoding: $0, as: UTF8.self) }, "VQ:0801100400ff80")
+      XCTAssertNil(try read(Array(payload.dropLast())))
+      payload[payload.count - 1] = 4
+      XCTAssertNil(try read(payload))
+    }
+    XCTAssertNil(IOSQrPayload.read(nil, text: "VQ:0801100400ff80"))
+    XCTAssertNil(IOSQrPayload.read(nil, text: "vq:0801100400ff80"))
+    XCTAssertNotNil(IOSQrPayload.read(nil, text: "u1test"))
+  }
+
   func testCleanExtraWordRetirementDoesNotReportStorageFailure() {
     XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_CLOSED), .cancelled)
     XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_ABSENT), .cancelled)
@@ -121,7 +142,7 @@ class RunnerTests: XCTestCase {
     var stops = 0
     let coordinator = IOSQrFrameCoordinator(
       submit: { fragment, completion in
-        submitted.append(fragment)
+        submitted.append(fragment.withBytes { String(decoding: $0, as: UTF8.self) })
         completions.append(completion)
       },
       deliver: { claim, delivered in
@@ -135,17 +156,17 @@ class RunnerTests: XCTestCase {
       stopAddress: { $0() }
     )
 
-    coordinator.receive("ur:bytes/first") { releases += 1 }
-    coordinator.receive("ur:bytes/dropped") { releases += 1 }
-    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    coordinator.receive(IOSQrPayload(bridge: "first")) { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "dropped")) { releases += 1 }
+    XCTAssertEqual(submitted, ["first"])
     XCTAssertEqual(releases, 1)
     completions.removeFirst()(Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"incomplete","uniqueFragments":1,"expectedFragments":2}"#.utf8), 7)
     XCTAssertEqual(emitted.count, 1)
     XCTAssertTrue(deliveredClaims.isEmpty)
 
     XCTAssertTrue(coordinator.resumeTransferred(), "Foreground resume preserves an outstanding frame acknowledgment")
-    coordinator.receive("ur:bytes/dropped-before-delivery-ack") { releases += 1 }
-    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    coordinator.receive(IOSQrPayload(bridge: "dropped-before-delivery-ack")) { releases += 1 }
+    XCTAssertEqual(submitted, ["first"])
     XCTAssertEqual(releases, 2)
     deliveryCompletions.removeFirst()()
     XCTAssertEqual(deliveredClaims.count, 1)
@@ -153,8 +174,8 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveredClaims[0].1, true)
     XCTAssertEqual(releases, 3)
 
-    coordinator.receive("ur:bytes/second") { releases += 1 }
-    XCTAssertEqual(submitted, ["ur:bytes/first", "ur:bytes/second"])
+    coordinator.receive(IOSQrPayload(bridge: "second")) { releases += 1 }
+    XCTAssertEqual(submitted, ["first", "second"])
     XCTAssertEqual(stops, 0)
   }
 
@@ -173,9 +194,9 @@ class RunnerTests: XCTestCase {
       stopAddress: { $0() }
     )
 
-    coordinator.receive("ur:bytes/final")
+    coordinator.receive(IOSQrPayload(bridge: "final"))
     completions.removeFirst()(finalResponse, 1)
-    coordinator.receive("ur:bytes/ignored")
+    coordinator.receive(IOSQrPayload(bridge: "ignored"))
     XCTAssertEqual(emitted.count, 1)
     XCTAssertEqual(emitted[0], finalResponse)
     XCTAssertEqual(stops, 1)
@@ -190,7 +211,7 @@ class RunnerTests: XCTestCase {
       stopAddress: { $0() }
     )
     var lateReleases = 0
-    lateCoordinator.receive("ur:bytes/late") { lateReleases += 1 }
+    lateCoordinator.receive(IOSQrPayload(bridge: "late")) { lateReleases += 1 }
     lateCoordinator.invalidate()
     XCTAssertEqual(lateReleases, 1)
     completions.removeFirst()(finalResponse, 2)
@@ -207,7 +228,7 @@ class RunnerTests: XCTestCase {
     let coordinator = IOSQrFrameCoordinator(submit: { _, done in done(accepted, 1) },
       emit: { _, done in deliveries += 1; done() }, stop: { XCTFail("Address needs acknowledged stop") },
       stopAddress: { finishStop = $0 })
-    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "plain-public-address")) { releases += 1 }
     XCTAssertEqual(releases, 1)
     XCTAssertEqual(deliveries, 0)
     finishStop?()
@@ -222,7 +243,7 @@ class RunnerTests: XCTestCase {
     var deliveries = 0, releases = 0
     let coordinator = IOSQrFrameCoordinator(submit: { _, done in done(accepted, 1) },
       emit: { _, _ in deliveries += 1 }, stop: {}, stopAddress: { finishStop = $0 })
-    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "plain-public-address")) { releases += 1 }
     coordinator.invalidate()
     finishStop?()
     XCTAssertEqual(releases, 1)
@@ -240,7 +261,7 @@ class RunnerTests: XCTestCase {
       emit: { _, _ in deliveries += 1 },
       stop: { XCTFail("Address needs acknowledged physical stop") },
       stopAddress: { finishStop = $0 })
-    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "plain-public-address")) { releases += 1 }
     XCTAssertEqual(releases, 1)
     XCTAssertEqual(deliveries, 0)
     // A failed physical close invalidates the coordinator instead of completing
@@ -261,7 +282,7 @@ class RunnerTests: XCTestCase {
       emit: { _, done in deliveries += 1; done() },
       stop: { XCTFail("Address needs acknowledged physical stop") },
       stopAddress: { finishStop = $0 })
-    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "plain-public-address")) { releases += 1 }
     XCTAssertEqual(releases, 1)
     // The native cancel path does not invalidate the frame coordinator while
     // the terminal physical close is still pending.
@@ -285,7 +306,7 @@ class RunnerTests: XCTestCase {
       stopAddress: { _ in XCTFail("Shared spend must not use address stop") },
       stopSharedSpend: { finishStop = $0 }
     )
-    coordinator.receive("ur:bytes/shared-spend") { releases += 1 }
+    coordinator.receive(IOSQrPayload(bridge: "shared-spend")) { releases += 1 }
     XCTAssertEqual(releases, 1)
     XCTAssertEqual(deliveries, 0)
     finishStop?()
@@ -307,7 +328,7 @@ class RunnerTests: XCTestCase {
       stopAddress: { _ in },
       stopUnified: { finishFence = $0 }
     )
-    coordinator.receive("ur:bytes/unified")
+    coordinator.receive(IOSQrPayload(bridge: "unified"))
     XCTAssertFalse(coordinator.canResumeTransferred)
     XCTAssertFalse(coordinator.resumeTransferred())
     finishFence?()

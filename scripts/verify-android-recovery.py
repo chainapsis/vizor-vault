@@ -64,7 +64,9 @@ def write_account_qr_captures(raw, qr_output):
         raise RuntimeError("Protected account-context fixture exceeds its source bounds")
     for index, frame in enumerate(account_frames, 1):
         if not isinstance(frame, str) or len(frame) > 2048 or \
-                not frame.startswith(f"UR:VV-ACCOUNT/{index}-2/"):
+                not re.fullmatch(
+                    rf"vq:0801100118(?:[89a-f][0-9a-f])?[0-7][0-9a-f]25[0-9a-f]{{8}}2808300{4*(index-1)}3a(?:[0-9a-f]{{2}})+",
+                    frame, re.IGNORECASE):
             raise RuntimeError("Account fixture does not match the native primary frames")
     captures = set(re.findall(r"^INSTRUMENTATION_STATUS: accountQr([0-9]+)Part=", raw, re.MULTILINE))
     if captures != {"1", "2"}:

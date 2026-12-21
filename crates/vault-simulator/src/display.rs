@@ -1,4 +1,4 @@
-//! Read the product's display slots. No QR encoding or fountain selection here.
+//! Read the product's display slots. No QR encoding or parity generation here.
 use crate::wallet::{Buffer, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -50,11 +50,12 @@ impl Matrix<'_> {
         }
         let mut frame = json!({"event":"frame","slot":slot,"side":self.size});
         if matches!(render, Render::Text | Render::Both) {
-            let (_, mut ur) = rqrr::Grid::new(self)
-                .decode()
+            let mut raw = Zeroizing::new(Vec::with_capacity(vault_protocol::MAX_UR_FRAGMENT_BYTES));
+            rqrr::Grid::new(self)
+                .decode_to(&mut *raw)
                 .map_err(|_| Status::Internal)?;
-            ur.make_ascii_lowercase();
-            if !ur.starts_with("ur:vv-") || ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            let ur = vault_protocol::qr_frame_text(&raw).map_err(|_| Status::Internal)?;
+            if !vault_protocol::is_protocol_ur_type(&ur) {
                 return Err(Status::Internal);
             }
             frame["ur"] = Value::String(ur);
@@ -99,6 +100,8 @@ struct Schedule {
     frame_count: usize,
     coarser_frame_counts: Vec<usize>,
     repair_frame_count: usize,
+    #[serde(skip)]
+    account: bool,
 }
 impl Schedule {
     fn account(data: &Buffer) -> Result<Self> {
@@ -108,6 +111,7 @@ impl Schedule {
             frame_count: display.frames.len(),
             coarser_frame_counts: display.coarser_frames.iter().map(Vec::len).collect(),
             repair_frame_count: 0,
+            account: true,
         })
     }
     fn response(handle: &VaultRoundResponseHandle) -> Result<Self> {
@@ -124,25 +128,24 @@ impl Schedule {
             .coarser_frame_counts
             .get(density - 1)
             .ok_or(Status::InvalidInput)?;
-        Ok((
-            self.frame_count
-                + self.coarser_frame_counts[..density - 1]
-                    .iter()
-                    .sum::<usize>(),
-            count,
-        ))
+        if self.account {
+            Ok((
+                self.frame_count
+                    + self.coarser_frame_counts[..density - 1]
+                        .iter()
+                        .sum::<usize>(),
+                count,
+            ))
+        } else {
+            Ok((self.frame_count + self.repair_frame_count, count * 2))
+        }
     }
     fn slot(&self, density: usize, index: usize) -> Result<usize> {
         let (offset, count) = self.cycle(density)?;
         if index >= count {
             return Err(Status::InvalidInput);
         }
-        // The primary player skips the reserved coarser slots en route to the tail.
-        Ok(if density == 0 && index >= self.frame_count {
-            index + self.coarser_frame_counts.iter().sum::<usize>()
-        } else {
-            offset + index
-        })
+        Ok(offset + index)
     }
 }
 
@@ -279,7 +282,8 @@ mod tests {
     #[test]
     fn maximum_grid_round_trips_without_resampling() {
         // A standalone test pattern, never a re-encoding of a mobile frame.
-        let input = format!("UR:VV-ROUND-RESPONSE/{}", "ABCD1234".repeat(165));
+        let mut input = vec![255; 990];
+        input[..4].copy_from_slice(&[8, 1, 16, 5]);
         let code =
             qrcode::QrCode::with_version(&input, qrcode::Version::Normal(25), qrcode::EcLevel::M)
                 .unwrap();
@@ -295,7 +299,7 @@ mod tests {
         }
         .frame(0, Render::Both)
         .unwrap();
-        assert!(frame["ur"] == input.to_ascii_lowercase());
+        assert!(frame["ur"] == vault_protocol::qr_frame_text(&input).unwrap());
         assert!(serde_json::to_vec(&frame).unwrap().len() + 64 < crate::LINE);
         let png = STANDARD.decode(frame["png"].as_str().unwrap()).unwrap();
         let mut reader = png::Decoder::new(png.as_slice()).read_info().unwrap();

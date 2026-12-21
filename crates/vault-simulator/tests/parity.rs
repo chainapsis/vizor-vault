@@ -82,7 +82,7 @@ fn vote(index: usize, network: &str, account: &str, refusal: Option<&str>) {
     let fixture = &recoverable::FIXTURES[index];
     assert!(fixture.pairing != fixtures::FIXTURES[index].pairing);
     let request = recoverable::request(fixture);
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 300).unwrap();
+    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 420).unwrap();
     let n = encoder.fragment_count();
     assert!(n > 2);
     let mut primary: Vec<_> = (0..n).map(|_| encoder.next_fragment().unwrap()).collect();
@@ -92,9 +92,9 @@ fn vote(index: usize, network: &str, account: &str, refusal: Option<&str>) {
     for (i, ur) in primary.iter().enumerate() {
         let progress = peer.send(json!({"op":"feed","ur":ur}));
         assert_eq!(progress["event"], "progress");
-        assert_eq!(progress["unique"], i.max(1));
+        assert_eq!(progress["unique"], i.max(1) * encoder.packing());
     }
-    for _ in 0..(3 * n + 50) {
+    for _ in 0..n {
         let reviewed = peer.send(json!({"op":"feed","ur":encoder.next_fragment().unwrap()}));
         if reviewed["event"] == "progress" {
             continue;
@@ -140,7 +140,7 @@ fn vote(index: usize, network: &str, account: &str, refusal: Option<&str>) {
         }
         panic!("incomplete voting response");
     }
-    panic!("missing fountain recovery");
+    panic!("missing Reed-Solomon recovery");
 }
 
 #[test]
@@ -157,8 +157,9 @@ fn typed_refusals() {
             json!({"op":"verify_address","payload":"invalid"}),
             "InvalidInput",
         ),
+        (json!({"op":"feed","ur":"ur:unknown/abcd"}), "InvalidInput"),
         (
-            json!({"op":"feed","ur":"ur:unknown/abcd"}),
+            json!({"op":"feed","ur":"VQ:08011005"}),
             "UnsupportedRequest",
         ),
         (

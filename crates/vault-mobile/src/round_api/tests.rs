@@ -939,9 +939,9 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::BONSAI_RESPONSE_LIMIT;
     for (shape, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 12),
-        (SigningRoundCapacityShape::HighIndices, 12),
-        (SigningRoundCapacityShape::WiderIndices, 12),
+        (SigningRoundCapacityShape::LowIndices, 8),
+        (SigningRoundCapacityShape::HighIndices, 8),
+        (SigningRoundCapacityShape::WiderIndices, 9),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         let count = UrFragmentEncoder::for_signing_round_response(
@@ -956,7 +956,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
             Ok(())
         );
     }
-    for (limit, frames) in [(ordinary, 96), (pq, 219)] {
+    for (limit, frames) in [(ordinary, 66), (pq, 149)] {
         assert_eq!(
             validate_projected_response_fragment_count(frames, limit),
             Ok(())
@@ -972,7 +972,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::BONSAI_RESPONSE_LIMIT;
-    for (limit, bytes, frames) in [(ordinary, 57_570, 96), (pq, 131_072, 219)] {
+    for (limit, bytes, frames) in [(ordinary, 57_570, 66), (pq, 131_072, 149)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
             Ok(())
@@ -982,7 +982,7 @@ fn direct_body_one_byte_boundary_is_enforced_before_approval() {
             Err(VaultNativeStatus::ResponseLimit)
         );
         assert_eq!(
-            validate_projected_response_geometry(bytes + 1, (bytes + 1).div_ceil(600), limit),
+            validate_projected_response_geometry(bytes + 1, (bytes + 1).div_ceil(882), limit),
             Err(VaultNativeStatus::ResponseLimit)
         );
         assert_eq!(
@@ -1000,8 +1000,8 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
     // The first case is one byte over the ordinary ceiling. The second mirrors
-    // the synthetic Dart reply: both fields fit, but 1,201 bytes need three frames.
-    for geometry in [(57_571, 96), (1_201, 2)] {
+    // the synthetic Dart reply: both fields fit, but 1,765 bytes need three frames.
+    for geometry in [(57_571, 66), (1_765, 2)] {
         PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(geometry)));
         assert!(matches!(
             prepare_request(
@@ -1034,7 +1034,7 @@ fn an_ordinary_round_accepts_its_response_limit_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((57_570, 96))));
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((57_570, 66))));
     let admitted = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
@@ -1050,9 +1050,9 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     let selection = install_base_selection();
 
     for (shape, expected_bytes, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
+        (SigningRoundCapacityShape::LowIndices, 6_810, 8),
+        (SigningRoundCapacityShape::HighIndices, 6_906, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_194, 9),
     ] {
         let capacity = signing_round_capacity_fixture(shape);
         assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
@@ -1846,8 +1846,8 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     assert_eq!(last.frame_count(), count);
     assert!(last.side() <= max_side);
     drop(last);
-    // Every slot of the schedule Rust sends: the coarser cycles, then the primary
-    // cycle's repair tail. The slot after it is refused.
+    // Every slot of the schedule Rust sends: primary repairs followed by
+    // each coarser cycle and its repairs. The slot after it is refused.
     let coarser: Vec<usize> = value["coarserFrameCounts"]
         .as_array()
         .unwrap()
@@ -1857,9 +1857,9 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     let repair = value["repairFrameCount"].as_u64().unwrap() as usize;
     let cycles = coarser
         .iter()
-        .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle));
+        .flat_map(|&cycle| std::iter::repeat_n(cycle, 2 * cycle));
     let mut index = count;
-    for cycle_count in cycles.chain(std::iter::repeat_n(count, repair)) {
+    for cycle_count in std::iter::repeat_n(count, repair).chain(cycles) {
         let shown = response_frame(&response, index).unwrap();
         assert_eq!(shown.index(), index);
         assert_eq!(shown.frame_count(), cycle_count);

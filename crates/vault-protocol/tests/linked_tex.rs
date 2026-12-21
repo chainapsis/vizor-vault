@@ -28,7 +28,7 @@ fn current_protocol_has_exactly_three_distinct_typed_families() {
     assert!(names.iter().all(|name| !name.is_empty()));
 
     for family in UrMessageType::ALL {
-        let fragment = format!("ur:{}/deadbeef", family.as_str());
+        let fragment = vault_protocol::qr_frame_text(&[8, 1, 16, family as u8]).unwrap();
         assert_eq!(ur_message_type(&fragment), family);
     }
 }
@@ -37,6 +37,9 @@ fn current_protocol_has_exactly_three_distinct_typed_families() {
 fn removed_and_generic_ur_families_are_unsupported_requests() {
     let removed = [
         "ur:bytes/deadbeef",
+        "ur:vv-round-request/deadbeef",
+        "ur:vv-account/deadbeef",
+        "ur:vv-round-response/deadbeef",
         "ur:vv-sign-request/deadbeef",
         "ur:vv-sign-response/deadbeef",
         "ur:vv-batch-request/deadbeef",

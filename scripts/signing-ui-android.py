@@ -622,7 +622,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or not isinstance(frame_manifest["frames"], list)
             or not frame_manifest["frames"]
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                   or not frame.lower().startswith("vq:08011004")
                    or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
     request_count = len(frame_manifest["frames"])
@@ -644,9 +644,9 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or type(value["authenticationEventDelta"]) is not int):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
-    if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
+    if (not isinstance(decoded, list) or not (len(decoded) == 142 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
+                   or not frame.lower().startswith("vq:08011005")
                    or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]

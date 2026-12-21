@@ -33,9 +33,13 @@ def ordinary(children):
     sizes = vectors.ordinary_lengths(children)
     if sizes != model.ordinary_sizes(children):
         raise AssertionError("ordinary CBOR")
+    wire = vectors.wire_lengths(children)
+    if wire != model.wire_sizes(children):
+        raise AssertionError("Protobuf body")
     return dict(members=len(children), compactBytes=sum(c.size for c in children),
                 signatures=sum(len(c.actions) for c in children),
-                request=sizes[0], response=sizes[1],
+                canonicalRequest=sizes[0], canonicalResponse=sizes[1],
+                request=wire[0], response=wire[1],
                 narrow=model.ordinary_fits(children, True), wide=model.ordinary_fits(children))
 
 
@@ -44,7 +48,7 @@ def ordinary_cases():
         yield f"members{n}", [model.Child(1)] * n
     for n in (96, 97, 817, 818):
         yield f"signatures{n}", vectors.packed_signatures(n)
-    for n in (76571, 76572, 130843, 130844):
+    for n in (107296, 107297, 130843, 130844):
         yield f"compact{n}", [model.Child(n // 2), model.Child(n - n // 2)]
 
 
@@ -55,13 +59,15 @@ def payment(n, linked=False):
     row = ordinary(children)
     request, response = row["request"], row["response"]
     if row["wide"]:
-        s = qr.response_schedule(response)
-        row.update(wideParts=qr.ceil_div(request, qr.WIDE), responseParts=s.k,
-                   primaryMs=s.k * qr.INTERVAL_MS, slots=s.slots, unique=s.unique,
+        s = qr.response_schedule(row["canonicalResponse"])
+        max_frame = s.largest(response)
+        row.update(wideParts=qr.request_schedule(request, qr.WIDE).primary,
+                   responseParts=s.primary, responseShards=s.k, maxFrameBytes=max_frame,
+                   primaryMs=s.primary * qr.INTERVAL_MS, slots=s.slots,
                    attempts=2 * s.slots, spareAttempts=qr.ATTEMPTS - 2 * s.slots,
-                   twoLoopTextBound=2 * s.slots * qr.text_bound("vv-round-response", response, s.k))
+                   twoLoopTextBound=2 * s.slots * (3 + 2 * max_frame))
         if row["narrow"]:
-            row["narrowParts"] = qr.ceil_div(request, qr.MOBILE)
+            row["narrowParts"] = qr.request_schedule(request, qr.MOBILE).primary
     return row
 
 
@@ -106,9 +112,10 @@ def main():
         "scope": "synthetic wire lengths, cut masks and slot arithmetic only",
         "python": platform.python_version(),
         "transport": dict(bytes=qr.BODY, parts=qr.PARTS, unique=qr.UNIQUE,
-                          attempts=qr.ATTEMPTS, text=qr.TEXT, sequence=qr.SEQUENCE,
+                          attempts=qr.ATTEMPTS, text=qr.TEXT, qrBytes=qr.QR_LIMIT,
                           intervalMs=qr.INTERVAL_MS, dataGuard=qr.DATA_LIMIT,
-                          frameGuard=qr.FRAME_LIMIT, coarse=qr.COARSE, coarseLimit=qr.COARSE_LIMIT),
+                          frameGuard=qr.FRAME_LIMIT, mobile=qr.MOBILE, wide=qr.WIDE,
+                          coarseLimit=qr.COARSE_LIMIT),
         "ordinary": {name: measure(lambda: ordinary(children))
                      for name, children in ordinary_cases()},
         "payments": [payment(n) for n in range(1, 17)],
@@ -118,7 +125,7 @@ def main():
         "operation64": measure(worst_intervals),
         "sweep": qr.sweep(),
         "samples": {size: qr.response_schedule(size).sample()
-                    for size in (601, 12800, 23524, 24000, 76800, 125234, 131072)},
+                    for size in (882, 883, 56448, 56449, 57570, 125234, 131072)},
     }
     report["elapsedNs"] = time.perf_counter_ns() - started
     print(json.dumps(report, indent=2, sort_keys=True))

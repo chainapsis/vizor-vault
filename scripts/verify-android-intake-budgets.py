@@ -21,8 +21,8 @@ digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
 INTAKE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
 INTAKE_REVIEW_SHA256 = "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
-MANIFEST_SHA256 = "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864"
-FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
+MANIFEST_SHA256 = "cd7a77de45874811930ca722b4e0850fcc44ace3560a96ab3a4088624f5f46d3"
+FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 
 
@@ -112,12 +112,12 @@ def verify_evidence(value, manifest=None):
         count = 105 if recovery else failure["deliveredAttempts"]
         accepted = 105 if recovery else failure["acceptedAttempts"]
         for key, expected in {"nativeResponses":count,"acceptedAttempts":accepted,
-            "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "resource_limit",
+            "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "native" if failure["id"]=="conflicting-shard" else "resource_limit",
             "uniqueBeforeTerminal":104 if recovery else failure["uniqueBeforeRejection"],
             "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
-            "resourceLimitCopyObserved":not recovery,"reviewMatchedExpected":recovery,
+            "resourceLimitCopyObserved":not recovery and failure["id"]!="conflicting-shard","reviewMatchedExpected":recovery,
             "authenticationEvents":0}.items(): equal(item[key],expected)
-        equal(item["acceptedCumulativeBytes"], 48_566 if recovery else failure["acceptedCumulativeBytes"])
+        equal(item["acceptedCumulativeBytes"], 47_565 if recovery else failure["acceptedCumulativeBytes"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")

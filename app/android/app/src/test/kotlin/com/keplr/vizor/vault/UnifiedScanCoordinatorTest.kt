@@ -525,7 +525,7 @@ class UnifiedScanCoordinatorTest {
         }
         fun command(method: String = "adoptUnifiedScan") =
             UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
-        fun frame(text: String = "ur:test-request/public"): Boolean {
+        fun frame(text: String = "VQ:08011004"): Boolean {
             val accepted = coordinator.frame(checkNotNull(physical), text.encodeToByteArray())
             if (accepted && replayCase == null) coordinator.cameraFenced(alias)
             return accepted
@@ -568,7 +568,7 @@ class UnifiedScanCoordinatorTest {
         val facts = root.getJSONObject("facts")
         assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
-        assertTrue(root.getString("singlePartRequest").startsWith("ur:vv-round-request/"))
+        assertTrue(root.getString("singlePartRequest").startsWith("VQ:08011004"))
         assertEquals(6, root.getJSONArray("cases").length())
     }
 

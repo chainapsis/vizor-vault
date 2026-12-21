@@ -10,30 +10,30 @@ class TwoAppSigningContractTest {
     @Test
     fun `response capture admits only the expected multipart frame pixels`() {
         val frames = listOf(
-            "ur:test-request/1-3/lpadamcs",
-            "ur:test-request/2-3/oeadgdst",
-            "ur:test-request/3-3/axhdclao",
+            fixtureResponse(1, 3),
+            fixtureResponse(2, 3),
+            fixtureResponse(3, 3),
         )
 
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[0], 2, 3))
         assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[2], 2, 3))
-        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-4/oeadgdst", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(fixtureResponse(2, 4), 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-3/UPPERCASE", 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
     }
 
     @Test
-    fun `request frames require bounded byte UR values`() {
-        val values = listOf("ur:test-request/1-2/lpadamcs", "ur:test-request/2-2/oeadgdst")
+    fun `request frames require bounded protobuf values`() {
+        val values = listOf(fixtureSource(1, 2), fixtureSource(2, 2))
 
         assertEquals(values, TwoAppSigningContract.validateFrames(values))
         assertThrows(IllegalArgumentException::class.java) {
             TwoAppSigningContract.validateFrames(emptyList())
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TwoAppSigningContract.validateFrames(List(129) { "ur:test-request/lpadamcs" })
+            TwoAppSigningContract.validateFrames(List(129) { fixtureSource(1, 1) })
         }
         assertThrows(IllegalArgumentException::class.java) {
             TwoAppSigningContract.validateFrames(listOf("https://example.invalid/request"))
@@ -46,7 +46,7 @@ class TwoAppSigningContractTest {
     @Test
     fun `request envelope rejects expanded scope and wrong namespace`() {
         val fields = setOf("schema", "syntheticOnly", "namespace", "frames")
-        val frames = listOf("ur:test-request/lpadamcs")
+        val frames = listOf(fixtureSource(1, 1))
 
         assertEquals(
             frames,
@@ -86,7 +86,7 @@ class TwoAppSigningContractTest {
         val namespace = "0123456789abcdef"
         val responseHash = "a5".repeat(32)
         val profile = TwoAppSigningProfile.MULTIPLE_RECIPIENT
-        val frames = listOf("ur:test-request/lpadamcs")
+        val frames = listOf(fixtureSource(1, 1))
 
         assertEquals(
             frames,
@@ -144,26 +144,27 @@ class TwoAppSigningContractTest {
         val namespace = "0123456789abcdef"
         val responseHash = "a5".repeat(32)
         val profile = TwoAppSigningProfile.INDEPENDENT_BATCH
-        val frames = listOf(
-            "ur:test-request/1-3/lpadamcs",
-            "ur:test-request/2-3/oeadgdst",
-            "ur:test-request/3-3/axhdclao",
+        val requests = listOf(
+            fixtureSource(1, 3),
+            fixtureSource(2, 3),
+            fixtureSource(3, 3),
         )
         val screenshotHashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
 
         assertEquals(
-            frames,
+            requests,
             TwoAppSigningContract.validateRequestEnvelope(
                 setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
                 profile.requestSchema,
                 true,
                 namespace,
                 namespace,
-                frames,
+                requests,
                 profile.wireId,
                 profile,
             ).frames,
         )
+        val frames = List(3) { fixtureResponse(it + 1, 3) }
         val keys = setOf(
             "schema", "syntheticOnly", "namespace", "profile", "source",
             "responseSha256", "screenshotSha256s", "frames",
@@ -274,3 +275,24 @@ class TwoAppSigningContractTest {
         assertThrows(IllegalArgumentException::class.java) { handoff.commit("complete") }
     }
 }
+
+// Two source shards per frame, as in the density-switching schedule.
+internal fun fixtureSource(index: Int, total: Int, kind: Int = 4): String {
+    val bytes = java.io.ByteArrayOutputStream()
+    fun put(vararg fields: Int) = fields.forEach { bytes.write(it) }
+    fun checksum(payload: ByteArray) {
+        val crc = java.util.zip.CRC32().apply { update(payload) }.value
+        for (shift in 0..24 step 8) bytes.write((crc ushr shift).toInt())
+    }
+    val body = ByteArray(total * 4) { it.toByte() }
+    put(8, 1, 16, kind, 24, body.size, 37)
+    checksum(body)
+    put(40, total * 2, 48, (index - 1) * 2, 58, 4)
+    bytes.write(body, (index - 1) * 4, 4)
+    val prefix = bytes.toByteArray()
+    put(69)
+    checksum(prefix)
+    return "VQ:" + bytes.toByteArray().joinToString("") { "%02x".format(it) }
+}
+
+private fun fixtureResponse(index: Int, total: Int) = fixtureSource(index, total, kind = 5)

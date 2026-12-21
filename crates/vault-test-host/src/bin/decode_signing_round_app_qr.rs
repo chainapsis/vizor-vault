@@ -203,39 +203,10 @@ fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
             cumulative <= bytes,
             "decoded frame bytes exceed the cumulative limit"
         );
-        let prefix = format!("ur:{}/", kind.ur_type().as_str());
         ensure!(
-            frame.starts_with(&prefix),
-            "decoded frame has the wrong UR type"
+            vault_protocol::is_primary_frame(frame, kind.ur_type(), index, frames.len()),
+            "expected an ordered primary frame"
         );
-        let suffix = &frame[prefix.len()..];
-        if frames.len() == 1 {
-            ensure!(
-                !suffix.contains('/'),
-                "single-part frame has multipart metadata"
-            );
-            ensure!(!suffix.is_empty(), "single-part frame payload is empty");
-        } else {
-            let (metadata, payload) = suffix
-                .split_once('/')
-                .context("multipart frame metadata is missing")?;
-            ensure!(
-                !payload.is_empty() && !payload.contains('/'),
-                "invalid multipart payload"
-            );
-            let (sequence, count) = metadata
-                .split_once('-')
-                .context("multipart sequence metadata is missing")?;
-            let expected_sequence = index + 1;
-            ensure!(
-                sequence == expected_sequence.to_string(),
-                "decoded frames are not one ordered primary cycle"
-            );
-            ensure!(
-                count == frames.len().to_string(),
-                "decoded frame count does not match the primary cycle"
-            );
-        }
     }
     Ok(())
 }

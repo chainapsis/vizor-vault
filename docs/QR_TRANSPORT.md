@@ -4,7 +4,9 @@ Normative QR scan, presentation, and resource-bound invariants. Implementation a
 
 ## Accepted request intake
 
-Camera scan feeds UR parts directly into native Rust reassembly. Non-canonical, oversized, or cross-session fragments fail closed without leaking payload contents to Dart.
+Wallet and Vault encode the original message and each frame using the [canonical Protobuf schema](../crates/vault-protocol/PROTOCOL.md#canonical-protobuf-and-qr-framing). The QR contains a single byte segment, with no text encoding or compression. Native scan adapters pass raw bytes through a bounded hexadecimal bridge to Rust. The prefix and hex digits never appear in the QR. Plain addresses use a separate text path.
+
+Every frame repeats the session metadata, so scanning can start anywhere. Progress counts distinct logical shards toward the source count K. Repacking the same shards at lower density preserves that progress. Identical repeats contribute nothing. Non-canonical, oversized, or cross-session fragments fail closed without leaking payload contents to Dart.
 
 ## Native scan presentation handoff
 
@@ -20,12 +22,14 @@ Scanning a plain receive address performs read-only ownership verification again
 
 ## Bounds
 
-All UR part counts, fragment sizes, PCZT payload limits, and compact-view bounds are defined in `crates/vault-protocol` and `crates/vault-core/src/spend/shape.rs`. Never raise or remove a bound without measured device evidence.
+All shard counts, fragment sizes, PCZT payload limits, and compact-view bounds are defined in `crates/vault-protocol` and `crates/vault-core/src/spend/shape.rs`. Never raise or remove a bound without measured device evidence.
 
 ### Wallet request send profiles
 
-Wallet request profiles and capacity envelopes are validated by `cargo test --locked -p vault-test-host --test round_capacity` and `scripts/signing_capacity/test_capacity.py`.
+Wallet targets 420 payload bytes on mobile and 882 on desktop. Requests with two shards per QR can switch to one without changing the session. Profiles and capacity envelopes are validated by `cargo test --locked -p vault-test-host --test round_capacity` and `scripts/signing_capacity/test_capacity.py`.
 
 ## Native signed-response QR conversion
 
-Signed responses are encoded into bounded animated UR frames in native/Rust using the response schedule metadata verified by `scripts/check-mobile-abi.py` and the signing-UI gate.
+Signed responses are encoded into bounded animated binary frames in native/Rust using the response schedule metadata verified by `scripts/check-mobile-abi.py` and the signing-UI gate.
+
+A primary cycle shows all originals followed by an equal number of Reed–Solomon repairs for multipart responses. Up to 64 primary frames, the optional coarser cycle shows one shard per QR, first originals and then repairs. The primary count is projected from the canonical signing response length before approval. The QR encoder uses the actual Protobuf length for shard width. The signature, commitment, and review hash domains remain unchanged.

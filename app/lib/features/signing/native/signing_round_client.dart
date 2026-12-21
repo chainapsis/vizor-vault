@@ -136,24 +136,18 @@ final class SharedSpendResponse {
   final String displayId;
   final int frameCount;
 
-  /// Rust's schedule, which native code passes on: the coarser cycles after
-  /// the first one, then the slots where the first cycle's playback continues.
+  /// Rust indexes originals and parity contiguously at each density.
   final List<int> coarserFrameCounts;
   final int repairFrameCount;
 
-  /// The first cycle's playback continues after every cycle.
-  int get repairSlot =>
-      coarserFrameCounts.fold(frameCount, (slot, count) => slot + count);
+  int get primarySlots => frameCount + repairFrameCount;
 
   int? countForSlot(int index) {
     if (index < 0) return null;
-    if (index < frameCount) return frameCount;
-    var position = index - frameCount;
-    for (final count in coarserFrameCounts) {
-      if (position < count) return count;
-      position -= count;
-    }
-    return position < repairFrameCount ? frameCount : null;
+    if (index < primarySlots) return frameCount;
+    if (coarserFrameCounts.isEmpty) return null;
+    final count = coarserFrameCounts.single;
+    return index < primarySlots + 2 * count ? count : null;
   }
 }
 
@@ -759,6 +753,7 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
       unique > ResponseLimits.requestUniqueFragments ||
       expected is! int ||
       expected < 1 ||
+      unique > expected ||
       expected > ResponseLimits.requestSourceParts) {
     throw const FormatException();
   }
@@ -841,39 +836,25 @@ SharedSpendResponse _response(String id, Object? value) {
       frameCount > ResponseLimits.maximumFrames) {
     throw const FormatException();
   }
-  // Rust derives the schedule; this only bounds it.
-  final coarser = <int>[];
+  // One coarser frame carries one shard instead of two. Both cycles
+  // include matching parity slots except a one-frame primary.
+  final coarse = frameCount * 2;
+  final hasCoarse = coarse <= ResponseLimits.maximumCycleFrames;
   if (rawCoarser is! List ||
-      rawCoarser.length > ResponseLimits.maximumCoarserCycles) {
-    throw const FormatException();
-  }
-  var previous = frameCount;
-  for (final count in rawCoarser) {
-    if (count is! int ||
-        count <= previous ||
-        count > ResponseLimits.maximumCycleFrames) {
-      throw const FormatException();
-    }
-    coarser.add(count);
-    previous = count;
-  }
-  if (coarser.length == 2 &&
-      coarser.first > ResponseLimits.maximumFirstOfPair) {
-    throw const FormatException();
-  }
-  final originals = coarser.fold(frameCount, (a, b) => a + b);
-  final budget = ResponseLimits.responseUniqueFragments - originals;
-  if (repair is! int ||
-      repair < 0 ||
-      repair > ResponseLimits.repairSlotsPerFragment * budget ||
-      repair > ResponseLimits.maximumResponseSlots - originals) {
+      rawCoarser.length != (hasCoarse ? 1 : 0) ||
+      (hasCoarse &&
+          (rawCoarser.single is! int || rawCoarser.single != coarse)) ||
+      repair is! int ||
+      repair != (frameCount == 1 ? 0 : frameCount) ||
+      frameCount + repair + (hasCoarse ? 2 * coarse : 0) >
+          ResponseLimits.maximumResponseSlots) {
     throw const FormatException();
   }
   return SharedSpendResponse._(
     id: id,
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
-    coarserFrameCounts: List.unmodifiable(coarser),
+    coarserFrameCounts: List<int>.unmodifiable(rawCoarser),
     repairFrameCount: repair,
   );
 }
@@ -936,7 +917,6 @@ String _hex64(Object? value) {
 String? _platformErrorCode(String value) {
   if (value == 'unsupported_request' ||
       value == 'unsupported_version' ||
-      value == 'retired_request' ||
       value == 'one_time_address_verification_disabled') {
     return value;
   }

@@ -207,7 +207,7 @@
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/independent batch requires exactly three ordered response frames and screenshot hashes",
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/multiple recipient handoff requires its disjoint profile and schema",
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/request envelope rejects expanded scope and wrong namespace",
-      "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/request frames require bounded byte UR values",
+      "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/request frames require bounded protobuf values",
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/response capture admits only the expected multipart frame pixels",
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/response digest is stable lowercase hex",
       "e2e:com.keplr.vizor.vault.TwoAppSigningContractTest/result lifecycle admits only the signer handshake order",

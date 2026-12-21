@@ -594,7 +594,7 @@ def packaged_fixture_contract(app: Path) -> dict:
                 or not 1 <= frames["fragmentDataBytes"] <= 1536
                 or not isinstance(frames["frames"], list) or not frames["frames"]
                 or any(not isinstance(frame, str)
-                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                       or not frame.lower().startswith("vq:08011004")
                        or len(frame.encode()) > 4096 for frame in frames["frames"])):
             raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
         if case == "pq16" and len(frames["frames"]) != 18:
@@ -903,7 +903,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
         if match:
             selected.append((int(match.group(1)), row))
     selected.sort(key=lambda item: item[0])
-    if (not (len(selected) == 209 if profile == "pq16" else 1 <= len(selected) <= 12)
+    if (not (len(selected) == 142 if profile == "pq16" else 1 <= len(selected) <= 12)
             or [index for index, _ in selected] != list(range(1, len(selected) + 1))
             or any(row.get("isAssociatedWithFailure") is not False
                    or row.get("deviceId") != simulator for _, row in selected)):
@@ -959,9 +959,9 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
             raise AdapterError("screenshot decoder output changed")
         frames.extend(value["frames"])
     if (not frames or any(not isinstance(frame, str)
-                          or not frame.startswith(f"ur:{response_ur_type}/")
+                          or not frame.lower().startswith("vq:08011005")
                           or len(frame.encode()) > 4096 for frame in frames)):
-        raise AdapterError("decoded response is not typed vv round-response UR")
+        raise AdapterError("decoded QR is not a signing response frame")
     frames_path = output / "decoded-frames.json"
     frames_path.write_bytes(canonical(frames))
     verified = execute([verifier, case, str(round_index), frames_path], timeout=180)

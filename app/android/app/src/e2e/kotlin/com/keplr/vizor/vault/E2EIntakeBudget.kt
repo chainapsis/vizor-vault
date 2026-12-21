@@ -21,7 +21,7 @@ internal class E2EIntakeBudgetInput private constructor(
 
     companion object {
         val failureIds = listOf(
-            "ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit",
+            "ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-ascii-limit",
         )
 
         fun parse(assets: AssetManager, id: String): E2EIntakeBudgetInput {
@@ -50,7 +50,7 @@ internal class E2EIntakeBudgetInput private constructor(
                 seeds.getString(index).also { frame ->
                     check(frame.isNotEmpty() && frame.all { it.code < 128 })
                     if (!recovery && failureId == "decoded-ascii-limit") {
-                        val prefix = "ur:vv-round-request/"
+                        val prefix = "VQ:08011004"
                         check(frame == prefix + "x".repeat(4097 - prefix.length))
                     } else check(frame.length <= 4096 && E2ECameraFixturePolicy.fragmentError(frame) == null)
                 }
@@ -98,13 +98,14 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
         val index = responses++
         val last = responses == input.attempts
         if (!input.recovery && last) {
-            check(!value.getBoolean("ok") && value.getString("error") == "resource_limit")
+            val error = if (input.failureId == "conflicting-shard") "native" else "resource_limit"
+            check(!value.getBoolean("ok") && value.getString("error") == error)
             check(value.keys().asSequence().toSet() == setOf("ok", "handle", "error"))
             check(accepted == input.expected.getInt("acceptedAttempts"))
             check(acceptedBytes == input.expected.getInt("acceptedCumulativeBytes"))
             check(input.frame(index).length == input.expected.getInt("rejectedFrameBytes"))
             check(unique == input.expected.getInt("uniqueBeforeRejection"))
-            terminal = "resource_limit"
+            terminal = error
             return
         }
         check(value.getBoolean("ok"))
@@ -116,7 +117,7 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
             terminal = "preflightComplete"
         } else {
             check(value.getString("status") == "incomplete")
-            unique = if (input.recovery || input.failureId == "unique-fragment-limit") accepted else minOf(accepted, 2)
+            unique = if (input.recovery) accepted else minOf(accepted, 2)
             check(value.getInt("uniqueFragments") == unique)
             check(value.getInt("expectedFragments") == input.sourceParts)
         }

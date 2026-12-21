@@ -1,4 +1,4 @@
-//! Host-only replay of modeled decoded-camera events through the real UR codec.
+//! Host-only replay of modeled decoded-camera events through the binary QR codec.
 //!
 //! This does not run a camera, authenticate custody or admit a signing profile.
 //! Times are a deterministic input model, never measured phone performance.
@@ -6,7 +6,6 @@
 use std::{env, fs::File, io::Read, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use vault_protocol::{
     Error, MAX_FRAGMENT_DATA_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ENVELOPE_BYTES,
@@ -15,6 +14,7 @@ use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, Message, ReceiveStatus,
     SESSION_TIMEOUT, UrFragmentEncoder, UrReassembler,
 };
+use vault_test_host::binary_qr::render;
 
 const MAX_SCENARIOS: usize = 64;
 const MAX_CAPTURE_EVENTS: u64 = 20_000;
@@ -24,7 +24,7 @@ const MAX_CONFIG_BYTES: usize = 64 * 1024;
 #[serde(rename_all = "snake_case")]
 enum DisplayMode {
     PrimaryLoop,
-    Fountain,
+    Parity,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -143,7 +143,7 @@ fn rejection(error: Error) -> &'static str {
 }
 
 fn check_qr(fragment: &str, metrics: &mut Metrics) -> bool {
-    let Ok(qr) = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M) else {
+    let Ok(qr) = render(fragment) else {
         return false;
     };
     metrics.largest_qr_side_modules = metrics.largest_qr_side_modules.max(qr.width());
@@ -164,7 +164,7 @@ fn replay(message: &Message, scenario: Scenario) -> Result<Replay> {
     };
     let count = encoder.fragment_count();
     result.metrics.primary_parts = count;
-    // At most the production source-part bound is retained. Fountain fragments
+    // At most the production source-part bound is retained. Parity fragments
     // are generated one at a time and are never accumulated into a trace.
     let mut primary = Vec::with_capacity(count);
     for _ in 0..count {
@@ -174,8 +174,7 @@ fn replay(message: &Message, scenario: Scenario) -> Result<Replay> {
         }
         primary.push(fragment);
     }
-    let mut generated = count;
-    let mut fountain = String::new();
+    let mut repair = None;
     let mut last_submitted: Option<String> = None;
     let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::from_ur_type(
         message.ur_type(),
@@ -186,21 +185,19 @@ fn replay(message: &Message, scenario: Scenario) -> Result<Replay> {
         let display_index = (capture_ms / config.frame_interval_ms) as usize;
         let fragment = match config.display_mode {
             DisplayMode::PrimaryLoop => &primary[display_index % count],
-            DisplayMode::Fountain if display_index < count || count == 1 => {
+            DisplayMode::Parity if count == 1 || display_index % (count * 2) < count => {
                 &primary[display_index % count]
             }
-            DisplayMode::Fountain => {
-                while generated <= display_index {
-                    fountain = match encoder.next_fragment() {
-                        Ok(fragment) => fragment,
-                        Err(error) => return Ok(result.stop(rejection(error))),
-                    };
-                    if !check_qr(&fountain, &mut result.metrics) {
+            DisplayMode::Parity => {
+                let seq = (display_index % (count * 2) + 1) as u32;
+                if !matches!(repair,Some((last,_)) if last==seq) {
+                    let frame = encoder.fragment_with_sequence(seq)?;
+                    if !check_qr(&frame, &mut result.metrics) {
                         return Ok(result.stop("qr_unrenderable"));
                     }
-                    generated += 1;
+                    repair = Some((seq, frame));
                 }
-                &fountain
+                &repair.as_ref().expect("repair frame").1
             }
         };
         let metrics = &mut result.metrics;
@@ -238,7 +235,7 @@ fn replay(message: &Message, scenario: Scenario) -> Result<Replay> {
                             metrics.native_duplicates += 1;
                         }
                         ReceiveStatus::Complete(decoded) => {
-                            metrics.unique_fragments += 1;
+                            metrics.unique_fragments = count * encoder.packing();
                             return Ok(result.stop(if decoded == *message {
                                 "complete"
                             } else {
@@ -288,9 +285,9 @@ fn default_scenarios() -> Vec<Scenario> {
             ..base.clone()
         });
         cases.push(Scenario {
-            name: format!("{bytes}-aliased-fountain"),
+            name: format!("{bytes}-aliased-parity"),
             capture_interval_ms: 400,
-            display_mode: DisplayMode::Fountain,
+            display_mode: DisplayMode::Parity,
             ..base
         });
     }
@@ -313,11 +310,11 @@ fn main() -> Result<()> {
     let ur_type = args.next().context(
         "usage: qr_scan_replay <ur-type> <canonical.cbor> <report.json> [scenarios.json]",
     )?;
-    let ur_type = ur_type.to_str().context("UR type must be UTF-8")?;
+    let ur_type = ur_type.to_str().context("message type must be UTF-8")?;
     let ur_type = vault_protocol::UrMessageType::from_ur_type(ur_type);
     ensure!(
         ur_type != vault_protocol::UrMessageType::Unknown,
-        "unsupported UR type"
+        "unsupported message type"
     );
     let input = args.next().context("missing canonical CBOR path")?;
     let output = args.next().context("missing report path")?;
@@ -369,14 +366,18 @@ mod tests {
         Message::decode_for_ur_type(
             vault_protocol::UrMessageType::RoundRequest.as_str(),
             include_bytes!(
-                "../../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"
+                "../../../fixtures/hash-domains-v1/native-immediate-producer/test-immediate-17/request.cbor"
             ),
         )
         .unwrap()
     }
 
     fn scenario() -> Scenario {
-        default_scenarios().remove(1)
+        // Keep an even primary count for the every-other-frame sampling case.
+        Scenario {
+            fragment_data_bytes: 198,
+            ..default_scenarios().remove(1)
+        }
     }
 
     #[test]
@@ -439,17 +440,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.outcome, "scan_window_exhausted");
-        assert_eq!(result.metrics.unique_fragments, 53);
+        assert_eq!(result.metrics.unique_fragments, 106);
         assert!(result.metrics.native_duplicates > 0);
     }
 
     #[test]
-    fn fountain_recovers_missing_primary_parts_under_the_same_sampling_alias() {
+    fn parity_recovers_missing_primary_parts_under_the_same_sampling_alias() {
         let result = replay(
             &fixture(),
             Scenario {
                 capture_interval_ms: 400,
-                display_mode: DisplayMode::Fountain,
+                display_mode: DisplayMode::Parity,
                 ..scenario()
             },
         )
@@ -496,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn dense_qr_is_rejected_even_when_transport_framing_fits() {
+    fn binary_qr_supports_dense_frames_at_level_m() {
         let result = replay(
             &fixture(),
             Scenario {
@@ -505,8 +506,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(result.outcome, "qr_unrenderable");
-        assert_eq!(result.metrics.native_calls, 0);
+        assert_eq!(result.outcome, "complete");
+        assert!(result.metrics.largest_qr_side_modules <= 177);
     }
 
     #[test]
@@ -536,7 +537,7 @@ mod tests {
         let result = replay(
             &fixture(),
             Scenario {
-                fragment_data_bytes: 1,
+                fragment_data_bytes: 2,
                 ..scenario()
             },
         )
@@ -555,7 +556,7 @@ mod tests {
         };
         let expired = replay(&fixture(), config.clone()).unwrap();
         assert_eq!(expired.outcome, "scan_window_exhausted");
-        assert_eq!(expired.metrics.unique_fragments, 105);
+        assert_eq!(expired.metrics.unique_fragments, 210);
         let completed = replay(
             &fixture(),
             Scenario {
@@ -566,7 +567,7 @@ mod tests {
         .unwrap();
         assert_eq!(completed.outcome, "complete");
         assert_eq!(completed.metrics.last_capture_ms, Some(21_017));
-        assert_eq!(completed.metrics.unique_fragments, 106);
+        assert_eq!(completed.metrics.unique_fragments, 212);
     }
 
     #[test]

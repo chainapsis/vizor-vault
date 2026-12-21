@@ -123,12 +123,21 @@ fn measure(
             .map(|(i, &p)| 73 + width(i) + width(p) + p)
             .sum::<usize>();
     assert_eq!(body.len(), expected);
-    let frames = [300, 600].map(|piece| {
+    // Protobuf request fields are the operation, network, account and
+    // length-delimited children. Ordinal zero is omitted.
+    let field = |len: usize| 1 + len.ilog2() as usize / 7 + 1 + len;
+    let wire = 70
+        + sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| field(2 * usize::from(i != 0) + 2 * field(32) + field(p)))
+            .sum::<usize>();
+    let frames = [420, 882].map(|piece| {
         UrFragmentEncoder::for_signing_round_request(&decoded, piece)
             .unwrap()
             .fragment_count()
     });
-    assert_eq!(frames, [300, 600].map(|d| body.len().div_ceil(d)));
+    assert_eq!(frames, [420, 882].map(|d| wire.div_ceil(d)));
     let prepared = round_validation::prepare(
         account,
         SpendPolicy::provisional(NETWORK),
@@ -167,9 +176,14 @@ fn measure(
     if !scopes.is_empty() {
         reply += 2 + 68 * scopes.len();
     }
-    let projection = prepared.response_projection(600).unwrap();
+    let projection = prepared
+        .response_projection(signing_limits::RESPONSE_FRAGMENT_BYTES)
+        .unwrap();
     assert_eq!(projection.canonical_bytes(), reply);
-    assert_eq!(projection.fragment_count(), reply.div_ceil(600));
+    assert_eq!(
+        projection.fragment_count(),
+        reply.div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES)
+    );
 
     // Find the smallest accepted accounting budget over the same verified members.
     // This is not a process memory measurement or the complete native review DTO.
@@ -190,7 +204,7 @@ fn measure(
         Err(SigningRoundPrepareError::ResourceLimit)
     ));
     println!(
-        "{name} compact={sizes:?} request={} frames={frames:?} signatures={counts:?} scopes={} reply={reply} primary={} facts={facts} core_budget={lo} member_json={json:?}",
+        "{name} compact={sizes:?} canonical={} protobuf={wire} frames={frames:?} signatures={counts:?} scopes={} reply={reply} primary={} facts={facts} core_budget={lo} member_json={json:?}",
         body.len(),
         scopes.len(),
         projection.fragment_count()

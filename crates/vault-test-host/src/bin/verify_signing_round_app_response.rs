@@ -98,7 +98,7 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
 fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
     use sha2::{Digest as _, Sha256};
     ensure!(
-        round == 0 && frames.len() == 209,
+        round == 0 && frames.len() == 142,
         "expected the full PQ16 primary cycle"
     );
     ensure!(
@@ -106,7 +106,12 @@ fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVeri
             .iter()
             .enumerate()
             .all(|(i, frame)| frame.len() <= MAX_UR_FRAGMENT_BYTES
-                && frame.starts_with(&format!("ur:vv-round-response/{}-209/", i + 1))),
+                && vault_protocol::is_primary_frame(
+                    frame,
+                    vault_protocol::UrMessageType::RoundResponse,
+                    i,
+                    frames.len()
+                )),
         "expected ordered PQ16 primary fragments"
     );
     let mut decoder = SigningRoundResponseReassembler::for_pending_untimed(true);

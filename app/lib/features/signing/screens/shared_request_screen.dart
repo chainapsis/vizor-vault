@@ -376,10 +376,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     }
     final estimate = controller.expectedFragments == 0
         ? null
-        : (controller.uniqueFragments / controller.expectedFragments).clamp(
-            0.0,
-            0.95,
-          );
+        : (controller.uniqueFragments / controller.expectedFragments);
     final scanMessage = controller.cleanupDelayed
         ? ScreenCopy.closingTakingLonger
         : verifying

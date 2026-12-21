@@ -1,3 +1,5 @@
+import 'support/response_schedule.dart';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
@@ -192,9 +194,7 @@ void main() {
           'outcome': 'replay',
           'ownerId': id,
           'displayId': sharedSpendFixtureDisplayId,
-          'frameCount': 2,
-          'coarserFrameCounts': <int>[],
-          'repairFrameCount': 0,
+          ...responseSchedule(2),
         };
       };
 
@@ -287,9 +287,7 @@ void main() {
               'outcome': 'replay',
               'ownerId': lateOwner == 'earlier' ? previousId : currentId,
               'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': 2,
-              'coarserFrameCounts': <int>[],
-              'repairFrameCount': 0,
+              ...responseSchedule(2),
             };
           };
 

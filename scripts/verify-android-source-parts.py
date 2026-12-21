@@ -20,14 +20,14 @@ verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-n
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
 ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c"
+MANIFEST_SHA256 = "3665ba080b5c778ac3ece4b86b6391dd396fe1cd0ec4d13de5f4b9c6e2f579b2"
 REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
-REVIEW_ORACLE_SHA256 = "662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d"
+REVIEW_ORACLE_SHA256 = "6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a"
 ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
 ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
 CASES = {
     "at-source-limit": (256, 258, "review", False),
-    "over-source-limit": (257, 257, "transport_limit", True),
+    "over-source-limit": (257, 258, "transport_limit", True),
     "recovery-request": (83, 800, "review", False),
 }
 EVIDENCE_ORDER = ["at_source_limit", "over_source_limit", "recovery_request"]
@@ -106,7 +106,7 @@ def verify_fixture(root):
         "roundRequest": f"{namespace}-round-request",
         "roundResponse": f"{namespace}-round-response",
     }:
-        raise RuntimeError("Source-part UR family changed")
+        raise RuntimeError("Source-part QR family changed")
     request = read_regular(root / "request.cbor", 128 * 1024)
     review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
@@ -149,8 +149,8 @@ def verify_fixture(root):
         frames = value["frames"]
         if not isinstance(frames, list) or len(frames) != parts or not all(
             isinstance(frame, str) and 1 <= len(frame.encode("ascii")) <= 4096
-            and frame.startswith(f"ur:{types['roundRequest']}/{index}-{parts}/")
-            for index, frame in enumerate(frames, 1)
+            and frame.startswith("VQ:08011004")
+            for frame in frames
         ):
             raise RuntimeError(f"Source-part carrier frames are malformed for {name}")
         files[item["frames"]] = frame_bytes
@@ -184,7 +184,7 @@ def reject_sensitive(value):
     elif isinstance(value, list):
         for nested in value:
             reject_sensitive(nested)
-    elif isinstance(value, str) and ("ur:" in value.lower() or len(value) > 512):
+    elif isinstance(value, str) and ("vq:" in value.lower() or len(value) > 512):
         raise RuntimeError("Source-part evidence contains a carrier or oversized value")
 
 

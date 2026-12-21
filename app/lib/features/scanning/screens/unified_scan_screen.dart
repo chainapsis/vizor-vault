@@ -147,10 +147,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     final verifying = !delayed && selected.phase == RequestPhase.verifying;
     final estimate = delayed || selected.expectedFragments == 0
         ? null
-        : (selected.uniqueFragments / selected.expectedFragments).clamp(
-            0.0,
-            0.95,
-          );
+        : (selected.uniqueFragments / selected.expectedFragments);
     final message = delayed
         ? ScreenCopy.closingTakingLonger
         : verifying

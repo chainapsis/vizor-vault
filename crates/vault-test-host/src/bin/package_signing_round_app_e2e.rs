@@ -81,8 +81,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
     let valid = load(ordinary)?;
     let selected = SigningRoundRequest::decode(&valid)?;
     ensure!(selected.network() == NetworkId::Testnet);
-    let mut malformed = valid.clone();
-    malformed[0] = 0xff; // Unexpected CBOR break. Keep the carrier size and recompute the UR checksum.
+    let malformed = valid.clone();
     let mut cases = Vec::new();
     for (name, payload, expected) in [
         ("valid-current-request", valid, "accepted"),
@@ -98,9 +97,11 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         ),
         ("malformed-envelope", malformed, "invalid_input"),
     ] {
-        let kind = UrMessageType::RoundRequest.as_str();
-        let mut encoder = ur::Encoder::new(&payload, FRAGMENT_BYTES, kind)
-            .map_err(|_| anyhow::anyhow!("encode signer control"))?;
+        let mut encoder = UrFragmentEncoder::from_encoded_message(
+            UrMessageType::RoundRequest,
+            &payload,
+            FRAGMENT_BYTES,
+        )?;
         let count = encoder.fragment_count();
         ensure!(
             (2..=vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize).contains(&count)
@@ -108,9 +109,12 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         let mut frames = Vec::new();
         let mut replay = SigningRoundRequestReassembler::new();
         for index in 0..count {
-            let frame = encoder
-                .next_part()
-                .map_err(|_| anyhow::anyhow!("encode control frame"))?;
+            let mut frame = encoder.next_fragment()?;
+            if name == "malformed-envelope" && index + 1 == count {
+                let mut raw = vault_protocol::qr_frame_bytes(&frame)?;
+                *raw.last_mut().context("empty frame")? ^= 1;
+                frame = vault_protocol::qr_frame_text(&raw)?;
+            }
             ensure!(frame.is_ascii() && frame.len() <= 2048);
             let result = replay.receive(&frame, std::time::Duration::from_millis(index as u64));
             frames.push(frame);
@@ -129,7 +133,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
                         "accepted"
                     }
                 }
-                Err(vault_protocol::Error::IndefiniteCbor) => "invalid_input",
+                Err(vault_protocol::Error::InvalidUrFraming) => "invalid_input",
                 Err(_) => bail!("unexpected {name} refusal"),
                 _ => bail!("unexpected {name} terminal state"),
             };
@@ -144,7 +148,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         fs::write(dir.join("frames.json"), &encoded)?;
         fs::write(dir.join("payload.cbor"), &payload)?;
         cases.push(json!({
-            "name": name, "expectation": expected, "urType": kind,
+            "name": name, "expectation": expected, "urType": UrMessageType::RoundRequest.as_str(),
             "wireType": if expected == "invalid_input" { "raw-envelope" } else { "SigningRoundRequest" },
             "payloadBytes": payload.len(), "payloadSha256": sha256(&payload),
             "frameCount": count, "maximumFrameBytes": frames.iter().map(String::len).max(),

@@ -18,16 +18,16 @@ fn ordinary_signing_stays_within_product_limits() {
     // ceiling is the widest encoding those counts admit.
     assert_eq!(actual, (131_072, 130_843, 64, 817, 16));
     let response = vault_protocol::signing_limits::ORDINARY_RESPONSE;
-    assert_eq!((response.bytes, response.frames), (57_570, 96));
+    assert_eq!((response.bytes, response.frames), (57_570, 66));
 }
 
 #[test]
 fn pq_uses_the_same_transport_and_its_own_response_budget() {
     use vault_protocol::signing_limits as limits;
     assert_eq!((MAX_PQ_INPUTS, limits::MAX_PQ_OUTPUTS), (16, 16));
-    assert_eq!(limits::RESPONSE_FRAGMENT_BYTES, 600);
+    assert_eq!(limits::RESPONSE_FRAGMENT_BYTES, 882);
     let response = limits::PQ_RESPONSE;
-    assert_eq!((response.bytes, response.frames), (131_072, 219));
+    assert_eq!((response.bytes, response.frames), (131_072, 149));
 }
 
 /// `bytes` with thousands separators, as PROTOCOL.md writes it.

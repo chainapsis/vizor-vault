@@ -19,27 +19,27 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = 'f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c'
-REVIEW_ORACLE_SHA256 = '662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d'
+MANIFEST_SHA256 = '3665ba080b5c778ac3ece4b86b6391dd396fe1cd0ec4d13de5f4b9c6e2f579b2'
+REVIEW_ORACLE_SHA256 = '6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a'
 CASES = (('at-source-limit',
   256,
   258,
-  153113,
-  'da3be7ba22ce1e0ff99471c5c2b200468a266c80c4bb7faee2ec304a824e0b08',
+  148657,
+  'f63b43a5353ad5b24b105e8342c9d76915eef3470d0a409ab2cac3a57f7b78bd',
   'review',
   False),
  ('over-source-limit',
   257,
-  257,
-  153199,
-  '062d40548b92461fcd2ddb4044ed5991d2052645f8e1423948f5b31bdec3ee16',
+  258,
+  149238,
+  'a49f770c1e3c0017717c913fbdf37b43d7a55beea21b5d5b13c1232dcde25e9c',
   'transport_limit',
   True),
  ('recovery-request',
   83,
   800,
-  138731,
-  'af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7',
+  137375,
+  '74b9c09acfcb02e13f0f0ac4d4aed573a09f3ad18c4ddac248be7dfef186b19e',
   'review',
   False))
 
@@ -115,7 +115,7 @@ def validate_fixture_root(root):
     if (not isinstance(ur_types, dict)
             or set(ur_types) != {"account", "roundRequest", "roundResponse"}
             or not isinstance(ur_types["account"], str)):
-        raise RuntimeError("Invalid source-part UR family manifest")
+        raise RuntimeError("Invalid source-part QR family manifest")
     namespace = ur_types["account"].removesuffix("-account")
     if (not 2 <= len(namespace) <= 8
             or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
@@ -123,7 +123,7 @@ def validate_fixture_root(root):
             or ur_types["account"] != f"{namespace}-account"
             or ur_types["roundRequest"] != f"{namespace}-round-request"
             or ur_types["roundResponse"] != f"{namespace}-round-response"):
-        raise RuntimeError("Invalid source-part request/response UR family pair")
+        raise RuntimeError("Invalid source-part request/response QR family pair")
     records = manifest.get("cases")
     if not isinstance(records, list) or len(records) != len(CASES):
         raise RuntimeError("Invalid source-part case list")
@@ -150,14 +150,14 @@ def validate_fixture_root(root):
             raise RuntimeError(f"Invalid source-part carrier for {name}")
         for frame in carrier["frames"]:
             if (not isinstance(frame, str)
-                    or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                    or not frame.startswith("VQ:08011004")
                     or not 1 <= len(frame.encode("ascii")) <= 4096):
                 raise RuntimeError(f"Invalid public QR fragment for {name}")
     request = regular_bytes(root / "request.cbor", 128 * 1024)
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review-oracle.json", 64 * 1024)
-    if len(review_data) != 33455 or sha256(review_data) != REVIEW_ORACLE_SHA256:
+    if len(review_data) != 33454 or sha256(review_data) != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict)

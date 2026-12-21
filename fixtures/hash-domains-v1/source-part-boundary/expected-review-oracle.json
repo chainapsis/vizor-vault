@@ -876,7 +876,7 @@
   "profile": "signing_request",
   "projectedResponse": {
     "canonicalBytes": 6671,
-    "fragmentCount": 12
+    "fragmentCount": 8
   },
   "purpose": "payment",
   "requestDigest": "5b498a005e09c4d029ea8e929b7652c6975b1d0210cf6fda445652ba03b79fee",

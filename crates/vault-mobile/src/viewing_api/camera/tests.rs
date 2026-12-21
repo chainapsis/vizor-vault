@@ -2362,38 +2362,24 @@ fn camera_fixture_matches_rust() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
 }
 
-fn boundary_vector(kind: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/qr-transport-boundaries.tsv");
-    let text = std::fs::read_to_string(path).unwrap();
-    text.lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .find(|fields| fields.get(1) == Some(&kind))
-        .map(|fields| fields[6].to_owned())
-        .unwrap()
-}
-
 #[test]
-fn shared_mixed_case_body_is_passed_unchanged_for_rust_to_refuse() {
-    let _guard = crate::global_c_abi_test_guard();
-    let mixed = boundary_vector("mixed_case");
-    let lower = mixed.to_lowercase();
+fn bridge_case_normalization_preserves_binary_data() {
+    let mixed = "Vq:08011004AaBb";
     let frame = normalize_frame(mixed.as_bytes());
-    assert!(mixed.starts_with("ur:vv-round-request/"));
-    assert_ne!(mixed, lower);
-    assert_eq!(*frame.bytes, mixed.as_bytes());
+    assert_eq!(*frame.bytes, mixed.to_ascii_lowercase().as_bytes());
     assert_eq!(
         decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
         FrameAction::Submit
     );
-    // The flow keeps the mixed-case bytes unchanged and refuses uppercase framing.
-    assert!(frame.bytes.iter().any(u8::is_ascii_uppercase));
+    assert_eq!(
+        *vault_protocol::qr_frame_bytes(mixed).unwrap(),
+        *vault_protocol::qr_frame_bytes(std::str::from_utf8(&frame.bytes).unwrap()).unwrap()
+    );
 }
 
 #[test]
-fn upper_case_ur_keeps_non_ascii_and_raw_length() {
-    for text in ["UR:K", "UR:İ"] {
+fn upper_case_bridge_keeps_non_ascii_and_raw_length() {
+    for text in ["VQ:K", "VQ:İ"] {
         let frame = normalize_frame(text.as_bytes());
         assert!(frame.non_ascii);
         assert_eq!(frame.bytes.len(), text.len());
@@ -2407,7 +2393,7 @@ fn upper_case_ur_keeps_non_ascii_and_raw_length() {
 #[test]
 fn shared_non_ascii_length_vector_cannot_reach_native_parsing() {
     let _guard = crate::global_c_abi_test_guard();
-    let text = boundary_vector("non_ascii");
+    let text = "한".repeat(1500);
     assert_eq!(text.chars().count(), 1500);
     assert_eq!(text.len(), 4500);
     let frame = normalize_frame(text.as_bytes());
@@ -2533,10 +2519,10 @@ fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
 }
 
 #[test]
-fn only_a_ur_drawn_in_uppercase_is_lowercased() {
+fn only_binary_bridge_frames_are_lowercased() {
     let _guard = crate::global_c_abi_test_guard();
-    let frame = normalize_frame(b"UR:TEST-REQUEST/1-2/ABCD");
-    assert_eq!(*frame.bytes, b"ur:test-request/1-2/abcd");
+    let frame = normalize_frame(b"VQ:08011004ABCD");
+    assert_eq!(*frame.bytes, b"vq:08011004abcd");
     for text in [
         "ur:test-request/ABCD",
         "Ur:TEST",
@@ -2551,9 +2537,9 @@ fn only_a_ur_drawn_in_uppercase_is_lowercased() {
 }
 
 #[test]
-fn shared_spend_sends_exact_bounded_raw_ur() {
+fn shared_spend_sends_exact_bounded_frame() {
     let _guard = crate::global_c_abi_test_guard();
-    let fragment = b"ur:test-request/1-2/lpadamcscy";
+    let fragment = b"vq:08011004abcd";
     let frame = normalize_frame(fragment);
     assert_eq!(*frame.bytes, fragment);
     assert_eq!(

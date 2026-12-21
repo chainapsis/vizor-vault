@@ -201,7 +201,6 @@ fn unified_refusal_status_for_name(name: &str) -> u32 {
         VaultNativeStatus::MixedPurpose,
         VaultNativeStatus::ExpiryOutOfRange,
         VaultNativeStatus::MultipleExternalRecipients,
-        VaultNativeStatus::RetiredRequest,
     ] {
         if status.refusal_name() == Some(name) {
             return status as u32;
@@ -553,7 +552,6 @@ fn faults(refusal: VaultNativeStatus) -> bool {
             | VaultNativeStatus::ResourceLimit
             | VaultNativeStatus::UnsupportedRequest
             | VaultNativeStatus::UnsupportedVersion
-            | VaultNativeStatus::RetiredRequest
     )
 }
 

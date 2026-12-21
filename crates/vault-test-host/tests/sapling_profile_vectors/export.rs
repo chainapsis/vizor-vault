@@ -43,10 +43,10 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                 );
                 let measurements = candidate.measure().unwrap();
                 let expected = match (mode, name.is_some()) {
-                    (Mode::Plain, false) => [(2, 498, 73), (4, 276, 57), (8, 164, 45)],
-                    (Mode::Plain, true) => [(2, 568, 77), (4, 310, 57), (8, 182, 49)],
-                    (Mode::Quantum, false) => [(2, 620, 81), (4, 336, 61), (8, 194, 49)],
-                    (Mode::Quantum, true) => [(2, 688, 85), (4, 370, 65), (8, 212, 49)],
+                    (Mode::Plain, false) => [(2, 248, 61), (4, 135, 49), (8, 79, 37)],
+                    (Mode::Plain, true) => [(2, 288, 69), (4, 156, 53), (8, 89, 41)],
+                    (Mode::Quantum, false) => [(2, 312, 69), (4, 168, 53), (8, 95, 41)],
+                    (Mode::Quantum, true) => [(2, 344, 73), (4, 184, 57), (8, 103, 41)],
                 };
                 assert_eq!(
                     measurements.map(|d| (d.frames, d.max_fragment_bytes, d.max_side)),
@@ -158,7 +158,7 @@ fn restore_rechecks_the_selected_network_origin_and_profile_before_release() {
 }
 
 #[test]
-fn calibrate_host_fountain_against_current_account_encoder() {
+fn different_account_densities_repack_the_same_eight_shards() {
     use vault_protocol::UrFragmentEncoder;
     for network in NETWORKS {
         for pq in [false, true] {
@@ -171,11 +171,15 @@ fn calibrate_host_fountain_against_current_account_encoder() {
                 let piece = body.len().div_ceil(count);
                 let mut product =
                     UrFragmentEncoder::for_account_multipart(&message, piece).unwrap();
-                let mut reference = ur::Encoder::new(&body, piece, message.ur_type()).unwrap();
                 assert_eq!(product.fragment_count(), count);
-                assert_eq!(reference.fragment_count(), count);
+                assert_eq!(product.packing(), 8 / count);
+                let mut reference =
+                    UrFragmentEncoder::for_account_multipart(&message, body.len().div_ceil(2))
+                        .unwrap()
+                        .with_packing(8 / count)
+                        .unwrap();
                 for _ in 0..count {
-                    assert!(product.next_fragment().unwrap() == reference.next_part().unwrap());
+                    assert!(product.next_fragment().unwrap() == reference.next_fragment().unwrap());
                 }
             }
         }

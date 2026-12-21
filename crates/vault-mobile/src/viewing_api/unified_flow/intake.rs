@@ -124,16 +124,6 @@ pub(crate) fn fragment_for_epoch(
     let ascii = bytes.iter().all(u8::is_ascii);
     let bounded = bytes.len() <= MAX_FRAGMENT_BYTES;
     let message_type = crate::native_ur_message_type(bytes);
-    if message_type == crate::UR_RETIRED_PROTOCOL {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::RetiredRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
     if message_type == crate::UR_UNSUPPORTED_PROTOCOL {
         result.merge_scan(close_flow(
             &mut owner,
@@ -145,10 +135,7 @@ pub(crate) fn fragment_for_epoch(
         return result;
     }
     let round_request = vault_protocol::UrMessageType::RoundRequest as u32;
-    let is_request = ascii
-        && bounded
-        && message_type == round_request
-        && !bytes.iter().any(u8::is_ascii_uppercase);
+    let is_request = ascii && bounded && message_type == round_request;
     if ascii && bounded && message_type == round_request && address_only {
         result.merge_scan(close_flow(
             &mut owner,
@@ -176,7 +163,9 @@ pub(crate) fn fragment_for_epoch(
     if ascii
         && bounded
         && message_type == vault_protocol::UrMessageType::Unknown as u32
-        && bytes.starts_with(b"ur:")
+        && bytes
+            .get(..3)
+            .is_some_and(|b| b.eq_ignore_ascii_case(b"VQ:"))
     {
         result.merge_scan(close_flow(
             &mut owner,

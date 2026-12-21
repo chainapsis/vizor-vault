@@ -67,15 +67,13 @@ class ResponseScheduleTests(unittest.TestCase):
                 "frameCount": count, "coarserFrameCounts": cycles, "repairFrameCount": repair,
             })
 
-        self.assertEqual(slots(1, []), [1])
-        self.assertEqual(slots(40, [120], 114), [40] * 40 + [120] * 120 + [40] * 114)
-        self.assertEqual(len(slots(22, [64, 128], 297)), 511)
-        self.assertEqual(len(slots(40, [120], 352)), 512)
-        self.assertEqual(slots(41, []), [41] * 41)
-        self.assertEqual(slots(219, []), [219] * 219)
-        self.assertEqual(len(slots(209, [], 300)), 509)
-        for args in [(220, []), (209, [], 304), (40, [65, 128]), (40, [120], 353), (40, [129]),
-                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True])]:
+        self.assertEqual(slots(1, [2]), [1, 2, 2, 2, 2])
+        self.assertEqual(slots(40, [80], 40), [40] * 80 + [80] * 160)
+        self.assertEqual(len(slots(64, [128], 64)), 384)
+        self.assertEqual(slots(65, [], 65), [65] * 130)
+        self.assertEqual(len(slots(149, [], 149)), 298)
+        for args in [(150, [], 150), (142, [], 143), (40, [65, 128]), (40, [120], 40),
+                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True]), (1, [], 0)]:
             with self.subTest(args=args), self.assertRaises(AssertionError):
                 slots(*args)
 

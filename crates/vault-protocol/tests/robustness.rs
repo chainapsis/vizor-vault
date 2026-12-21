@@ -213,6 +213,7 @@ proptest! {
         let expected = original.encode().unwrap();
         let mut encoder = UrFragmentEncoder::new(&original, width).unwrap();
         let count = encoder.fragment_count();
+        let shards=count*encoder.packing();
         let mut frames = (0..count).map(|index| (order[index], encoder.next_fragment().unwrap())).collect::<Vec<_>>();
         frames.sort_by_key(|entry| entry.0);
         let mut receiver = UrReassembler::new_untimed();
@@ -229,8 +230,8 @@ proptest! {
                     }
                     ReceiveStatus::Incomplete { unique_fragments, expected_fragments }
                     | ReceiveStatus::Duplicate { unique_fragments, expected_fragments } => {
-                        prop_assert!(unique_fragments <= count);
-                        prop_assert_eq!(expected_fragments as usize, count);
+                        prop_assert!(unique_fragments <= shards);
+                        prop_assert_eq!(expected_fragments as usize, shards);
                     }
                 }
             }
@@ -240,7 +241,7 @@ proptest! {
     }
 
     #[test]
-    fn malformed_ur_text_does_not_poison_the_next_valid_session(text in ".{0,4500}") {
+    fn malformed_qr_bridge_text_does_not_poison_the_next_valid_session(text in ".{0,4500}") {
         let mut receiver = UrReassembler::new();
         let result = receiver.receive(&text, Duration::ZERO);
         if result.is_ok() { receiver.cancel(); }
@@ -279,44 +280,27 @@ fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
     ));
 }
 
-fn rewrite_fountain(frame: &str, corrupt_checksum: bool, corrupt_data: bool) -> String {
-    let (_, bytes) = ur::decode(frame).unwrap();
-    let mut d = minicbor::Decoder::new(&bytes);
-    assert_eq!(d.array().unwrap(), Some(5));
-    let sequence = d.u32().unwrap();
-    let count = d.u32().unwrap();
-    let length = d.u32().unwrap();
-    let checksum = d.u32().unwrap() ^ u32::from(corrupt_checksum);
-    let mut data = d.bytes().unwrap().to_vec();
-    if corrupt_data {
-        data[0] ^= 1;
+fn rewrite_frame(frame: &str, corrupt_checksum: bool, corrupt_data: bool) -> String {
+    let mut bytes = vault_protocol::qr_frame_bytes(frame).unwrap();
+    let len = bytes.len();
+    if corrupt_checksum {
+        // First fixed32 follows message length, the first varint after version and kind.
+        let end = (5..).find(|i| bytes[*i] < 128).unwrap();
+        assert_eq!(bytes[end + 1], 37);
+        bytes[end + 2] ^= 1;
     }
-    let mut e = minicbor::Encoder::new(Vec::new());
-    e.array(5)
-        .unwrap()
-        .u32(sequence)
-        .unwrap()
-        .u32(count)
-        .unwrap()
-        .u32(length)
-        .unwrap()
-        .u32(checksum)
-        .unwrap()
-        .bytes(&data)
-        .unwrap();
-    format!(
-        "ur:{}/{}-{}/{}",
-        UrMessageType::RoundRequest.as_str(),
-        sequence,
-        count,
-        ur::bytewords::encode(&e.into_writer(), ur::bytewords::Style::Minimal)
-    )
+    if corrupt_data {
+        bytes[len - 6] ^= 1;
+    }
+    let checksum = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(&bytes[..len - 5]);
+    bytes[len - 4..].copy_from_slice(&checksum.to_le_bytes());
+    vault_protocol::qr_frame_text(&bytes).unwrap()
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
     #[test]
-    fn final_whole_message_crc_refuses_rechecksummed_fountain_corruption(
+    fn final_whole_message_crc_refuses_rechecksummed_shard_corruption(
         payload in proptest::collection::vec(any::<u8>(), 700..4000),
         checksum_only in any::<bool>(), index in any::<usize>(),
     ) {
@@ -327,7 +311,7 @@ proptest! {
         let mut receiver = UrReassembler::new_untimed();
         let mut rejected = false;
         for i in 0..count {
-            let frame = rewrite_fountain(&encoder.next_fragment().unwrap(), checksum_only, !checksum_only && i == index);
+            let frame = rewrite_frame(&encoder.next_fragment().unwrap(), checksum_only, !checksum_only && i == index);
             match receiver.receive(&frame, Duration::ZERO) {
                 Ok(ReceiveStatus::Complete(_)) => prop_assert!(false, "corrupted CRC/data must not complete"),
                 Err(Error::MixedSession | Error::InvalidUrFraming) => { rejected = true; break; }
@@ -439,11 +423,7 @@ fn received_clock_and_fragment_size_boundaries_reset_the_session() {
             assert_eq!(expiry, Err(Error::SessionTimedOut));
         }
     }
-    let oversized = format!(
-        "ur:{}/{}",
-        UrMessageType::RoundRequest.as_str(),
-        "a".repeat(MAX_UR_FRAGMENT_BYTES)
-    );
+    let oversized = format!("{frame}{}", "a".repeat(MAX_UR_FRAGMENT_BYTES));
     assert!(matches!(
         UrReassembler::new().receive(&oversized, Duration::ZERO),
         Err(Error::UrFragmentTooLarge(_))
@@ -467,41 +447,30 @@ fn public_round(payload: Vec<u8>) -> Message {
 }
 
 #[test]
-fn actual_fountain_frames_reach_the_signing_unique_fragment_budget_without_completing() {
-    for round in [false, true] {
-        let message = if round {
-            public_round(vec![9; 45_000])
-        } else {
-            round_response()
-        };
-        let body = message.encode().unwrap();
-        let mut encoder = ur::Encoder::new(&body, 400, message.ur_type()).unwrap();
-        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS;
+fn a_full_cycle_of_parity_shards_completes_within_the_unique_frame_budget() {
+    for message in [public_round(vec![9; 45_000]), round_response()] {
+        let encoder = UrFragmentEncoder::new(&message, 400).unwrap();
+        let count = encoder.fragment_count();
+        assert!(count * 2 <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS);
         let mut receiver = UrReassembler::new_untimed();
-        let mut admitted = 0;
-        let mut refused = false;
-        for _ in 0..vault_protocol::MAX_SEQUENCE_NUMBER {
-            let frame = encoder.next_part().unwrap();
-            let (_, cbor) = ur::decode(&frame).unwrap();
-            let part: ur::fountain::Part = minicbor::decode(&cbor).unwrap();
-            // Withhold every equation involving source part zero. Independent
-            // rank can never complete, while actual distinct UR frames fill the budget.
-            if part.indexes().contains(&0) {
-                continue;
+        for i in 1..=count {
+            let frame = encoder.fragment_with_sequence((count + i) as u32).unwrap();
+            let result = receiver.receive(&frame, Duration::ZERO).unwrap();
+            if i == count {
+                let ReceiveStatus::Complete(recovered) = result else {
+                    panic!("missing parity recovery")
+                };
+                assert_eq!(recovered, message);
+            } else {
+                assert_eq!(
+                    result,
+                    ReceiveStatus::Incomplete {
+                        unique_fragments: i * encoder.packing(),
+                        expected_fragments: (count * encoder.packing()) as u32
+                    }
+                );
             }
-            let result = receiver.receive(&frame, Duration::ZERO);
-            if admitted == limit {
-                assert_eq!(result, Err(Error::UniqueFragmentLimit));
-                refused = true;
-                break;
-            }
-            admitted += 1;
-            assert!(
-                matches!(result, Ok(ReceiveStatus::Incomplete { unique_fragments, .. }) if unique_fragments == admitted)
-            );
         }
-        assert_eq!(admitted, limit);
-        assert!(refused);
     }
 }
 
@@ -528,9 +497,9 @@ fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
         assert!(matches!(
             receiver.receive(&frame, Duration::ZERO),
             Ok(ReceiveStatus::Incomplete {
-                unique_fragments: 1,
+                unique_fragments,
                 ..
-            })
+            }) if unique_fragments == encoder.packing()
         ));
     }
 }

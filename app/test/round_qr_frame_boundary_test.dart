@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/wallet_context_fixture.dart';
 
 import 'dart:async';
@@ -51,6 +52,22 @@ void main() {
     'count': descriptor.frameCount,
     'size': size,
     'modules': modules,
+  });
+
+  test('density changes preserve the next source or repair shard', () async {
+    final original = SharedResponseFrameSource(
+      service: service,
+      response: await response(),
+    );
+    final coarse = original.advanceDensity()!;
+    expect(original.frameCount, 2);
+    expect(coarse.frameCount, 4);
+    expect(coarse.repairFrameCount, 4);
+    for (var i = 0; i < 4; i++) {
+      expect(coarse.positionAfterChange(original, i), i * 2);
+    }
+    expect(coarse.advanceDensity(), isNull);
+    coarse.close();
   });
 
   test('round packed buffer is owned in place and erased on close', () {
@@ -288,7 +305,8 @@ void main() {
     const limit = ResponseLimits.maximumFrames;
     for (final count in [1, 12, 13, 32, limit, limit + 1]) {
       service.transformReply = (method, reply) => method == 'finishSharedSpend'
-          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          ? (Map<Object?, Object?>.from(reply as Map)
+              ..addAll(responseSchedule(count)))
           : reply;
       if (count <= limit) {
         expect((await response()).frameCount, count);
@@ -414,7 +432,7 @@ void main() {
                 'kind': 'sharedSpend',
                 'id': owner,
                 'phase': 'scanProgress',
-                'result': {'uniqueFragments': 512, 'expectedFragments': 180},
+                'result': {'uniqueFragments': 180, 'expectedFragments': 180},
               }),
             ),
             (_) {},
@@ -442,12 +460,13 @@ void main() {
     const unique = ResponseLimits.requestUniqueFragments;
     const expected = ResponseLimits.requestSourceParts;
     expect(
-      SharedSpendEvent.fromNative(event(unique, expected)),
+      SharedSpendEvent.fromNative(event(expected, expected)),
       isA<SharedSpendScanProgress>(),
     );
     for (final invalid in [
       event(unique + 1, expected),
-      event(unique, expected + 1),
+      event(expected + 1, expected),
+      event(expected, expected + 1),
     ]) {
       expect(
         () => SharedSpendEvent.fromNative(invalid),
@@ -461,10 +480,7 @@ void main() {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
         if (method == 'finishSharedSpend') {
-          value['frameCount'] = ResponseLimits.maximumFrames;
-          value['repairFrameCount'] =
-              ResponseLimits.maximumResponseSlots -
-              ResponseLimits.maximumFrames;
+          value.addAll(responseSchedule(ResponseLimits.maximumFrames));
         }
         if (method == 'sharedSpendResponseFrame') {
           value['count'] = ResponseLimits.maximumFrames;
@@ -476,22 +492,19 @@ void main() {
         service: service,
         response: descriptor,
       );
-      expect(
-        source.repairFrameCount,
-        ResponseLimits.maximumResponseSlots - ResponseLimits.maximumFrames,
-      );
+      expect(source.repairFrameCount, ResponseLimits.maximumFrames);
       const positions = [
         0,
-        109,
-        218,
-        219,
-        ResponseLimits.maximumResponseSlots - 1,
+        ResponseLimits.maximumFrames ~/ 2,
+        ResponseLimits.maximumFrames - 1,
+        ResponseLimits.maximumFrames,
+        2 * ResponseLimits.maximumFrames - 1,
       ];
       for (final position in positions) {
         (await source.load(position)).close();
       }
       await expectLater(
-        source.load(ResponseLimits.maximumResponseSlots),
+        source.load(2 * ResponseLimits.maximumFrames),
         throwsA(isA<NativeFailure>()),
       );
       expect(service.frameRequests.map((call) => call.index), positions);
@@ -514,7 +527,7 @@ void main() {
           value['displayId'] = other;
         }
         if (field == 'count') {
-          if (method == 'finishSharedSpend') value['frameCount'] = 3;
+          if (method == 'finishSharedSpend') value.addAll(responseSchedule(3));
           if (method == 'sharedSpendResponseFrame') value['count'] = 3;
         }
         return value;

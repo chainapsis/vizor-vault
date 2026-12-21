@@ -44,16 +44,12 @@ internal enum class TwoAppSigningProfile(
 internal data class TwoAppRequest(val frames: List<String>)
 
 internal object TwoAppResponseCaptureCycle {
-    private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
 
     fun acceptsDecodedFrame(frame: String, expectedIndex: Int, total: Int): Boolean {
         if (total !in 1..128 || expectedIndex !in 1..total || frame.length !in 1..4096) {
             return false
         }
-        val match = multipartUrPattern.matchEntire(frame) ?: return false
-        return match.groupValues[1].toIntOrNull() == expectedIndex &&
-            match.groupValues[2].toIntOrNull() == total &&
-            E2ECameraFixturePolicy.fragmentError(frame) == null
+        return E2ECameraFixturePolicy.isSourceFrame(frame, 5, expectedIndex, total)
     }
 }
 
@@ -98,8 +94,6 @@ internal class TwoAppSigningContract private constructor(
     companion object {
         private val namespacePattern = Regex("^[a-f0-9]{16}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
-        private val urPattern = Regex("^ur:[a-z0-9-]+/(?:[0-9]+-[0-9]+/)?[a-z]+$")
-        private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_REQUEST_BYTES = 96 * 1024L
         private const val MAX_HANDOFF_BYTES = 4 * 1024L
 
@@ -119,9 +113,8 @@ internal class TwoAppSigningContract private constructor(
 
         internal fun validateFrames(frames: List<String>): List<String> {
             require(frames.size in 1..128) { "invalid_frame_count" }
-            frames.forEach { frame ->
-                require(frame.length in 1..4096 && urPattern.matches(frame)) { "invalid_ur_frame" }
-                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
+            frames.forEachIndexed { index, frame ->
+                require(E2ECameraFixturePolicy.isSourceFrame(frame, 4, index + 1, frames.size)) { "invalid_request_frame" }
             }
             return frames.toList()
         }
@@ -215,13 +208,9 @@ internal class TwoAppSigningContract private constructor(
             }
             require(hashes.toSet().size == 3) { "duplicate_screenshot_hash" }
             responseFrames.forEachIndexed { index, frame ->
-                require(frame.length in 1..4096 && urPattern.matches(frame)) { "invalid_response_frame" }
-                val match = multipartUrPattern.matchEntire(frame)
-                    ?: error("invalid_response_frame")
-                require(match.groupValues[1].toInt() == index + 1 && match.groupValues[2].toInt() == 3) {
+                require(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frame, index + 1, responseFrames.size)) {
                     "invalid_response_frame_order"
                 }
-                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_response_frame" }
                 require(shaPattern.matches(hashes[index])) { "invalid_screenshot_hash" }
             }
         }

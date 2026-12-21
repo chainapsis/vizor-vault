@@ -8,17 +8,16 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          35,
-          69
+          16
         ],
-        "frameCount": 12,
+        "frameCount": 8,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
-        "repairFrameCount": 396,
+        "repairFrameCount": 8,
         "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
       }
     },
@@ -30,17 +29,16 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          35,
-          69
+          16
         ],
         "frameCount": 0,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
-        "repairFrameCount": 396,
+        "repairFrameCount": 8,
         "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
       }
     },
@@ -52,17 +50,16 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          35,
-          69
+          16
         ],
-        "frameCount": 220,
+        "frameCount": 150,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
-        "repairFrameCount": 396,
+        "repairFrameCount": 8,
         "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
       }
     },
@@ -74,16 +71,16 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          12
+          8
         ],
-        "frameCount": 12,
+        "frameCount": 8,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
-        "repairFrameCount": 396,
+        "repairFrameCount": 8,
         "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
       }
     },
@@ -95,13 +92,12 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          35,
-          69
+          16
         ],
-        "frameCount": 12,
+        "frameCount": 8,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
@@ -117,13 +113,12 @@
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
         "canonicalBytes": 6810,
         "coarserFrameCounts": [
-          35,
-          69
+          16
         ],
-        "frameCount": 12,
+        "frameCount": 8,
         "itemCount": 40,
         "kind": "signingRoundResponse",
-        "maxSide": 109,
+        "maxSide": 113,
         "ok": true,
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
@@ -139,17 +134,16 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          40,
-          80
+          20
         ],
-        "frameCount": 14,
+        "frameCount": 10,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,
         "ok": true,
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
-        "repairFrameCount": 378,
+        "repairFrameCount": 10,
         "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
       }
     },
@@ -161,8 +155,7 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          40,
-          80
+          20
         ],
         "frameCount": 0,
         "itemCount": 1,
@@ -171,7 +164,7 @@
         "ok": true,
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
-        "repairFrameCount": 378,
+        "repairFrameCount": 10,
         "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
       }
     },
@@ -183,17 +176,16 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          40,
-          80
+          20
         ],
-        "frameCount": 220,
+        "frameCount": 150,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,
         "ok": true,
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
-        "repairFrameCount": 378,
+        "repairFrameCount": 10,
         "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
       }
     },
@@ -205,16 +197,16 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          14
+          10
         ],
-        "frameCount": 14,
+        "frameCount": 10,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,
         "ok": true,
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
-        "repairFrameCount": 378,
+        "repairFrameCount": 10,
         "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
       }
     },
@@ -226,10 +218,9 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          40,
-          80
+          20
         ],
-        "frameCount": 14,
+        "frameCount": 10,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,
@@ -248,10 +239,9 @@
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
         "canonicalBytes": 7964,
         "coarserFrameCounts": [
-          40,
-          80
+          20
         ],
-        "frameCount": 14,
+        "frameCount": 10,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,

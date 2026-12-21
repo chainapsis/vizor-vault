@@ -35,9 +35,9 @@ use vault_test_host::{
 
 const NETWORK: NetworkId = NetworkId::Testnet;
 const CHANGE: usize = 4;
-/// The Wallet's Mobile request profile: at most 256 fragments of 300 bytes.
-const MOBILE_FRAGMENT_BYTES: usize = 300;
-const WIDE_FRAGMENT_BYTES: usize = 600;
+/// The Wallet's Mobile request profile: up to 256 data QRs at 420 bytes each.
+const MOBILE_FRAGMENT_BYTES: usize = 420;
+const WIDE_FRAGMENT_BYTES: usize = 882;
 
 fn account_on(network: NetworkId) -> SigningAccountContext {
     static ACCOUNTS: [std::sync::OnceLock<SigningAccountContext>; 2] =
@@ -158,7 +158,7 @@ fn measure(
     }
     println!(
         "orchard funding {orchard} notes={notes} recipients={recipients} orchard={} \
-         ironwood={} compact={} envelope={envelope} frames300={mobile:?} frames600={wide} \
+         ironwood={} compact={} envelope={envelope} frames420={mobile:?} frames882={wide} \
          review_cbor={} member_json={} signatures={} response={} response_frames={} \
          core_budget={low}",
         built.orchard_actions,
@@ -1089,8 +1089,8 @@ fn the_most_orchard_notes_of_one_request_per_transport_profile() {
         frames(&request, piece).map(|_| bytes)
     };
     for (key_paths, most, mobile) in [
-        (false, MOST_ORCHARD_NOTES, 9),
-        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS, 8),
+        (false, MOST_ORCHARD_NOTES, 36),
+        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS, 34),
     ] {
         let first = send(most, key_paths, 0);
         for (profile, piece, second) in [
@@ -1103,7 +1103,7 @@ fn the_most_orchard_notes_of_one_request_per_transport_profile() {
             let planned = members.map(|member| (member.shape, member.view));
             assert!(CompactSignerView::fit_one_request(&policy, &planned));
             println!(
-                "{profile}, key paths {key_paths}: {most} + {second} notes, {bytes} request bytes"
+                "{profile}, key paths {key_paths}: {most} + {second} notes, {bytes} canonical request bytes"
             );
             // One more note passes the Mobile profile, or the PCZT limit of
             // the second send.

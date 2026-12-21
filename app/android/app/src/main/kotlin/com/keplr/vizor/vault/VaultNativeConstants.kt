@@ -1225,7 +1225,6 @@ internal enum class VaultUrMessageType(val nativeValue: Int) {
     ROUND_REQUEST(4),
     ROUND_RESPONSE(5),
     UNSUPPORTED_PROTOCOL(8),
-    RETIRED_PROTOCOL(9),
     ;
     companion object
 }

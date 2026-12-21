@@ -4,7 +4,7 @@ use super::*;
 
 fn request_cycle(mut encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
     let k = encoder.fragment_count();
-    assert!(matches!(k, 219 | 256));
+    assert!(matches!(k, 149 | 256));
     (0..2 * k)
         .map(|_| Zeroizing::new(encoder.next_fragment().unwrap()))
         .collect()
@@ -12,11 +12,7 @@ fn request_cycle(mut encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
 
 fn response_cycle(encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
     let k = encoder.fragment_count();
-    // Both large responses exceed the 128-part limit at either coarser density.
-    assert!(matches!(k, 96 | 209));
-    let budget = signing_response_repair_budget(k, &[]).unwrap();
-    (1..=k as u32)
-        .chain(encoder.repair_tail(budget).unwrap())
+    (1..=2 * k as u32)
         .map(|seq| Zeroizing::new(encoder.fragment_with_sequence(seq).unwrap()))
         .collect()
 }
@@ -87,13 +83,19 @@ fn playback<T: PartialEq>(
 
 #[test]
 fn switching_density_preserves_attempts_and_deadline() {
-    let reply = response(97, 0).unwrap();
-    let frame = |piece| {
-        let tx = UrFragmentEncoder::for_signing_round_response(&reply, piece).unwrap();
+    let reply = response(30, 0).unwrap();
+    let frame = |pack| {
+        let tx = UrFragmentEncoder::for_signing_round_response(
+            &reply,
+            signing_limits::RESPONSE_FRAGMENT_BYTES,
+        )
+        .unwrap()
+        .with_packing(pack)
+        .unwrap();
         Zeroizing::new(tx.fragment_with_sequence(1).unwrap())
     };
-    let primary = frame(600);
-    let coarse = frame(200);
+    let primary = frame(2);
+    let coarse = frame(1);
     let mut rx = signing_round::SigningRoundResponseReassembler::new();
     // Repeated callbacks at the same timestamp isolate the attempt cap.
     // Revisiting the original geometry must not grant another scan budget.
@@ -116,7 +118,7 @@ fn switching_density_preserves_attempts_and_deadline() {
 
 #[test]
 fn ordinary_playback_at_both_request_limits_and_response_limit() {
-    for (piece, sizes) in [(300, [38285, 38286]), (600, [65535, 65308])] {
+    for (piece, sizes) in [(420, [53648, 53648]), (882, [65535, 65308])] {
         let request = ordinary(&sizes).unwrap();
         let tx = UrFragmentEncoder::for_signing_round_request(&request, piece).unwrap();
         playback(
@@ -129,7 +131,11 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
     }
     // This independent structural response has a different member set.
     let reply = widest_response().unwrap();
-    let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
+    let tx = UrFragmentEncoder::for_signing_round_response(
+        &reply,
+        signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap();
     playback(
         UrMessageType::RoundResponse,
         false,
@@ -157,7 +163,11 @@ fn bonsai_round_playback_with_sixteen_signatures() {
         true,
     )
     .unwrap();
-    let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
+    let tx = UrFragmentEncoder::for_signing_round_response(
+        &reply,
+        signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap();
     playback(
         UrMessageType::RoundResponse,
         true,

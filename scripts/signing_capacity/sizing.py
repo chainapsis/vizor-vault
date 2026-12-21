@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from transport import MOBILE, WIDE, fits, width
+from transport import MOBILE, WIDE, fits, varint, width
 
 OPERATION = 64
 STATE = 8388608
@@ -42,7 +42,7 @@ class Child:
 
 
 def ordinary_sizes(children):
-    """Raw lengths, including oversize controls. Ordinals restart in each slice."""
+    """Canonical SDK lengths, including oversize controls. Ordinals restart in each slice."""
     header = width(len(children))
     request = 74 + header
     response = 144 + header
@@ -57,6 +57,26 @@ def ordinary_sizes(children):
     return request, response
 
 
+def wire_sizes(children):
+    """Protobuf bodies. Every tag in these two schemas fits in one byte."""
+    def field(length):
+        return 1 + varint(length) + length
+
+    request = 2 * field(32) + 2
+    response = 4 * field(32) + 2
+    scopes = set()
+    for i, child in enumerate(children):
+        ordinal = 1 + varint(i) if i else 0
+        request += field(ordinal + 2 * field(32) + field(child.size))
+        pools = field(len(child.actions))
+        indices = field(sum(varint(index) for _, index in child.actions))
+        signatures = sum(field(7812 if pool == 5 else 64) for pool, _ in child.actions)
+        response += field(pools + indices + signatures)
+        scopes.update(child.scopes)
+    response += sum(field((2 if scope else 0) + field(64)) for scope in scopes)
+    return request, response
+
+
 def ordinary_fits(children, narrow=False):
     if not 1 <= len(children) <= CHILDREN:
         return False
@@ -66,9 +86,10 @@ def ordinary_fits(children, narrow=False):
         return False
     coins = sum(pool == 5 for c in children for pool, _ in c.actions)
     request, response = ordinary_sizes(children)
-    return (fits(request, MOBILE if narrow else WIDE)
+    wire_request, wire_response = wire_sizes(children)
+    return (fits(request, WIDE) and fits(wire_request, MOBILE if narrow else WIDE)
             and coins <= PQ_INPUTS and (coins or response <= ORDINARY_RESPONSE)
-            and fits(response, WIDE))
+            and fits(response, WIDE) and fits(wire_response, WIDE))
 
 
 def coin_child(pczt, inputs, move=False):

@@ -126,11 +126,11 @@ class AndroidSourcePartTests(unittest.TestCase):
                 API["verify_evidence"](evidence)
 
     def test_transport_material_is_forbidden_from_evidence(self):
-        for carrier in ("ur:bytes/secret", "UR:VV-ROUND-REQUEST/1-83/secret"):
+        for carrier in ("VQ:08011004secret", "vq:08011004secret"):
             with self.assertRaisesRegex(RuntimeError, "carrier"):
                 API["reject_sensitive"]({"nested": [carrier]})
         evidence = self.evidence()
-        evidence["cases"][0]["frames"] = ["ur:bytes/secret"]
+        evidence["cases"][0]["frames"] = ["VQ:08011004secret"]
         with self.assertRaisesRegex(RuntimeError, "shape|transport"):
             API["verify_evidence"](evidence)
 

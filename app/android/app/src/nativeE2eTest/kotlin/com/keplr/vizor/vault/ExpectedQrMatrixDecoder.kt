@@ -4,10 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import zxingcpp.BarcodeReader
 
-/** Decodes the expected public native matrix, never a displayed screenshot. */
-internal fun fixtureLowercaseUr(text: String): String =
-    if (text.startsWith("UR:")) text.lowercase(java.util.Locale.ROOT) else text
+/** Mirrors the scanner's binary bridge for synthetic screenshot and matrix fixtures. */
+internal fun decodedFixture(bytes: ByteArray): String? {
+    try {
+        val bridge = cameraFrameBytes(bytes) ?: return null
+        return try { bridge.decodeToString() } finally { bridge.fill(0) }
+    } finally {
+        bytes.fill(0)
+    }
+}
 
+/** Decodes the expected public native matrix, never a displayed screenshot. */
 internal object ExpectedQrMatrixDecoder {
     fun validate(size: Int, modules: String) {
         check(size in 21..177 && modules.length == size * size)
@@ -15,9 +22,8 @@ internal object ExpectedQrMatrixDecoder {
         check('1' in modules)
     }
 
-    fun requireUr(decoded: String): String {
-        val fragment = fixtureLowercaseUr(decoded)
-        check(fragment.startsWith("ur:"))
+    fun requireFrame(fragment: String): String {
+        check(fragment.startsWith("VQ:08011005"))
         return fragment
     }
 
@@ -44,7 +50,7 @@ internal object ExpectedQrMatrixDecoder {
             val results = BarcodeReader(options).read(bitmap, Rect(0, 0, edge, edge), 0)
             check(results.size == 1)
             check(results.single().format == BarcodeReader.Format.QR_CODE)
-            return requireUr(checkNotNull(results.single().text))
+            return requireFrame(checkNotNull(results.single().bytes?.let(::decodedFixture)))
         } finally {
             bitmap?.recycle()
             pixels.fill(0)

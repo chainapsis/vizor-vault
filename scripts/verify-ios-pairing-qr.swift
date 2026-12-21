@@ -1,6 +1,21 @@
 import CoreGraphics
 import Foundation
 import Vision
+import CoreImage
+
+// Vision's payloadData includes mode, length and padding codewords.
+// Extract the one Byte Mode segment without passing through a string decoder.
+private func qrBytes(_ observation: VNBarcodeObservation) -> Data? {
+  guard let qr = observation.barcodeDescriptor as? CIQRCodeDescriptor,
+        (1...40).contains(qr.symbolVersion) else { return nil }
+  let data = qr.errorCorrectedPayload
+  let offset = qr.symbolVersion < 10 ? 1 : 2
+  guard data.count > offset, data[0] >> 4 == 4 else { return nil }
+  let count = (1...offset).reduce(Int(data[0] & 15)) { ($0 << 8) | Int(data[$1]) } >> 4
+  guard (1...1568).contains(count), offset + count < data.count,
+        data[offset + count] & 15 == 0 else { return nil }
+  return Data((offset..<(offset + count)).map { data[$0] << 4 | data[$0 + 1] >> 4 })
+}
 
 private let requiredTest =
   "VaultTests/testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed()"
@@ -155,8 +170,8 @@ private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
 }
 
 private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, cborBytes: Int) {
-  // The current account UR kind is fixed by the protocol.
-  let accountPrefix = "ur:vv-account/"
+  // The current account frame kind is fixed by the protocol.
+  let accountPrefix = "vq:08011001"
   let document = try jsonObject(evidence, label: "pairing evidence")
   try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedCbor", "frames"],
               "pairing evidence keys differ")
@@ -187,12 +202,12 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
     try VNImageRequestHandler(cgImage: raster(size: size, modules: modules, index: index))
       .perform([request])
     guard let results = request.results, results.count == 1,
-          let payload = results[0].payloadStringValue else {
+          let payload = qrBytes(results[0]) else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    let fragment = payload.lowercased()
-    try require(fragment.hasPrefix(accountPrefix) && payload == payload.uppercased(),
-                "pairing frame \(index) is not an uppercase account UR")
+    let fragment = "vq:" + payload.map { String(format: "%02x", $0) }.joined()
+    try require(fragment.hasPrefix(accountPrefix),
+                "pairing frame \(index) is not a binary account QR")
     decoded.append(fragment)
   }
 

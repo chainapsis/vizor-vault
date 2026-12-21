@@ -114,7 +114,7 @@ fn all_retained_payment_facts_verify_independently_with_new_review_and_original_
                     &req,
                     &path.join(format!("rounds/{index:03}-response.cbor")),
                 );
-                let projected = p.response_projection(600).unwrap();
+                let projected = p.response_projection(882).unwrap();
                 let encoded = resp.encode_sensitive().unwrap();
                 assert_eq!(projected.canonical_bytes(), encoded.len());
                 p.verify_response(&encoded).unwrap();

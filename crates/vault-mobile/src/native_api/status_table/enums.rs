@@ -31,7 +31,6 @@ fn enums() -> [Enum; 9] {
                     "UNSUPPORTED_PROTOCOL",
                     crate::UR_UNSUPPORTED_PROTOCOL.into(),
                 ),
-                ("RETIRED_PROTOCOL", crate::UR_RETIRED_PROTOCOL.into()),
             ],
         },
         Enum {

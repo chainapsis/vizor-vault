@@ -101,7 +101,7 @@ def main():
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "artifacts/qr-fixture/frames.json"
     frames = json.loads(source.read_text())["frames"]
     assert 1 < len(frames) <= mobile_abi.LIMITS["requestSourceParts"]
-    assert all(isinstance(frame, str) and frame.startswith("ur:vv-round-request/")
+    assert all(isinstance(frame, str) and frame.lower().startswith("vq:08011004")
                and len(frame.encode("ascii")) <= 4096 for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     library_path = ROOT / "target/debug" / ("libvault_mobile" + suffix)

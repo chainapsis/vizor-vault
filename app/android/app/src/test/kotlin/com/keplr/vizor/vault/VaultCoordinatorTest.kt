@@ -306,7 +306,6 @@ class VaultCoordinatorTest {
             20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY,
             21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
             22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
-            35 to VaultFailureCode.RETIRED_REQUEST,
         )
         for ((status, code) in cases) {
             assertEquals(code, unifiedFailure(status))
@@ -577,8 +576,8 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         f.sessions.pairingDisplay = (
-            "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"ur:test-account/1-2/${"a".repeat(8000)}\"," +
-                "\"ur:test-account/2-2/${"b".repeat(8000)}\"]}"
+            "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"VQ:08011001${"a".repeat(8000)}\"," +
+                "\"VQ:08011001${"b".repeat(8000)}\"]}"
         ).encodeToByteArray()
         var result: Result<ByteArray?>? = null
         f.coordinator.exportAccount("09".repeat(32)) { result = it }

@@ -3,12 +3,11 @@
     {
       "canonicalBytes": 600,
       "coarserFrameCounts": [
-        3,
-        6
+        2
       ],
       "frameCount": 1,
       "repairFrameCount": 0,
-      "slotCount": 10,
+      "slotCount": 5,
       "starts": [
         [
           0,
@@ -17,12 +16,12 @@
         ],
         [
           1,
-          3,
+          2,
           false
         ],
         [
-          4,
-          6,
+          3,
+          2,
           false
         ]
       ]
@@ -30,82 +29,80 @@
     {
       "canonicalBytes": 7266,
       "coarserFrameCounts": [
-        37,
-        73
+        18
       ],
-      "frameCount": 13,
-      "repairFrameCount": 388,
-      "slotCount": 511,
+      "frameCount": 9,
+      "repairFrameCount": 9,
+      "slotCount": 54,
       "starts": [
         [
           0,
-          13,
+          9,
           true
         ],
         [
-          13,
-          37,
-          false
-        ],
-        [
-          50,
-          73,
-          false
-        ],
-        [
-          123,
-          13,
+          9,
+          9,
           true
+        ],
+        [
+          18,
+          18,
+          false
+        ],
+        [
+          36,
+          18,
+          false
         ]
       ]
     },
     {
       "canonicalBytes": 12800,
       "coarserFrameCounts": [
-        64,
-        128
+        30
       ],
-      "frameCount": 22,
-      "repairFrameCount": 297,
-      "slotCount": 511,
+      "frameCount": 15,
+      "repairFrameCount": 15,
+      "slotCount": 90,
       "starts": [
         [
           0,
-          22,
+          15,
           true
         ],
         [
-          22,
-          64,
-          false
-        ],
-        [
-          86,
-          128,
-          false
-        ],
-        [
-          214,
-          22,
+          15,
+          15,
           true
+        ],
+        [
+          30,
+          30,
+          false
+        ],
+        [
+          60,
+          30,
+          false
         ]
       ]
     },
     {
       "canonicalBytes": 131072,
       "coarserFrameCounts": [],
-      "frameCount": 219,
-      "repairFrameCount": 279,
-      "slotCount": 498,
+      "frameCount": 149,
+      "repairFrameCount": 149,
+      "slotCount": 298,
       "starts": [
         [
           0,
-          219,
+          149,
           true
         ],
         [
-          219,
-          219,
+          149,
+          149,
           true
         ]
       ]
@@ -113,102 +110,111 @@
     {
       "canonicalBytes": 7890,
       "coarserFrameCounts": [
-        40,
-        79
+        18
       ],
-      "frameCount": 14,
-      "repairFrameCount": 378,
-      "slotCount": 511,
+      "frameCount": 9,
+      "repairFrameCount": 9,
+      "slotCount": 54,
       "starts": [
         [
           0,
-          14,
+          9,
           true
         ],
         [
-          14,
-          40,
-          false
-        ],
-        [
-          54,
-          79,
-          false
-        ],
-        [
-          133,
-          14,
+          9,
+          9,
           true
+        ],
+        [
+          18,
+          18,
+          false
+        ],
+        [
+          36,
+          18,
+          false
         ]
       ]
     },
     {
       "canonicalBytes": 15707,
       "coarserFrameCounts": [
-        79
+        36
       ],
-      "frameCount": 27,
-      "repairFrameCount": 404,
-      "slotCount": 510,
+      "frameCount": 18,
+      "repairFrameCount": 18,
+      "slotCount": 108,
       "starts": [
         [
           0,
-          27,
+          18,
           true
         ],
         [
-          27,
-          79,
+          18,
+          18,
+          true
+        ],
+        [
+          36,
+          36,
           false
         ],
         [
-          106,
-          27,
-          true
+          72,
+          36,
+          false
         ]
       ]
     },
     {
       "canonicalBytes": 23524,
       "coarserFrameCounts": [
-        118
+        54
       ],
-      "frameCount": 40,
-      "repairFrameCount": 354,
-      "slotCount": 512,
+      "frameCount": 27,
+      "repairFrameCount": 27,
+      "slotCount": 162,
       "starts": [
         [
           0,
-          40,
+          27,
           true
         ],
         [
-          40,
-          118,
+          27,
+          27,
+          true
+        ],
+        [
+          54,
+          54,
           false
         ],
         [
-          158,
-          40,
-          true
+          108,
+          54,
+          false
         ]
       ]
     },
     {
       "canonicalBytes": 125145,
       "coarserFrameCounts": [],
-      "frameCount": 209,
-      "repairFrameCount": 300,
-      "slotCount": 509,
+      "frameCount": 142,
+      "repairFrameCount": 142,
+      "slotCount": 284,
       "starts": [
         [
           0,
-          209,
+          142,
           true
         ],
         [
-          209,
-          209,
+          142,
+          142,
           true
         ]
       ]

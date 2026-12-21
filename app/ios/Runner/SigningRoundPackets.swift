@@ -225,8 +225,7 @@ final class IOSSigningRoundMetadata {
     let canonicalBytes: Int
     let frameCount: Int
     let maxSide: Int
-    /// Rust's schedule: the coarser cycles after the primary one, then the primary playback's
-    /// repair tail.
+    /// Originals and parity are contiguous for each density.
     let coarserFrameCounts: [Int]
     let repairFrameCount: Int
   }

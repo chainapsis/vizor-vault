@@ -207,7 +207,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "fragmentDataBytes": BOUNDARY_FRAGMENT_BYTES,
             "sourceParts": MAX_FRAGMENT_COUNT,
             "fragmentTextBytes": MAX_UR_FRAGMENT_BYTES,
-            "cumulativeUrBytes": MAX_CUMULATIVE_UR_BYTES,
+            "cumulativeBridgeBytes": MAX_CUMULATIVE_UR_BYTES,
         },
         "metadataMutation": {
             "scope": "global proprietary",
@@ -413,7 +413,9 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     } else {
         (Value::Null, Value::Null)
     };
-    let accepted_attempts = if carrier.protocol_terminal.is_none() {
+    let accepted_attempts = if carrier.id == "envelope-over-limit" {
+        0
+    } else if carrier.protocol_terminal.is_none() {
         frames.len()
     } else {
         frames.len() - 1
@@ -437,7 +439,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "{} exceeds cumulative cap",
         carrier.id
     );
-    let ur_payload = &carrier.payload;
+    let wire = crate::binary_qr::reconstruct(&frames)?;
     Ok(json!({
         "id": carrier.id,
         "frames": frames_path,
@@ -447,11 +449,11 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "payloadSha256": digest_hex(&carrier.payload),
         "payloadBytes": carrier.payload.len(),
         "pcztBytes": carrier.pczt_bytes,
-        "urPayloadBytes": ur_payload.len(),
-        "urPayloadSha256": digest_hex(ur_payload),
+        "protobufBytes": wire.len(),
+        "protobufSha256": digest_hex(&wire),
         "sourceParts": frames.len(),
         "fragmentDataBytes": carrier.fragment_data_bytes,
-        "deliveredAttempts": frames.len(),
+        "deliveredAttempts": (accepted_attempts+1).min(frames.len()),
         "acceptedAttempts": accepted_attempts,
         "acceptedCumulativeBytes": accepted_cumulative_bytes,
         "maxFrameBytes": max_frame_bytes,
@@ -461,30 +463,53 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "protocolTerminal": carrier.protocol_terminal,
         "expectedReview": review_fields.0,
         "expectedReviewSha256": review_fields.1,
-        "canonicalUrBytesWrapper": true,
+        "canonicalQrFrames": true,
         "canonicalProtocolMessage": carrier.protocol_terminal.is_none(),
         "sourceRelation": carrier.source_relation,
     }))
 }
 
 fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Result<Vec<String>> {
-    let mut encoder = ur::Encoder::new(
+    let body = if let Ok(encoder) = vault_protocol::UrFragmentEncoder::from_encoded_message(
+        UrMessageType::RoundRequest,
         envelope,
         fragment_data_bytes,
-        UrMessageType::RoundRequest.as_str(),
-    )
-    .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
-    ensure!(
-        encoder.fragment_count() <= MAX_FRAGMENT_COUNT as usize,
-        "carrier exceeds source-part cap"
-    );
-    (0..encoder.fragment_count())
-        .map(|_| {
-            encoder
-                .next_part()
-                .map_err(|error| anyhow::anyhow!("encode UR fragment: {error:?}"))
-        })
-        .collect()
+    ) {
+        crate::binary_qr::body(encoder)?
+    } else if envelope.first() == Some(&0xa4) {
+        // Unchecked single-child fixture. Retain even the deliberately
+        // oversized PCZT so the accepting code must enforce its own limit.
+        use crate::binary_qr::field;
+        let mut input = minicbor::Decoder::new(envelope);
+        ensure!(input.map()? == Some(4) && input.u8()? == 2);
+        let mut proto = Vec::new();
+        field(&mut proto, 18, input.bytes()?);
+        ensure!(input.u8()? == 3);
+        proto.extend_from_slice(&[24, input.u8()?]);
+        ensure!(input.u8()? == 4);
+        field(&mut proto, 34, input.bytes()?);
+        ensure!(
+            input.u8()? == 9
+                && input.array()? == Some(1)
+                && input.map()? == Some(4)
+                && input.u8()? == 1
+                && input.u32()? == 0
+        );
+        let mut child = Vec::new();
+        for key in 2..=4 {
+            ensure!(input.u8()? == key);
+            field(&mut child, key * 8 + 2, input.bytes()?);
+        }
+        ensure!(input.position() == envelope.len());
+        field(&mut proto, 74, &child);
+        proto
+    } else {
+        // The length-only cases must carry malformed Protobuf even at the exact cap.
+        let mut proto = vec![0; envelope.len()];
+        proto[..2].copy_from_slice(&[18, 1]);
+        proto
+    };
+    crate::binary_qr::originals(4, &body, body.len().div_ceil(fragment_data_bytes), 1)
 }
 
 fn reassemble(frames: &[String]) -> Result<Message, Error> {

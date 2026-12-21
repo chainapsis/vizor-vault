@@ -2393,7 +2393,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(node.isVisibleToUser)
                     val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                     check(!bounds.isEmpty)
-                    val screen = publicScreenshot(qrPrefix = "ur:", pureQrBounds = bounds)
+                    val screen = publicScreenshot(qrPrefix = "VQ:", pureQrBounds = bounds)
                     try {
                         val crop = Bitmap.createBitmap(
                             screen,
@@ -2489,7 +2489,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(size in 21..177 && modules.length == size * size)
                 check(frame.getInt("index") == index && frame.getInt("count") == frames.length())
                 val decodedFrame = ExpectedQrMatrixDecoder.decode(size, modules)
-                check(decodedFrame.startsWith("ur:"))
+                check(decodedFrame.startsWith("VQ:"))
                 decoded.put(decodedFrame)
             }
         }
@@ -2557,10 +2557,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (resumePlayback) {
                 if (signingRoundProfile == "pq16") {
                     // This response has one density. Help exposes controls on the same cycle.
-                    check(count == 209)
+                    check(count == 142)
                     clickFlutterLabel("Scan not working?")
                     await { flutterNode(FlutterControlId.QR_PAUSE, action = true) != null }
-                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 209)
+                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 142)
                 }
                 clickFlutter(FlutterControlId.QR_PAUSE)
                 awaitFlutter("Play QR")
@@ -3224,7 +3224,7 @@ class RecoveryInstrumentation : Instrumentation() {
             while (frames.size < count && SystemClock.elapsedRealtime() < deadline) {
                 val qr = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern))
                 val payload = decodedQr(qr.third)
-                check(payload.startsWith("ur:", ignoreCase = true))
+                check(payload.startsWith("VQ:", ignoreCase = true))
                 frames.add(payload)
                 Thread.sleep(100)
             }
@@ -3533,7 +3533,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
                 })
                 .toString()
-        // Keep the 209 native reference matrices off Binder.
+        // Keep the 142 native reference matrices off Binder.
         val result = if (pq16) {
             val bytes = evidence.toByteArray(Charsets.UTF_8)
             java.io.File(targetContext.filesDir, "pq16-evidence.json").writeBytes(bytes)
@@ -6243,10 +6243,16 @@ class RecoveryInstrumentation : Instrumentation() {
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
 
     private fun checkUrMessageType(type: String, expected: VaultUrMessageType) {
-        val header = "ur:$type/".toByteArray(Charsets.US_ASCII)
+        val kind = when (type) {
+            "vv-account" -> "01"
+            "vv-round-request" -> "04"
+            "vv-round-response" -> "05"
+            else -> error("Unknown fixture type")
+        }
+        val header = "VQ:080110$kind".toByteArray(Charsets.US_ASCII)
         try {
             check(NativeBridge.urMessageType(header) == expected.nativeValue) {
-                "Published UR type does not match the SDK message family"
+                "Published frame type does not match the SDK message family"
             }
         } finally {
             header.fill(0)
@@ -6870,12 +6876,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 check(!bounds.isEmpty)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:",
+                    qrPrefix = "VQ:",
                     pureQrBounds = bounds,
                 )
                 try {
                     val decoded = decodeQrCropText(screen, bounds)
-                    check(decoded.matches(Regex("^ur:[a-z0-9-]+/$index-$total/[a-z0-9]+$")))
+                    check(E2ECameraFixturePolicy.isSourceFrame(decoded, 1, index, total))
                     val crop = Bitmap.createBitmap(
                         screen,
                         bounds.left,
@@ -6997,7 +7003,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!qrBounds.isEmpty)
                 Thread.sleep(150)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:",
+                    qrPrefix = "VQ:",
                     pureQrBounds = qrBounds,
                     diagnosticFrameOrdinal = index,
                 )
@@ -8108,13 +8114,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(diagnosticFrameOrdinal == null || qrPrefix != null)
         check(
             pureQrBounds == null ||
-                passphrasePath && diagnosticFrameOrdinal == null && qrPrefix == "ur:" ||
+                passphrasePath && diagnosticFrameOrdinal == null && qrPrefix == "VQ:" ||
                 (signingRoundPath || signingRoundLifetimePath || canonicalPairedPath) &&
                     diagnosticFrameOrdinal == null &&
-                    qrPrefix == "ur:" ||
+                    qrPrefix == "VQ:" ||
                 appFlow &&
                 diagnosticFrameOrdinal in 1..2 &&
-                qrPrefix == "ur:",
+                qrPrefix == "VQ:",
         )
         val qrCropBounds = pureQrBounds?.let { android.graphics.Rect(it) }
         qrCropDecodeFailure = null

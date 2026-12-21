@@ -72,10 +72,10 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
     // Retiring map entries 5/9 (35 bytes each) and 6 (2 bytes for
     // index zero) removes exactly 72 bytes from these public shapes.
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
-        (SigningRoundCapacityShape::MaximumResponse, 57_570, 96),
+        (SigningRoundCapacityShape::LowIndices, 6_810, 8),
+        (SigningRoundCapacityShape::HighIndices, 6_906, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_194, 9),
+        (SigningRoundCapacityShape::MaximumResponse, 57_570, 66),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         assert_eq!(

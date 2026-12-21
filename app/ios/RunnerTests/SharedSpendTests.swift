@@ -698,7 +698,7 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundFrameEnvelope(
     frameCount: Int = 1, maxSide: Int = 21,
-    canonicalBytes: Int = 1, coarserFrameCounts: [Int] = [], repairFrameCount: Int = 0,
+    canonicalBytes: Int = 1,
     operationId: String = String(repeating: "ab", count: 32)
   ) -> [String: Any] {
     let digest = String(repeating: "ab", count: 32)
@@ -708,7 +708,8 @@ final class SharedSpendTests: XCTestCase {
       "aggregateReviewHash": String(repeating: "07", count: 32),
       "itemCount": 1, "canonicalBytes": canonicalBytes,
       "frameCount": frameCount, "maxSide": maxSide,
-      "coarserFrameCounts": coarserFrameCounts, "repairFrameCount": repairFrameCount,
+      "coarserFrameCounts": frameCount <= 64 ? [2 * frameCount] : [],
+      "repairFrameCount": frameCount == 1 ? 0 : frameCount,
     ]
   }
 

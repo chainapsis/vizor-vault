@@ -74,12 +74,7 @@ fn public_abi_rounds_and_display() {
     );
     send(s, json!({"op":"account_qr","density":1}), "account_ready");
     let account = send(s, json!({"op":"next","render":"text"}), "frame");
-    assert!(
-        account["ur"]
-            .as_str()
-            .unwrap()
-            .starts_with("ur:vv-account/")
-    );
+    assert!(account["ur"].as_str().unwrap().starts_with("VQ:08011001"));
     send(s, json!({"op":"done"}), "ready");
     review(s, false);
     send(s, json!({"op":"reject"}), "rejected");
@@ -120,9 +115,9 @@ fn public_abi_rounds_and_display() {
     }
     assert!((1..=MAX_SIDE).contains(&max));
     let tail = send(s, json!({"op":"next","render":"text"}), "frame");
-    assert!(tail["ur"] == first && tail["slot"].as_u64().unwrap() > n);
+    assert!(tail["ur"] != first && tail["slot"] == n);
     let coarse = send(s, json!({"op":"next","render":"text","density":1}), "frame");
-    assert!(coarse["slot"] == n);
+    assert!(coarse["slot"] == 2 * n);
     let png = send(
         s,
         json!({"op":"next","render":"png","density":0,"slot":0}),

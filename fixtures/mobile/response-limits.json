@@ -1,24 +1,23 @@
 {
   "coarserPieceBytes": [
-    200,
-    100
+    441
   ],
   "platform": {
     "maximumAccountedReviewBytes": 2787347,
     "maximumActionsPerPool": 64,
     "maximumBallots": 168000000,
-    "maximumCoarserCycles": 2,
+    "maximumCoarserCycles": 1,
     "maximumCycleFrames": 128,
     "maximumEnvelopeBytes": 131072,
     "maximumFacts": 5120,
-    "maximumFirstOfPair": 64,
-    "maximumFrames": 219,
+    "maximumFirstOfPair": 0,
+    "maximumFrames": 149,
     "maximumIntermediates": 64,
     "maximumMemberJsonBytes": 276480,
     "maximumMembers": 64,
     "maximumMetadataBytes": 4096,
     "maximumMoney": 2100000000000000,
-    "maximumPlaybackFrames": 219,
+    "maximumPlaybackFrames": 149,
     "maximumPqInputs": 16,
     "maximumPqOutputs": 16,
     "maximumRequiredSignatures": 64,
@@ -35,10 +34,10 @@
     "maximumSignatures": 817,
     "maximumSignerPcztBytes": 65536,
     "maximumTotalActions": 128,
-    "repairSlotsPerFragment": 2,
+    "repairSlotsPerFragment": 1,
     "requestSourceParts": 256,
     "requestUniqueFragments": 512,
-    "responseFragmentBytes": 600,
+    "responseFragmentBytes": 882,
     "responseUniqueFragments": 512,
     "votingUnitZat": 12500000
   }

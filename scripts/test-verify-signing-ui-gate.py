@@ -353,7 +353,7 @@ class SigningUiGateTest(unittest.TestCase):
         rows = [{
             "suggestedHumanReadableName": f"native-producer-pq16-signed-response-frame-{n:03d}_0_{'a' * 36}.png",
             "isAssociatedWithFailure": False, "deviceId": "owned",
-        } for n in range(1, 210)]
+        } for n in range(1, 143)]
 
         def select(records):
             return ios["response_rows"](records, "pq16", "signed-response", "owned")
@@ -367,7 +367,7 @@ class SigningUiGateTest(unittest.TestCase):
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
         verify = ios["verify_response_cycle"]
         png_bytes = b"\x89PNG\r\n\x1a\n"
-        expected_frames = [f"ur:vv-res/1-{n}-part" for n in range(1, 7)]
+        expected_frames = [f"vq:08011005{n:02x}" for n in range(1, 7)]
 
         def run_cycle(file_map, *, fail_index=None, override_ur=None,
                       reject_order=False, remove_index=None):
@@ -441,7 +441,7 @@ class SigningUiGateTest(unittest.TestCase):
         with self.assertRaises(ios["AdapterError"]):
             run_cycle(expected_frames, fail_index=3)
         with self.assertRaises(ios["AdapterError"]):
-            run_cycle(expected_frames, override_ur=(2, "ur:wrong/1-2-part"))
+            run_cycle(expected_frames, override_ur=(2, "vq:0801100400"))
 
         # Missing frame: missing screenshot attachment must fail.
         with self.assertRaises(FileNotFoundError):

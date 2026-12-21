@@ -10,7 +10,6 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use pczt::Pczt;
-use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -596,7 +595,7 @@ fn inspect_unified_fixture(
                     "cryptographicallyValid": false,
                     "canonicalBytes": measured.response_bytes,
                     "canonicalSha256": measured.response_sha256,
-                    "primaryFrames600Bytes": measured.response_frames,
+                    "primaryFrames882Bytes": measured.response_frames,
                     "maximumQrModules": measured.response_max_modules,
                 },
                 "fit": measured.fit,
@@ -890,9 +889,8 @@ fn measure_typed_encoder(mut encoder: UrFragmentEncoder) -> Result<(usize, usize
     let count = encoder.fragment_count();
     let mut maximum_modules = 0;
     for _ in 0..count {
-        let frame = encoder.next_fragment()?.to_ascii_uppercase();
-        let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-            .context("encode QR geometry")?;
+        let frame = encoder.next_fragment()?;
+        let qr = vault_test_host::binary_qr::render(&frame)?;
         maximum_modules = maximum_modules.max(qr.width());
     }
     Ok((count, maximum_modules))

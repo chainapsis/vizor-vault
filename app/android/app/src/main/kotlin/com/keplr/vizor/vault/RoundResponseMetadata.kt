@@ -7,7 +7,7 @@ internal data class RoundResponseMetadata(
     val itemCount: Int,
     val canonicalBytes: Int,
     val frameCount: Int,
-    /** Rust's schedule: the coarser cycles after the primary one, then the primary playback's repair tail. */
+    /** Originals and parity are contiguous for each density. */
     val coarserFrameCounts: List<*>,
     val repairFrameCount: Int,
 ) {

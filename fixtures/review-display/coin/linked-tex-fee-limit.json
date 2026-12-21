@@ -303,7 +303,7 @@
     "profile": "signing_request",
     "projected_response_geometry": {
       "canonical_bytes": 8034,
-      "fragment_count": 14,
+      "fragment_count": 10,
       "max_qr_side": null,
       "qr_payload_bytes": null
     },

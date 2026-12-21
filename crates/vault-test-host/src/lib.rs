@@ -55,6 +55,7 @@ mod domain_capture;
 
 #[cfg(test)]
 mod anchor_completion;
+pub mod binary_qr;
 pub mod byte_boundary_fixture;
 pub mod dynamic_voting_response;
 pub mod finalization;

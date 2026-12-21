@@ -307,14 +307,14 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (ticket, _) = start(false);
-    let retired = fragment(ticket, "ur:vv-sign-request/public");
+    let unsupported = fragment(ticket, "VQ:08011005");
     assert_eq!(
-        retired.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        unsupported.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE
     );
     assert_eq!(
         snapshot(ticket).refusal,
-        VaultNativeStatus::RetiredRequest as u32
+        VaultNativeStatus::UnsupportedRequest as u32
     );
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
@@ -530,9 +530,8 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let faults = crate::vault_work_faults();
-    // Classification accepts this single-part request shape, but round intake
-    // refuses it as invalid input. It is the old hand-written test fixture.
-    let malformed = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt";
+    // CRC-valid single shard with an invalid two-byte protobuf body.
+    let malformed = "VQ:08011004180225ff12d941280130003a020000458bdead85";
     let (ticket, started) = start(false);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     let scanned = fragment(ticket, malformed);
@@ -1071,7 +1070,7 @@ fn scan_flow_fixture_matches_rust() {
     let fragments = abi_unified_fragments(80);
     case("request_candidate", &fragments[0], 0);
     case("purpose_rejected", &fragments[0], VAULT_FACT_ADDRESS_ONLY);
-    case("retired_request", "ur:vv-sign-request/public", 0);
+    case("unsupported_version", "VQ:08021004", 0);
     case("address_candidate", &own_address(), 0);
     let single_part = crate::round_api::intake_tests::abi_unified_single_fragment();
     let expected = format!(
@@ -1374,24 +1373,24 @@ fn cancelled_flow_failure_is_not_an_error_event() {
 }
 
 #[test]
-fn unknown_protocol_and_uppercase_retired_headers_close_with_their_refusal() {
+fn unsupported_protocol_version_is_refused_in_both_scan_modes() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     for address_only in [false, true] {
         let (ticket, _) = start(address_only);
-        let retired = fragment(ticket, "UR:VV-SIGN-REQUEST/public");
+        let unsupported = fragment(ticket, "VQ:08021004");
         assert_eq!(
-            retired.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+            unsupported.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
             LIFECYCLE_EFFECT_UNIFIED_RETIRE
         );
         assert_eq!(
             snapshot(ticket).refusal,
-            VaultNativeStatus::RetiredRequest as u32
+            VaultNativeStatus::UnsupportedVersion as u32
         );
         assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     }
     let (ticket, _) = start(false);
-    let unknown = fragment(ticket, "ur:vv-future/a");
+    let unknown = fragment(ticket, "VQ:0801107f");
     assert_eq!(
         unknown.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE

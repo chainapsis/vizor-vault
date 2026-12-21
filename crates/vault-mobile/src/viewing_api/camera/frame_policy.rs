@@ -12,7 +12,7 @@ pub(super) struct NormalizedFrame {
 pub(super) fn normalize_frame(raw: &[u8]) -> NormalizedFrame {
     let valid_utf8 = std::str::from_utf8(raw).is_ok();
     let mut bytes = Zeroizing::new(raw.to_vec());
-    if raw.starts_with(b"UR:") {
+    if raw.get(..3).is_some_and(|b| b.eq_ignore_ascii_case(b"VQ:")) {
         bytes.make_ascii_lowercase();
     }
     let empty = bytes.is_empty();

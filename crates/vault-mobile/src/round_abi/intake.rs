@@ -103,9 +103,7 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                 );
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
             };
-            if !vault_protocol::ur_message_type(fragment).is_request()
-                || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
-            {
+            if !vault_protocol::ur_message_type(fragment).is_request() {
                 let status = crate::unsupported_request_status(fragment);
                 viewing_api::unified_flow::round_adopt_failed(ticket, status);
                 return VaultRoundScanResult::error(status);

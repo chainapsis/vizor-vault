@@ -375,9 +375,10 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 val parts = (JsonSlurper().parse(encoded) as List<*>).map { it as String }
                 check(parts.size in 2..128 && parts.size == item["frameCount"])
                 check(parts.maxOf { it.length } == item["maximumFrameBytes"])
-                parts.forEachIndexed { index, part ->
+                parts.forEach { part ->
                     check(part.length <= 2048 && part.all { it.code in 33..126 })
-                    check(part.startsWith("ur:$requestType/${index + 1}-${parts.size}/"))
+                    check(part.startsWith("VQ:08011004") && part.length % 2 == 1 &&
+                        part.drop(3).all { it in '0'..'9' || it in 'a'..'f' })
                 }
             }
             files.sync {

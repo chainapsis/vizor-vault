@@ -14,6 +14,7 @@ PROTOCOL = "crates/vault-protocol/PROTOCOL.md"
 FIXTURES = "fixtures/README.md"
 PQ = "crates/vault-protocol/src/pq_keys.rs"
 UR = "crates/vault-protocol/src/lib.rs"
+FRAME = "crates/vault-protocol/src/frame.rs"
 EXPORT = "crates/vault-core/src/bonsai/keys.rs"
 REVEAL = "crates/vault-mobile/src/viewing_api/reveal_flow.rs"
 STORE = "crates/vault-store/src/multi_wallet/mod.rs"
@@ -82,10 +83,11 @@ def transport(root):
     constant(ur, UR, "DEFAULT_FRAGMENT_DATA_BYTES", "800")
     constant(ur, UR, "MAX_FRAGMENT_DATA_BYTES", "1536")
     require(read(root, PROTOCOL), PROTOCOL,
-            "Fragment data defaults to 800 bytes in the SDK; the protocol limit is 1536 bytes.")
-    require(block(ur, UR, "fn validate_fragment_data_bytes("), UR,
-            "if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES { "
-            "return Err(Error::FragmentDataLimit(fragment_data_bytes)); }")
+            "The default request target is 800 bytes per QR.", "The hard frame payload cap is 1536 bytes.")
+    frame = read(root, FRAME)
+    require(block(frame, FRAME, "fn build("), FRAME,
+            "if !(2..=MAX_FRAGMENT_DATA_BYTES).contains(&piece) { return Err(Error::FragmentDataLimit(piece)); }")
+    require(block(frame, FRAME, "fn parse("), FRAME, "bytes == 0 || bytes > MAX_FRAGMENT_DATA_BYTES")
     reveal = read(root, REVEAL)
     constant(reveal, REVEAL, "ACCOUNT_REVEAL_MAX_BYTES", "vault_protocol::MAX_FRAGMENT_DATA_BYTES")
     constant(reveal, REVEAL, "DISPLAY_REVEAL_MAX_BYTES", "96 * 1024")

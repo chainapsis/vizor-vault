@@ -1,3 +1,7 @@
+import 'package:vizor_vault/core/qr/response_limits.dart';
+
+import 'support/response_schedule.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultStatusBlock;
 
@@ -741,9 +745,7 @@ final class _ScreenRig {
           'id': operationId,
           'phase': 'response',
           'displayId': _display,
-          'frameCount': captureFrames?.length ?? 1,
-          'coarserFrameCounts': <int>[],
-          'repairFrameCount': 0,
+          ...responseSchedule(captureFrames?.length ?? 1),
         };
   }
 
@@ -775,7 +777,13 @@ final class _ScreenRig {
         'id': operationId,
         'displayId': _display,
         'index': arguments['index'],
-        'count': captureFrames?.length ?? 1,
+        'count':
+            ((arguments['index'] as int) <
+                ((captureFrames?.length ?? 1) == 1
+                    ? 1
+                    : captureFrames!.length * 2))
+            ? captureFrames?.length ?? 1
+            : (captureFrames?.length ?? 1) * 2,
         'size': captureFrame(arguments['index'] as int)?['size'] ?? 21,
         'modules': packedQr(
           (captureFrame(arguments['index'] as int)?['modules'] as String? ??
@@ -1289,7 +1297,6 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
-    ('retired_request', ScreenCopy.retiredRequestRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
     testWidgets('refusal $code after an approval attempt keeps its heading', (
@@ -1963,9 +1970,9 @@ void main() {
   }
 
   for (final (primaryCount, coarseCounts) in [
-    (1, <int>[2, 4]),
-    (13, <int>[40, 80]),
-    (1, <int>[]),
+    (1, <int>[2]),
+    (13, <int>[26]),
+    (65, <int>[]),
   ]) {
     testWidgets(
       'response help keeps the native lease and one density hop $primaryCount $coarseCounts',
@@ -1980,7 +1987,7 @@ void main() {
           roundReviewBuilder: (id) {
             final review = service.defaultRoundReview(id);
             review['projected_response_geometry'] = {
-              'canonical_bytes': primaryCount * 600,
+              'canonical_bytes': primaryCount * 882,
               'fragment_count': primaryCount,
               'max_qr_side': null,
               'qr_payload_bytes': null,
@@ -1991,16 +1998,14 @@ void main() {
         service.transformReply = (method, reply) {
           if (reply is! Map) return reply;
           if (method == 'finishSharedSpend') {
-            return {
-              ...reply,
-              'frameCount': primaryCount,
-              if (coarseCounts.isNotEmpty) 'coarserFrameCounts': coarseCounts,
-            };
+            return {...reply, ...responseSchedule(primaryCount)};
           }
           if (method == 'sharedSpendResponseFrame') {
             return {
               ...reply,
-              'count': (reply['index'] as int) < primaryCount
+              'count':
+                  (reply['index'] as int) <
+                      (primaryCount == 1 ? 1 : primaryCount * 2)
                   ? primaryCount
                   : coarseCounts.first,
             };
@@ -2074,7 +2079,10 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
           await _pumpFrames(tester, count: 12);
           expect(find.text('Part $count of $count'), findsOneWidget);
-          expect(service.frameRequests.last.index, primaryCount + count - 1);
+          expect(
+            service.frameRequests.last.index,
+            (coarseCounts.isEmpty ? 0 : response!.primarySlots) + count - 1,
+          );
           expect(vaultControl(VaultSemanticIds.qrPlay), findsOneWidget);
         } else {
           expect(
@@ -2168,7 +2176,10 @@ void main() {
       expect(ready.review.operationId, controller.operationId);
       expect(ready.binding.reviewBinding, sharedSpendFixtureHandle);
       expect(ready.review.reviewBinding, sharedSpendFixtureHandle);
-      expect(ready.review.projectedResponseBytes, 601);
+      expect(
+        ready.review.projectedResponseBytes,
+        ResponseLimits.responseFragmentBytes + 1,
+      );
       expect(ready.review.projectedResponseFragments, 2);
       expect(ready.review.pools.map((pool) => pool.pool.name), [
         'orchard',
@@ -4060,9 +4071,7 @@ void main() {
         'id': value.id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(1),
       });
       await signing;
       await _pumpFrames(tester, count: 8);
@@ -5464,9 +5473,7 @@ void main() {
         'id': value.id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(1),
       });
       await value.flush();
       await _pumpFrames(tester);
@@ -5571,9 +5578,7 @@ void main() {
         'id': value.id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(1),
       });
       await signing;
       await _pumpFrames(tester);
@@ -5603,9 +5608,7 @@ void main() {
       'id': value.id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': 1,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
+      ...responseSchedule(1),
     });
     await signing;
     await _pumpFrames(tester);
@@ -6705,9 +6708,7 @@ void main() {
       'id': value.id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': 1,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
+      ...responseSchedule(1),
     });
     await value.flush();
     await _pumpFrames(tester, count: 6);

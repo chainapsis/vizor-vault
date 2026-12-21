@@ -6,14 +6,17 @@
 use std::{env, fs, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use qrcode::{Color, EcLevel, QrCode};
+use qrcode::{Color, QrCode};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{Message, ReceiveStatus, UrFragmentEncoder, UrReassembler};
+use vault_test_host::binary_qr::render;
 
 const FRAGMENT_DATA_SIZES: &[usize] = &[200, 400, 600, 800, 1024, 1280, 1536];
 const FRAME_INTERVALS_MS: &[u64] = &[200, 150, 125, 100];
-const MAX_EMITTED_PARTS: usize = 512;
+fn cycle_len(count: usize) -> usize {
+    if count == 1 { 1 } else { count * 2 }
+}
 const RASTER_CANDIDATES: &[usize] = &[600, 800, 1024];
 const QUIET_ZONE_MODULES: usize = 4;
 const MODULE_SCALE: usize = 4;
@@ -79,7 +82,7 @@ fn write_candidate_rasters(root: &std::path::Path, message: &Message) -> Result<
         let mut frames = Vec::with_capacity(encoder.fragment_count());
         for index in 0..encoder.fragment_count() {
             let fragment = encoder.next_fragment()?;
-            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+            let code = render(&fragment)?;
             fs::write(
                 destination.join(format!("frame-{index:03}.pgm")),
                 raster(&code),
@@ -143,10 +146,7 @@ fn measure_configuration(
 
     let qr = primary
         .iter()
-        .map(|fragment| {
-            QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
-                .map(|code| code.width())
-        })
+        .map(|fragment| render(fragment).map(|code| code.width()))
         .collect::<Result<Vec<_>, _>>();
     let qr_encodable = qr.is_ok();
     let (minimum_qr_modules, maximum_qr_modules) = match qr {
@@ -159,7 +159,7 @@ fn measure_configuration(
 
     let dropout_attempts = receive_with_primary_dropout(message, fragment_data_bytes)?;
 
-    let bounded_fountain_qr = measure_bounded_fountain_qr(message, fragment_data_bytes)?;
+    let bounded_parity_qr = measure_bounded_parity_qr(message, fragment_data_bytes)?;
 
     let duplicate_attempts = {
         let mut stream = Vec::with_capacity(primary.len() + 3);
@@ -200,47 +200,47 @@ fn measure_configuration(
     Ok(json!({
         "fragmentDataBytes": fragment_data_bytes,
         "primaryParts": primary_count,
-        "largestFragmentUtf8Bytes": primary.iter().map(String::len).max().unwrap_or(0),
-        "smallestFragmentUtf8Bytes": primary.iter().map(String::len).min().unwrap_or(0),
+        "largestFrameBytes": primary.iter().map(|frame| (frame.len()-3)/2).max().unwrap_or(0),
+        "smallestFrameBytes": primary.iter().map(|frame| (frame.len()-3)/2).min().unwrap_or(0),
         "qrEcLevel": "M",
         "qrEncodable": qr_encodable,
         "minimumQrModules": minimum_qr_modules,
         "maximumQrModules": maximum_qr_modules,
-        "boundedFountainPartsChecked": MAX_EMITTED_PARTS,
-        "boundedFountainQrEncodable": bounded_fountain_qr.encodable,
-        "boundedFountainLargestFragmentUtf8Bytes": bounded_fountain_qr.largest_fragment,
-        "boundedFountainMaximumQrModules": bounded_fountain_qr.maximum_modules,
-        "firstUnrenderableSequence": bounded_fountain_qr.first_unrenderable_sequence,
+        "boundedParityPartsChecked": cycle_len(primary_count),
+        "boundedParityQrEncodable": bounded_parity_qr.encodable,
+        "boundedParityLargestFrameBytes": bounded_parity_qr.largest_fragment,
+        "boundedParityMaximumQrModules": bounded_parity_qr.maximum_modules,
+        "firstUnrenderableSequence": bounded_parity_qr.first_unrenderable_sequence,
         "orderedPrimaryAttempts": ordered_attempts,
         "reversedPrimaryAttempts": reverse_attempts,
-        "dropEveryFifthPrimaryThenFountainAttempts": dropout_attempts,
+        "dropEveryFifthPrimaryThenParityAttempts": dropout_attempts,
         "duplicatePrefixAttempts": duplicate_attempts,
         "truncationRejected": truncation_rejected,
         "crossSessionRejected": cross_session_rejected,
         "displayCycles": cycles,
-        "encoderStorageContract": "one emitted String at a time; caller need not retain prior fountain parts",
+        "encoderStorageContract": "one emitted String at a time; caller need not retain prior parity parts",
     }))
 }
 
-struct BoundedFountainQr {
+struct BoundedParityQr {
     encodable: bool,
     largest_fragment: usize,
     maximum_modules: Option<usize>,
     first_unrenderable_sequence: Option<usize>,
 }
 
-fn measure_bounded_fountain_qr(
+fn measure_bounded_parity_qr(
     message: &Message,
     fragment_data_bytes: usize,
-) -> Result<BoundedFountainQr> {
+) -> Result<BoundedParityQr> {
     let mut encoder = UrFragmentEncoder::new(message, fragment_data_bytes)?;
     let mut largest_fragment = 0;
     let mut maximum_modules = None;
-    for sequence in 1..=MAX_EMITTED_PARTS {
+    for sequence in 1..=cycle_len(encoder.fragment_count()) {
         let fragment = encoder.next_fragment()?;
-        largest_fragment = largest_fragment.max(fragment.len());
-        let Ok(code) = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M) else {
-            return Ok(BoundedFountainQr {
+        largest_fragment = largest_fragment.max((fragment.len() - 3) / 2);
+        let Ok(code) = render(&fragment) else {
+            return Ok(BoundedParityQr {
                 encodable: false,
                 largest_fragment,
                 maximum_modules,
@@ -249,7 +249,7 @@ fn measure_bounded_fountain_qr(
         };
         maximum_modules = Some(maximum_modules.unwrap_or(0).max(code.width()));
     }
-    Ok(BoundedFountainQr {
+    Ok(BoundedParityQr {
         encodable: true,
         largest_fragment,
         maximum_modules,
@@ -262,9 +262,9 @@ fn receive_with_primary_dropout(message: &Message, fragment_data_bytes: usize) -
     let primary_count = encoder.fragment_count();
     let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     let mut attempts = 0;
-    for sequence in 0..MAX_EMITTED_PARTS {
+    for sequence in 0..cycle_len(primary_count) {
         let fragment = encoder.next_fragment()?;
-        if sequence < primary_count && sequence % 5 == 0 {
+        if primary_count > 1 && sequence < primary_count && sequence % 5 == 0 {
             continue;
         }
         attempts += 1;
