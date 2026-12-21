@@ -294,7 +294,7 @@ impl SigningRoundRequest {
         encode_request_body(&mut e, self)?;
         e.into_writer().finish().map_err(|_| Error::CborEncode)
     }
-    pub(super) fn validate_for_encode(&self) -> Result<(), Error> {
+    pub(crate) fn validate_for_encode(&self) -> Result<(), Error> {
         validate_request_shape(self.network, self.account_commitment, &self.children)?;
         if compute_request_digest(
             self.operation_id,

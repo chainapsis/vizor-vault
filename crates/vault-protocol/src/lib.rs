@@ -13,11 +13,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod binary_qr;
 pub mod hash_domains;
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
 pub mod pq_keys;
+mod proto;
 mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
@@ -32,6 +34,11 @@ pub use wire::{
     ur_message_type, ur_message_type_bytes,
 };
 
+pub use binary_qr::{
+    BINARY_QR_VERSION, BinaryQrEncoder, BinaryQrReassembler, BinaryQrReceiveStatus,
+    MAX_BINARY_QR_FRAME_BYTES, binary_qr_message_type, decode_base45, decode_message_proto,
+    decode_message_proto_pending, encode_base45, encode_message_proto, is_binary_qr_frame_prefix,
+};
 pub use resource_policy::{
     PhaseBudget, PhaseBudgetPolicy, QrTransportProfile, QrTransportShape, ResourcePolicyError,
 };
@@ -1520,7 +1527,7 @@ impl SensitiveEncoder {
     }
 }
 
-fn fountain_indexes(
+pub(crate) fn fountain_indexes(
     sequence: u32,
     sequence_count: u32,
     message_length: u32,
@@ -1574,7 +1581,7 @@ fn encode_single_primary_fragment(payload: &[u8], ur_type: &'static str) -> Resu
     result.finish().map_err(|_| Error::UrEncode)
 }
 
-fn encode_fountain_part_sensitive(
+pub(crate) fn encode_fountain_part_sensitive(
     sequence: u32,
     sequence_count: u32,
     message_length: u32,
