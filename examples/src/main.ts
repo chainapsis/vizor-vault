@@ -215,9 +215,18 @@ const connectScanner = new WebcamQrScanner(connectVideo, {
   onStatus(status) {
     connectStatus.textContent = status;
     connectDot.classList.toggle('is-idle', status !== 'Camera ready');
+    if (status === 'Camera ready') {
+      connectError.hidden = true;
+    }
   },
-  onError() {
+  onError(message) {
     connectDot.classList.add('is-idle');
+    connectError.hidden = false;
+    connectError.innerHTML = `${escapeHtml(`Camera error: ${message}`)} <button type="button" class="text-link" id="retryConnectCamBtn">Retry camera</button>`;
+    document.getElementById('retryConnectCamBtn')?.addEventListener('click', () => {
+      connectError.hidden = true;
+      void connectScanner.start(selectedCameraId);
+    });
   },
   onDevices(devices, activeId) {
     syncCameraSelectors(devices, activeId);
@@ -252,9 +261,18 @@ const verifyScanner = new WebcamQrScanner(verifyVideo, {
   onStatus(status) {
     verifyStatus.textContent = status;
     verifyDot.classList.toggle('is-idle', status !== 'Camera ready');
+    if (status === 'Camera ready') {
+      verifyScanError.hidden = true;
+    }
   },
-  onError() {
+  onError(message) {
     verifyDot.classList.add('is-idle');
+    verifyScanError.hidden = false;
+    verifyScanError.innerHTML = `${escapeHtml(`Camera error: ${message}`)} <button type="button" class="text-link" id="retryVerifyCamBtn">Retry camera</button>`;
+    document.getElementById('retryVerifyCamBtn')?.addEventListener('click', () => {
+      verifyScanError.hidden = true;
+      void verifyScanner.start(selectedCameraId);
+    });
   },
   onDevices(devices, activeId) {
     syncCameraSelectors(devices, activeId);

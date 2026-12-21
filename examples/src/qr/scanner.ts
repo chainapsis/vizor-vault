@@ -71,6 +71,7 @@ export class WebcamQrScanner {
 
     this.running = true;
     this.callbacks.onStatus?.('Starting camera');
+    navigator.mediaDevices.addEventListener?.('devicechange', this.handleDeviceChange);
     const fallbackConstraint: MediaTrackConstraints = {
       facingMode: { ideal: 'environment' },
       width: { ideal: 1280 },
@@ -84,6 +85,7 @@ export class WebcamQrScanner {
         }
       : fallbackConstraint;
     try {
+      await this.refreshDevices();
       try {
         this.stream = await navigator.mediaDevices.getUserMedia({
           video: videoConstraint,
@@ -91,9 +93,17 @@ export class WebcamQrScanner {
         });
       } catch (err) {
         const name = err instanceof DOMException ? err.name : (err as Error)?.name;
-        if (deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
+        if (
+          deviceId &&
+          (name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'NotReadableError')
+        ) {
           this.stream = await navigator.mediaDevices.getUserMedia({
             video: fallbackConstraint,
+            audio: false,
+          });
+        } else if (name === 'OverconstrainedError' || name === 'NotFoundError') {
+          this.stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
             audio: false,
           });
         } else {
@@ -117,6 +127,7 @@ export class WebcamQrScanner {
     } catch (err) {
       this.running = false;
       this.stopStream();
+      await this.refreshDevices();
       const msg = err instanceof Error ? err.message : 'Camera permission denied';
       this.callbacks.onStatus?.('Camera paused');
       this.callbacks.onError?.(msg);
