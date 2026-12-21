@@ -189,6 +189,7 @@ extension _SessionEvents on AppController {
     if (_disposed) return;
     _active = active;
     if (!active) {
+      _accountReveal.cancelScanHandoff();
       _addition.invalidateCapacity();
       _inventoryReads.pause();
       // A native full-screen intent also hides the Flutter host view. Native

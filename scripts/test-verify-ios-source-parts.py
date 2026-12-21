@@ -755,7 +755,9 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(hook.index("recordRootAcknowledgement(response)"), hook.index("sourcePartRootAcknowledged()"))
         self.assertLess(hook.index("sourcePartRootAcknowledged()"), hook.index("writeEvidence()"))
         release = bridge.split('case "acknowledgeScanPresentation":', 1)[1].split('case "cancelUnifiedScan":', 1)[0]
-        self.assertLess(release.index("unifiedScans.acknowledgePresentation(command)"), release.index("recordSourcePartRootAcknowledgement(value)"))
+        receipt = release.index("unifiedScans.acknowledgePresentation(command, onReleased:")
+        reconcile = release.index("self?.notifyPrivacyCoverMayBeRemovedIfSafe()", receipt)
+        self.assertLess(reconcile, release.index("recordSourcePartRootAcknowledgement(value)"))
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
         message = "This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request."

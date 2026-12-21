@@ -217,11 +217,16 @@ extension NativeBridge {
   ) {
     let hasUnifiedCleanup = unifiedScans.hasSelectedCleanup(selection, id: id)
     unifiedScans.beginSelectedCleanup(selection, id: id)
-    guard hasUnifiedCleanup else { completion(true); return }
+    guard hasUnifiedCleanup else {
+      notifyPrivacyCoverMayBeRemovedIfSafe()
+      completion(true)
+      return
+    }
     unifiedScans.finishSelectedCaptureCleanup(selection, id: id) { closed in
       #if DEBUG
       self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
       #endif
+      if closed { self.notifyPrivacyCoverMayBeRemovedIfSafe() }
       completion(closed)
     }
   }
@@ -374,7 +379,9 @@ extension NativeBridge {
         : lifecycleGate.ticketIfActive() != nil && accountDisplayIsSafe &&
           addressScans.isPresentationReady(id: command.id, handle: command.handle)
       guard (ready || unifiedScans.hasRetainedPresentationCleanup(command)),
-            unifiedScans.acknowledgePresentation(command) else {
+            unifiedScans.acknowledgePresentation(command, onReleased: { [weak self] in
+              self?.notifyPrivacyCoverMayBeRemovedIfSafe()
+            }) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Scan presentation is no longer current.")); return
       }
       let value: [String: Any] = ["version": 1, "id": command.id, "handle": command.handle,
@@ -511,6 +518,7 @@ extension NativeBridge {
         switch completion {
         case .success(let value):
           self.registerSigningRoundHiddenResult(value)
+          self.notifyPrivacyCoverMayBeRemovedIfSafe()
           #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.recordSourcePartSigningRoundReview(value)
           #endif
@@ -597,7 +605,10 @@ extension NativeBridge {
               if closed { deliver() }
               else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
             }
-          } else { deliver() }
+          } else {
+            self.notifyPrivacyCoverMayBeRemovedIfSafe()
+            deliver()
+          }
         case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
         }
       }
@@ -615,7 +626,10 @@ extension NativeBridge {
               if closed { result(value) }
               else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
             }
-          } else { result(value) }
+          } else {
+            self.notifyPrivacyCoverMayBeRemovedIfSafe()
+            result(value)
+          }
         case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
         }
       }

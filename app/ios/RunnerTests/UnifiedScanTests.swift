@@ -402,6 +402,16 @@ final class UnifiedScanTests: XCTestCase {
     try assertUnifiedRequestThroughBridge(frames: [single], acknowledgeSelection: false)
   }
 
+  func testSelectedRequestCleanupReleasesCoverAcrossSelectionBoundary() throws {
+    let single = try singlePartRequestFixture()
+    for acknowledged in [false, true] {
+      for method in ["cancelSigningScan", "cancelSigningScanById", "terminateSigningOperation"] {
+        try assertUnifiedRequestThroughBridge(frames: [single], acknowledgeSelection: acknowledged,
+                                              cleanupMethod: method)
+      }
+    }
+  }
+
   func testUnifiedScanTransientInactivityKeepsOwnerAndRestoresWake() throws {
     let fixture = try makeUnifiedBridgeFixture()
     defer { tearDownUnifiedBridgeFixture(fixture) }
@@ -486,7 +496,7 @@ final class UnifiedScanTests: XCTestCase {
       let revision = ((hint["revision"] as? NSNumber)?.intValue ?? (hint["revision"] as? Int)) ?? -1
       XCTAssertEqual(revision, 2)
       outbound.removeAll()
-      self.onMain { XCTAssertTrue(bridge.unifiedScans.selectedCleanupCompleted(.request, id: testId)) }
+      self.onMain { XCTAssertTrue(bridge.unifiedScans.retireSelectedMailbox(testId)) }
       self.onMain { bridge.handleSigningRoundEvent(progress) }
       XCTAssertTrue(outbound.contains { $0.method == "sharedSpendEvent" },
         "Retired selected requests release the direct sharedSpend path")
@@ -595,19 +605,34 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   private func assertUnifiedRequestThroughBridge(
-    frames: [String], acknowledgeSelection: Bool = true,
+    frames: [String], acknowledgeSelection: Bool = true, cleanupMethod: String? = nil,
     selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
     readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
     afterHidden: ((NativeBridge, NativeBridgeTestMessenger) throws -> Void)? = nil
   ) throws {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
-    let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
+    var cancelledHidden: [UInt64] = []
+    var unifiedCovers = 0
+    let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate,
+      lifecycleEvent: { event, now, facts, ticket in
+        let result = vault_lifecycle_event(event, now, facts, ticket)
+        if event == VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN && result.status == 0 {
+          cancelledHidden.append(ticket)
+        }
+        if result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER != 0 { unifiedCovers += 1 }
+        return result
+      })
     let bridge = fixture.bridge, vault = fixture.vault
     let messenger = NativeBridgeTestMessenger()
+    let context = cleanupMethod == nil ? nil : try VaultTests().privacyWindow(bridge, messenger)
+    defer { onMain { context?.close() } }
     onMain {
-      messenger.configure(bridge, presenter: nil)
-      bridge.didBecomeActive()
+      if context == nil {
+        messenger.configure(bridge, presenter: nil)
+        bridge.didBecomeActive()
+      }
       NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      if context != nil { XCTAssertFalse(bridge.requiresPrivacyCover) }
     }
     defer {
       onMain { vault.stop() }
@@ -703,14 +728,47 @@ final class UnifiedScanTests: XCTestCase {
 
     try readyHook?(bridge, messenger, selectedHandle, expectedFragments)
 
-    let terminated = channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])
+    let tag = IOSScanPreviewHost.privacyCoverTag
+    let observer = NotificationCenter.default.addObserver(
+      forName: NativeBridge.accountDisplayClosed, object: nil, queue: .main
+    ) { _ in
+      guard let window = context?.window else { return }
+      IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+        cleanupRequiresCover: bridge.requiresPrivacyCover, stillSafe: { !bridge.requiresPrivacyCover })
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    var arguments: [String: Any] = ["version": 1, "id": id]
+    if cleanupMethod == "cancelSigningScan" { arguments["handle"] = selectedHandle }
+    let method = cleanupMethod == "cancelSigningScanById" ? "cancelSigningScan" : cleanupMethod
+    let terminated = channelCall(messenger, method ?? "terminateSigningOperation", arguments)
     XCTAssertNil(terminated as? FlutterError)
+    if let window = context?.window {
+      // Simulate an installed scene cover while Flutter still owes the hidden frame.
+      onMain {
+        IOSScanPreviewHost.installPrivacyCover(in: window)
+        XCTAssertNotNil(window.viewWithTag(tag))
+        XCTAssertEqual(bridge.unifiedScans.hasOwner, !acknowledgeSelection)
+        XCTAssertTrue(cancelledHidden.isEmpty, "Cancellation is not a hidden-frame receipt")
+        if !acknowledgeSelection { XCTAssertTrue(bridge.unifiedScans.requiresPrivacyCover) }
+      }
+    }
     let hidden = channelCall(messenger, "acknowledgeScanPresentation", [
       "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
     ])
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden")
     XCTAssertFalse(bridge.cameraAdapter.hasCamera)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
+    if let window = context?.window {
+      waitForVaultCondition(timeout: 1) { self.onMain { window.viewWithTag(tag) == nil } }
+      onMain {
+        XCTAssertEqual(unifiedCovers, 0)
+        XCTAssertEqual(cancelledHidden, acknowledgeSelection ? [] : [camera.ownerTicket])
+        XCTAssertNil(bridge.unifiedScans.operation)
+        XCTAssertFalse(bridge.unifiedScans.requiresPrivacyCover)
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+        XCTAssertNil(window.viewWithTag(tag))
+      }
+    }
     try afterHidden?(bridge, messenger)
   }
 
@@ -1175,6 +1233,25 @@ final class ScanPreviewPresentationTests: XCTestCase {
       rendering = value
       didChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
     }
+  }
+
+  func testCaptureCloseRepinsFractionalPreviewBeforeNextLayout() {
+    let layer = RenderingPreviewLayer()
+    let preview = IOSQrPreviewView(testPreviewLayer: layer)
+    preview.contentScaleFactor = 3
+    preview.bounds = CGRect(x: 0, y: 0, width: 375, height: 812)
+    let session = AVCaptureSession()
+    XCTAssertTrue(preview.attach(session))
+    layer.frame = preview.bounds.insetBy(dx: -1.0 / 3, dy: -1.0 / 3)
+    XCTAssertFalse(preview.concealForCaptureClose(AVCaptureSession()))
+    XCTAssertTrue(preview.concealForCaptureClose(session))
+    XCTAssertTrue(layer.isHidden)
+    XCTAssertEqual(layer.frame, preview.bounds)
+    XCTAssertTrue(preview.reveal(session: session))
+    preview.bounds.size.width = 320
+    XCTAssertTrue(preview.concealForCaptureClose(session))
+    XCTAssertTrue(layer.isHidden)
+    XCTAssertEqual(layer.frame, preview.bounds)
   }
 
   func testFirstVideoFrameObservesRealLayerPropertyAndConcealRetiresObservation() {

@@ -27,8 +27,12 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
+
 import 'support/vault_semantic_finders.dart';
 import 'support/wallet_display_lookup_fake.dart';
+import 'support/receive_address_fixture.dart';
 import 'support/address_fakes.dart';
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
@@ -547,6 +551,67 @@ void main() {
       }
     },
   );
+
+  for (final change in [
+    'republish',
+    'retire',
+    'switch',
+    'inactive',
+    'resume',
+  ]) {
+    test('Check address during display close with $change', () async {
+      final rig = _Rig(selectionKind: 'address');
+      rigs.add(rig);
+      await rig.ready();
+      rig.account.onReceiveAddressReveal = () async =>
+          AccountDisplay.fromReceiveAddress({
+            'ok': true,
+            'kind': 'receiveAddress',
+            'quantumSafe': quantumSafeHalfFixture(),
+            'network': kSignerNetwork,
+            'address':
+                '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
+            'frame': {'size': 21, 'modules': '1' * (21 * 21)},
+          });
+      rig.app.openReceiveAddress();
+      await _flush(10);
+      expect(rig.app.accountDisplay, isNotNull);
+      final before = rig.app.sessionProjection.sessionRevision;
+      final epoch = rig.app.walletPresentationEpoch;
+      rig.account.onCancel = () async {
+        final state = rig.walletSelections.current!;
+        switch (change) {
+          case 'republish':
+            rig.walletSelections.publish(
+              selection: state.selection,
+              hidden: state.hidden,
+              context: state.context,
+            );
+          case 'retire':
+            rig.walletSelections.retire(1);
+          case 'switch':
+            rig.walletSelections.openBase();
+          case 'inactive':
+          case 'resume':
+            rig.app.setActive(false);
+            if (change == 'resume') rig.app.setActive(true);
+        }
+      };
+      await rig.app.checkFromReceiveAddress();
+      expect(rig.account.cancellations, hasLength(1));
+      if (change == 'republish') {
+        expect(rig.app.sessionProjection.sessionRevision, greaterThan(before));
+        expect(rig.app.walletPresentationEpoch, epoch);
+        expect(rig.unified.purposes, [UnifiedScanPurpose.address]);
+        expect(rig.app.stage, AppStage.unifiedScan);
+      } else {
+        if (change == 'retire') {
+          expect(rig.app.walletPresentationEpoch, greaterThan(epoch));
+        }
+        expect(rig.unified.starts, isEmpty);
+      }
+    });
+  }
 
   for (final purpose in UnifiedScanPurpose.values) {
     testWidgets('Home tile dispatches ${purpose.name} purpose', (tester) async {

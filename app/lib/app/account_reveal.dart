@@ -142,21 +142,31 @@ final class _AccountReveal {
     if (_app._state.stamp == route) await reveal();
   }
 
+  void cancelScanHandoff() => _leavingForScan = false;
+
   Future<void> checkFromReceiveAddress() async {
-    if (!_showReceiveAddress ||
+    if (closing ||
+        !_app.isActive ||
+        !_showReceiveAddress ||
         _app.stage != AppStage.accountReveal ||
         _app.homeConnectionBlocked) {
       return;
     }
-    final wallet = _app._sessionRevision;
+    // Closing the disclosure can republish the same session at a new revision.
+    final wallet = _app.walletPresentationEpoch;
+    final identity = _app._walletIdentity;
     _leavingForScan = true;
     try {
       await _app.closeAccountReveal();
+      if (!_leavingForScan) return;
     } finally {
       _leavingForScan = false;
     }
-    if (wallet == _app._sessionRevision &&
-        _app._active &&
+    if (_app.isActive &&
+        wallet == _app.walletPresentationEpoch &&
+        identity == _app._walletIdentity &&
+        _app.hasLockedVault &&
+        !_app.homeConnectionBlocked &&
         _app.stage == AppStage.shell) {
       await _app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
     }
