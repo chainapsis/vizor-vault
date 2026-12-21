@@ -20,6 +20,7 @@ import '../../../core/design/widgets/retired_secret_field.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_payload.dart';
 import '../native/extra_word_contract.dart';
 import '../state/extra_word_route_controller.dart';
@@ -51,6 +52,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     with WidgetsBindingObserver {
   PrivacyCoverController? _privacy;
   _ExtraWordInputs? _inputs;
+  int? _selectionEpochAtAdmission;
   bool _firstEntry = true;
   bool _inactive =
       (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) !=
@@ -93,7 +95,19 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 
   void _privacyChanged() {
     final inputs = _inputs;
-    if (_covered) {
+    final cover = _privacy?.current;
+    final revokedByCover =
+        _privacy?.covered == true &&
+        cover != null &&
+        (cover.state != PrivacyState.open ||
+            (_selectionEpochAtAdmission != null &&
+                cover.selectionEpoch != _selectionEpochAtAdmission));
+    if (revokedByCover) {
+      _clearMasks();
+      _resumeFocus = null;
+      inputs?.retire();
+      widget.controller.clearForPrivacy();
+    } else if (_covered) {
       if (inputs != null && !inputs.retired) {
         _resumeFocus ??= inputs.confirmationFocus.hasFocus
             ? inputs.confirmationFocus
@@ -125,10 +139,18 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _inactive = state != AppLifecycleState.resumed;
-    if (_inactive && state != AppLifecycleState.inactive) _clearMasks();
-    if (state == AppLifecycleState.detached) {
-      widget.controller.clearForPrivacy();
+    if (state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive) {
+      _privacyChanged();
+      return;
     }
+    // Actual backgrounding retires the draft immediately so resuming within
+    // the base wallet grace period cannot reveal or submit previously typed
+    // bytes.
+    _clearMasks();
+    _resumeFocus = null;
+    _inputs?.retire();
+    widget.controller.clearForPrivacy();
     _privacyChanged();
   }
 
@@ -160,6 +182,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       _dropInputs();
     } else if (_inputs == null || _inputs!.revision != controller.revision) {
       _dropInputs();
+      _selectionEpochAtAdmission = _privacy?.current?.selectionEpoch;
       final inputs = _ExtraWordInputs(controller.revision, _inputChanged);
       _inputs = inputs;
       inputs.unregister = controller.registerInputRetirement(
@@ -195,6 +218,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 
   void _dropInputs() {
     _resumeFocus = null;
+    _selectionEpochAtAdmission = null;
     final inputs = _inputs;
     _inputs = null;
     inputs?.dispose();

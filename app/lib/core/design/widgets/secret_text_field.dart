@@ -694,12 +694,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((state == AppLifecycleState.inactive &&
-            widget.controller._recoveryWord) ||
-        (widget.controller._extraWord &&
-            state != AppLifecycleState.resumed &&
-            state != AppLifecycleState.detached)) {
-      // The draft remains route-owned while its input connection is closed.
+    if (state == AppLifecycleState.inactive &&
+        (widget.controller._recoveryWord || widget.controller._extraWord)) {
+      // The draft survives a transient overlay; its reveal and IME do not.
       _transientInactive = true;
       _concealDraft();
       if (mounted) setState(() {});

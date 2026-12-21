@@ -112,6 +112,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final CredentialOperationClient _secretClient;
   late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
+  int? _lastPrivacySelectionEpoch;
   int _presentationReadinessEpoch = 0;
   Completer<void>? _explicitLockFrame;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -177,9 +178,21 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _credentials.addListener(_credentialChanged);
     _privacy = PrivacyCoverController(
       _secretClient,
-      // Unsubmitted passphrase input follows the base session. Native
-      // capture revocation and lock terminate its exact owner separately.
-      clearInput: _credentials.clearForPrivacy,
+      // Unsubmitted passphrase input survives only a transient open cover.
+      // Base wallet lock, unsafe cover states, selection changes, and actual
+      // backgrounding retire and clear the draft immediately.
+      clearInput: () {
+        _credentials.clearForPrivacy();
+        final cover = _privacy.current;
+        if (cover != null) {
+          if (cover.state != PrivacyState.open ||
+              (_lastPrivacySelectionEpoch != null &&
+                  cover.selectionEpoch != _lastPrivacySelectionEpoch)) {
+            _appController.extraWords.clearForPrivacy();
+          }
+          _lastPrivacySelectionEpoch = cover.selectionEpoch;
+        }
+      },
       released: _credentials.restoreAfterPrivacy,
     );
     _privacy.addListener(_privacyChanged);
@@ -248,7 +261,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   void _privacyChanged() {
     final tuple = _privacy.current;
-    if (tuple != null) _appController.onNativePrivacyCover(tuple);
+    if (tuple != null) {
+      _lastPrivacySelectionEpoch = tuple.selectionEpoch;
+      _appController.onNativePrivacyCover(tuple);
+    }
     _releaseInitialFrameWhenReady();
   }
 
@@ -296,6 +312,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     ++_presentationReadinessEpoch;
     _credentials.setForeground(state == AppLifecycleState.resumed);
     _privacy.setForeground(state == AppLifecycleState.resumed);
+    if (const {
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    }.contains(state)) {
+      _appController.extraWords.clearForPrivacy();
+    }
     _connectionState.onLifecycle(state);
     _appController.onLifecycle(state);
     if (state == AppLifecycleState.resumed) _schedulePresentationReadiness();

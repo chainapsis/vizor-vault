@@ -477,9 +477,7 @@ impl ExtraWordFlows {
         }
         flow.now_ms = now_ms;
         let reason = match event {
-            AutoLockEvent::Background if flow.phase != Phase::Input => {
-                Some(CancelReason::Background)
-            }
+            AutoLockEvent::Background => Some(CancelReason::Background),
             AutoLockEvent::LockNow => Some(CancelReason::Lock),
             _ if lock => Some(CancelReason::Lock),
             _ => None,

@@ -923,17 +923,13 @@ fn auth_failures_drain_pending_context_before_terminal() {
 }
 
 #[test]
-fn base_grace_preserves_unsubmitted_input_only_until_lock() {
+fn transient_inactive_preserves_unsubmitted_input_while_background_cancels_it() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
     crate::viewing_api::set_auto_lock_delay_seconds(30);
     assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
     let token = read_token(ticket);
-    for (event, time) in [
-        (LIFECYCLE_INACTIVE, 1_001),
-        (LIFECYCLE_BACKGROUND, 1_002),
-        (LIFECYCLE_ACTIVE, 31_001),
-    ] {
+    for (event, time) in [(LIFECYCLE_INACTIVE, 1_001), (LIFECYCLE_ACTIVE, 1_005)] {
         let facts = if event == LIFECYCLE_ACTIVE {
             FRONT
         } else {
@@ -949,14 +945,15 @@ fn base_grace_preserves_unsubmitted_input_only_until_lock() {
         );
     }
     assert_eq!(read_token(ticket), token);
-    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 32_000, VAULT_FACT_DEVICE_SAFE, 0);
-    vault_lifecycle_event(LIFECYCLE_WAKE, 62_000, VAULT_FACT_DEVICE_SAFE, 0);
+    // Actual backgrounding cancels unsubmitted input immediately even during
+    // the base wallet's auto-lock grace period.
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2_000, VAULT_FACT_DEVICE_SAFE, 0);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_CANCELLING
     );
     assert_eq!(
-        effects_done(ticket, 0, 62_001).reply,
+        effects_done(ticket, 0, 2_001).reply,
         VAULT_EXTRA_WORD_OUTCOME_INACTIVE
     );
     finish_clean(ticket);

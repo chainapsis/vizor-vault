@@ -7,8 +7,11 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show showVaultDetailsSheet;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
@@ -17,14 +20,18 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
 import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
 
 import 'support/credential_operation_actor.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 class _Client implements ExtraWordInputClient {
-  int begins = 0, submits = 0;
+  int begins = 0, submits = 0, cancels = 0;
   ExtraWordFeedback? retryFeedback;
   Completer<void>? submitGate, cancelGate;
   final terminal = Completer<bool>();
@@ -60,7 +67,10 @@ class _Client implements ExtraWordInputClient {
   @override
   Future<bool> awaitOpened(String id) => terminal.future;
   @override
-  Future<void> cancelInput(String id) async => await cancelGate?.future;
+  Future<void> cancelInput(String id) async {
+    ++cancels;
+    await cancelGate?.future;
+  }
 }
 
 void main() {
@@ -121,10 +131,144 @@ void main() {
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
   }
 
-  for (final leave in ['cover', 'inactive', 'paused', 'revoked']) {
-    testWidgets('passphrase draft follows base session on $leave', (
-      tester,
-    ) async {
+  for (final leave in [
+    'cover',
+    'inactive',
+    'hidden',
+    'paused',
+    'detached',
+    'locked',
+    'selectionReplaced',
+    'unavailable',
+    'revoked',
+  ]) {
+    testWidgets(
+      'passphrase draft retains only transient cover/inactive and retires on $leave',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        final native = CredentialOperationActor();
+        final route = ExtraWordRouteController();
+        final client = _Client();
+        final privacy = PrivacyCoverController(native, clearInput: () {});
+        const first = PrivacyCover(1, 1, PrivacyState.open);
+        final next = switch (leave) {
+          'locked' => const PrivacyCover(2, 1, PrivacyState.locked),
+          'selectionReplaced' => const PrivacyCover(2, 2, PrivacyState.open),
+          'unavailable' => const PrivacyCover(2, 1, PrivacyState.unavailable),
+          _ => const PrivacyCover(2, 1, PrivacyState.open),
+        };
+        final survives = leave == 'cover' || leave == 'inactive';
+        native.covers.add(first);
+        final opened = route.run('draft', client);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ExtraWordScreen(controller: route),
+            ),
+          ),
+        );
+        await privacy.acknowledgeFrame(first);
+        await tester.pumpAndSettle();
+        await enter(tester, 'Passphrase', 'Example');
+        await tester.tap(find.bySemanticsLabel('Show passphrase').first);
+        await tester.pump();
+        expect(find.text('Example'), findsOneWidget);
+        await enter(tester, 'Confirm passphrase', 'Ex');
+        final fields = tester
+            .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .toList();
+        expect(fields.last.focusNode!.hasFocus, isTrue);
+        native.covers.add(next);
+        switch (leave) {
+          case 'inactive' || 'revoked':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+          case 'hidden':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.hidden,
+            );
+          case 'paused':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+          case 'detached':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.detached,
+            );
+          case 'cover' || 'locked' || 'selectionReplaced' || 'unavailable':
+            break;
+        }
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(
+          tester.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+          isNull,
+        );
+        if (leave == 'revoked') {
+          client.terminal.complete(false);
+          await tester.pump();
+        }
+        if (!survives) {
+          expect(route.inputEnabled, isFalse);
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+          if (leave != 'revoked') {
+            expect(client.cancels, 1);
+          }
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await privacy.acknowledgeFrame(next);
+        await tester.pumpAndSettle();
+        expect(client.begins, 1);
+        if (survives) {
+          expect(route.inputEnabled, isTrue);
+          expect(fields.first.controller.length, 7);
+          expect(fields.last.controller.length, 2);
+          expect(fields.last.focusNode!.hasFocus, isTrue);
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          expect(find.text('Example'), findsNothing);
+          await route.cancel();
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        } else {
+          expect(route.inputEnabled, isFalse);
+          expect(find.byType(VaultSecretTextField), findsNothing);
+          expect(fields.every((field) => field.controller.isEmpty), isTrue);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            tester.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+            isNull,
+          );
+        }
+        expect(await opened, isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+        route.dispose();
+        privacy.dispose();
+        await native.dispose();
+      },
+    );
+  }
+
+  for (final leave in ['inactive', 'hidden', 'paused', 'locked']) {
+    testWidgets('VaultApp passphrase draft handles $leave', (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       addTearDown(
         () => tester.binding.handleAppLifecycleStateChanged(
@@ -132,72 +276,82 @@ void main() {
         ),
       );
       final native = CredentialOperationActor();
-      final route = ExtraWordRouteController();
+      final signer = VaultController(CustodyObservationNative());
       final client = _Client();
-      final privacy = PrivacyCoverController(native, clearInput: () {});
       const first = PrivacyCover(1, 1, PrivacyState.open);
-      const next = PrivacyCover(2, 1, PrivacyState.open);
-      native.covers.add(first);
-      final opened = route.run('draft', client);
+      final next = leave == 'locked'
+          ? const PrivacyCover(2, 1, PrivacyState.locked)
+          : const PrivacyCover(2, 1, PrivacyState.open);
+      addTearDown(() async {
+        signer.dispose();
+        await native.dispose();
+      });
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: AppPrivacyScope(
-            privacy: privacy,
-            child: ExtraWordScreen(controller: route),
+        VaultApp(
+          controller: signer,
+          credentialClient: native,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
           ),
         ),
       );
-      await privacy.acknowledgeFrame(first);
+      native.covers.add(first);
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      final opened = app.extraWords.run('app-draft', client);
       await tester.pumpAndSettle();
       await enter(tester, 'Passphrase', 'Example');
-      await enter(tester, 'Confirm passphrase', 'Ex');
+      await enter(tester, 'Confirm passphrase', 'Example');
       final fields = tester
           .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
           .toList();
-      expect(fields.last.focusNode!.hasFocus, isTrue);
       native.covers.add(next);
-      if (leave != 'cover') {
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
-        );
-        if (leave == 'paused') {
+      switch (leave) {
+        case 'inactive':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        case 'hidden':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.hidden,
+          );
+        case 'paused':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
           tester.binding.handleAppLifecycleStateChanged(
             AppLifecycleState.paused,
           );
-        }
+        case 'locked':
+          break;
       }
       await tester.pump();
-      expect(tester.testTextInput.hasAnyClients, isFalse);
-      expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
-      if (leave == 'revoked') {
-        client.terminal.complete(false);
-        await tester.pump();
-      }
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(tester.testTextInput.hasAnyClients, isFalse);
-      await privacy.acknowledgeFrame(next);
-      await tester.pumpAndSettle();
-      expect(client.begins, 1);
-      if (leave == 'revoked') {
-        expect(route.inputEnabled, isFalse);
-        expect(fields.every((field) => field.controller.isEmpty), isTrue);
-        expect(tester.testTextInput.hasAnyClients, isFalse);
-      } else {
-        expect(route.inputEnabled, isTrue);
+      if (leave == 'inactive') {
+        expect(app.extraWords.inputEnabled, isTrue);
         expect(fields.first.controller.length, 7);
-        expect(fields.last.controller.length, 2);
-        expect(fields.last.focusNode!.hasFocus, isTrue);
-        expect(tester.testTextInput.hasAnyClients, isTrue);
-        await route.cancel();
+        expect(fields.last.controller.length, 7);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(app.extraWords.inputEnabled, isTrue);
+        expect(fields.first.controller.length, 7);
+        await app.extraWords.cancel();
+      } else {
+        expect(app.extraWords.inputEnabled, isFalse);
         expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        expect(client.cancels, 1);
       }
       expect(await opened, isFalse);
+      app.extraWords.release();
       await tester.pumpWidget(const SizedBox.shrink());
-      route.dispose();
-      privacy.dispose();
-      await native.dispose();
     });
   }
 
