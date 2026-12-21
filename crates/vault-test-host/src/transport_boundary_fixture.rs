@@ -5,14 +5,13 @@
 
 use std::{fs, path::Path, time::Duration};
 
+use crate::binary_qr;
 use anyhow::{Context, Result, ensure};
-use qrcode::{EcLevel, QrCode};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use vault_protocol::{
-    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_FRAGMENT_DATA_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, UrFragmentEncoder,
-    UrMessageType,
+    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_QR_FRAME_BYTES, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+    MessageKind, QrFrameEncoder,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
@@ -23,9 +22,9 @@ use crate::ufvk_round_measurement;
 struct Carriers {
     request: SigningRoundRequest,
     payload: Vec<u8>,
-    at_limit: Vec<String>,
-    over_limit: Vec<String>,
-    ordinary_cycle: Vec<String>,
+    at_limit: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    over_limit: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    ordinary_cycle: Vec<zeroize::Zeroizing<Vec<u8>>>,
     at_limit_data_bytes: usize,
     over_limit_data_bytes: usize,
 }
@@ -38,56 +37,28 @@ fn carriers() -> Result<Carriers> {
         SigningRoundRequest::decode(&envelope)?.encode()? == envelope,
         "producer signing-round request is not canonical"
     );
-    let payload = envelope;
-    let data_for = |parts: usize| -> Result<usize> {
-        (1..=MAX_FRAGMENT_DATA_BYTES)
-            .rev()
-            .find(|bytes| payload.len().div_ceil(*bytes) == parts)
-            .context("producer request cannot represent the exact source-part boundary")
-    };
-    let at_limit_data_bytes = data_for(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize)?;
-    let over_limit_data_bytes = data_for(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1)?;
-    let bounded = |data_bytes| -> Result<Vec<String>> {
-        let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, data_bytes)?;
-        (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().map_err(Into::into))
-            .collect()
-    };
-    let at_limit = bounded(at_limit_data_bytes)?;
-    ensure!(
-        matches!(
-            UrFragmentEncoder::for_signing_round_request(&request, over_limit_data_bytes),
-            Err(Error::FragmentCountLimit(count)) if count == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
-        ),
-        "bounded producer encoder did not reject one-over source parts"
-    );
-    // The raw upstream UR encoder deliberately bypasses only the product's
-    // source-part admission cap to construct a valid but over-budget carrier.
-    let mut encoder = ur::Encoder::new(
+    let payload = binary_qr::body(QrFrameEncoder::for_signing_round_request(
+        &request,
+        DEFAULT_FRAGMENT_DATA_BYTES,
+    )?)?;
+    let count = MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize;
+    // Exact K values cannot always be selected by dividing by an even byte budget.
+    let at_limit_data_bytes = payload.len().div_ceil(2 * count) * 2;
+    let over_limit_data_bytes = payload.len().div_ceil(2 * (count + 1)) * 2;
+    let at_limit = binary_qr::originals(4, &payload, count, 1)?;
+    let over_limit = binary_qr::originals(4, &payload, count + 1, 1)?;
+    let ordinary_cycle = binary_qr::originals(
+        4,
         &payload,
-        over_limit_data_bytes,
-        UrMessageType::RoundRequest.as_str(),
-    )
-    .map_err(|error| anyhow::anyhow!("create one-over carrier: {error:?}"))?;
-    ensure!(
-        encoder.fragment_count() == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1,
-        "one-over carrier count differs"
-    );
-    let over_limit = (0..encoder.fragment_count())
-        .map(|_| {
-            encoder
-                .next_part()
-                .map_err(|error| anyhow::anyhow!("encode one-over carrier: {error:?}"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let ordinary_cycle = bounded(DEFAULT_FRAGMENT_DATA_BYTES)?;
+        payload.len().div_ceil(DEFAULT_FRAGMENT_DATA_BYTES),
+        1,
+    )?;
     for frame in at_limit.iter().chain(&over_limit).chain(&ordinary_cycle) {
         ensure!(
-            frame.len() <= MAX_UR_FRAGMENT_BYTES,
-            "frame exceeds text cap"
+            frame.len() <= MAX_QR_FRAME_BYTES,
+            "frame exceeds the byte limit"
         );
-        QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-            .context("carrier is not renderable as a QR at level M")?;
+        binary_qr::render(frame).context("carrier is not renderable as a QR at level M")?;
     }
     Ok(Carriers {
         request,
@@ -112,7 +83,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     let request = carriers.request.encode()?;
     let account_export = vault_protocol::Message::AccountExport(source.pairing).encode()?;
     fs::create_dir(destination).context("boundary fixture destination must be fresh")?;
-    fs::write(destination.join("request.cbor"), &request)?;
+    fs::write(destination.join("request.pb"), &request)?;
     fs::write(destination.join("expected-review-oracle.json"), &review)?;
     let mut records = Vec::new();
     for (name, frames, data_bytes, admission) in [
@@ -137,9 +108,9 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     ] {
         let folder = destination.join(name);
         fs::create_dir(&folder)?;
-        let frame_bytes = serde_json::to_vec_pretty(&json!({
+        let frame_bytes = serde_json::to_vec(&json!({
             "schema": "seal.source-part-carrier.v1", "syntheticOnly": true,
-            "urType": UrMessageType::RoundRequest.as_str(),
+            "kind": MessageKind::RoundRequest as u8,
             "frames": frames, "primarySourceParts": frames.len(),
             "fragmentDataBytes": data_bytes,
         }))?;
@@ -159,10 +130,10 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
             "sourceAccountExportSha256": hex::encode(Sha256::digest(&account_export)),
-            "urTypes": {
-                "account": UrMessageType::Account.as_str(),
-                "roundRequest": UrMessageType::RoundRequest.as_str(),
-                "roundResponse": UrMessageType::RoundResponse.as_str(),
+            "kinds": {
+                "account": MessageKind::Account as u8,
+                "roundRequest": MessageKind::RoundRequest as u8,
+                "roundResponse": MessageKind::RoundResponse as u8,
             },
             "accountCommitment": hex::encode(carriers.request.account_commitment().as_bytes()),
             "requestBytes": request.len(),
@@ -180,21 +151,16 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
 }
 
 fn verify_carriers(carriers: &Carriers) -> Result<()> {
-    let mut raw = ur::Decoder::default();
-    for frame in &carriers.over_limit {
-        raw.receive(frame)
-            .map_err(|error| anyhow::anyhow!("raw UR decode: {error:?}"))?;
+    for frames in [
+        &carriers.over_limit,
+        &carriers.at_limit,
+        &carriers.ordinary_cycle,
+    ] {
+        ensure!(
+            binary_qr::reconstruct(frames)? == carriers.payload,
+            "source-part carrier changed body"
+        );
     }
-    ensure!(
-        raw.complete(),
-        "one-over carrier is not a complete upstream UR message"
-    );
-    ensure!(
-        raw.message()
-            .map_err(|error| anyhow::anyhow!("raw UR result: {error:?}"))?
-            == Some(carriers.payload.clone()),
-        "one-over carrier rewrites the producer request"
-    );
     let mut bounded = SigningRoundRequestReassembler::new();
     ensure!(
         matches!(
@@ -236,7 +202,7 @@ fn verify_carriers(carriers: &Carriers) -> Result<()> {
         if index + 1 == carriers.ordinary_cycle.len() {
             ensure!(
                 matches!(result, SigningRoundRequestReceiveStatus::Complete(ref request)
-                if request.as_ref() == &carriers.request && request.encode()? == carriers.payload),
+                if request.as_ref() == &carriers.request && request.encode()? == carriers.request.encode()?),
                 "default source cycle does not recover the exact producer bytes"
             );
         } else {

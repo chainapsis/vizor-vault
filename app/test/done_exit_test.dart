@@ -34,13 +34,13 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-AccountDisplay _address() => AccountDisplay.fromReceiveAddress({
+AccountDisplay _address() => receiveDisplayFixture({
   'ok': true,
   'kind': 'receiveAddress',
   'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
-  'frame': {'size': 21, 'modules': '1' * (21 * 21)},
+  'frameSize': 21,
 });
 
 /// Every screen the shell can show around a private page, by name.

@@ -1,19 +1,19 @@
 {
   "files": [
     {
-      "bytes": 2372,
-      "path": "one-time-mixed-request.cbor",
-      "sha256": "84ef1066c5dba2398ddc8dec6eecf92774a8d7ab87f71aae0bbd06e8a76f496d"
+      "bytes": 2142,
+      "path": "one-time-mixed-request.pb",
+      "sha256": "e7bcf3d6e2792e6477acaa8c583b99464fecab12dc72f586c809a2a343d2cf6b"
     },
     {
-      "bytes": 2398,
-      "path": "one-time-mixed-request.receive.cbor",
-      "sha256": "5eb6ce675f8831feadf73a0ddb130f32cc11cfd250ee9d1c0552f9c2a9594f14"
+      "bytes": 2168,
+      "path": "one-time-mixed-request.receive.pb",
+      "sha256": "262f80a9a3b742d0e4f2cf276cf0fcb4c2dc7d770cf9ea5f0c8c721479c780e7"
     },
     {
-      "bytes": 2398,
-      "path": "one-time-mixed-request.refund.cbor",
-      "sha256": "f337b76c80f88c204ce3038f85e11132387f65887b373eb1cdd25ac78e83ce39"
+      "bytes": 2168,
+      "path": "one-time-mixed-request.refund.pb",
+      "sha256": "f838b838c19f7d3794bff909cbef7664d212c3d2f66c02ff38bf8a3f66914eca"
     }
   ],
   "funded": false,

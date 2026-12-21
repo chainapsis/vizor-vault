@@ -1,16 +1,9 @@
-#[path = "support/retained_response_facts.rs"]
-mod retained_response_facts;
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
-    Error, Message, ReceiveStatus, ReviewHash, UrFragmentEncoder, UrMessageType, UrReassembler,
+    Error, Message, MessageKind, QrFrameEncoder, QrReassembler, ReceiveStatus, ReviewHash,
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
-
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
-#[path = "support/retained_round_facts.rs"]
-mod retained;
 
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
@@ -32,12 +25,10 @@ fn fixture_rounds() -> Vec<(SigningRoundRequest, SigningRoundResponse)> {
     for (case, round_count) in CASES {
         for round in 0..*round_count {
             let root = fixture_root().join(case).join("rounds");
-            let request = fs::read(root.join(format!("{round:03}-request.cbor"))).unwrap();
-            let response = fs::read(root.join(format!("{round:03}-response.cbor"))).unwrap();
-            let mut id = [0x91; 32];
-            id[0] = rounds.len() as u8;
-            let request = retained::request(&request, id);
-            let response = retained_response_facts::structural_response(&response, &request);
+            let request = fs::read(root.join(format!("{round:03}-request.pb"))).unwrap();
+            let response = fs::read(root.join(format!("{round:03}-response.pb"))).unwrap();
+            let request = SigningRoundRequest::decode(&request).unwrap();
+            let response = SigningRoundResponse::decode(&response).unwrap();
             rounds.push((request, response));
         }
     }
@@ -45,16 +36,18 @@ fn fixture_rounds() -> Vec<(SigningRoundRequest, SigningRoundResponse)> {
     rounds
 }
 
-fn fragments(response: &SigningRoundResponse, fragment_bytes: usize) -> Vec<String> {
-    let mut encoder =
-        UrFragmentEncoder::for_signing_round_response(response, fragment_bytes).unwrap();
+fn fragments(
+    response: &SigningRoundResponse,
+    fragment_bytes: usize,
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let mut encoder = QrFrameEncoder::for_signing_round_response(response, fragment_bytes).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
-fn reassemble(fragments: &[String]) -> SigningRoundResponse {
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+fn reassemble(fragments: &[zeroize::Zeroizing<Vec<u8>>]) -> SigningRoundResponse {
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundResponse);
     let mut complete = None;
     for (index, fragment) in fragments.iter().enumerate() {
         match receiver
@@ -72,7 +65,7 @@ fn reassemble(fragments: &[String]) -> SigningRoundResponse {
 }
 
 #[test]
-fn frozen_round_response_maps_reassemble_in_primary_and_reverse_order() {
+fn frozen_round_responses_reassemble_in_primary_and_reverse_order() {
     for (_, response) in fixture_rounds() {
         let primary = fragments(&response, 800);
         assert_eq!(reassemble(&primary), response);
@@ -89,10 +82,10 @@ fn round_response_decoder_is_typed_and_does_not_fall_back_to_sign_response() {
     for (_, response) in fixture_rounds() {
         let body = response.encode().unwrap();
         assert_eq!(
-            Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &body),
+            Message::decode_for_kind(MessageKind::RoundResponse, &body),
             Ok(Message::SigningRoundResponse(Box::new(response))),
         );
-        assert!(Message::decode_for_ur_type("vv-sign-response", &body).is_err());
+        assert!(Message::decode_for_kind(vault_protocol::MessageKind::Unknown, &body).is_err());
     }
 }
 
@@ -112,7 +105,7 @@ fn structural_responses_verify_request_and_review_bindings() {
 #[test]
 fn duplicate_fragment_does_not_advance_round_response_progress() {
     let fragments = fragments(&fixture_rounds()[0].1, 128);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundResponse);
     let first = receiver.receive(&fragments[0], Duration::ZERO).unwrap();
     let ReceiveStatus::Incomplete {
         unique_fragments,
@@ -135,67 +128,63 @@ fn duplicate_fragment_does_not_advance_round_response_progress() {
 
 #[test]
 fn response_receiver_rejects_request_and_removed_ur_families() {
-    let response = &fixture_rounds()[0].1;
-    let round = fragments(response, 128);
-    let request_family = round[0].replacen(
-        UrMessageType::RoundResponse.as_str(),
-        UrMessageType::RoundRequest.as_str(),
-        1,
-    );
-    let legacy = round[0].replacen(UrMessageType::RoundResponse.as_str(), "bytes", 1);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+    let request = fixture_rounds().remove(0).0;
+    let request_family = QrFrameEncoder::for_signing_round_request(&request, 600)
+        .unwrap()
+        .next_frame()
+        .unwrap();
+    let legacy = b"ur:vv-round-response/deadbeef";
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundResponse);
     assert_eq!(
         receiver.receive(&request_family, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
     assert_eq!(
-        receiver.receive(&legacy, Duration::ZERO),
+        receiver.receive(legacy, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
 }
 
 #[test]
-fn response_encoder_exhausts_after_the_frames_upstream_would_emit() {
-    let response = Message::SigningRoundResponse(Box::new(fixture_rounds().remove(0).1));
-    let body = response.encode().unwrap();
+fn response_encoder_reconstructs_from_every_entry_point_then_exhausts() {
+    let response = fixture_rounds().remove(0).1;
     for piece in [16, 40, 128] {
-        let mut encoder = UrFragmentEncoder::new(&response, piece).unwrap();
+        let mut encoder = QrFrameEncoder::for_signing_round_response(&response, piece).unwrap();
         let count = encoder.fragment_count();
         assert!(count > 1);
-        let kind = UrMessageType::RoundResponse.as_str();
-        let mut upstream = ur::Encoder::new(&body, piece, kind).unwrap();
-        // The primary frames, then as many repair frames.
-        for _ in 0..2 * count {
-            assert_eq!(
-                encoder.next_fragment().unwrap(),
-                upstream.next_part().unwrap()
-            );
+        let frames = (1..=2 * count)
+            .map(|seq| {
+                let frame = encoder.next_frame().unwrap();
+                assert!(frame == encoder.frame_with_sequence(seq as u32).unwrap());
+                frame
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(encoder.next_frame(), Err(Error::EncoderExhausted));
+        for start in 0..frames.len() {
+            let scan = frames
+                .iter()
+                .cycle()
+                .skip(start)
+                .take(count)
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(reassemble(&scan), response);
         }
-        assert_eq!(encoder.next_fragment(), Err(Error::EncoderExhausted));
     }
-    let mut single = UrFragmentEncoder::new(&response, body.len()).unwrap();
-    single.next_fragment().unwrap();
-    assert_eq!(single.next_fragment(), Err(Error::EncoderExhausted));
 }
 
 #[test]
-fn a_single_frame_has_no_repair_frames_and_two_frames_have_no_low_degree_pool() {
-    let response = Message::SigningRoundResponse(Box::new(fixture_rounds().remove(0).1));
-    let body = response.encode().unwrap();
-    let mut single = UrFragmentEncoder::new(&response, body.len()).unwrap();
+fn single_response_has_no_repair_sequence() {
+    let response = fixture_rounds().remove(0).1;
+    let mut single = QrFrameEncoder::for_signing_round_response(&response, 800).unwrap();
     assert_eq!(single.fragment_count(), 1);
-    assert_eq!(single.repair_tail(256), Ok(Vec::new()));
-    let only = single.fragment_with_sequence(1).unwrap();
+    let only = single.frame_with_sequence(1).unwrap();
     assert_eq!(
-        single.fragment_with_sequence(2),
+        single.frame_with_sequence(2),
         Err(Error::SequenceNumberLimit(2))
     );
-    assert_eq!(single.next_fragment().unwrap(), only);
-
-    // Two pieces mix at most two, so the repair frames follow in sequence order.
-    let pair = UrFragmentEncoder::new(&response, body.len().div_ceil(2)).unwrap();
-    assert_eq!(pair.fragment_count(), 2);
-    assert_eq!(pair.repair_tail(4).unwrap(), vec![1, 3, 2, 4, 1, 5, 2, 6]);
+    assert!(single.next_frame().unwrap() == only);
+    assert_eq!(single.next_frame(), Err(Error::EncoderExhausted));
 }
 
 #[test]
@@ -206,8 +195,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
     let mut changed_signature = response.encode().unwrap();
     *changed_signature.last_mut().unwrap() ^= 1;
     let Message::SigningRoundResponse(decoded) =
-        Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &changed_signature)
-            .unwrap()
+        Message::decode_for_kind(MessageKind::RoundResponse, &changed_signature).unwrap()
     else {
         panic!("response family")
     };
@@ -225,8 +213,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
         .expect("aggregate review hash appears exactly");
     changed_binding[offset] ^= 1;
     let Message::SigningRoundResponse(decoded) =
-        Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &changed_binding)
-            .unwrap()
+        Message::decode_for_kind(MessageKind::RoundResponse, &changed_binding).unwrap()
     else {
         panic!("response family")
     };
@@ -238,53 +225,40 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
 }
 
 #[test]
-fn response_density_can_change_at_every_partial_frame() {
-    let (_, response) = fixture_rounds().remove(0);
-    let expected = response.encode().unwrap();
-    let levels = [400, 200, 100].map(|size| fragments(&response, size));
-    for (source_level, source) in levels.iter().enumerate() {
-        let actual = Message::SigningRoundResponse(Box::new(reassemble(source)));
-        assert_eq!(actual.encode().unwrap(), expected);
-        for partial in 1..source.len() {
-            for (target_level, target) in levels.iter().enumerate() {
-                if source_level == target_level {
-                    continue;
-                }
-                let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
-                for frame in &source[..partial] {
-                    assert!(matches!(
-                        receiver.receive(frame, Duration::ZERO).unwrap(),
-                        ReceiveStatus::Incomplete { .. }
-                    ));
-                }
-                if let [single] = target.as_slice() {
-                    let Ok(ReceiveStatus::Complete(actual)) =
-                        receiver.receive(single, Duration::ZERO)
-                    else {
-                        panic!("single frame did not replace matching multipart data")
-                    };
-                    assert_eq!(actual.encode().unwrap(), expected);
-                    continue;
-                }
-                assert_eq!(
-                    receiver.receive(&target[0], Duration::ZERO),
-                    Ok(ReceiveStatus::Incomplete {
-                        unique_fragments: 1,
-                        expected_fragments: target.len() as u32,
-                    })
-                );
-                for (index, frame) in target.iter().enumerate().skip(1) {
-                    let status = receiver.receive(frame, Duration::ZERO).unwrap();
-                    if index + 1 == target.len() {
-                        let ReceiveStatus::Complete(actual) = status else {
-                            panic!("replacement geometry did not complete")
-                        };
-                        assert_eq!(actual.encode().unwrap(), expected);
-                    } else {
-                        assert!(matches!(status, ReceiveStatus::Incomplete { .. }));
-                    }
-                }
+fn response_density_change_preserves_repair_and_primary_shards() {
+    let response = SigningRoundResponse::decode(include_bytes!(
+        "../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.pb"
+    ))
+    .unwrap();
+    let dense = QrFrameEncoder::for_signing_round_response(
+        &response,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap();
+    let n = dense.fragment_count();
+    assert!(n > 1);
+    let coarse = QrFrameEncoder::for_signing_round_response(
+        &response,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap()
+    .with_packing(1)
+    .unwrap();
+    assert_eq!(coarse.fragment_count(), n * 2);
+    for start in 0..2 * n {
+        for change in 1..n {
+            let mut scan = Vec::new();
+            for i in start..start + change {
+                scan.push(dense.frame_with_sequence((i % (2 * n) + 1) as u32).unwrap());
             }
+            for i in 2 * (start + change)..2 * (start + n) {
+                scan.push(
+                    coarse
+                        .frame_with_sequence((i % (4 * n) + 1) as u32)
+                        .unwrap(),
+                );
+            }
+            assert_eq!(reassemble(&scan), response);
         }
     }
 }

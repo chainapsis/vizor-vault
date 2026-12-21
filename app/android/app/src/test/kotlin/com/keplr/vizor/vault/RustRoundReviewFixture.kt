@@ -141,7 +141,7 @@ internal fun storedSchema2PaymentReviewProjection(): Map<String, Any?> = mapOf<S
                     ),
                     "resource_usage" to mapOf<String, Any?>(
                         "required_signatures" to 2,
-                        "review_cbor_bytes" to 1912,
+                        "review_protobuf_bytes" to 1912,
                         "signer_pczt_bytes" to 3155,
                         "total_actions" to 4
                     ),

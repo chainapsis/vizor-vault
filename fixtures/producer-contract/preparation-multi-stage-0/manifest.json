@@ -1,5 +1,5 @@
 {
-  "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+  "account_commitment": "52a787d0e81926a2222c62c547a16c0518754f6ac503263eb1ed8228908a8244",
   "account_index": 0,
   "admission": "not established by producer measurements",
   "base": {
@@ -32,10 +32,6 @@
   "fixture": "preparation-multi-stage-0",
   "ironwood_actions": 0,
   "ironwood_required_signatures": 0,
-  "legacy_envelope": {
-    "bytes": 10418,
-    "sha256": "a5b306a8e3f8e2cd1765569f5e52c04f38898c48e610a7e344121a2f3c066ca7"
-  },
   "network": "testnet",
   "orchard_actions": 16,
   "orchard_required_signatures": 6,
@@ -55,10 +51,5 @@
   },
   "synthetic_only": true,
   "total_required_signatures": 6,
-  "tx_version": 6,
-  "ur": {
-    "fragment_data_bytes": 800,
-    "largest_fragment_utf8_bytes": 1541,
-    "primary_fragments": 14
-  }
+  "tx_version": 6
 }

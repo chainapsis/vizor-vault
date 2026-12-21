@@ -139,8 +139,8 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let (_, signed, original) = vault_test_host::pq_wallet::pq16_fixture().unwrap();
     let r = round(&c, &[&original.pczt]);
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
-    let projected = checked.response_projection(600).unwrap();
-    assert_eq!(projected.fragment_count(), 209);
+    let projected = checked.response_projection(882).unwrap();
+    assert_eq!(projected.fragment_count(), 142);
     let signatures = signed.children()[0].signatures().to_vec();
     let member = || {
         c.validate_member(p, r.children()[0].request(), SpendScope::Single)
@@ -184,17 +184,17 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let mut body = response.encode().unwrap();
     assert_eq!(body.len(), projected.canonical_bytes());
     let encoder =
-        vault_protocol::UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
+        vault_protocol::QrFrameEncoder::for_signing_round_response(&response, 882).unwrap();
     let mut ordinary = SigningRoundResponseReassembler::for_pending_untimed(false);
     let mut wide = SigningRoundResponseReassembler::for_pending_untimed(true);
     let now = std::time::Duration::ZERO;
-    for n in 1..=209 {
-        let frame = Zeroizing::new(encoder.fragment_with_sequence(n).unwrap());
+    for n in 1..=142 {
+        let frame = Zeroizing::new(encoder.frame_with_sequence(n).unwrap());
         if n == 1 {
             assert!(ordinary.receive(&frame, now).is_err());
         }
         let result = wide.receive(&frame, now).unwrap();
-        if n == 209 {
+        if n == 142 {
             assert!(matches!(result,SigningRoundResponseReceiveStatus::Complete(r) if *r==response))
         }
     }
@@ -414,8 +414,8 @@ fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
         let r = round(&c, &[a, b]);
         let checked = prepare_request(&c, p, r, l).unwrap();
         assert_eq!(
-            checked.response_projection(600).unwrap().canonical_bytes(),
-            if count == 1 { 8034 } else { 125304 }
+            checked.response_projection(882).unwrap().canonical_bytes(),
+            if count == 1 { 8036 } else { 125292 }
         );
         assert_eq!(
             checked.review().verified_intermediates()[0].action_index(),
@@ -458,8 +458,8 @@ fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
         );
         if count == 16 {
             assert_eq!(
-                checked.response_projection(600).unwrap().fragment_count(),
-                209
+                checked.response_projection(882).unwrap().fragment_count(),
+                143
             );
         }
         let r = round(&c, &[a, b]);
@@ -517,8 +517,8 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     assert_eq!(
         hash.as_bytes(),
         &[
-            3, 116, 187, 62, 29, 95, 96, 36, 25, 213, 89, 173, 244, 58, 126, 89, 127, 119, 173,
-            234, 230, 117, 253, 189, 248, 109, 235, 170, 108, 19, 75, 119
+            174, 94, 193, 222, 53, 225, 51, 135, 116, 137, 6, 37, 60, 111, 161, 103, 35, 131, 1,
+            194, 197, 232, 137, 57, 160, 20, 231, 213, 60, 62, 117, 192
         ]
     );
     let (signed, _) = w.sign_coins_itself(&unsigned).unwrap();
@@ -540,7 +540,7 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     let mut body = response.encode().unwrap();
     assert_eq!(
         body.len(),
-        checked.response_projection(600).unwrap().canonical_bytes()
+        checked.response_projection(882).unwrap().canonical_bytes()
     );
     assert_eq!(
         response.limit(),
@@ -753,4 +753,105 @@ fn original_coin_and_consistent_response_binding_are_both_required() {
         bonsai::sign_coin_member(m, approve(), w.seed()),
         Err(bonsai::PqError::ReviewChanged)
     ));
+}
+
+#[test]
+fn bonsai_multi_output_round_trips_through_binary_protobuf_frames() {
+    use vault_protocol::{
+        QrFrameEncoder,
+        signing_round::{
+            SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus, SigningRoundResponse,
+            SigningRoundResponseItem, SigningRoundResponseReassembler,
+            SigningRoundResponseReceiveStatus,
+        },
+    };
+    let (w, c, p, l) = fixture();
+    let other_a = PqWallet::public("bonsai-multi-a").unwrap();
+    let other_b = PqWallet::public("bonsai-multi-b").unwrap();
+    let mut plan = w.payment().unwrap();
+    plan.outputs = vec![
+        Output {
+            to: Receiver::PqTransparent(other_a.commitment(0).unwrap()),
+            value: Some(400_000),
+            origin: None,
+        },
+        Output {
+            to: Receiver::PqTransparent(other_b.commitment(0).unwrap()),
+            value: Some(300_000),
+            origin: None,
+        },
+        Output {
+            to: Receiver::PqTransparent(w.commitment(1).unwrap()),
+            value: None,
+            origin: Some(w.origin(1).unwrap()),
+        },
+    ];
+    let built = w.build(&plan).unwrap();
+    let original_req = round(&c, &[&built.pczt]);
+
+    // Encode request into multi-part binary QR frames and reassemble via Cauchy RS.
+    let req_enc = QrFrameEncoder::for_signing_round_request(&original_req, 360).unwrap();
+    assert!(req_enc.fragment_count() >= 2);
+    let mut req_rx = SigningRoundRequestReassembler::new_untimed();
+    let mut decoded_req = None;
+    for seq in (1..=req_enc.fragment_count() as u32).rev() {
+        let frame = req_enc.frame_with_sequence(seq).unwrap();
+        if let SigningRoundRequestReceiveStatus::Complete(req) =
+            req_rx.receive(&frame, std::time::Duration::ZERO).unwrap()
+        {
+            decoded_req = Some(*req);
+        }
+    }
+    let decoded_req = decoded_req.expect("multi-output Bonsai request must reassemble");
+    assert_eq!(decoded_req.round_digest(), original_req.round_digest());
+
+    let checked = prepare_request(&c, p, decoded_req.clone(), l).unwrap();
+    let member = c
+        .validate_member(p, decoded_req.children()[0].request(), SpendScope::Single)
+        .unwrap();
+    assert!(member.review.resource_usage.review_protobuf_bytes > 0);
+    let external_count = member
+        .review
+        .outputs
+        .iter()
+        .filter(|o| o.role == OutputRole::ExternalPayment)
+        .count();
+    assert_eq!(external_count, 2);
+
+    let approved = checked
+        .review()
+        .approved_payment_member(checked.review().binding(), 0)
+        .unwrap();
+    let signatures = bonsai::sign_coin_member(member, approved, w.seed()).unwrap();
+    let response = SigningRoundResponse::new_for_pending(
+        &decoded_req,
+        ReviewHash::new(*checked.review().binding().as_bytes()),
+        vec![SigningRoundResponseItem::new(signatures)],
+        vec![],
+        true,
+    )
+    .unwrap();
+
+    // Encode 7,812-byte Bonsai response into binary QR frames and reassemble using parity+primary.
+    let resp_enc = QrFrameEncoder::for_signing_round_response(
+        &response,
+        vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+    )
+    .unwrap();
+    assert!(resp_enc.fragment_count() >= 2);
+    let mut resp_rx = SigningRoundResponseReassembler::for_pending_untimed(true);
+    let mut decoded_resp = None;
+    for seq in 2..=(resp_enc.fragment_count() as u32 + 1) {
+        let frame = resp_enc.frame_with_sequence(seq).unwrap();
+        if let SigningRoundResponseReceiveStatus::Complete(r) =
+            resp_rx.receive(&frame, std::time::Duration::ZERO).unwrap()
+        {
+            decoded_resp = Some(*r);
+            break;
+        }
+    }
+    let decoded_resp = decoded_resp.expect("Bonsai response must recover with parity frame");
+    checked
+        .verify_response(&decoded_resp.encode().unwrap())
+        .unwrap();
 }

@@ -125,7 +125,7 @@ fn immediate_migration(network: NetworkId) -> Outcome {
     };
     all([3, 17].map(|inputs| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../fixtures/hash-domains-v1/native-immediate-producer/{name}-immediate-{inputs}/request.cbor"
+            "../../fixtures/hash-domains-v1/native-immediate-producer/{name}-immediate-{inputs}/request.pb"
         ));
         let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
         let _guard = crate::lock_process_owner_for_test();
@@ -207,7 +207,7 @@ fn sapling(family: &str, case: &str, network: NetworkId) -> Outcome {
         "Sapling samples are Testnet only"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let path = root.join(family).join(case).join("round-request.cbor");
+    let path = root.join(family).join(case).join("round-request.pb");
     let request =
         vault_test_host::round_fixture::retained_public_request(&std::fs::read(path).unwrap());
     let _guard = crate::lock_process_owner_for_test();
@@ -917,7 +917,7 @@ fn support_matrix_rows_match_live_review_and_refusal() {
 
 #[test]
 fn sixteen_coin_round_signs_displays_and_reassembles() {
-    use qrcode::{Color, EcLevel, QrCode};
+    use qrcode::Color;
     use vault_protocol::signing_round::{
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
     };
@@ -952,7 +952,7 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
             .len(),
         16
     );
-    assert_eq!(snapshot.projected_response_geometry().fragment_count, 209);
+    assert_eq!(snapshot.projected_response_geometry().fragment_count, 142);
     let binding = snapshot.review_binding();
     drop(snapshot);
     let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
@@ -961,7 +961,7 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         .response;
     let metadata: Value =
         serde_json::from_slice(redisplay(&handle, NOW_MS).unwrap().metadata()).unwrap();
-    assert_eq!(metadata["frameCount"], 209);
+    assert_eq!(metadata["frameCount"], 142);
     let response = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -976,13 +976,12 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         )
         .unwrap()
     };
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
+    let mut encoder = QrFrameEncoder::for_signing_round_response(&response, 882).unwrap();
     let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
     let mut assembled = None;
-    for i in 0..209 {
-        let fragment = encoder.next_fragment().unwrap();
-        let qr =
-            QrCode::with_error_correction_level(fragment.to_ascii_uppercase(), EcLevel::M).unwrap();
+    for i in 0..142 {
+        let fragment = encoder.next_frame().unwrap();
+        let qr = vault_test_host::binary_qr::render(&fragment).unwrap();
         let frame = response_frame(&handle, i).unwrap();
         let packed = frame.modules();
         assert_eq!(packed.len(), (qr.width() * qr.width()).div_ceil(8));
@@ -1038,7 +1037,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             // Retain only randomized Ironwood requests.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
-                .join(format!("{name}.cbor"));
+                .join(format!("{name}.pb"));
             if !path.exists()
                 && std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1")
             {

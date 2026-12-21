@@ -1,3 +1,5 @@
+import 'support/response_schedule.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -62,9 +64,7 @@ void main() {
             'outcome': 'replay',
             'ownerId': reply['id'],
             'displayId': sharedSpendFixtureDisplayId,
-            'frameCount': 2,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
+            ...responseSchedule(2),
           };
         }
         return {
@@ -102,20 +102,20 @@ void main() {
     ('piece_geometry', 2),
   ]) {
     test(
-      // Keep the contract test ID stable. Rust owns the 600-byte geometry
+      // Keep the contract test ID stable. Rust owns the 882-byte geometry
       // and Dart compares the returned count with the bound review.
-      'response publication requires captured projection and 600-byte geometry: $scenario',
+      'response publication requires captured projection and 882-byte geometry: $scenario',
       () async {
         late final RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
           roundReviewBuilder: (id) {
             final review = service.defaultRoundReview(id);
-            // Rust rejects 1201 bytes in two frames before review. Inject
+            // Rust rejects 1765 bytes in two frames before review. Inject
             // this geometry after export to catch duplicate Dart arithmetic.
             if (scenario == 'piece_geometry') {
               review['projected_response_geometry'] = {
-                'canonical_bytes': 1201,
+                'canonical_bytes': 1765,
                 'fragment_count': 2,
                 'max_qr_side': null,
                 'qr_payload_bytes': null,
@@ -126,7 +126,7 @@ void main() {
         )..installChannel();
         service.transformReply = (method, value) =>
             method == 'finishSharedSpend'
-            ? {...value as Map, 'frameCount': actualFrames}
+            ? {...value as Map, ...responseSchedule(actualFrames)}
             : value;
         final controller = SharedRequestController(
           service,
@@ -147,7 +147,7 @@ void main() {
         expect(ready.review.projectedResponseFragments, 2);
         expect(ready.review.reviewBinding, ready.binding.reviewBinding);
         if (scenario == 'piece_geometry') {
-          expect(ready.review.projectedResponseBytes, 1201);
+          expect(ready.review.projectedResponseBytes, 1765);
         }
         await controller.approve();
         if (scenario == 'piece_geometry') {
@@ -198,9 +198,7 @@ void main() {
         'outcome': 'replay',
         'ownerId': _replacementOwnerId,
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': 2,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
+        ...responseSchedule(2),
       };
     };
     await controller.start();
@@ -394,17 +392,14 @@ void main() {
 
   // Complete repair groups fit after all cycles within the 512 slots.
   for (final (primaryCount, coarseCounts, repairFrames) in [
-    (32, <int>[64, 128], 285),
-    (32, <int>[128], 350),
-    (ResponseLimits.maximumFrames, <int>[], 279),
+    (32, <int>[64], 32),
+    (64, <int>[128], 64),
+    (ResponseLimits.maximumFrames, <int>[], ResponseLimits.maximumFrames),
   ]) {
     testWidgets(
       'round screen completes $primaryCount frames with one help step for $coarseCounts',
       (tester) async {
-        final repairSlot = coarseCounts.fold(
-          primaryCount,
-          (slot, count) => slot + count,
-        );
+        final primarySlots = primaryCount + repairFrames;
         late final RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
@@ -429,11 +424,9 @@ void main() {
           }
           if (method == 'sharedSpendResponseFrame') {
             final index = value['index'] as int;
-            value['count'] = index < primaryCount || index >= repairSlot
+            value['count'] = index < primarySlots
                 ? primaryCount
-                : index < primaryCount + coarseCounts.first
-                ? coarseCounts.first
-                : coarseCounts.last;
+                : coarseCounts.single;
           }
           return value;
         };
@@ -464,7 +457,7 @@ void main() {
           find.byType(LazyQrFramePlayer),
         );
         expect(ResponseLimits.maximumCycleFrames, 128);
-        expect(player.maximumFrameCount, 219);
+        expect(player.maximumFrameCount, ResponseLimits.maximumPlaybackFrames);
         expect(player.frameInterval, const Duration(milliseconds: 167));
         expect(player.source.frameCount, primaryCount);
         expect(service.frameRequests.single.index, 0);
@@ -473,11 +466,7 @@ void main() {
 
         Future<void> expectFullCycle(int count, int offset) async {
           final slots = [
-            for (var index = 0; index < count; index++) offset + index,
-            // The first cycle's playback continues after all of the cycles.
-            if (offset == 0)
-              for (var index = 0; index < repairFrames; index++)
-                repairSlot + index,
+            for (var index = 0; index < 2 * count; index++) offset + index,
           ];
           final start = service.frameRequests.length;
           for (var tick = 0; tick < slots.length; tick++) {
@@ -500,7 +489,7 @@ void main() {
         final count = coarseCounts.isNotEmpty
             ? coarseCounts.first
             : primaryCount;
-        final slot = coarseCounts.isNotEmpty ? primaryCount : 0;
+        final slot = coarseCounts.isNotEmpty ? primarySlots : 0;
         final helpedSource = controller.responseSource!;
         expect(
           tester
@@ -558,16 +547,12 @@ void main() {
       final value = Map<Object?, Object?>.from(reply as Map);
       if (method == 'finishSharedSpend') {
         value['frameCount'] = 1;
-        value['coarserFrameCounts'] = [2, 3];
+        value['coarserFrameCounts'] = [2];
         value['repairFrameCount'] = 0;
       }
       if (method == 'sharedSpendResponseFrame') {
         final index = value['index'] as int;
-        value['count'] = index == 0
-            ? 1
-            : index < 3
-            ? 2
-            : 3;
+        value['count'] = index == 0 ? 1 : 2;
       }
       return value;
     };
@@ -1320,9 +1305,7 @@ void main() {
                 'ownerId': id,
                 'phase': 'response',
                 'displayId': sharedSpendFixtureDisplayId,
-                'frameCount': 2,
-                'coarserFrameCounts': <int>[],
-                'repairFrameCount': 0,
+                ...responseSchedule(2),
               };
             }
             reply['outcome'] = 'replaced';

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Flutter
 import Foundation
 import UIKit
@@ -769,18 +770,18 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     guard let code = metadataObjects.first(where: {
       ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
     }) as? AVMetadataMachineReadableCodeObject,
-      let fragment = code.stringValue else { return }
+      let fragment = IOSQrPayload.read(code.descriptor as? CIQRCodeDescriptor, text: code.stringValue) else { return }
     admitMetadataFragment(fragment)
   }
 
-  private func admitMetadataFragment(_ fragment: String) {
+  private func admitMetadataFragment(_ fragment: IOSQrPayload) {
     guard !closed, !fenced, !paused, captureLifecycle.canReceive(),
           frameAdmission.acquire() else { return }
     let admission = frameAdmission
     // Only Rust may discard a duplicate. Borrow contiguous UTF-8 without
     // retaining a second copy of the QR or a platform duplicate history.
     let epoch = lockedState { metadataEpoch }
-    let duplicate = fragment.utf8.withContiguousStorageIfAvailable {
+    let duplicate = fragment.withBytes {
       vault_camera_frame_duplicate(hostCameraId, epoch, $0.baseAddress, $0.count) == 1
     }
     if duplicate == true { admission.release(); return }
@@ -796,9 +797,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
 
   #if DEBUG
   /// Test entry at the metadata output: same flag checks and same coordinator path.
-  func testInjectMetadataFragment(_ fragment: String) {
+  func testInjectMetadataFragment(_ fragment: [UInt8]) {
     precondition(Thread.isMainThread)
-    admitMetadataFragment(fragment)
+    admitMetadataFragment(IOSQrPayload(bytes: fragment))
   }
   #endif
 

@@ -49,11 +49,10 @@ fn governance_owned_fields_clear_on_success_clone_and_every_partial_decode_exit(
 }
 #[test]
 fn governance_context_writer_has_no_reallocation_or_output_on_overflow() {
-    use minicbor::encode::Write;
-    let mut writer = ContextWriter(Zeroizing::new(Vec::with_capacity(MAX_CONTEXT_BYTES)));
-    let capacity = writer.0.capacity();
-    writer.write_all(&[0x53; MAX_CONTEXT_BYTES]).unwrap();
-    assert_eq!(writer.write_all(&[1]), Err(GovernanceError::TooLarge));
-    assert_eq!(writer.0.capacity(), capacity);
-    assert_eq!(writer.0.len(), MAX_CONTEXT_BYTES);
+    let max = [0x53; MAX_CONTEXT_BYTES];
+    let result = protobuf::encode(MAX_CONTEXT_BYTES, |w| w.bytes(1, &max));
+    assert!(result.is_err());
+    let encoded = Zeroizing::new(context().encode().unwrap());
+    assert!(encoded.len() <= MAX_CONTEXT_BYTES);
+    assert!(encoded.capacity() <= MAX_CONTEXT_BYTES);
 }

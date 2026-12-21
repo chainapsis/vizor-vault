@@ -1,7 +1,5 @@
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 use std::{fs, path::Path};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -13,7 +11,7 @@ use vault_core::{
     signing_round_verification as rounds, signing_round_verification::SigningPurpose,
     signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
-use vault_protocol::{Message, NetworkId, UrMessageType};
+use vault_protocol::{Message, MessageKind, NetworkId};
 use vault_store::{
     native_operation::SigningRoundFinishError, native_vault::VaultDraft,
     native_vault::VaultMaterial, native_vault::VaultSigningRoundFinishError,
@@ -74,7 +72,7 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
         let export = material.account_export().unwrap();
         let current = current_account::encoded(f.pairing);
         let Message::AccountExport(captured) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &current).unwrap()
+            Message::decode_for_kind(MessageKind::Account, &current).unwrap()
         else {
             panic!("current recoverable account export")
         };

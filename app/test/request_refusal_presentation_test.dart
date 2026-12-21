@@ -194,7 +194,6 @@ void main() {
   };
   const otherRefusals = {
     ControllerMessageCode.signingNetworkUnverified,
-    ControllerMessageCode.retiredRequest,
     ControllerMessageCode.requestMalformed,
     ControllerMessageCode.requestResourceLimit,
     ControllerMessageCode.orchardInflow,
@@ -351,21 +350,4 @@ void main() {
       },
     );
   }
-
-  test(
-    'a retired request asks for a Wallet update without the Vault guide',
-    () {
-      final presentation = requestRefusalPresentation(
-        const ControllerMessage(ControllerMessageCode.retiredRequest),
-        ios: false,
-      )!;
-      expect(presentation.title, 'Update Vizor Wallet');
-      expect(
-        presentation.detail,
-        'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.',
-      );
-      expect(presentation.detail, isNot(contains('Vizor Vault')));
-      expect(presentation.action, isNull);
-    },
-  );
 }

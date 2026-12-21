@@ -45,28 +45,6 @@ void main() {
           )['review']
           as Map<String, dynamic>;
   for (final name in ['ordinary-send', 'batch', 'voting']) {
-    final historical = jsonDecode(
-      File('../fixtures/adapter-contracts/$name-review.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
-    for (final family
-        in (historical['families'] as List? ?? [historical])
-            .cast<Map<String, dynamic>>()) {
-      test(
-        'historical $name/${family['family'] ?? 'single'} schema 2 is refused',
-        () {
-          final review = valid(family);
-          expect(review['schema_version'], 2);
-          expect(
-            () => NativeSigningRoundReview.fromNative(
-              review,
-              expectedBinding: review['review_binding'] as String,
-            ),
-            throwsFormatException,
-          );
-        },
-      );
-    }
     final root = corpus(name);
     if (root['public_fixture'] != true ||
         (root['normalized_fields'] as List).isNotEmpty) {
@@ -85,6 +63,16 @@ void main() {
           );
         },
       );
+      test('$name/${family['family'] ?? 'single'} rejects schema 2', () {
+        final review = {...valid(family), 'schema_version': 2};
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            review,
+            expectedBinding: review['review_binding'] as String,
+          ),
+          throwsFormatException,
+        );
+      });
       for (final entry
           in (family['cases'] as List).cast<Map<String, dynamic>>()) {
         record(

@@ -19,7 +19,7 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
 
     let malformed = temp.path().join("malformed-response");
     copy_tree(&destination, &malformed);
-    let response_path = malformed.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor");
+    let response_path = malformed.join("testnet/base-ordinary-ironwood/rounds/000-response.pb");
     let mut response = fs::read(&response_path).unwrap();
     response[0] ^= 0x20;
     fs::write(&response_path, response).unwrap();
@@ -27,8 +27,8 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
     verify_generated_tree_integrity(&malformed).unwrap();
     let malformed_error = verify_tree(&malformed).unwrap_err().to_string();
     assert!(
-        malformed_error.contains("Cbor")
-            || malformed_error.contains("CBOR")
+        malformed_error.contains("Protobuf")
+            || malformed_error.contains("PROTOBUF")
             || malformed_error.contains("canonical")
             || malformed_error.contains("message kind")
     );
@@ -100,7 +100,7 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
 
     let identity = temp.path().join("semantic-request-corruption");
     copy_tree(&destination, &identity);
-    let request_path = identity.join("testnet/base-ordinary-ironwood/rounds/000-request.cbor");
+    let request_path = identity.join("testnet/base-ordinary-ironwood/rounds/000-request.pb");
     let original = SigningRoundRequest::decode(&fs::read(&request_path).unwrap()).unwrap();
     let altered = SigningRoundRequest::new(
         LogicalOperationId::new([0x5a; 32]),
@@ -152,14 +152,14 @@ fn temporary_capture_refuses_existing_destination_and_cleans_late_failure() {
 }
 
 #[test]
-fn retired_capture_is_refused_and_fresh_independent_capture_verifies() {
+fn canonical_capture_and_fresh_independent_capture_both_verify() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
-    assert!(verify_tree(&root).is_err());
+    verify_tree(&root).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let fresh = temp.path().join("fresh");
     generate_to_absent_destination(&fresh, InjectedFailure::None).unwrap();
     verify_tree(&fresh).unwrap();
-    assert!(compare_trees_by_static_contract(&root, &fresh).is_err());
+    compare_trees_by_static_contract(&root, &fresh).unwrap();
 }
 
 fn copy_tree(source: &Path, destination: &Path) {
@@ -197,7 +197,7 @@ fn refresh_checksums_only(root: &Path) {
 }
 
 fn corrupt_first_signature(root: &Path) {
-    let path = root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor");
+    let path = root.join("testnet/base-ordinary-ironwood/rounds/000-response.pb");
     let mut bytes = fs::read(&path).unwrap();
     let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
     let signature = response.children()[0].signatures()[0].signature.as_ref();

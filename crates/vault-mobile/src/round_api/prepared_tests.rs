@@ -2,7 +2,7 @@ use super::*;
 
 type StagedFixture = fn() -> (
     RoundScanBegin,
-    Vec<String>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
     RoundResponseHandle,
     RoundTerminalCancelToken,
 );

@@ -8,7 +8,7 @@ fn main() -> Result<()> {
     let args = env::args().collect::<Vec<_>>();
     ensure!(
         args.len() == 3,
-        "usage: verify_native_producer_spend_response <profile> <response.cbor>"
+        "usage: verify_native_producer_spend_response <profile> <response.pb>"
     );
     let profile = NativeProducerProfile::parse(&args[1])?;
     let verified = verify_response_file(profile, Path::new(&args[2]))

@@ -24,11 +24,11 @@ qrcode = { version = "=0.14.1", default-features = false }
 vault-core = { path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store" }
-# QR wire messages, UR transport and signing round codecs. This workspace.
+# Protobuf QR frames and signing round codecs. This workspace.
 vault-protocol = { path = "../vault-protocol" }
-# Derives the bounded native review and display JSON contracts. serde-rs; MIT OR Apache-2.0.
+# Derives the bounded native review and display metadata contracts. serde-rs; MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
-# Writes and strictly re-validates review and display JSON. serde-rs; MIT OR Apache-2.0.
+# Writes and strictly re-validates review and display metadata. serde-rs; MIT OR Apache-2.0.
 serde_json = "1"
 # Clears owned secret and private buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = "1.9.1"

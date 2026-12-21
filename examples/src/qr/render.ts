@@ -1,11 +1,15 @@
 /**
  * High-contrast crisp SVG QR code renderer using ISO/IEC 18004 `qrcode`.
+ * Supports both raw binary Byte-mode frames (`Uint8Array`) and ASCII strings (addresses).
  */
 
 import QRCode from 'qrcode';
 
-export function renderQrToSvg(svgEl: SVGSVGElement, payload: string): void {
-  const qr = QRCode.create(payload, { errorCorrectionLevel: 'L' });
+export function renderQrToSvg(svgEl: SVGSVGElement, payload: string | Uint8Array): void {
+  const qr =
+    typeof payload === 'string'
+      ? QRCode.create(payload, { errorCorrectionLevel: 'L' })
+      : QRCode.create([{ data: payload, mode: 'byte' }], { errorCorrectionLevel: 'L' });
   const size = qr.modules.size;
   const data = qr.modules.data;
   const quiet = 2;

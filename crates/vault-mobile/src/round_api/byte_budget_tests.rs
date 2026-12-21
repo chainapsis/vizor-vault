@@ -12,7 +12,7 @@ use vault_core::{
     spend::{CompactSignerView, SpendShape, VarintBytes},
 };
 use vault_protocol::{
-    RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
+    QrFrameEncoder, RequestId, SigningRequest, logical_manifest::LogicalOperationId,
     signing_limits, signing_round::SigningRoundRequestChild,
 };
 use vault_test_host::payment_fixture::{BuiltPayment, PAID_ZAT, Payment, build_payment};
@@ -152,8 +152,8 @@ fn sign_reviewed(
 ) -> Vec<Vec<vault_protocol::PoolId>> {
     let members = request.children().len();
     let envelope = request.encode_sensitive().unwrap().len();
-    let frames = [300, 600].map(|piece| {
-        UrFragmentEncoder::for_signing_round_request(&request, piece)
+    let frames = [420, 882].map(|piece| {
+        QrFrameEncoder::for_signing_round_request(&request, piece)
             .map(|encoder| encoder.fragment_count())
             .ok()
     });
@@ -186,7 +186,7 @@ fn sign_reviewed(
     assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
     // Host timing only; it does not stand for a phone.
     println!(
-        "{branch:?} {} transactions: request {envelope} bytes, frames 300/600 {frames:?}, \
+        "{branch:?} {} transactions: request {envelope} bytes, frames 420/882 {frames:?}, \
          intake+review {intake:?}, approve+sign {:?}, round review JSON {review_json_bytes} bytes",
         members,
         started.elapsed()

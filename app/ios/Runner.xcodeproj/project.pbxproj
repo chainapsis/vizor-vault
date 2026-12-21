@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		D20261214000000100000001 /* prepared-round-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = D20261214000000200000001 /* prepared-round-frames.json */; };
-		B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000002 /* qr-transport-boundaries.tsv */; };
 		F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000005 /* PrivacyInfo.xcprivacy */; };
 		F20261206000000100000001 /* credential_operation_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261206000000200000001 /* credential_operation_v1.json */; };
 		F20261218000000100000001 /* admission_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261218000000200000001 /* admission_v1.json */; };
@@ -118,14 +117,14 @@
 		19BE12D04B7E0ABF35DBE601 /* coin-linked_tex.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE602 /* coin-linked_tex.json */; };
 		19BE12D04B7E0ABF35DBE701 /* response-metadata.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE702 /* response-metadata.json */; };
 		7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D4F5449564B000200000001 /* one-time-mixed-round-review.json */; };
-		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
-		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
+		7D5345414C00000100000005 /* account-export.pb in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.pb */; };
+		7D5345414C00000100000006 /* request.pb in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.pb */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
 		439A26150000000100000001 /* independent-native-reviews in Resources */ = {isa = PBXBuildFile; fileRef = 439A26150000000200000001 /* independent-native-reviews */; };
 		7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */ = {isa = PBXBuildFile; fileRef = 7D54524E5350000200000045 /* transparent-operation-native-vault */; };
 		7D5345414C00000100000021 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
-		7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.cbor */; };
-		7D5345414C00000100000051 /* mainnet-request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000051 /* mainnet-request.cbor */; };
+		7D5345414C00000100000050 /* mainnet-account-export.pb in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.pb */; };
+		7D5345414C00000100000051 /* mainnet-request.pb in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000051 /* mainnet-request.pb */; };
 		7D5345414C00000100000052 /* mainnet-request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000052 /* mainnet-request-frames.json */; };
 		7D5345414C00000100000053 /* mainnet-receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000053 /* mainnet-receive-addresses.json */; };
 		7D5345414C00000100000054 /* mainnet-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000054 /* mainnet-manifest.json */; };
@@ -192,7 +191,6 @@
 
 /* Begin PBXFileReference section */
 		D20261214000000200000001 /* prepared-round-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "Fixtures/prepared-round-frames.json"; sourceTree = "<group>"; };
-		B26121200000000200000002 /* qr-transport-boundaries.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../../fixtures/qr-transport-boundaries.tsv"; sourceTree = "<group>"; };
 		F20261212000000200000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F20261210000000200000004 /* privacy-cover-transitions.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/privacy-cover-transitions.json"; sourceTree = "<group>"; };
 		F20261212000000200000001 /* pq-public-vault-testnet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/pq-public-vault-testnet.json"; sourceTree = "<group>"; };
@@ -312,14 +310,14 @@
 		19BE12D04B7E0ABF35DBE602 /* coin-linked_tex.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/coin-linked_tex.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE702 /* response-metadata.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/response-metadata.json"; sourceTree = SOURCE_ROOT; };
 		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
-		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
-		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
+		7D5345414C00000200000005 /* account-export.pb */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.pb"; sourceTree = "<group>"; };
+		7D5345414C00000200000006 /* request.pb */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.pb"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
 		439A26150000000200000001 /* independent-native-reviews */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../fixtures/independent-native-reviews"; sourceTree = SOURCE_ROOT; };
 		7D54524E5350000200000045 /* transparent-operation-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../fixtures/transparent-operations/shield-ephemeral-testnet"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
-		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
-		7D5345414C00000200000051 /* mainnet-request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request.cbor"; sourceTree = "<group>"; };
+		7D5345414C00000200000050 /* mainnet-account-export.pb */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.pb"; sourceTree = "<group>"; };
+		7D5345414C00000200000051 /* mainnet-request.pb */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request.pb"; sourceTree = "<group>"; };
 		7D5345414C00000200000052 /* mainnet-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request-frames.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000053 /* mainnet-receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000054 /* mainnet-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-manifest.json"; sourceTree = "<group>"; };
@@ -378,7 +376,6 @@
 				C02120000000000200000002 /* ConnectionPathMonitorTests.swift */,
 				4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
-				B26121200000000200000002 /* qr-transport-boundaries.tsv */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
 				F20261218000000200000001 /* admission_v1.json */,
 				F20261210000000200000004 /* privacy-cover-transitions.json */,
@@ -413,14 +410,14 @@
 				5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */,
 				7DB10B010000000200000002 /* RustCredentialUnlockTests.swift */,
 				7DB10B030000000200000002 /* RustCredentialDeleteTests.swift */,
-				7D5345414C00000200000005 /* account-export.cbor */,
-				7D5345414C00000200000006 /* request.cbor */,
+				7D5345414C00000200000005 /* account-export.pb */,
+				7D5345414C00000200000006 /* request.pb */,
 				7D5345414C0000020000000D /* request-frames.json */,
 				439A26150000000200000001 /* independent-native-reviews */,
 				7D54524E5350000200000045 /* transparent-operation-native-vault */,
 				7D5345414C00000200000021 /* receive-addresses.json */,
-				7D5345414C00000200000050 /* mainnet-account-export.cbor */,
-				7D5345414C00000200000051 /* mainnet-request.cbor */,
+				7D5345414C00000200000050 /* mainnet-account-export.pb */,
+				7D5345414C00000200000051 /* mainnet-request.pb */,
 				7D5345414C00000200000052 /* mainnet-request-frames.json */,
 				7D5345414C00000200000053 /* mainnet-receive-addresses.json */,
 				7D5345414C00000200000054 /* mainnet-manifest.json */,
@@ -718,19 +715,18 @@
 			files = (
 				F20261206000000100000001 /* credential_operation_v1.json in Resources */,
 				F20261218000000100000001 /* admission_v1.json in Resources */,
-				B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */,
 				F20261210000000100000004 /* privacy-cover-transitions.json in Resources */,
 				F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */,
 				F20261212000000100000002 /* response-schedules.json in Resources */,
 				97E4A56C19F3E17CCAEFA0FF /* response-limits.json in Resources */,
-				7D5345414C00000100000005 /* account-export.cbor in Resources */,
-				7D5345414C00000100000006 /* request.cbor in Resources */,
+				7D5345414C00000100000005 /* account-export.pb in Resources */,
+				7D5345414C00000100000006 /* request.pb in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
 				439A26150000000100000001 /* independent-native-reviews in Resources */,
 				7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
-				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,
-				7D5345414C00000100000051 /* mainnet-request.cbor in Resources */,
+				7D5345414C00000100000050 /* mainnet-account-export.pb in Resources */,
+				7D5345414C00000100000051 /* mainnet-request.pb in Resources */,
 				7D5345414C00000100000052 /* mainnet-request-frames.json in Resources */,
 				7D5345414C00000100000053 /* mainnet-receive-addresses.json in Resources */,
 				7D5345414C00000100000054 /* mainnet-manifest.json in Resources */,

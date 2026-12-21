@@ -24,7 +24,7 @@ internal data class CanonicalPairedSource(
 )
 
 internal data class CanonicalPairedRequest(
-    val frames: List<String>,
+    val frames: List<ByteArray>,
     val requestSha256: String,
     val requestBytes: Int,
     val runId: String,
@@ -64,7 +64,6 @@ internal class CanonicalPairedSigningContract private constructor(
         private val namespacePattern = Regex("^[a-f0-9]{32}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
         private val gitPattern = Regex("^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
-        private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_CONTROL_BYTES = 512 * 1024L
         private const val MAX_REQUEST_BYTES = 64 * 1024L
 
@@ -127,29 +126,27 @@ internal class CanonicalPairedSigningContract private constructor(
             require(source == profile.requestSource) { "invalid_request_source" }
         }
 
-        internal fun validatePrimaryCycle(frames: List<String>): List<String> {
+        internal fun validatePrimaryCycle(frames: List<ByteArray>, kind: Int = 4): List<ByteArray> {
             require(frames.size in 1..128) { "invalid_frame_count" }
             frames.forEachIndexed { index, frame ->
-                require(frame.length in 1..4096) { "invalid_ur_frame" }
-                val match = multipartUrPattern.matchEntire(frame) ?: error("invalid_ur_frame")
-                require(match.groupValues[1].toIntOrNull() == index + 1) {
-                    "invalid_ur_frame_order"
+                require(E2ECameraFixturePolicy.isSourceFrame(frame, kind, index + 1, frames.size)) {
+                    "invalid_primary_frame"
                 }
-                require(match.groupValues[2].toIntOrNull() == frames.size) {
-                    "invalid_ur_frame_count"
-                }
-                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
             }
-            require(frames.toSet().size == frames.size) { "duplicate_ur_frame" }
             return frames.toList()
         }
 
         fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        fun frameCycleSha256(frames: List<String>): String = sha256(
-            frames.joinToString(separator = "\n", postfix = "\n").encodeToByteArray(),
-        )
+        fun frameCycleSha256(frames: List<ByteArray>): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            for (frame in frames) {
+                digest.update(java.nio.ByteBuffer.allocate(4).putInt(frame.size).array())
+                digest.update(frame)
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         private fun createPrivateDirectory(path: Path) {
             runCatching { Files.createDirectory(path) }.onFailure { error ->
@@ -172,10 +169,10 @@ internal class CanonicalPairedSigningContract private constructor(
             }
         }
         listOf(
-            "pairing.cbor",
+            "pairing.pb",
             "pairing-ready.json",
             "pairing-consumed.json",
-            "request.cbor",
+            "request.pb",
             "request.json",
             "response-ready.json",
             "response-consumed.json",
@@ -284,7 +281,7 @@ internal class CanonicalPairedSigningContract private constructor(
 
     fun publishPairing(bytes: ByteArray): Long {
         require(bytes.size in 1..2048) { "invalid_pairing" }
-        atomicBytes("pairing.cbor", bytes, replace = false)
+        atomicBytes("pairing.pb", bytes, replace = false)
         return atomicJson(
             "pairing-ready.json",
             sourceJson("vault.canonical-paired-android-pairing-ready.v1")
@@ -317,7 +314,7 @@ internal class CanonicalPairedSigningContract private constructor(
         }
     }
 
-    fun requestExists(): Boolean = exists("request.cbor") && exists("request.json")
+    fun requestExists(): Boolean = exists("request.pb") && exists("request.json")
 
     fun readRequest(notBeforeSeconds: Long, pairingSha256: String): CanonicalPairedRequest {
         val value = stableJson("request.json", notBeforeSeconds)
@@ -364,7 +361,7 @@ internal class CanonicalPairedSigningContract private constructor(
             companionRequestArtifactPath.isNotEmpty() && companionRequestArtifactPath.length <= 1024) {
             "invalid_request_identity"
         }
-        val request = stableRead("request.cbor", MAX_REQUEST_BYTES, notBeforeSeconds)
+        val request = stableRead("request.pb", MAX_REQUEST_BYTES, notBeforeSeconds)
         try {
             require(request.size == value.getInt("requestBytes")) { "wrong_request_size" }
             require(sha256(request) == expectedSha256) { "wrong_request_hash" }
@@ -373,7 +370,7 @@ internal class CanonicalPairedSigningContract private constructor(
         }
         val values = value.get("frames") as? JSONArray ?: error("invalid_frames")
         val frames = List(values.length()) { index ->
-            values.get(index) as? String ?: error("invalid_frame")
+            values.frameBytes(index)
         }
         require(value.getInt("requestFrameCount") == frames.size) { "wrong_request_frame_count" }
         return CanonicalPairedRequest(
@@ -394,8 +391,8 @@ internal class CanonicalPairedSigningContract private constructor(
         protectedReadDelta: Int,
         authenticationEventDelta: Int,
     ): Long {
-        val frames = List(decodedFrames.length()) { index -> decodedFrames.getString(index) }
-        validatePrimaryCycle(frames)
+        val frames = List(decodedFrames.length()) { index -> decodedFrames.frameBytes(index) }
+        validatePrimaryCycle(frames, kind = 5)
         require(pixelEvidence.getInt("frameCount") == frames.size &&
             pixelEvidence.getBoolean("matchesNativeMatrixFragments")) { "invalid_pixel_evidence" }
         return atomicJson(
@@ -412,7 +409,7 @@ internal class CanonicalPairedSigningContract private constructor(
                 .put("authenticationEventDelta", authenticationEventDelta)
                 .put("responseFrameCount", frames.size)
                 .put("responseFramesSha256", frameCycleSha256(frames))
-                .put("frames", JSONArray(frames))
+                .put("frames", JSONArray(frames.map { it.frameJson() }))
                 .put("pixelEvidence", pixelEvidence),
         )
     }

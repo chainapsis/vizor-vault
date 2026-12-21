@@ -28,7 +28,7 @@ def _frozen_inputs(root_value):
     manifest = json.loads(manifest_raw)
     runtime = manifest.get("families", {}).get("runtimeInputs") \
         if isinstance(manifest, dict) else None
-    ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
+    kinds = manifest.get("kinds") if isinstance(manifest, dict) else None
     namespace = manifest.get("protocolNamespace") if isinstance(manifest, dict) else None
     if (manifest.get("schema") != "vizor.vault-protocol-fixtures.v1"
             or not isinstance(namespace, str) or not 2 <= len(namespace) <= 8
@@ -36,12 +36,8 @@ def _frozen_inputs(root_value):
                    for character in namespace)
             or not isinstance(runtime, dict)
             or runtime.get("root") != "runtime-inputs"
-            or not isinstance(ur_types, dict)
-            or ur_types != {
-                "account": f"{namespace}-account",
-                "roundRequest": f"{namespace}-round-request",
-                "roundResponse": f"{namespace}-round-response",
-            }):
+            or kinds != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in kinds.values())):
         raise RuntimeError("Protocol-v1 staged manifest identity changed")
     files = manifest.get("files")
     if not isinstance(files, list):

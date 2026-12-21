@@ -392,7 +392,7 @@ pub(super) fn analyze<R: SpendRequestView>(
                 .map_err(|_| SpendError::ResourceBytes("length does not fit u32".to_owned()))?,
             total_actions: total_actions as u32,
             required_signatures: 0,
-            review_cbor_bytes: 0,
+            review_protobuf_bytes: 0,
         },
     };
     review.resource_usage.required_signatures = review.required_signatures.len() as u32;

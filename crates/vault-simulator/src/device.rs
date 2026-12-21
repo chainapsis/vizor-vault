@@ -67,7 +67,7 @@ pub enum Command {
         payload: String,
     },
     Feed {
-        ur: String,
+        frame: zeroize::Zeroizing<Vec<u8>>,
     },
     Review {},
     Approve {
@@ -108,18 +108,14 @@ fn release_until(deadline: Instant, mut cancel: impl FnMut() -> VaultNativeStatu
     }
 }
 
-fn camera_fragment(mut ur: String) -> Result<String> {
-    if !ur.is_ascii() || ur.is_empty() {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    if ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+fn camera_fragment(frame: &[u8]) -> Result<()> {
+    if frame.len() > vault_protocol::MAX_QR_FRAME_BYTES {
         return Err(VaultNativeStatus::ResourceLimit);
     }
-    // Match Rust camera frame normalization, including its case-sensitive prefix.
-    if ur.starts_with("UR:") {
-        ur.make_ascii_lowercase();
+    if !vault_protocol::is_protocol_frame(frame) {
+        return Err(VaultNativeStatus::InvalidInput);
     }
-    Ok(ur)
+    Ok(())
 }
 
 const CAMERA_START: u32 = 57;
@@ -176,7 +172,6 @@ fn scan_first(bytes: &[u8], facts: u32, kind: u32) -> Result<(Work, u64)> {
     if snapshot.refusal != 0 {
         use VaultNativeStatus::*;
         return Err([
-            RetiredRequest,
             UnsupportedVersion,
             UnsupportedRequest,
             ResourceLimit,
@@ -354,8 +349,9 @@ impl Device {
     }
     fn commitment(wallet: &mut Wallet, network: Network) -> Result<String> {
         let raw = wallet.account()?;
-        let Message::AccountExport(export) = Message::decode_for_ur_type("vv-account", raw.bytes())
-            .map_err(|_| VaultNativeStatus::Internal)?
+        let Message::AccountExport(export) =
+            Message::decode_for_kind(vault_protocol::MessageKind::Account, raw.bytes())
+                .map_err(|_| VaultNativeStatus::Internal)?
         else {
             return Err(VaultNativeStatus::Internal);
         };
@@ -367,12 +363,16 @@ impl Device {
     pub fn ready(&self) -> Value {
         json!({"event":"ready","network":self.network,"account_commitment":self.commitment})
     }
-    fn feed(&mut self, ur: String, stage: &mut &'static str) -> Result<Value> {
-        let ur = camera_fragment(ur)?;
+    fn feed(
+        &mut self,
+        frame: zeroize::Zeroizing<Vec<u8>>,
+        stage: &mut &'static str,
+    ) -> Result<Value> {
+        camera_fragment(&frame)?;
         let (work, r) = match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
                 let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
-                let (work, camera) = scan_first(ur.as_bytes(), facts, UNIFIED_KIND_REQUEST)?;
+                let (work, camera) = scan_first(&frame, facts, UNIFIED_KIND_REQUEST)?;
                 let ticket = work.ticket();
                 check(vault_lifecycle_event(CAMERA_FENCED, now_ms(), facts, camera).status)?;
                 let quiet =
@@ -399,9 +399,9 @@ impl Device {
                 (work, adopted)
             }
             State::Scan(work, scan) => {
-                // SAFETY: The bounded ASCII fragment is borrowed for this call.
+                // SAFETY: The bounded frame is borrowed for this call.
                 (work, unsafe {
-                    vault_round_scan_frame(scan, ur.as_ptr(), ur.len())
+                    vault_round_scan_frame(scan, frame.as_ptr(), frame.len())
                 })
             }
             _ => return Err(VaultNativeStatus::InvalidHandle),
@@ -459,7 +459,7 @@ impl Device {
                     density,
                 },
             ) => p.next(slot, density, render),
-            (Idle | Scan(..), Feed { ur }) => self.feed(ur, stage),
+            (Idle | Scan(..), Feed { frame }) => self.feed(frame, stage),
             (State::Review(round), Review {}) => round.show(stage),
             (State::Review(_), Approve { binding }) => {
                 let State::Review(round) = std::mem::replace(&mut self.state, Idle) else {
@@ -527,14 +527,10 @@ mod tests {
     }
 
     #[test]
-    fn camera_case_matches_android() {
-        for (input, expected) in [
-            ("UR:ABC", "ur:abc"),
-            ("Ur:ABC", "Ur:ABC"),
-            ("ur:ABC", "ur:ABC"),
-        ] {
-            assert_eq!(camera_fragment(input.into()).unwrap(), expected);
-        }
+    fn camera_accepts_raw_bytes_only() {
+        camera_fragment(&[8, 1, 16, 4, 0, 255]).unwrap();
+        assert!(camera_fragment(b"text").is_err());
+        assert!(camera_fragment(&[]).is_err());
     }
 
     #[test]

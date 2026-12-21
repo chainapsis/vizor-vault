@@ -117,17 +117,17 @@ class CurrentAccountEvidenceTests(unittest.TestCase):
                 lane["parse_account_export"](raw)
 
     def test_restart_and_restore_have_distinct_identity_and_exact_oracles(self):
-        public = (Path(__file__).resolve().parents[1] / "fixtures/native-vault/account-export.cbor").read_bytes()
+        public = (Path(__file__).resolve().parents[1] / "fixtures/native-vault/account-export.pb").read_bytes()
         def named(identity, name):
             raw = name.encode()
-            return b"\xa6" + identity[1:] + b"\x15" + bytes([0x60 + len(raw)]) + raw
+            return identity + b"\xaa\x01" + bytes([len(raw)]) + raw
         generated = named(public, "Moonlit Envoy")
         restored = named(public, "Valiant Pioneer")
         lane["verify_phase_account"]("create", generated, public, None, "Moonlit Envoy")
         lane["verify_phase_account"]("relaunch", generated, public, generated, "Moonlit Envoy")
         lane["verify_phase_account"]("restore", restored, public, generated, "Valiant Pioneer")
         foreign = bytearray(public)
-        foreign[foreign.index(bytes([4, 0x58, 0x20])) + 3] ^= 1
+        foreign[foreign.index(bytes([34, 32])) + 2] ^= 1
         for phase, account, created, name in (
             ("relaunch", restored, generated, "Valiant Pioneer"),
             ("relaunch", generated, None, "Moonlit Envoy"),
@@ -258,7 +258,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
             root = Path(directory)
             good = root / "good.apk"
             with zipfile.ZipFile(good, "w") as archive:
-                archive.writestr("assets/native-vault/compiled-account-export.cbor", expected)
+                archive.writestr("assets/native-vault/compiled-account-export.pb", expected)
             lane["verify_compiled_account"](good, expected)
             for name, entries in (
                 ("missing", []), ("changed", [b"changed"]), ("duplicate", [expected, expected]),
@@ -268,7 +268,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
                     warnings.simplefilter("ignore", UserWarning)
                     with zipfile.ZipFile(apk, "w") as archive:
                         for entry in entries:
-                            archive.writestr("assets/native-vault/compiled-account-export.cbor", entry)
+                            archive.writestr("assets/native-vault/compiled-account-export.pb", entry)
                 with self.subTest(name=name), self.assertRaises(RuntimeError):
                     lane["verify_compiled_account"](apk, expected)
 

@@ -40,10 +40,8 @@ pub fn verify_dynamic_voting_response(
             .all(|pczt| !pczt.is_empty() && pczt.len() <= vault_protocol::MAX_PCZT_BYTES),
         "original PCZT exceeds capture bound"
     );
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        account_export_bytes,
-    )?
+    let Message::AccountExport(pairing) =
+        Message::decode_for_kind(vault_protocol::MessageKind::Account, account_export_bytes)?
     else {
         anyhow::bail!("captured account is not an account export")
     };

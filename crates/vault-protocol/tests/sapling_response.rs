@@ -2,10 +2,9 @@
 
 use std::time::Duration;
 use vault_protocol::{
-    AccountCommitment, ActionSignature, Message, NetworkId, PoolId, QrTransportProfile,
-    ReceiveStatus, RequestId, ReviewHash, SaplingProofKeyScope as Scope,
-    ScopedSaplingProofKey as Key, SigningRequest, UrFragmentEncoder, UrMessageType, UrReassembler,
-    encode_ur_fragments,
+    AccountCommitment, ActionSignature, Message, MessageKind, NetworkId, PoolId, QrFrameEncoder,
+    QrReassembler, QrTransportProfile, ReceiveStatus, RequestId, ReviewHash,
+    SaplingProofKeyScope as Scope, ScopedSaplingProofKey as Key, SigningRequest, encode_qr_frames,
     logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -73,7 +72,7 @@ fn scoped_field_has_exact_cost_closed_shape_and_no_plain_or_bulk_export() {
     .encode()
     .unwrap();
     for (scopes, extra) in [
-        (&[Scope::External][..], 70),
+        (&[Scope::External][..], 68),
         (&[Scope::Internal][..], 70),
         (&[Scope::External, Scope::Internal][..], 138),
     ] {
@@ -84,7 +83,7 @@ fn scoped_field_has_exact_cost_closed_shape_and_no_plain_or_bulk_export() {
         assert!(value.encode().is_err());
         let message = Message::SigningRoundResponse(Box::new(value));
         assert!(message.encode().is_err());
-        assert!(encode_ur_fragments(&message).is_err());
+        assert!(encode_qr_frames(&message).is_err());
         assert_eq!(
             message.encode_sensitive().unwrap().as_slice(),
             body.as_slice()
@@ -115,11 +114,11 @@ fn key_allocations_stay_fixed_across_container_moves_and_debug_is_redacted() {
 fn structural_keys_survive_each_density_and_transient_fragment_ownership() {
     for piece in [400, 200, 100] {
         let value = response(&[Scope::External, Scope::Internal]);
-        let mut encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
-        let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+        let mut encoder = QrFrameEncoder::for_signing_round_response(&value, piece).unwrap();
+        let mut receiver = QrReassembler::new_for(MessageKind::RoundResponse);
         let mut complete = None;
         for index in 0..encoder.fragment_count() {
-            let frame = Zeroizing::new(encoder.next_fragment().unwrap());
+            let frame = Zeroizing::new(encoder.next_frame().unwrap());
             if let ReceiveStatus::Complete(message) = receiver
                 .receive(&frame, Duration::from_millis(index as u64))
                 .unwrap()
@@ -155,24 +154,22 @@ fn missing_extra_duplicate_reversed_unknown_or_malformed_entries_are_refused() {
         assert!(result.is_err());
     }
     let body = response(&[Scope::External]).encode_sensitive().unwrap();
-    // Field 11 is the final tuple. Replace its actual CBOR with malformed
-    // public inputs; no secret values are printed or persisted.
-    let prefix = &body[..body.len() - 70];
+    // The last proof key uses the omitted external scope and a 64-byte key.
+    let prefix = &body[..body.len() - 68];
+    assert!(body[prefix.len()..].starts_with(&[90, 66, 18, 64]));
     for field in [
-        vec![11, 0x80],
-        vec![11, 0xf6],
-        vec![11, 0x81, 0x82, 2, 0x58, 0x40],
-        vec![11, 0x81, 0x83, 0, 0x58, 0x40],
-        vec![11, 0x81, 0x82, 0, 0x58, 0x3f],
+        vec![90, 0],
+        vec![90, 68, 8, 2, 18, 64],
+        vec![90, 68, 8, 0, 18, 64],
+        vec![90, 66, 18, 63],
+        vec![90, 66, 18, 65],
     ] {
         let mut changed = Zeroizing::new(prefix.to_vec());
         changed.extend_from_slice(&field);
         changed.extend_from_slice(&[0xa5; 64]);
         assert!(SigningRoundResponse::decode(&changed).is_err());
     }
-    let mut missing = Zeroizing::new(prefix.to_vec());
-    missing[0] = 0xa6;
-    assert!(SigningRoundResponse::decode(&missing).is_err());
+    assert!(SigningRoundResponse::decode(prefix).is_err());
 }
 
 #[test]
@@ -200,8 +197,7 @@ fn wide_indices_and_both_scopes_fit_at_every_density() {
             )
         })
         .collect();
-    // Wide action indices and two large child-array
-    // headers. Native PCZT validation further bounds actual action indices.
+    // Wide action indices and large member length prefixes. Native PCZT validation further bounds actual action indices.
     let value = SigningRoundResponse::new_with_sapling_proof_keys(
         &request,
         ReviewHash::new([1; 32]),
@@ -218,16 +214,16 @@ fn wide_indices_and_both_scopes_fit_at_every_density() {
         96
     );
     let bytes = value.encode_sensitive().unwrap();
-    assert_eq!(bytes.len(), 7334);
-    for (piece, count, cap) in [(600, 13, 219), (200, 37, 128), (100, 74, 128)] {
-        let encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
+    assert_eq!(bytes.len(), 7431);
+    for (piece, count, cap) in [(600, 13, 219), (200, 38, 128), (100, 75, 128)] {
+        let encoder = QrFrameEncoder::for_signing_round_response(&value, piece).unwrap();
         let profile = QrTransportProfile {
             fragment_data_bytes: piece,
             frame_interval: Duration::from_millis(200),
             max_source_parts: cap,
             max_transport_bytes: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
-            max_fragment_utf8_bytes: 4096,
-            max_renderable_qr_utf8_bytes: 4096,
+            max_frame_bytes: 4096,
+            max_renderable_qr_bytes: 4096,
             max_unique_fragments: 512,
             max_ingest_attempts: 1024,
             max_cumulative_fragment_bytes: 1_572_864,

@@ -10,14 +10,14 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class IndependentNativePaymentReviewTest {
     @Test fun mixedRequiredIronwoodSourcesTestnet() {
-        val payment = IndependentNativeReviews.payment("mixed.json", "testnet", 15_000, 353)
+        val payment = IndependentNativeReviews.payment("mixed.json", "testnet", 15_000, 349)
         val inputs = payment.inputs
         assertEquals(listOf("refund", "one_time", "standard"), inputs.map { it["address_source"] })
         assertTrue(inputs.all { it["pool"] == "ironwood" && it["authorization"] == "required" })
     }
 
     @Test fun orchardToOwnedExternalIronwoodMainnet() {
-        val payment = IndependentNativeReviews.payment("owned-external.json", "mainnet", 20_000, 284)
+        val payment = IndependentNativeReviews.payment("owned-external.json", "mainnet", 20_000, 281)
         val required = payment.inputs.filter { it["authorization"] == "required" }
         assertEquals(listOf("orchard", "orchard"), required.map { it["pool"] })
         assertEquals(listOf("orchard", "ironwood"), payment.outputs.map { it["pool"] })
@@ -25,7 +25,7 @@ class IndependentNativePaymentReviewTest {
     }
 
     @Test fun ephemeralTransparentToTexMainnet() {
-        val payment = IndependentNativeReviews.payment("owned-transparent.json", "mainnet", 10_000, 215)
+        val payment = IndependentNativeReviews.payment("owned-transparent.json", "mainnet", 10_000, 212)
         assertTrue(payment.inputs.isEmpty())
         assertEquals("ephemeral", payment.transparentInputs.single()["scope"])
         val output = payment.outputs.single()
@@ -35,7 +35,7 @@ class IndependentNativePaymentReviewTest {
     }
 
     @Test fun plainTransparentWithIronwoodChangeMainnet() {
-        val payment = IndependentNativeReviews.payment("plain-t-mainnet.json", "mainnet", 15_000, 215)
+        val payment = IndependentNativeReviews.payment("plain-t-mainnet.json", "mainnet", 15_000, 212)
         assertEquals("external", payment.transparentInputs.single()["scope"])
         assertEquals(listOf("ironwood", "transparent"), payment.outputs.map { it["pool"] })
         assertEquals(listOf("owned_internal", "external_payment"), payment.outputs.map { it["role"] })
@@ -43,27 +43,27 @@ class IndependentNativePaymentReviewTest {
     }
 
     @Test fun saplingConsolidationTestnet() {
-        val payment = IndependentNativeReviews.payment("sapling-consolidation.json", "testnet", 10_000, 422)
+        val payment = IndependentNativeReviews.payment("sapling-consolidation.json", "testnet", 10_000, 419)
         payment.assertSapling()
         assertEquals(listOf("sapling", "sapling"), payment.outputs.map { it["pool"] })
         assertEquals(listOf("owned_external_payment", "owned_internal"), payment.outputs.map { it["role"] })
     }
 
     @Test fun saplingToExternalIronwoodTestnet() {
-        val payment = IndependentNativeReviews.payment("payments/external-ironwood.json", "testnet", 20_000, 422)
+        val payment = IndependentNativeReviews.payment("payments/external-ironwood.json", "testnet", 20_000, 419)
         payment.assertSapling()
         val ironwood = payment.outputs.filter { it["pool"] == "ironwood" }
         assertEquals(listOf("owned_internal", "external_payment"), ironwood.map { it["role"] })
     }
 
     @Test fun saplingToOwnedTransparentTestnet() {
-        val payment = IndependentNativeReviews.payment("payments/owned-transparent.json", "testnet", 15_000, 422)
+        val payment = IndependentNativeReviews.payment("payments/owned-transparent.json", "testnet", 15_000, 419)
         payment.assertSapling()
         assertEquals("owned_external_payment", payment.outputs.single { it["pool"] == "transparent" }["role"])
     }
 
     @Test fun saplingToTransparentTestnet() {
-        val payment = IndependentNativeReviews.payment("payments/transparent.json", "testnet", 15_000, 422)
+        val payment = IndependentNativeReviews.payment("payments/transparent.json", "testnet", 15_000, 419)
         payment.assertSapling()
         val output = payment.outputs.single { it["pool"] == "transparent" }
         assertEquals("external_payment", output["role"])
@@ -71,7 +71,7 @@ class IndependentNativePaymentReviewTest {
     }
 
     @Test fun saplingToTransparentScriptHashTestnet() {
-        val payment = IndependentNativeReviews.payment("payments/transparent-script-hash.json", "testnet", 15_000, 422)
+        val payment = IndependentNativeReviews.payment("payments/transparent-script-hash.json", "testnet", 15_000, 419)
         payment.assertSapling()
         val output = payment.outputs.single { it["pool"] == "transparent" }
         assertEquals("external_payment", output["role"])

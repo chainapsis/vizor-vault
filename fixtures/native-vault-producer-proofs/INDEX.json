@@ -3,25 +3,25 @@
     {
       "fixture": "maximum-no-change",
       "manifest": {
-        "bytes": 4797,
+        "bytes": 4316,
         "path": "manifest.json",
-        "sha256": "6ba01e367c676687f2fde86f4180aee244585e740a2c6bc1f168d7705e66a756"
+        "sha256": "7628da64c1b58b23c72dad3ef02ac1fdbe8784c93c35ba1d6d1223482b4bb99b"
       }
     },
     {
       "fixture": "v5-external-sapling",
       "manifest": {
-        "bytes": 4799,
+        "bytes": 4318,
         "path": "manifest.json",
-        "sha256": "d2f1895effbce5b25d06e301bae9b6aa3b10f0a560eb4252cbca236b893dff54"
+        "sha256": "3b0de7826409970d77e3a2357969b9636c3e539d36a4b803d7cc29011fea069c"
       }
     },
     {
       "fixture": "v5-owned-internal-sapling",
       "manifest": {
-        "bytes": 4805,
+        "bytes": 4324,
         "path": "manifest.json",
-        "sha256": "f37dbc52da8e067f950fcefd4b5d7287d09b73aa41f9c40263da582013f784f9"
+        "sha256": "e3e4a61a43f3b4864dd6af18bc31f941c26fcd2461f5db1cd5d076437b5c64ed"
       }
     }
   ],

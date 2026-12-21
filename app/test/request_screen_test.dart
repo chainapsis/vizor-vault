@@ -1,3 +1,4 @@
+import 'support/response_schedule.dart';
 import 'support/packed_qr.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/account_display_native_fake.dart';
@@ -102,9 +103,7 @@ void main() {
               'id': id,
               'phase': 'response',
               'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': service.reviewedFrameCount(id),
-              'coarserFrameCounts': <int>[],
-              'repairFrameCount': 0,
+              ...responseSchedule(service.reviewedFrameCount(id)),
             },
             'sharedSpendResponseFrame' => {
               'version': 1,
@@ -240,7 +239,7 @@ void main() {
           tester
               .widget<SharedScanViewport>(find.byType(SharedScanViewport))
               .displayPercent,
-          95,
+          100,
         );
 
         service.emitScanReady(firstId);

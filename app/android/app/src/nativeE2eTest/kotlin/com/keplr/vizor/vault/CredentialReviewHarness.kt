@@ -120,7 +120,7 @@ internal class CredentialReviewHarness(
             // Two real signing approvals through the public Scan Request route.
             val frames = context.assets.open("${NativeRoundFixture.BASE}-request-frames.json").use {
                 val source = JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
-                (0 until source.length()).map(source::getString)
+                (0 until source.length()).map { source.frameBytes(it) }
             }
             check(frames.isNotEmpty())
             val timings = JSONArray()

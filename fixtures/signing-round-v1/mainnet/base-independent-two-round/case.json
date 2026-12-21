@@ -1,24 +1,21 @@
 {
-  "accountCommitment": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+  "accountCommitment": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
   "case": "base-independent-two-round",
-  "edges": [],
   "identityProfile": "base",
   "limits": {
     "facts": 4096,
     "members": 64,
-    "prefixBytes": 8388608,
     "responseItems": 64,
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "6d963f59fce36baa36a540c421ae15828abb7d2ce37ec85dbe4b876779d61b94",
   "memberCount": 2,
   "members": [
     {
       "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "6f7ceffb10c5acd803008170adb3c167f0ac6c0d53c08b90e059b1da6cd5ee42",
+      "originalSha256": "055564adfdd57e38ca812abb8423de75b4fa4c9980118dad74ac33e71c84e4c4",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -27,13 +24,13 @@
       ],
       "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "ecf3f5bfdaa3fa399e48c3cac29692764bf17e3389c1fb947d99aae04ea8f2ec"
+      "signerSha256": "98e56b320b096cf9bda51a8ca35020b30af81c4e165e19fe05cb605e7fd89b86"
     },
     {
       "effectHash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
-      "ordinal": 1,
+      "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "8477b1aa3dfdd96bccf112e2e55d153815ed97e4df55bf5125444d509b1a0b16",
+      "originalSha256": "cb6e0d430fa24a1b6b91e58fe2374cf996260691043d99b58983a0f923f3d6fd",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -42,24 +39,23 @@
       ],
       "shieldedSighash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "signerBytes": 1333,
-      "signerSha256": "281642ca38f62df93bc25df8a60563a0a4550b2eb0e6b1c086e295921ec908f6"
+      "signerSha256": "85ff1d1b568de7729a4b1f5a347a982fb649a0b73e903591badbd042e883c7e5"
     }
   ],
   "network": "mainnet",
-  "operationId": "cb62d803d465b23046ca01ac1a2482422f471e8300da7f2d9fd57b194beeee26",
   "originalAndSignerLabelsPreserved": true,
   "producer": "build_independent_batch_item_for_seed_and_network",
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "f6d47d4b80d56fbb6a6811bbc4f5c512abb1fa21f2701a67f7634f35b640b154",
-      "requestDigest": "2c0e99791ad6021838f9dc494117e700425d552fa202154fc1f5b4562826d870",
-      "roundIndex": 0
+      "operationId": "cb62d803d465b23046ca01ac1a2482422f471e8300da7f2d9fd57b194beeee26",
+      "requestDigest": "b689eeb6875a17cf0cd4631138186a4ebc937e2f2b111c78e3b461b71ee735f6",
+      "requestIndex": 0
     },
     {
-      "prefixDigest": "2919e168396aecdfd655516044d0891c8950f79bfb9e1f97a3317edfc38a8642",
-      "requestDigest": "c958699e9420de1241cb91727625ded0da6ae4766deae12b10a5f33510293754",
-      "roundIndex": 1
+      "operationId": "baab65a11ce2ea8ebb0681398b29f17df3bd60af601d7d4abf9b2a36327be7dd",
+      "requestDigest": "7a7d257a0cfd231f3719a1d9ef070e713431fa74fd4e3bd22813fab9b577d8eb",
+      "requestIndex": 1
     }
   ],
   "schema": "vizor-signing-round-verification-case-v1",

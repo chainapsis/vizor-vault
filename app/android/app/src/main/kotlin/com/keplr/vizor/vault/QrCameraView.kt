@@ -528,15 +528,18 @@ internal class QrCameraView(
         try {
             val epoch = pauseEpoch
             val current = currentLease()?.takeIf { !paused && !fenced && activity.foregroundNow() } ?: return
-            val text = try { decoder.decodeLive(image) } catch (_: Throwable) {
+            val raw = try { decoder.decodeLive(image) } catch (_: Throwable) {
                 postFatal("camera_decode"); return
             } ?: return
-            // A decoder can outlive a pause and its matching resume.
-            if (paused || fenced || !activity.foregroundNow() || pauseEpoch != epoch) return
-            val raw = text.encodeToByteArray()
-            val result = try { activity.submitCameraFrame(current.cameraId, current.consumerEpoch, raw) }
-                catch (_: Throwable) { null }
-                finally { raw.fill(0) }
+            val result = try {
+                // A decoder can outlive a pause and its matching resume.
+                if (paused || fenced || !activity.foregroundNow() || pauseEpoch != epoch) return
+                activity.submitCameraFrame(current.cameraId, current.consumerEpoch, raw)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                raw.fill(0)
+            }
             if (result == null) { postFatal("camera_decode"); return }
             if (!cameraStatusOK(result.lifecycle.status)) {
                 activity.finishCameraFrame(current.cameraId, result.claim, false)

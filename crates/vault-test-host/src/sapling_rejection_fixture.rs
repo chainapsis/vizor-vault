@@ -59,7 +59,7 @@ pub fn build_nonzero_sapling_spend() -> Result<SaplingSpendFixture> {
 ///
 /// A successful result is evidence that the pinned builder retained the spend;
 /// an error must be reported as an unavailable producer shape, not replaced by
-/// direct PCZT-field or raw-CBOR fabrication.
+/// direct PCZT-field or raw-PROTOBUF fabrication.
 pub fn try_build_zero_sapling_spend() -> Result<SaplingSpendFixture> {
     build_sapling_spend(0, false)
 }

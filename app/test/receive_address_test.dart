@@ -35,11 +35,10 @@ Map<String, Object> _receipt(String seed) => {
   'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': _publicAddress(seed),
-  'frame': {'size': 21, 'modules': '1' * (21 * 21)},
+  'frameSize': 21,
 };
 
-AccountDisplay _display(String seed) =>
-    AccountDisplay.fromReceiveAddress(_receipt(seed));
+AccountDisplay _display(String seed) => receiveDisplayFixture(_receipt(seed));
 
 class _Presentation implements QrPresentationClient {
   final open = <String>{};
@@ -120,10 +119,7 @@ void main() {
         {'height': 420000},
       ]) {
         expect(
-          () => AccountDisplay.fromReceiveAddress({
-            ..._receipt('q'),
-            ...mutation,
-          }),
+          () => receiveDisplayFixture({..._receipt('q'), ...mutation}),
           throwsA(isA<NativeFailure>()),
         );
       }

@@ -12,7 +12,7 @@ use vault_core::{
     RequestId, SigningRequest, governance::context_key, signing_account::SigningAccountContext,
 };
 use vault_protocol::{
-    Message, NetworkId, UrMessageType,
+    Message, MessageKind, NetworkId,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -105,12 +105,11 @@ pub fn account(network: NetworkId) -> SigningAccountContext {
         NetworkId::Mainnet => root(),
         NetworkId::Testnet => root().join("testnet"),
     };
-    let pairing = fs::read(root.join("account-export.cbor")).unwrap();
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &current_account::encoded(&pairing),
-    )
-    .unwrap() else {
+    let pairing = fs::read(root.join("account-export.pb")).unwrap();
+    let Message::AccountExport(export) =
+        Message::decode_for_kind(MessageKind::Account, &current_account::encoded(&pairing))
+            .unwrap()
+    else {
         panic!("synthetic Mainnet account export");
     };
     SigningAccountContext::from_account_export(&export).unwrap()

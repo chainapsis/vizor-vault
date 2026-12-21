@@ -4,7 +4,7 @@ import Security
 
 /// The signing request lifecycle is native-owned from camera admission through
 /// response concealment. Flutter receives review facts and one QR matrix at a
-/// time; it never receives protected custody bytes or canonical response CBOR.
+/// time; it never receives protected custody bytes or canonical response PROTOBUF.
 enum IOSSharedSpendBytes {
   static func randomAlias() -> String? {
     var bytes = [UInt8](repeating: 0, count: 32)
@@ -225,8 +225,7 @@ final class IOSSigningRoundMetadata {
     let canonicalBytes: Int
     let frameCount: Int
     let maxSide: Int
-    /// Rust's schedule: the coarser cycles after the primary one, then the primary playback's
-    /// repair tail.
+    /// Originals and parity are contiguous for each density.
     let coarserFrameCounts: [Int]
     let repairFrameCount: Int
   }

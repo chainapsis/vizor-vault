@@ -7,13 +7,13 @@ import zxingcpp.BarcodeReader
 /** Normal detection of observed screenshot pixels, independent of expected native matrices. */
 internal object ScreenshotQrDecoder {
     internal class Attempt(
-        val text: String?,
+        val bytes: ByteArray?,
         val failure: Throwable?,
         val operation: String,
     ) {
-        fun valueOrThrow(): String {
+        fun valueOrThrow(): ByteArray {
             failure?.let { throw it }
-            return checkNotNull(text)
+            return checkNotNull(bytes)
         }
     }
 
@@ -40,8 +40,8 @@ internal object ScreenshotQrDecoder {
                         "QR geometry outside screenshot crop"
                     }
                 }
-            operation = "decoded text"
-            Attempt(result.text?.let(::fixtureLowercaseUr), null, operation)
+            operation = "decoded payload"
+            Attempt(result.bytes?.let(::decodedFixture), null, operation)
         } catch (failure: Throwable) {
             Attempt(null, failure, operation)
         } finally {

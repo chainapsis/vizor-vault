@@ -7,7 +7,7 @@ use vault_store::{
     native_vault::VaultDraft, native_vault::WORD_COUNT, passphrase::NativePassphrase,
 };
 
-const ACCOUNT: &[u8] = include_bytes!("../../../../fixtures/native-vault/account-export.cbor");
+const ACCOUNT: &[u8] = include_bytes!("../../../../fixtures/native-vault/account-export.pb");
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -92,7 +92,7 @@ fn owned_display_color_allocations_are_erased_after_account_rendering() {
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[test]
 fn owned_display_colors_are_erased_when_qr_geometry_is_rejected() {
-    let input = "A".repeat(2500);
+    let input = [0; 1250];
     let (result, observed) = observe_display(|| signing_round_qr_frame(&input));
     assert!(matches!(result, Err(StableError::TransportLimit)));
     assert_eq!(observed.colors, 1);
@@ -149,88 +149,32 @@ fn public_account_message(network: NetworkId) -> Message {
 }
 
 #[test]
-fn response_slots_span_three_bounded_cycles() {
-    // The largest response with all three cycles.
-    let bytes = 12_800;
-    for (start, size, count) in [(0, 600, 22), (22, 200, 64), (86, 100, 128)] {
-        assert_eq!(
-            signing_round_response_slot(bytes, start),
-            Some((size, count, 0))
-        );
-        assert_eq!(
-            signing_round_response_slot(bytes, start + count - 1),
-            Some((size, count, count - 1))
-        );
-    }
-    // Then the primary playback continues: one primary frame in every three, with 198
-    // repair frames between them.
-    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 198);
-    for index in 0..297 {
-        assert_eq!(
-            signing_round_response_slot(bytes, 214 + index),
-            Some((600, 22, 22 + index))
-        );
-    }
-    assert_eq!(signing_round_response_slot(bytes, 511), None);
-    // Past it the 100-byte cycle would exceed the fragment cap and is left out. The
-    // 24,000-byte response has two cycles, then 348 slots of repair tail.
-    let bytes = 24_000;
-    for (start, size, count) in [(0, 600, 40), (40, 200, 120)] {
-        assert_eq!(
-            signing_round_response_slot(bytes, start),
-            Some((size, count, 0))
-        );
-        assert_eq!(
-            signing_round_response_slot(bytes, start + count - 1),
-            Some((size, count, count - 1))
-        );
-    }
-    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 290);
-    assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
-    assert_eq!(
-        signing_round_response_slot(bytes, 507),
-        Some((600, 40, 387))
-    );
-    assert_eq!(signing_round_response_slot(bytes, 508), None);
-    // A single frame needs none. Its coarser cycles have 3 and 6 frames.
-    assert_eq!(signing_round_response_slot(600, 0), Some((600, 1, 0)));
-    assert_eq!(signing_round_response_slot(600, 9), Some((100, 6, 5)));
-    assert_eq!(signing_round_response_slot(600, 10), None);
-}
-
-/// The first slot after the cycles: primary playback continues there.
-fn repair_slot(canonical_bytes: usize) -> usize {
-    (0..)
-        .find(
-            |slot| match signing_round_response_slot(canonical_bytes, *slot) {
-                Some((size, count, position)) => {
-                    size == SPEND_RESPONSE_FRAGMENT_BYTES && position >= count
-                }
-                None => true,
-            },
-        )
-        .unwrap()
-}
-
-/// The schedule a response's metadata gives, against the slots that Rust serves: the
-/// coarser cycles after the primary one, then the primary playback's repair tail.
-fn assert_metadata_schedule(metadata: &[u8], canonical_bytes: usize) {
-    let metadata: serde_json::Value = serde_json::from_slice(metadata).unwrap();
-    let frames = metadata["frameCount"].as_u64().unwrap() as usize;
-    let (mut coarser, mut index) = (Vec::new(), frames);
-    while let Some((size, count, position)) = signing_round_response_slot(canonical_bytes, index) {
-        if size == SPEND_RESPONSE_FRAGMENT_BYTES {
-            assert_eq!(position, frames);
-            break;
+fn response_slots_pack_the_same_rows_at_both_densities() {
+    for bytes in [600usize, 882, 883, 12_800, 56_448, 56_449, 131_072] {
+        let k = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
+        let mut index = 0;
+        for (piece, count) in [(882, k), (441, 2 * k)] {
+            if piece == 441 && count > 128 {
+                continue;
+            }
+            for i in 0..if count == 1 { 1 } else { 2 * count } {
+                assert_eq!(
+                    signing_round_response_slot(bytes, index),
+                    Some((piece, count, i))
+                );
+                index += 1;
+            }
         }
-        coarser.push(count);
-        index += count;
+        assert_eq!(signing_round_response_slot(bytes, index), None);
     }
-    let repair = (index..)
-        .take_while(|slot| signing_round_response_slot(canonical_bytes, *slot).is_some())
-        .count();
-    assert_eq!(metadata["coarserFrameCounts"], serde_json::json!(coarser));
-    assert_eq!(metadata["repairFrameCount"], serde_json::json!(repair));
+}
+fn assert_metadata_schedule(metadata: &[u8], canonical_bytes: usize) {
+    let value: serde_json::Value = serde_json::from_slice(metadata).unwrap();
+    let n = canonical_bytes.div_ceil(882);
+    assert_eq!(value["frameCount"], n);
+    assert_eq!(value["repairFrameCount"], if n == 1 { 0 } else { n });
+    let coarse = if n <= 64 { vec![2 * n] } else { vec![] };
+    assert_eq!(value["coarserFrameCounts"], serde_json::json!(coarse));
 }
 
 #[test]
@@ -307,10 +251,7 @@ fn response_metadata_carries_the_slot_schedule() {
     assert_metadata_schedule(&metadata, geometry.canonical_bytes);
 }
 
-/// The schedules that native code and Dart test their slot lookups against. Each shape is a
-/// response Rust shows: one frame; an ordinary round of 13 frames with both coarser cycles
-/// and the largest three-cycle response, the post-quantum byte limit, and post-quantum responses of one, two, three and sixteen
-/// signatures. A slot not listed shows the count of the listed slot before it.
+/// The exact slot mapping shared by all display adapters.
 #[test]
 fn the_schedule_fixture_is_what_rust_shows() {
     let shapes = [600, 7_266, 12_800, 131_072, 7_890, 15_707, 23_524, 125_145];
@@ -328,7 +269,11 @@ fn the_schedule_fixture_is_what_rust_shows() {
                 let (size, count, position) = schedule.slot(index).unwrap();
                 let part = (size, count, position >= count);
                 if previous != Some(part) {
-                    starts.push(serde_json::json!([index, count, size == 600]));
+                    starts.push(serde_json::json!([
+                        index,
+                        count,
+                        size == SPEND_RESPONSE_FRAGMENT_BYTES
+                    ]));
                     previous = Some(part);
                 }
             }
@@ -367,7 +312,7 @@ fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
         signing_round::{SigningRoundRequest, SigningRoundResponseItem},
     };
     let request = SigningRoundRequest::decode(include_bytes!(
-        "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
+        "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.pb"
     ))
     .unwrap();
     let (pool, length) = if bonsai {
@@ -399,25 +344,17 @@ fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
 /// Every fragment of one primary playback, checked against the frame that its slot
 /// shows: the original cycle, then the repair tail after the coarser cycles.
 fn primary_playback(
-    encoder: &UrFragmentEncoder,
+    encoder: &QrFrameEncoder,
     geometry: SigningRoundResponseGeometry,
-    frame: &dyn Fn(usize) -> Result<SigningRoundQrFrame, StableError>,
-) -> Vec<String> {
+    frame: &dyn Fn(usize) -> Result<QrFrame, StableError>,
+) -> Vec<Zeroizing<Vec<u8>>> {
     let count = geometry.fragment_count;
-    let tail_start = repair_slot(geometry.canonical_bytes);
-    let tail = encoder
-        .repair_tail(
-            ResponseSchedule::new(geometry.canonical_bytes)
-                .unwrap()
-                .repair_budget(),
-        )
-        .unwrap();
-    let slots = (0..count).chain(tail_start..tail_start + tail.len());
-    let sequences = (1..=count as u32).chain(tail.iter().copied());
-    let playback: Vec<String> = slots
+    let slots = 0..2 * count;
+    let sequences = 1..=2 * count as u32;
+    let playback: Vec<Zeroizing<Vec<u8>>> = slots
         .zip(sequences)
         .map(|(slot, sequence)| {
-            let fragment = encoder.fragment_with_sequence(sequence).unwrap();
+            let fragment = encoder.frame_with_sequence(sequence).unwrap();
             let shown = frame(slot).unwrap();
             let drawn = signing_round_qr_frame(&fragment).unwrap();
             assert!(*shown.modules == *drawn.modules, "slot {slot}");
@@ -425,19 +362,7 @@ fn primary_playback(
             fragment
         })
         .collect();
-    let end = tail_start + tail.len();
-    assert_eq!(
-        signing_round_response_slot(geometry.canonical_bytes, end),
-        None
-    );
-    assert!(frame(end).is_err());
     playback
-}
-
-/// The sequence number and count in a fragment's header.
-fn header(fragment: &str) -> (usize, usize) {
-    let (sequence, count) = fragment.split('/').nth(1).unwrap().split_once('-').unwrap();
-    (sequence.parse().unwrap(), count.parse().unwrap())
 }
 
 #[test]
@@ -445,37 +370,20 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
     let response = one_signature_response();
     let geometry = signing_round_response_geometry(&response).unwrap();
     let encoder =
-        UrFragmentEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
+        QrFrameEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
             .unwrap();
     let playback = primary_playback(&encoder, geometry, &|slot| {
         signing_round_response_frame(&response, geometry, slot)
     });
     let count = geometry.fragment_count;
-    assert_eq!(count, 14);
-    // One primary frame in every two, starting again from the first, and repair frames
-    // in between. Complete groups fit in the remaining 378 slots.
-    assert_eq!(playback.len(), count + 378);
-    assert_eq!(header(&playback[count]), (1, count));
-    assert_eq!(header(&playback[count + 2]), (2, count));
-    let mut repairs: Vec<usize> = playback[count..]
-        .iter()
-        .map(|fragment| header(fragment))
-        .inspect(|(_, header_count)| assert_eq!(*header_count, count))
-        .filter_map(|(sequence, _)| (sequence > count).then_some(sequence))
-        .collect();
-    assert_eq!(repairs.len(), 189);
-    assert!(header(&playback[count + 1]).0 > count);
-    repairs.sort_unstable();
-    repairs.dedup();
-    assert_eq!(repairs.len(), 189);
-    assert!(repairs.iter().all(|sequence| *sequence <= 1024));
-    assert_eq!(
-        repair_slot(geometry.canonical_bytes) + 2 * repairs.len(),
-        vault_protocol::MAX_SIGNING_RESPONSE_SLOTS
+    assert_eq!(count, 10);
+    assert_eq!(playback.len(), count * 2);
+    assert!(
+        playback
+            .iter()
+            .all(|frame| vault_protocol::frame_kind(frame) == MessageKind::RoundResponse)
     );
 }
-
-/// Pseudo-random misses from a fixed seed.
 struct Misses(u64);
 impl Misses {
     fn missed(&mut self, rate_percent: u64) -> bool {
@@ -490,10 +398,10 @@ impl Misses {
 /// Frames received from `start` in a looping playback until the receiver completes,
 /// skipping those that `missed` drops.
 fn frames_until_complete<T>(
-    playback: &[String],
+    playback: &[Zeroizing<Vec<u8>>],
     start: usize,
     mut missed: impl FnMut(usize) -> bool,
-    mut receive: impl FnMut(&str) -> Option<T>,
+    mut receive: impl FnMut(&[u8]) -> Option<T>,
 ) -> (usize, T) {
     for shown in 1..=4 * playback.len() {
         let index = (start + shown - 1) % playback.len();
@@ -517,32 +425,34 @@ fn the_wallet_receivers_complete_from_repair_frames() {
     let pq = one_signature_response();
     let pq_geometry = signing_round_response_geometry(&pq).unwrap();
     let pq_encoder =
-        UrFragmentEncoder::for_signing_round_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
+        QrFrameEncoder::for_signing_round_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
     let pq_playback = primary_playback(&pq_encoder, pq_geometry, &|slot| {
         signing_round_response_frame(&pq, pq_geometry, slot)
     });
     let round = signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
     let round_geometry = signing_round_response_geometry(&round).unwrap();
     let round_encoder =
-        UrFragmentEncoder::for_signing_round_response(&round, SPEND_RESPONSE_FRAGMENT_BYTES)
-            .unwrap();
+        QrFrameEncoder::for_signing_round_response(&round, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
     let round_playback = primary_playback(&round_encoder, round_geometry, &|slot| {
         signing_round_response_frame(&round, round_geometry, slot)
     });
 
     // The receivers that Vizor Wallet uses, one per scan.
-    let pq_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
-        let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
-        frames_until_complete(playback, start, missed, |fragment| {
-            match receiver.receive(fragment, Duration::ZERO).unwrap() {
-                SigningRoundResponseReceiveStatus::Complete(value) => {
-                    Some(value.encode().unwrap().to_vec())
+    let pq_scan =
+        |playback: &[Zeroizing<Vec<u8>>], start, missed: &mut dyn FnMut(usize) -> bool| {
+            let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
+            frames_until_complete(playback, start, missed, |fragment| {
+                match receiver.receive(fragment, Duration::ZERO).unwrap() {
+                    SigningRoundResponseReceiveStatus::Complete(value) => {
+                        Some(value.encode().unwrap().to_vec())
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        })
-    };
-    let round_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
+            })
+        };
+    let round_scan = |playback: &[Zeroizing<Vec<u8>>],
+                      start,
+                      missed: &mut dyn FnMut(usize) -> bool| {
         let mut receiver = SigningRoundResponseReassembler::new_untimed();
         frames_until_complete(playback, start, missed, |fragment| {
             match receiver.receive(fragment, Duration::ZERO).unwrap() {
@@ -553,8 +463,10 @@ fn the_wallet_receivers_complete_from_repair_frames() {
     };
     let pq_bytes = pq.encode().unwrap().to_vec();
     let round_bytes = round.encode().unwrap();
-    type Scan<'a> = &'a dyn Fn(&[String], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
-    let cases: [(&[String], Scan<'_>, &[u8], usize); 2] = [
+    type Scan<'a> =
+        &'a dyn Fn(&[Zeroizing<Vec<u8>>], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
+    type PlaybackCase<'a> = (&'a [Zeroizing<Vec<u8>>], Scan<'a>, &'a [u8], usize);
+    let cases: [PlaybackCase<'_>; 2] = [
         (
             &pq_playback,
             &pq_scan,
@@ -569,7 +481,6 @@ fn the_wallet_receivers_complete_from_repair_frames() {
         ),
     ];
     for (playback, scan, expected, count) in cases {
-        let interval = vault_protocol::repair_interval(count);
         // Any one primary frame missed: the first repair frame that mixes it completes.
         let mut slowest = 0;
         for missed in 0..count {
@@ -593,7 +504,7 @@ fn the_wallet_receivers_complete_from_repair_frames() {
             assert_eq!(bytes, expected);
             slowest = slowest.max(shown);
         }
-        assert!(slowest <= count * interval, "{slowest} of {count}");
+        assert!(slowest == count, "{slowest} of {count}");
 
         // A quarter of the frames missed, from any starting frame.
         let mut misses = Misses(count as u64);
@@ -607,30 +518,15 @@ fn the_wallet_receivers_complete_from_repair_frames() {
 
 #[test]
 fn the_widest_possible_repair_frame_fits_the_side_limit() {
-    // A fragment's text grows only with its type, sequence number and count, and its
-    // piece. Take the longest of each that a response display can show: a full
-    // 600-byte piece and a four-digit sequence number, each in three CBOR bytes.
-    let cbor = 1 + 3 + 1 + 3 + 5 + 3 + SPEND_RESPONSE_FRAGMENT_BYTES;
-    let header = format!("ur:{}/1024-22/", UrMessageType::RoundResponse.as_str());
-    let text = header + &"a".repeat(2 * (cbor + 4));
-    assert!(signing_round_qr_frame(&text).unwrap().side <= MAX_SIDE);
-}
-
-#[test]
-fn response_frames_are_no_denser_than_400_bytes_in_lowercase() {
-    let response = signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
-    let geometry = signing_round_response_geometry(&response).unwrap();
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 400).unwrap();
-    let fragment = encoder.next_fragment().unwrap();
-    let lowercase = QrCode::with_error_correction_level(&fragment, EcLevel::M).unwrap();
-    assert!(geometry.max_side <= lowercase.width());
+    let frame = [0; 882 + 32];
+    assert!(signing_round_qr_frame(&frame).unwrap().side <= MAX_SIDE);
 }
 
 #[test]
 fn one_bonsai_signature_fits_the_response_display() {
     let response = one_signature_response();
     let geometry = signing_round_response_geometry(&response).unwrap();
-    assert_eq!(geometry.fragment_count, 14);
+    assert_eq!(geometry.fragment_count, 10);
     assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
     let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
     let slots = (0..).take_while(|&i| schedule.slot(i).is_some()).count();
@@ -643,25 +539,27 @@ fn maximum_ordinary_response_plays_through_the_last_repair_slot() {
     let response =
         signing_round_capacity_fixture(SigningRoundCapacityShape::MaximumResponse).response;
     let geometry = signing_round_response_geometry(&response).unwrap();
-    assert_eq!(geometry.canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT.bytes);
-    assert_eq!(geometry.fragment_count, 96);
+    // 64 members and 817 action signatures now fit the coarser cycle too.
+    assert_eq!(geometry.canonical_bytes, 56_280);
+    assert!(geometry.canonical_bytes <= SIGNING_ROUND_RESPONSE_LIMIT.bytes);
+    assert_eq!(geometry.fragment_count, 64);
     assert!(geometry.max_side <= MAX_SIDE);
     let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
-    assert_eq!(schedule.coarser_frame_counts().count(), 0);
-    assert_eq!(schedule.repair_frame_count(), 406);
-    for slot in [0, 95, 96, 501] {
+    assert!(schedule.coarser_frame_counts().eq([128]));
+    assert_eq!(schedule.repair_frame_count(), 64);
+    for slot in [0, 63, 64, 127, 128, 255, 256, 383] {
         let frame = signing_round_response_frame(&response, geometry, slot).unwrap();
         assert!(frame.side <= geometry.max_side);
     }
-    assert!(signing_round_response_frame(&response, geometry, 502).is_err());
+    assert!(signing_round_response_frame(&response, geometry, 384).is_err());
 }
 
 #[test]
 fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
     for (shape, expected_bytes, expected_frames) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
+        (SigningRoundCapacityShape::LowIndices, 6_946, 8),
+        (SigningRoundCapacityShape::HighIndices, 7_042, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_330, 9),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -702,7 +600,7 @@ fn selected_network_display_accepts_and_labels_derived_export() {
     let _process_owner = crate::global_c_abi_test_guard();
     let encoded = public_account_message(selected_network()).encode().unwrap();
     let display = account_display(&hex::encode(encoded)).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+    let (value, _) = split_display(&display);
     assert_eq!(
         value["network"],
         match selected_network() {
@@ -734,32 +632,14 @@ fn export_public_account_qr_artifacts() {
         let levels = account_density_frames(&message, bytes.len()).unwrap();
         let qr_sides = levels
             .iter()
-            .map(|frames| frames.iter().map(|frame| frame.size).collect::<Vec<_>>())
+            .map(|frames| frames.iter().map(|frame| frame.side).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         let maximum_side = qr_sides.iter().flatten().copied().max().unwrap();
         let piece_bytes = ACCOUNT_DENSITY_FRAME_COUNTS.map(|count| bytes.len().div_ceil(count));
-        let [frames, medium_frames, coarse_frames] = levels;
-        let display = bounded_output(&AccountDisplay {
-            ok: true,
-            kind: "account",
-            protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-            network: match network {
-                NetworkId::Mainnet => "mainnet",
-                NetworkId::Testnet => "testnet",
-            },
-            account_index: account.account_index,
-            frames,
-            coarser_frames: [medium_frames, coarse_frames],
-            quantum_storage: false,
-        })
-        .unwrap();
+        let display = account_bytes_display_for_network(&bytes, network).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
-        std::fs::write(output.join(format!("{name}-account.cbor")), &bytes).unwrap();
-        std::fs::write(
-            output.join(format!("{name}-account-display.json")),
-            &display,
-        )
-        .unwrap();
+        std::fs::write(output.join(format!("{name}-account.pb")), &bytes).unwrap();
+        std::fs::write(output.join(format!("{name}-account-display.bin")), &display).unwrap();
         measurements.push(serde_json::json!({
             "name": name,
             "network": match network {
@@ -767,8 +647,8 @@ fn export_public_account_qr_artifacts() {
                 NetworkId::Testnet => "testnet",
             },
             "canonicalUfvk": account.canonical_ufvk.as_str(),
-            "canonicalCborHex": hex::encode(&bytes),
-            "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
+            "canonicalProtobufHex": hex::encode(&bytes),
+            "canonicalProtobufSha256": hex::encode(Sha256::digest(&bytes)),
             "canonicalBytes": bytes.len(),
             "displayBytes": display.len(),
             "frameCounts": ACCOUNT_DENSITY_FRAME_COUNTS,
@@ -792,7 +672,7 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
     let encoded = message.encode().unwrap();
     let display = account_display(&hex::encode(&encoded)).unwrap();
     assert!(display.len() <= MAX_DISPLAY_BYTES);
-    let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+    let (value, mut packed) = split_display(&display);
     assert_eq!(value["kind"], "account");
     assert_eq!(value["protocolVersion"], 1);
     assert!(value.get("quantumStorage").is_none());
@@ -804,9 +684,9 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
             NetworkId::Testnet => "testnet",
         },
     );
-    let levels = std::iter::once(value["frames"].as_array().unwrap())
+    let levels = std::iter::once(value["frameSizes"].as_array().unwrap())
         .chain(
-            value["coarserFrames"]
+            value["coarserFrameSizes"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -818,30 +698,31 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
     {
         assert_eq!(frames.len(), expected_count, "density {level}");
         let piece_size = encoded.len().div_ceil(expected_count);
-        let mut encoder = UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
+        let mut encoder = QrFrameEncoder::for_account_multipart(&message, piece_size).unwrap();
         assert_eq!(encoder.fragment_count(), expected_count);
         for frame in frames {
-            let fragment = encoder.next_fragment().unwrap();
-            let draw = |text: &str| QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
-            let qr = draw(&fragment.to_ascii_uppercase());
-            assert!(qr.width() < draw(&fragment).width());
+            let fragment = encoder.next_frame().unwrap();
+            let qr = binary_qr_code(&fragment).unwrap();
             assert!(qr.width() <= MAX_SIDE);
-            assert_eq!(frame["size"], qr.width());
-            let modules = frame["modules"].as_str().unwrap();
-            assert_eq!(modules.len(), qr.width() * qr.width());
+            assert_eq!(frame, qr.width());
+            let (modules, remaining) = packed.split_at((qr.width() * qr.width()).div_ceil(8));
+            packed = remaining;
+            assert_eq!(modules.last().unwrap() & 0x7f, 0);
             assert!(
                 qr.into_colors()
                     .iter()
-                    .zip(modules.bytes())
-                    .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
+                    .enumerate()
+                    .all(|(i, color)| (*color == Color::Dark)
+                        == (modules[i / 8] & (0x80 >> (i % 8)) != 0))
             );
         }
     }
+    assert!(packed.is_empty());
 }
 
 #[test]
 fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
-    assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 600);
+    assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 882);
     assert_eq!(ACCOUNT_DENSITY_FRAME_COUNTS, [2, 4, 8]);
     assert_eq!(MAX_ACCOUNT_FRAMES, 8);
 
@@ -850,20 +731,20 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
         let bytes = message.encode().unwrap();
         let source: &[u8] = match network {
             NetworkId::Mainnet => {
-                include_bytes!("../../../../fixtures/sapling-viewing-account/mainnet-account.cbor")
+                include_bytes!("../../../../fixtures/sapling-viewing-account/mainnet-account.pb")
             }
             NetworkId::Testnet => {
-                include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-account.cbor")
+                include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-account.pb")
             }
         };
         assert_eq!(
             hex::encode(Sha256::digest(source)),
             match network {
                 NetworkId::Mainnet => {
-                    "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+                    "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
                 }
                 NetworkId::Testnet => {
-                    "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+                    "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
                 }
             },
             "public Orchard+Sapling+transparent account vector changed",
@@ -875,32 +756,21 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
         {
             assert_eq!(frames.len(), expected_count);
             assert!(frames.iter().all(|frame| {
-                frame.size <= MAX_SIDE && frame.modules.len() == frame.size * frame.size
+                frame.side <= MAX_SIDE
+                    && frame.modules.len() == (frame.side * frame.side).div_ceil(8)
             }));
             if expected_side_order > 0 {
-                assert!(frames[0].size < levels[expected_side_order - 1][0].size);
+                assert!(frames[0].side < levels[expected_side_order - 1][0].side);
             }
         }
     }
 }
 
-/// Earlier versions sent a wallet-start height as key 22.
 #[test]
-fn the_account_has_the_id_it_had_with_a_start_height() {
-    let former = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &crate::current_account::encoded(include_bytes!(
-            "../../../../fixtures/sapling-viewing-account/mainnet-wallet-start-419200-account.cbor"
-        )),
-    )
-    .unwrap();
-    let current = public_account_message(NetworkId::Mainnet);
-    assert_eq!(former.encode().unwrap(), current.encode().unwrap());
-    let (Message::AccountExport(former), Message::AccountExport(current)) = (former, current)
-    else {
-        unreachable!()
-    };
-    assert_eq!(former.account_commitment, current.account_commitment);
+fn account_rejects_undeclared_wallet_height() {
+    let mut body = public_account_message(NetworkId::Mainnet).encode().unwrap();
+    body.extend_from_slice(&vault_protocol::protobuf::encode(8, |w| w.number(22, 419200)).unwrap());
+    assert!(Message::decode_for_kind(MessageKind::Account, &body).is_err());
 }
 
 #[test]
@@ -921,7 +791,7 @@ fn the_longest_account_fits_all_density_cycles() {
             serde_json::json!({
                 "pieceBytes": bytes.len().div_ceil(frame_count),
                 "frameCount": level.len(),
-                "qrMaxSide": level.iter().map(|frame| frame.size).max().unwrap(),
+                "qrMaxSide": level.iter().map(|frame| frame.side).max().unwrap(),
             })
         })
         .collect::<Vec<_>>();
@@ -930,26 +800,16 @@ fn the_longest_account_fits_all_density_cycles() {
         .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
     {
         assert_eq!(level.len(), frame_count);
-        assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+        assert!(level.iter().all(|frame| frame.side <= MAX_SIDE));
     }
-    let display = bounded_output(&AccountDisplay {
-        ok: true,
-        kind: "account",
-        protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-        network: "mainnet",
-        account_index: account.account_index,
-        frames,
-        coarser_frames: [medium_frames, coarse_frames],
-        quantum_storage: false,
-    })
-    .unwrap();
+    let display = account_bytes_display_for_network(&bytes, NetworkId::Mainnet).unwrap();
     assert!(display.len() <= MAX_DISPLAY_BYTES);
     if let Some(output) = std::env::var_os("VAULT_MAX_ACCOUNT_DISPLAY_MEASUREMENT_PATH") {
         let artifact = serde_json::json!({
             "network": "mainnet",
             "displayNameBytes": 64,
-            "canonicalCborHex": hex::encode(&bytes),
-            "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
+            "canonicalProtobufHex": hex::encode(&bytes),
+            "canonicalProtobufSha256": hex::encode(Sha256::digest(&bytes)),
             "canonicalBytes": bytes.len(),
             "densities": density_measurements,
             "displayJsonBytes": display.len(),
@@ -992,19 +852,9 @@ fn the_longest_account_with_quantum_storage_keys_fits_all_density_cycles() {
             .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
         {
             assert_eq!(level.len(), frame_count);
-            assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+            assert!(level.iter().all(|frame| frame.side <= MAX_SIDE));
         }
-        let display = bounded_output(&AccountDisplay {
-            ok: true,
-            kind: "account",
-            protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-            network: "testnet",
-            account_index: 0,
-            frames,
-            coarser_frames: [medium_frames, coarse_frames],
-            quantum_storage: true,
-        })
-        .unwrap();
+        let display = account_bytes_display_for_network(&bytes, NetworkId::Testnet).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
     }
 }
@@ -1025,11 +875,11 @@ fn render_public_account(message: Message) -> Result<serde_json::Value, crate::V
         // live, then return the allocation exactly once even on a parse error.
         let parsed = unsafe {
             let data = std::slice::from_raw_parts(result.display.data, result.display.len);
-            let parsed = serde_json::from_slice::<serde_json::Value>(data);
+            let parsed = split_display(data).0;
             crate::vault_mobile_free(result.display);
             parsed
         };
-        Ok(parsed.unwrap())
+        Ok(parsed)
     } else {
         assert!(result.display.data.is_null() && result.display.len == 0);
         Err(result.status)
@@ -1106,21 +956,23 @@ fn only_an_account_qr_with_keys_is_marked_as_carrying_them() {
     let network = NetworkId::Testnet;
     let without = public_account_message(network).encode().unwrap();
     let plain = account_bytes_display_for_network(&without, network).unwrap();
-    assert!(plain.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
-    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert!(plain[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+    let (plain, _) = split_display(&plain);
     assert!(plain.get("quantumStorage").is_none());
     let message = with_keys(network, None, 2);
     let bytes = message.encode().unwrap();
     let marked = account_bytes_display_for_network(&bytes, network).unwrap();
-    assert!(marked.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
-    let marked: serde_json::Value = serde_json::from_slice(&marked).unwrap();
+    assert!(marked[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+    let (marked, mut packed) = split_display(&marked);
     assert_eq!(marked["quantumStorage"], true);
     // Every other field is that of the same QR's display.
     let frames = account_density_frames(&message, bytes.len()).unwrap();
-    for (shown, expected) in marked["frames"].as_array().unwrap().iter().zip(&frames[0]) {
-        assert_eq!(shown["size"], expected.size);
-        assert_eq!(shown["modules"], expected.modules.as_str());
+    for expected in frames.iter().flatten() {
+        let (shown, tail) = packed.split_at(expected.modules.len());
+        assert!(shown == expected.modules.as_slice());
+        packed = tail;
     }
+    assert!(packed.is_empty());
     let mut stripped = marked.clone();
     stripped.as_object_mut().unwrap().remove("quantumStorage");
     assert_eq!(
@@ -1152,7 +1004,7 @@ fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_net
             };
             let before_commitment = account.account_commitment;
             assert_eq!(
-                Message::decode_for_ur_type(UrMessageType::Account.as_str(), &before)
+                Message::decode_for_kind(MessageKind::Account, &before)
                     .unwrap()
                     .encode()
                     .unwrap(),
@@ -1175,10 +1027,12 @@ fn display_checks_wire_account_before_rendering() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let mut bytes = public_account_message(network).encode().unwrap();
         let display = account_bytes_display_for_network(&bytes, network).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        let (value, _) = split_display(&display);
         assert_eq!(value["accountIndex"], 0);
-        let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
-        bytes[offset + 1] = 1;
+        // The default index is absent. Insert field 3 with an unsupported
+        // nonzero index between the network and seed fingerprint.
+        assert_eq!(&bytes[..3], &[0x10, network as u8, 0x22]);
+        bytes.splice(2..2, [0x18, 1]);
         assert!(matches!(
             account_bytes_display_for_network(&bytes, network),
             Err(StableError::InvalidAccount)
@@ -1193,7 +1047,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
     assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
     let encoded = crate::current_account::encoded(ACCOUNT);
     let Message::AccountExport(account) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &encoded).unwrap()
     else {
         panic!()
     };
@@ -1226,7 +1080,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
             .is_err()
         );
     }
-    let request = include_bytes!("../../../../fixtures/native-vault/request.cbor");
+    let request = include_bytes!("../../../../fixtures/native-vault/request.pb");
     assert!(account_display(&hex::encode(request)).is_err());
     let mut trailing = encoded.clone();
     trailing.push(0);
@@ -1246,7 +1100,7 @@ fn response_geometry_matches_rendered_primary_and_widest_repair() {
         let actual = owner.geometry(bytes, response.limit()).unwrap();
         let frames = owner.encoder.fragment_count();
         let render = |sequence| {
-            let text = Zeroizing::new(owner.encoder.fragment_with_sequence(sequence).unwrap());
+            let text = Zeroizing::new(owner.encoder.frame_with_sequence(sequence).unwrap());
             signing_round_qr_frame(&text).unwrap()
         };
         let mut widest = 0;
@@ -1256,8 +1110,8 @@ fn response_geometry_matches_rendered_primary_and_widest_repair() {
             widest = widest.max(frame.side);
             payload += frame.modules.len() + std::mem::size_of::<QrFrame>();
         }
-        if let Some(sequence) = owner.repair.iter().max() {
-            widest = widest.max(render(*sequence).side);
+        if frames > 1 {
+            widest = widest.max(render((frames * 2) as u32).side);
         }
         assert_eq!(
             (
