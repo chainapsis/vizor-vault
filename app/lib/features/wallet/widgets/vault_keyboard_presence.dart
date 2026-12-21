@@ -48,6 +48,7 @@ final class VaultKeyboardClient {
     required this.onKey,
     required this.onDelete,
     required this.onSystemKeyboard,
+    this.onDismiss,
     this.onSubmit,
     this.submitLabel,
     this.submitHighlighted = false,
@@ -61,6 +62,7 @@ final class VaultKeyboardClient {
   final ValueChanged<int> onKey;
   final VoidCallback onDelete;
   final VoidCallback onSystemKeyboard;
+  final VoidCallback? onDismiss;
   final VoidCallback? onSubmit;
   final String? submitLabel;
   final bool submitHighlighted;
@@ -115,6 +117,7 @@ final class VaultKeyboardPresence extends ChangeNotifier {
   bool get signing => _signing;
   String? get submitLabel => _client?.submitLabel;
   bool get submitHighlighted => _client?.submitHighlighted ?? false;
+  bool get canDismiss => _client?.onDismiss != null;
   List<int> get suggestions => _client?.suggestions ?? const [];
 
   /// Identifies the prompt whose page and Shift state the panel shows.
@@ -123,6 +126,7 @@ final class VaultKeyboardPresence extends ChangeNotifier {
   void key(int code) => _client?.onKey(code);
   void delete() => _client?.onDelete();
   void useSystemKeyboard() => _client?.onSystemKeyboard();
+  void dismiss() => _client?.onDismiss?.call();
   void submit() => _client?.onSubmit?.call();
   void chooseSuggestion(int slot, int index) =>
       _client?.onSuggestion?.call(slot, index);
@@ -138,6 +142,7 @@ final class VaultKeyboardPresence extends ChangeNotifier {
         previous.signing != client.signing ||
         previous.submitLabel != client.submitLabel ||
         previous.submitHighlighted != client.submitHighlighted ||
+        (previous.onDismiss != null) != (client.onDismiss != null) ||
         !listEquals(previous.suggestions, client.suggestions);
     _owner = owner;
     _client = client;

@@ -7,6 +7,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../setup/model/recovery_dictionary.dart';
 import 'vault_keyboard_presence.dart';
@@ -22,6 +23,7 @@ class VaultKeyboard extends StatefulWidget {
     required this.onKey,
     required this.onDelete,
     required this.onSystemKeyboard,
+    this.onDismiss,
     this.onSubmit,
     this.submitLabel,
     this.submitHighlighted = false,
@@ -34,6 +36,7 @@ class VaultKeyboard extends StatefulWidget {
   final ValueChanged<int> onKey;
   final VoidCallback onDelete;
   final VoidCallback onSystemKeyboard;
+  final VoidCallback? onDismiss;
   final VoidCallback? onSubmit;
   final String? submitLabel;
   final bool submitHighlighted;
@@ -226,6 +229,27 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     );
   }
 
+  Widget _dismissButton(double scale, {bool compact = false}) {
+    final c = context.colors;
+    return Pressable(
+      identifier: '${VaultSemanticIds.vaultKeyboard}.dismiss',
+      semanticLabel: 'Hide keyboard',
+      onPressed: widget.onDismiss,
+      scale: 1,
+      child: SizedBox(
+        width: compact ? 36 : 40,
+        height: VaultKeyboard._toolbarHeight(scale),
+        child: Center(
+          child: VaultIcon(
+            VaultGlyph.chevronDown,
+            size: 20,
+            color: c.inkSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _toolbar(int columns, double scale) {
     final c = context.colors;
     final style = context.type.caption.copyWith(
@@ -234,6 +258,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       fontWeight: FontWeight.w500,
     );
     final switcher = _systemSwitcher(compact: false, scale: scale);
+    final dismiss = widget.onDismiss != null ? _dismissButton(scale) : null;
     return SizedBox(
       height: VaultKeyboard._toolbarHeight(scale),
       child: Padding(
@@ -260,6 +285,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
               switcher,
             ] else
               Flexible(child: switcher),
+            if (dismiss != null) ...[const SizedBox(width: 8), dismiss],
           ],
         ),
       ),
@@ -337,6 +363,10 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
             ),
             const SizedBox(width: 8),
             _systemSwitcher(compact: true, scale: scale),
+            if (widget.onDismiss != null) ...[
+              const SizedBox(width: 6),
+              _dismissButton(scale, compact: true),
+            ],
           ],
         ),
       ),
@@ -694,13 +724,16 @@ class _KeyboardRegions {
     BuildContext context, {
     required bool signing,
     VaultKeyboardMode mode = VaultKeyboardMode.full,
+    bool useCompanion = true,
   }) {
     final media = MediaQuery.of(context);
     final scale = media.textScaler.scale(20) / 20;
     final regions = VaultWindowLayout.of(
       context,
       primaryMinimum: Size(180, 280 + scale * 80),
-      companionMinimum: Size(360, VaultKeyboard.height(384, scale, mode: mode)),
+      companionMinimum: useCompanion
+          ? Size(360, VaultKeyboard.height(384, scale, mode: mode))
+          : null,
     );
     final hidden = regions.primary.isEmpty;
     final area = hidden ? const Rect.fromLTWH(0, 0, 320, 568) : regions.primary;
@@ -761,16 +794,23 @@ class VaultKeyboardLayout extends StatelessWidget {
     required this.position,
     required this.form,
     this.mode = VaultKeyboardMode.full,
+    this.useCompanion = true,
   });
   final bool signing;
   final Animation<double> position;
   final Widget form;
   final VaultKeyboardMode mode;
+  final bool useCompanion;
 
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final regions = _KeyboardRegions.of(context, signing: signing, mode: mode);
+    final regions = _KeyboardRegions.of(
+      context,
+      signing: signing,
+      mode: mode,
+      useCompanion: useCompanion,
+    );
     return ExcludeFocus(
       excluding: regions.hidden,
       child: Offstage(
@@ -856,6 +896,7 @@ class VaultKeyboardPanel extends StatelessWidget {
             onKey: presence.key,
             onDelete: presence.delete,
             onSystemKeyboard: presence.useSystemKeyboard,
+            onDismiss: presence.canDismiss ? presence.dismiss : null,
             onSubmit: presence.submit,
             submitLabel: presence.submitLabel,
             submitHighlighted: presence.submitHighlighted,
