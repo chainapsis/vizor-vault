@@ -70,11 +70,19 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
 }
 
 pub(super) fn map_receive(fragment: &str, error: vault_protocol::Error) -> VaultNativeStatus {
+    map_receive_bytes(fragment.as_bytes(), error)
+}
+
+pub(super) fn map_receive_bytes(bytes: &[u8], error: vault_protocol::Error) -> VaultNativeStatus {
     if matches!(
         error,
         vault_protocol::Error::InvalidUrType | vault_protocol::Error::UnsupportedRequest
     ) {
-        crate::unsupported_request_status(fragment)
+        match crate::native_ur_message_type(bytes) {
+            crate::UR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
+            crate::UR_RETIRED_PROTOCOL => VaultNativeStatus::RetiredRequest,
+            _ => VaultNativeStatus::UnsupportedRequest,
+        }
     } else {
         map_intake_transport(error)
     }
@@ -122,12 +130,12 @@ impl IntakeReceiveWorker {
             .expect("intake worker retains context")
     }
 
-    fn receive(&mut self, fragment: &str) -> Result<RoundReceived, VaultNativeStatus> {
+    fn receive(&mut self, fragment: &[u8]) -> Result<RoundReceived, VaultNativeStatus> {
         let now = Instant::now().saturating_duration_since(self.context().opened_at);
         self.reassembler
             .as_mut()
             .expect("intake worker retains reassembler")
-            .receive(fragment, now)
+            .receive_bytes(fragment, now)
     }
 
     fn take_payload(&mut self) -> (RoundIntakeContext, RoundReassembler) {
@@ -495,7 +503,7 @@ pub(crate) fn adopt_unified_ticket_supported_locked(
 /// returned to the caller.
 pub(crate) fn replay_unified_first_fragment(
     scan: &RoundScanHandle,
-    fragment: &str,
+    fragment: &[u8],
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
     let replay = catch_unwind(AssertUnwindSafe(|| {
         scan_frame_inner(scan, fragment, false, None)
@@ -516,12 +524,19 @@ pub fn scan_frame(
     scan: &RoundScanHandle,
     fragment: &str,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
+    scan_frame_inner(scan, fragment.as_bytes(), true, None)
+}
+
+pub fn scan_frame_bytes(
+    scan: &RoundScanHandle,
+    fragment: &[u8],
+) -> Result<RoundScanFrameResult, VaultNativeStatus> {
     scan_frame_inner(scan, fragment, true, None)
 }
 
-pub(crate) fn scan_frame_for_epoch(
+pub(crate) fn scan_frame_bytes_for_epoch(
     scan: &RoundScanHandle,
-    fragment: &str,
+    fragment: &[u8],
     epoch: Option<u64>,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
     scan_frame_inner(scan, fragment, true, epoch)
@@ -529,7 +544,7 @@ pub(crate) fn scan_frame_for_epoch(
 
 fn scan_frame_inner(
     scan: &RoundScanHandle,
-    fragment: &str,
+    fragment: &[u8],
     camera_gate: bool,
     epoch: Option<u64>,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {

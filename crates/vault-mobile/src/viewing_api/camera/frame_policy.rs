@@ -334,19 +334,22 @@ pub(super) fn frame_inner(
         }
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => {
             let scan = round_scan.expect("validated round scan");
-            let text = match std::str::from_utf8(frame.bytes.as_slice()) {
-                Ok(text) => text,
-                Err(_) => {
-                    let mut result = frame_failure(
-                        VaultNativeStatus::Ok,
-                        VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME,
-                        claim.purpose,
-                    );
-                    result.claim = claim.token;
-                    return result;
-                }
-            };
-            match crate::round_api::scan_frame_for_epoch(&scan, text, Some(consumer_epoch)) {
+            let raw_bytes = frame.bytes.as_slice();
+            let is_binary = vault_protocol::is_binary_qr_frame_prefix(raw_bytes);
+            if !is_binary && std::str::from_utf8(raw_bytes).is_err() {
+                let mut result = frame_failure(
+                    VaultNativeStatus::Ok,
+                    VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME,
+                    claim.purpose,
+                );
+                result.claim = claim.token;
+                return result;
+            }
+            match crate::round_api::scan_frame_bytes_for_epoch(
+                &scan,
+                raw_bytes,
+                Some(consumer_epoch),
+            ) {
                 Ok(result) => {
                     let (outcome, unique, expected, consumed) = match result.status {
                         crate::round_api::RoundScanFrameStatus::Refused { reply } => (

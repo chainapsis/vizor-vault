@@ -294,6 +294,10 @@ pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
 pub(crate) const UR_RETIRED_PROTOCOL: u32 = 9;
 
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
+    let binary_kind = vault_protocol::binary_qr_message_type(bytes);
+    if binary_kind != UrMessageType::Unknown {
+        return binary_kind as u32;
+    }
     if is_retired_signing_header(bytes) {
         return UR_RETIRED_PROTOCOL;
     }
