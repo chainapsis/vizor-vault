@@ -215,7 +215,7 @@ void main() {
           final close = vaultControl(VaultSemanticIds.passphraseEntry);
           await tester.ensureVisible(close);
           await tester.pumpAndSettle();
-          expect(find.text('Open with extra word'), findsOneWidget);
+          expect(find.text('Unlock passphrase account'), findsOneWidget);
           expect(
             tester
                 .getSemantics(close)

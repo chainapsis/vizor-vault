@@ -123,7 +123,7 @@ const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
     (
-      'Open with extra word',
+      'Unlock passphrase account',
       VaultSemanticIds.passphraseEntry,
       VaultIcons.layers,
     ),
@@ -2046,7 +2046,7 @@ void main() {
               );
               await tester.pumpAndSettle();
               expect(
-                find.text('Open with extra word').hitTestable(),
+                find.text('Unlock passphrase account').hitTestable(),
                 findsOneWidget,
               );
               expect(find.text('Close now'), findsNothing);
