@@ -21,7 +21,7 @@ import {
 } from './protocol/sample';
 import { UrEncoder, UrReassembler } from './protocol/ur';
 import { renderQrToSvg } from './qr/render';
-import { WebcamQrScanner } from './qr/scanner';
+import { type CameraDevice, WebcamQrScanner } from './qr/scanner';
 import {
   buildLiveOrchardRequest,
   buildLiveQuantumRequest,
@@ -55,6 +55,7 @@ const stages = [1, 2, 3].map((n) => document.getElementById(`stage-${n}`) as HTM
 const connectVideo = document.getElementById('connectVideo') as HTMLVideoElement;
 const connectDot = document.getElementById('connectDot') as HTMLSpanElement;
 const connectStatus = document.getElementById('connectStatus') as HTMLSpanElement;
+const connectCameraSelect = document.getElementById('connectCameraSelect') as HTMLSelectElement;
 const connectProgress = document.getElementById('connectProgress') as HTMLDivElement;
 const connectError = document.getElementById('connectError') as HTMLParagraphElement;
 const useSampleBtn = document.getElementById('useSampleBtn') as HTMLButtonElement;
@@ -79,6 +80,7 @@ const verifyResultSubstage = document.getElementById('verifyResultSubstage') as 
 const verifyVideo = document.getElementById('verifyVideo') as HTMLVideoElement;
 const verifyDot = document.getElementById('verifyDot') as HTMLSpanElement;
 const verifyStatus = document.getElementById('verifyStatus') as HTMLSpanElement;
+const verifyCameraSelect = document.getElementById('verifyCameraSelect') as HTMLSelectElement;
 const verifyProgress = document.getElementById('verifyProgress') as HTMLDivElement;
 const verifyScanError = document.getElementById('verifyScanError') as HTMLParagraphElement;
 const simulateVerifyBtn = document.getElementById('simulateVerifyBtn') as HTMLButtonElement;
@@ -102,6 +104,38 @@ let activeEncoder: UrEncoder | null = null;
 let fountainTimer: number | null = null;
 let currentFrameSeq = 1;
 let lastVerification: VerificationResult | null = null;
+let selectedCameraId: string | null = null;
+
+function syncCameraSelectors(devices: CameraDevice[], activeDeviceId: string | null): void {
+  if (activeDeviceId && !selectedCameraId) {
+    selectedCameraId = activeDeviceId;
+  }
+  const show = devices.length > 1;
+  for (const select of [connectCameraSelect, verifyCameraSelect]) {
+    select.hidden = !show;
+    if (!show) continue;
+    select.innerHTML = '';
+    for (const cam of devices) {
+      const opt = document.createElement('option');
+      opt.value = cam.deviceId;
+      opt.textContent = cam.label;
+      if (cam.deviceId === (selectedCameraId ?? activeDeviceId)) {
+        opt.selected = true;
+      }
+      select.appendChild(opt);
+    }
+  }
+}
+
+connectCameraSelect.addEventListener('change', () => {
+  selectedCameraId = connectCameraSelect.value || null;
+  void connectScanner.start(selectedCameraId);
+});
+
+verifyCameraSelect.addEventListener('change', () => {
+  selectedCameraId = verifyCameraSelect.value || null;
+  void verifyScanner.start(selectedCameraId);
+});
 
 const accountReassembler = new UrReassembler([UR_TYPES.ACCOUNT]);
 const responseReassembler = new UrReassembler([UR_TYPES.ROUND_RESPONSE]);
@@ -129,6 +163,9 @@ const connectScanner = new WebcamQrScanner(connectVideo, {
   },
   onError() {
     connectDot.classList.add('is-idle');
+  },
+  onDevices(devices, activeId) {
+    syncCameraSelectors(devices, activeId);
   },
   onCode(raw) {
     try {
@@ -161,6 +198,9 @@ const verifyScanner = new WebcamQrScanner(verifyVideo, {
   },
   onError() {
     verifyDot.classList.add('is-idle');
+  },
+  onDevices(devices, activeId) {
+    syncCameraSelectors(devices, activeId);
   },
   onCode(raw) {
     if (!activeRequest) return;
@@ -362,7 +402,7 @@ function showVerifyScanner(): void {
   verifyProgress.hidden = true;
   verifyResultSubstage.hidden = true;
   verifyScanSubstage.hidden = false;
-  void verifyScanner.start();
+  void verifyScanner.start(selectedCameraId);
 }
 
 // ── Step Navigation ──────────────────────────────────────────────────────────
@@ -387,7 +427,7 @@ function setStep(step: number, options?: { showDemoResult?: boolean }): void {
     accountReassembler.reset();
     connectError.hidden = true;
     connectProgress.hidden = true;
-    void connectScanner.start();
+    void connectScanner.start(selectedCameraId);
   } else if (currentStep === 2) {
     rebuildRequestStage();
   } else if (currentStep === 3) {
