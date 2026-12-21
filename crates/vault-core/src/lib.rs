@@ -9,17 +9,10 @@
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[cfg(test)]
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 
 #[cfg(test)]
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
-
-#[cfg(test)]
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-mod retained_round_test_facts;
 
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]

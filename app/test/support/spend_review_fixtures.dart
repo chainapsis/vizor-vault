@@ -372,7 +372,8 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'action_counts': actions,
     'resource_usage': {
       'signer_pczt_bytes': 1024 + 800 * outputs.length + 256 * inputs.length,
-      'review_cbor_bytes': 1024 + 800 * outputs.length + 256 * inputs.length,
+      'review_protobuf_bytes':
+          1024 + 800 * outputs.length + 256 * inputs.length,
       'total_actions': actions.fold<int>(
         0,
         (sum, item) => sum + (item['actions'] as int),

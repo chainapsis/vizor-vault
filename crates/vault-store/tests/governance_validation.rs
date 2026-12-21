@@ -1,7 +1,5 @@
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
@@ -624,14 +622,14 @@ fn governance_predicate_checks_review_and_input_bounds_before_buffer_allocation(
     let request = request(&paired, decorate(f, 0));
     let valid = validate_delegation(&paired, policy, &request).unwrap();
     let length = valid.canonical_review_bytes().unwrap().len();
-    policy.max_review_cbor_bytes = length;
+    policy.max_review_protobuf_bytes = length;
     assert!(validate_delegation(&paired, policy, &request).is_ok());
-    policy.max_review_cbor_bytes = length - 1;
+    policy.max_review_protobuf_bytes = length - 1;
     assert!(matches!(
         validate_delegation(&paired, policy, &request),
         Err(GovernanceValidationError::Resource)
     ));
-    policy.max_review_cbor_bytes = 64 * 1024;
+    policy.max_review_protobuf_bytes = 64 * 1024;
     policy.max_signer_pczt_bytes = request.pczt().len() - 1;
     assert!(matches!(
         validate_delegation(&paired, policy, &request),

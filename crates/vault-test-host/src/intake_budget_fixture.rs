@@ -176,7 +176,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         crate::spend_review::encode(&validated.review, validated.review_hash.as_bytes())?;
 
     fs::create_dir(destination).context("intake-budget fixture destination must be fresh")?;
-    fs::write(destination.join("request.cbor"), source.request_bytes())?;
+    fs::write(destination.join("request.pb"), source.request_bytes())?;
     fs::write(destination.join("expected-review.json"), &expected_review)?;
 
     let recovery = json!({

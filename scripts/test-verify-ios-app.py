@@ -54,7 +54,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
         host = (root / "crates/vault-test-host/src/main.rs").read_text()
         usage = re.search(r'"usage: vault-test-host <([^"\n]+)"', host).group(1)
         self.assertIn("vault-account-context-qr-fixture [destination]", usage)
-        self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.cbor>", usage)
+        self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.pb>", usage)
 
 
 class BasicRecoveryEvidenceTests(unittest.TestCase):

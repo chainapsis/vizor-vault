@@ -31,9 +31,9 @@ fn package_and_cli_share_one_pinned_capture() {
         assert_eq!(request["frames"].as_array().unwrap().len(), count);
     }
 
-    let authority = dir.join("signing-round-app-authority-v1");
+    let authority = dir.join("signing-round-app-authority-protobuf-v1");
     let root = authority.join("originals");
-    let response = fs::read(package.join(case).join("rounds/000-response.cbor")).unwrap();
+    let response = fs::read(package.join(case).join("rounds/000-response.pb")).unwrap();
     let decoded = SigningRoundResponse::decode(&response).unwrap();
     let mut encoder = UrFragmentEncoder::for_signing_round_response(&decoded, 100).unwrap();
     let mut frames = (0..encoder.fragment_count())

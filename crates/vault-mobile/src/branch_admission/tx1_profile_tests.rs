@@ -12,7 +12,7 @@ fn mainnet_voting_admission_uses_the_original_tx1_header_after_upgrades() {
         .join("../../fixtures/governance-tx1-profile-v1");
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &crate::current_account::encoded(&std::fs::read(root.join("account-export.cbor")).unwrap()),
+        &crate::current_account::encoded(&std::fs::read(root.join("account-export.pb")).unwrap()),
     )
     .unwrap() else {
         panic!("public synthetic Mainnet account export");

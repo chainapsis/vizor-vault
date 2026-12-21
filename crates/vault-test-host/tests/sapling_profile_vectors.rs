@@ -2,8 +2,8 @@
 //! These checksums identify public synthetic test vectors. They are neither
 //! account IDs nor authentication. The product wire stays unchanged.
 
-use minicbor::{Decoder, Encoder};
 use sha2::{Digest, Sha256};
+use vault_protocol::protobuf;
 use vault_protocol::{AccountExport, Error, Message, NetworkId};
 use vault_store::native_vault::VaultDraft;
 use zcash_keys::keys::UnifiedFullViewingKey;
@@ -40,30 +40,27 @@ fn profile(export: &AccountExport) -> Vec<u8> {
     let external = sapling.fvk().to_bytes();
     let internal = sapling.to_internal_fvk().to_bytes();
 
-    let mut e = Encoder::new(Vec::new());
-    e.map(6).unwrap();
-    e.u8(2).unwrap().u8(1).unwrap(); // candidate profile
-    for (tag, bytes) in [
-        (3, orchard.as_slice()),
-        (4, transparent.as_slice()),
-        (5, external.as_slice()),
-        (6, internal.as_slice()),
-    ] {
-        e.u8(tag).unwrap().bytes(bytes).unwrap();
-    }
-    e.u8(7).unwrap().u8(1).unwrap(); // candidate address policy
-    e.into_writer()
+    protobuf::encode(512, |w| {
+        w.number(2, 1)?;
+        w.bytes(3, &orchard)?;
+        w.bytes(4, &transparent)?;
+        w.bytes(5, &external)?;
+        w.bytes(6, &internal)?;
+        w.number(7, 1)
+    })
+    .unwrap()
+    .to_vec()
 }
 
 fn identity_input(export: &AccountExport) -> Vec<u8> {
-    let mut e = Encoder::new(Vec::new());
-    e.map(3).unwrap();
-    e.u8(2).unwrap().u8(export.network as u8).unwrap();
-    e.u8(3).unwrap().u32(export.account_index).unwrap();
-    e.u8(5).unwrap();
-    let mut bytes = e.into_writer();
-    bytes.extend(profile(export));
-    bytes
+    let components = profile(export);
+    protobuf::encode(512, |w| {
+        w.number(2, export.network as u32)?;
+        w.number(3, export.account_index)?;
+        w.bytes(5, &components)
+    })
+    .unwrap()
+    .to_vec()
 }
 
 // Cross-check the fixed layout without the encoder. Only the reference side
@@ -71,35 +68,22 @@ fn identity_input(export: &AccountExport) -> Vec<u8> {
 fn check_layout(export: &AccountExport, input: &[u8]) {
     use zcash_address::unified::{Container, Encoding, Fvk, Ufvk};
     let (_, _, raw) = Ufvk::decode(&export.canonical_ufvk).unwrap();
-    assert_eq!(input.len(), 376);
-    assert!(input.starts_with(&[
-        0xa3,
-        2,
-        export.network as u8,
-        3,
-        0,
-        5,
-        0xa6,
-        2,
-        1,
-        3,
-        0x58,
-        96
-    ]));
-    assert!(input[108..111] == [4, 0x58, 65]);
-    assert!(input[176..179] == [5, 0x58, 96]);
-    assert!(input[275..278] == [6, 0x58, 96]);
-    assert!(input[374..] == [7, 1]);
+    assert_eq!(input.len(), 370);
+    assert!(input.starts_with(&[16, export.network as u8, 42, 0xed, 2, 16, 1, 26, 96]));
+    assert!(input[105..107] == [34, 65]);
+    assert!(input[172..174] == [42, 96]);
+    assert!(input[270..272] == [50, 96]);
+    assert!(input[368..] == [56, 1]);
     let items = raw.items();
     assert_eq!(items.len(), 3);
     for item in items {
         match item {
-            Fvk::Orchard(key) => assert!(input[12..108] == key),
-            Fvk::P2pkh(key) => assert!(input[111..176] == key),
+            Fvk::Orchard(key) => assert!(input[9..105] == key),
+            Fvk::P2pkh(key) => assert!(input[107..172] == key),
             Fvk::Sapling(key) => {
                 let full = sapling::zip32::DiversifiableFullViewingKey::from_bytes(&key).unwrap();
-                assert!(input[179..275] == key[..96]);
-                assert!(input[278..374] == full.to_internal_fvk().to_bytes());
+                assert!(input[174..270] == key[..96]);
+                assert!(input[272..368] == full.to_internal_fvk().to_bytes());
                 assert!(!input.windows(32).any(|w| w == &key[96..]));
             }
             _ => panic!("unexpected public fixture component"),
@@ -112,11 +96,11 @@ fn candidate_identity_vectors_cover_both_networks_and_scope_order() {
     for (network, checksum) in [
         (
             NetworkId::Mainnet,
-            "f70b51686bf05e807e01b0a7f100f0a8a50b7c7b777c6f4157c1739a3c991bad",
+            "4be884ee598e15e98ca5a7beb2f4b923df6cb21cf1ec3d3cf75c56c015a15f61",
         ),
         (
             NetworkId::Testnet,
-            "2ba2d9232e9b8f94e287114655a748063b12d5721422022efc35bacabafc28c8",
+            "055ca2f4f06e7678c76348275053b60413377ed034f321a10f5bea92ed91a839",
         ),
     ] {
         let mut export = public_export(network, false);
@@ -137,21 +121,18 @@ fn size_probe(export: AccountExport) -> usize {
     let message = Message::AccountExport(export);
     let mut body = message.encode().unwrap();
     assert!(Message::decode_for_ur_type(message.ur_type(), &body).is_ok());
-    let mut d = Decoder::new(&body);
-    let mut field = None;
-    for _ in 0..d.map().unwrap().unwrap() {
-        let key = d.u8().unwrap();
-        let start = d.position();
-        d.skip().unwrap();
-        if key == 5 {
-            field = Some(start..d.position());
-        }
-    }
-    assert_eq!(d.position(), body.len());
-    body.splice(field.unwrap(), replacement);
+    let mut d = protobuf::Reader::new(&body);
+    d.number(2).unwrap();
+    d.number(3).unwrap();
+    d.bytes(4).unwrap();
+    let old = d.bytes(5).unwrap();
+    let end = old.as_ptr() as usize - body.as_ptr() as usize + old.len();
+    let width = protobuf::encoded_len(|w| w.bytes(5, old)).unwrap();
+    let field = protobuf::encode(512, |w| w.bytes(5, &replacement)).unwrap();
+    body.splice(end - width..end, field.iter().copied());
     assert!(matches!(
         Message::decode_for_ur_type(message.ur_type(), &body),
-        Err(Error::CborDecode)
+        Err(Error::InvalidProtobuf)
     ));
     body.len()
 }
@@ -166,7 +147,7 @@ fn candidate_size_with_maximum_name_and_optional_pq_keys() {
         assert!(identity_input(&plain) == identity_input(&pq));
         let plain = plain.with_display_name(Some("a".repeat(64))).unwrap();
         let sizes = [size_probe(plain), size_probe(pq)];
-        assert_eq!(sizes, [513, 633]);
+        assert_eq!(sizes, [505, 619]);
     }
 }
 

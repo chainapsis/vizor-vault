@@ -1,24 +1,21 @@
 {
-  "accountCommitment": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+  "accountCommitment": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
   "case": "base-ordinary-ironwood",
-  "edges": [],
   "identityProfile": "base",
   "limits": {
     "facts": 4096,
     "members": 64,
-    "prefixBytes": 8388608,
     "responseItems": 64,
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "2a56d178d6289cfb95237236349742ad466e382434d22461766d9143a8e7c5b5",
   "memberCount": 1,
   "members": [
     {
       "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "54ef83e3933b35b66157f669e606bfe730bfa9f72ba9d0c7335617b04b98866d",
+      "originalSha256": "7e4a987dc06ebe97305e38eb784c68bad94174faa0d2a8e5705cf30b5aa2aabc",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -27,19 +24,18 @@
       ],
       "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "42dc3f5de5bdb3099d076c9dffc382e1503d0272fac7dd4fdb7a3e48ac0c34a8"
+      "signerSha256": "703573e3d58b650e8d191b5533db5ed34d39acf5bc06fade6160aa11b2dcbaa9"
     }
   ],
   "network": "mainnet",
-  "operationId": "d644c21c65e84640bb4321a2a86d1dd5692c2c0391f081cc1a5accf43288c065",
   "originalAndSignerLabelsPreserved": true,
   "producer": "build_independent_batch_item_for_seed_and_network",
   "roundCount": 1,
   "rounds": [
     {
-      "prefixDigest": "0cdc0f3272c55b3626cb189284f73573d16b9bb7e81fa01aabf20d0b4e8a3c80",
-      "requestDigest": "ba8c84fcc96133e6f4ecf26d50237d0418f8be319c0db93c330ac0abbde35f48",
-      "roundIndex": 0
+      "operationId": "d644c21c65e84640bb4321a2a86d1dd5692c2c0391f081cc1a5accf43288c065",
+      "requestDigest": "f5403f75adef85ff8a71a42caea0a6e0bd836936119e841c382923a17d16075a",
+      "requestIndex": 0
     }
   ],
   "schema": "vizor-signing-round-verification-case-v1",

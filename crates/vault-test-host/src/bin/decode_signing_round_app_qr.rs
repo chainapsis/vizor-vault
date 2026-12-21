@@ -1,4 +1,4 @@
-//! Decodes one bounded primary signing-round QR cycle into canonical CBOR.
+//! Decodes one bounded primary signing-round QR cycle into canonical PROTOBUF.
 //!
 //! This is transport tooling only. Completion does not verify signatures,
 //! original PCZT facts, prefix continuity, or signing authority.
@@ -27,7 +27,7 @@ use vault_protocol::{
     },
 };
 
-const USAGE: &str = "usage: decode_signing_round_app_qr <account|request|response> <decoded-frames.json> <fresh-output.cbor>";
+const USAGE: &str = "usage: decode_signing_round_app_qr <account|request|response> <decoded-frames.json> <fresh-output.pb>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -276,11 +276,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .write(true)
         .create_new(true)
         .open(path)
-        .context("create fresh canonical CBOR output")?;
+        .context("create fresh canonical PROTOBUF output")?;
     if let Err(error) = file.write_all(bytes).and_then(|_| file.flush()) {
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(error).context("write canonical CBOR output");
+        return Err(error).context("write canonical PROTOBUF output");
     }
     Ok(())
 }

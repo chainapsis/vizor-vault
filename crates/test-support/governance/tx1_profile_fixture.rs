@@ -105,7 +105,7 @@ pub fn account(network: NetworkId) -> SigningAccountContext {
         NetworkId::Mainnet => root(),
         NetworkId::Testnet => root().join("testnet"),
     };
-    let pairing = fs::read(root.join("account-export.cbor")).unwrap();
+    let pairing = fs::read(root.join("account-export.pb")).unwrap();
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
         &current_account::encoded(&pairing),

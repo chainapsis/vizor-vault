@@ -57,10 +57,10 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
 
 
 def write_account_qr_captures(raw, qr_output):
-    account_cbor = qr_output / "account-export.cbor"
+    account_protobuf = qr_output / "account-export.pb"
     account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
     if not isinstance(account_frames, list) or len(account_frames) != 2 or \
-            not 1 <= account_cbor.stat().st_size <= 2048:
+            not 1 <= account_protobuf.stat().st_size <= 2048:
         raise RuntimeError("Protected account-context fixture exceeds its source bounds")
     for index, frame in enumerate(account_frames, 1):
         if not isinstance(frame, str) or len(frame) > 2048 or \
@@ -76,10 +76,10 @@ def write_account_qr_captures(raw, qr_output):
 
 
 def verify_compiled_account_asset(apk, expected):
-    historical = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
+    historical = (ROOT / "fixtures/native-vault/account-export.pb").read_bytes()
     if not 1 <= len(expected) <= 2048 or expected == historical:
         raise RuntimeError("Compiled account oracle is absent or still historical")
-    name = "assets/native-vault/compiled-account-export.cbor"
+    name = "assets/native-vault/compiled-account-export.pb"
     with zipfile.ZipFile(apk) as archive:
         matches = [entry for entry in archive.infolist() if entry.filename == name]
         if len(matches) != 1 or archive.read(matches[0]) != expected:
@@ -321,7 +321,7 @@ def main():
 
     output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "app-signed-response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk", "native-retirement-cases.json", "flutter-retirement-cases.json", "retirement-confirm.png"):
+    for name in ("report.json", "request-review.json", "request-frames.json", "response.pb", "app-signed-response.pb", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk", "native-retirement-cases.json", "flutter-retirement-cases.json", "retirement-confirm.png"):
         (output / name).unlink(missing_ok=True)
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
@@ -335,7 +335,7 @@ def main():
             ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"]
     compiled_oracle = output / "compiled-account-oracle"
     compiled_oracle.mkdir(parents=True, exist_ok=True)
-    compiled_account = compiled_oracle / "compiled-account-export.cbor"
+    compiled_account = compiled_oracle / "compiled-account-export.pb"
     compiled_account.unlink(missing_ok=True)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "vault-compiled-account-fixture", compiled_oracle], timeout=180)
@@ -377,7 +377,7 @@ def main():
     response = re.search(r"^INSTRUMENTATION_RESULT: responseHex=([0-9a-f]{2,262144})\s*$", raw, re.MULTILINE)
     if response is None or len(response.group(1)) % 2:
         raise RuntimeError("No bounded fresh native signing response")
-    response_path = output / "response.cbor"
+    response_path = output / "response.pb"
     response_path.write_bytes(bytes.fromhex(response.group(1)))
     for field, filename in (("restorePng", "restore.png"), ("confirmPng", "confirm.png")):
         match = re.search(rf"^INSTRUMENTATION_RESULT: {field}=([A-Za-z0-9+/=]+)\s*$", raw, re.MULTILINE)
@@ -479,11 +479,11 @@ def main():
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
         qr_output = output / "account-context-qr"
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
-        account_cbor = qr_output / "account-export.cbor"
+        account_protobuf = qr_output / "account-export.pb"
         write_account_qr_captures(raw, qr_output)
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-             qr_output / "decoded-frames.json", account_cbor], timeout=180)
+             qr_output / "decoded-frames.json", account_protobuf], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the canonical protected account export", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
                                "no request review, signing operation or signing response in the basic app lane"]

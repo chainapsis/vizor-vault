@@ -56,8 +56,8 @@ class AccountQrCaptureTests(unittest.TestCase):
         (self.output / "frames.json").write_text(json.dumps({
             "frames": ["VQ:080110011880042500000000280830003a020000", "VQ:080110011880042500000000280830043a020000"],
         }))
-        (self.output / "account-export.cbor").write_bytes(
-            (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes())
+        (self.output / "account-export.pb").write_bytes(
+            (ROOT / "fixtures/native-vault/account-export.pb").read_bytes())
 
     def test_writes_both_native_primary_account_captures(self):
         self.verifier["write_account_qr_captures"](self.raw, self.output)
@@ -78,9 +78,9 @@ class AccountQrCaptureTests(unittest.TestCase):
             with self.subTest(frames=frames), self.assertRaises(RuntimeError):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)
 
-    def test_rejects_unbounded_account_cbor(self):
+    def test_rejects_unbounded_account_protobuf(self):
         for size in [0, 2049]:
-            (self.output / "account-export.cbor").write_bytes(bytes(size))
+            (self.output / "account-export.pb").write_bytes(bytes(size))
             with self.subTest(size=size), self.assertRaisesRegex(RuntimeError, "source bounds"):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)
 

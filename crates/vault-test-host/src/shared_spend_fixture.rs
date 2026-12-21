@@ -19,16 +19,16 @@ pub fn verify_response_for_network(
 ) -> Result<FinalizedTransaction> {
     let (account_bytes, request_bytes, proven): (&[u8], &[u8], &[u8]) = match network {
         NetworkId::Testnet => (
-            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor"),
-            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor"),
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.pb"),
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb"),
             include_bytes!("../../../fixtures/native-vault/proven.pczt"),
         ),
         NetworkId::Mainnet => (
             include_bytes!(
-                "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/mainnet-account-export.cbor"
+                "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/mainnet-account-export.pb"
             ),
             include_bytes!(
-                "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/mainnet-request.cbor"
+                "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/mainnet-request.pb"
             ),
             include_bytes!("../../../fixtures/native-vault-v2/mainnet/mainnet-proven.pczt"),
         ),
@@ -84,8 +84,8 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
         destination.join("request-frames.json"),
     )?;
     fs::write(
-        destination.join("request.cbor"),
-        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor"),
+        destination.join("request.pb"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb"),
     )?;
     fs::write(
         destination.join("review.json"),
@@ -99,8 +99,7 @@ mod tests {
     use super::*;
     #[test]
     fn round_response_is_bound_to_the_exact_native_fixture() {
-        let original =
-            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/response.cbor");
+        let original = include_bytes!("../../../fixtures/hash-domains-v1/native-vault/response.pb");
         assert!(verify_response(original).is_ok());
         let mut changed = original.to_vec();
         *changed.last_mut().unwrap() ^= 1;

@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn replay_cases(root: &Path) -> Result<()> {
     for case in CASES {
         let base = root.join(network_label(case.network)).join(case.directory);
-        let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
+        let pairing_bytes = fs::read(base.join("account-export.pb"))?;
         let Message::AccountExport(pairing) = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
             &pairing_bytes,
@@ -41,7 +41,7 @@ pub(super) fn replay_cases(root: &Path) -> Result<()> {
                 "original Compact continuity"
             );
             let request = SigningRoundRequest::decode(&fs::read(
-                base.join(format!("rounds/{i:03}-request.cbor")),
+                base.join(format!("rounds/{i:03}-request.pb")),
             )?)?;
             let child = request
                 .children()
@@ -60,10 +60,10 @@ pub(super) fn replay_cases(root: &Path) -> Result<()> {
         let mut expected_rounds = Vec::new();
         for i in 0..count {
             let req = SigningRoundRequest::decode(&fs::read(
-                base.join(format!("rounds/{i:03}-request.cbor")),
+                base.join(format!("rounds/{i:03}-request.pb")),
             )?)?;
             let current_req = round_request(case, &members, i)?;
-            let response_bytes = fs::read(base.join(format!("rounds/{i:03}-response.cbor")))?;
+            let response_bytes = fs::read(base.join(format!("rounds/{i:03}-response.pb")))?;
             let response = SigningRoundResponse::decode(&response_bytes)?;
             let prepared = identity
                 .prepare_signing_request(

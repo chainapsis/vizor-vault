@@ -1,5 +1,4 @@
 use super::*;
-use crate::current_account;
 
 use std::path::{Path, PathBuf};
 
@@ -339,15 +338,12 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
 
         let Message::AccountExport(export) = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            &current_account::encoded(&read_bound(&root, &manifest, "account")),
+            &read_bound(&root, &manifest, "account"),
         )
         .unwrap() else {
             panic!("{} account shape", case.fixture)
         };
-        let round = crate::test_support::retained_round_facts::request(
-            &read_bound(&root, &manifest, "request"),
-            [0x74; 32],
-        );
+        let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
         assert_eq!(round.children().len(), 1);
         let request = round.children()[0].request().clone();
         let material = public_vault(case.network);
@@ -374,11 +370,7 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
         );
 
         let prepared = identity
-            .prepare_signing_request(
-                SpendPolicy::provisional(case.network),
-                one_member_round(request),
-                limits(),
-            )
+            .prepare_signing_request(SpendPolicy::provisional(case.network), round, limits())
             .unwrap();
         assert_review(prepared.review(), case);
         assert_complete_response(material, prepared);
@@ -392,18 +384,14 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
         .join("testnet-ordinary");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let round = crate::test_support::retained_round_facts::request(
-        &read_bound(&root, &manifest, "request"),
-        [0x74; 32],
-    );
+    let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
     assert_eq!(round.children().len(), 1);
-    let request = round.children()[0].request().clone();
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
         .prepare_signing_request(
             SpendPolicy::provisional(NetworkId::Testnet),
-            one_member_round(request),
+            round,
             limits(),
         )
         .unwrap();
@@ -438,15 +426,12 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     );
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
+        &read_bound(&root, &manifest, "account.pb"),
     )
     .unwrap() else {
         panic!("linked account shape")
     };
-    let request = crate::test_support::retained_round_facts::request(
-        &read_bound(&root, &manifest, "request.cbor"),
-        [0x75; 32],
-    );
+    let request = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request.pb")).unwrap();
     let request = linked_parent::declare_parent(request);
     assert_eq!(request.children().len(), 2);
     let material = public_vault(NetworkId::Testnet);
@@ -529,10 +514,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
         .join("linked-ordinary-shielded-parent-testnet");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let request = crate::test_support::retained_round_facts::request(
-        &read_bound(&root, &manifest, "request.cbor"),
-        [0x75; 32],
-    );
+    let request = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request.pb")).unwrap();
 
     let parent = request.children()[0].request();
     let pczt = pczt::Pczt::parse(parent.pczt()).unwrap();
@@ -614,10 +596,8 @@ fn independent_split_parent_has_no_future_dependency_authority() {
             .join(fixture);
         let descriptor: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-        let linked = crate::test_support::retained_round_facts::request(
-            &read_bound(&root, &descriptor, "request.cbor"),
-            [0x76; 32],
-        );
+        let linked =
+            SigningRoundRequest::decode(&read_bound(&root, &descriptor, "request.pb")).unwrap();
         let linked = linked_parent::declare_parent(linked);
         let identity = public_vault(linked.network())
             .process_viewing_identity()

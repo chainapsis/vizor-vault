@@ -77,47 +77,22 @@ fn request_bytes(sizes: &[usize]) -> Vec<u8> {
         })
         .collect();
     // Raw synthetic encoder deliberately reaches refused count/sum cases.
-    let mut e = minicbor::Encoder::new(Vec::new());
-    e.map(4)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(&[0x31; 32])
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .bytes(account.as_bytes())
-        .unwrap()
-        .u8(9)
-        .unwrap()
-        .array(children.len() as u64)
-        .unwrap();
-    for child in children {
-        let c = child.request();
-        e.map(4)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u32(child.ordinal())
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .bytes(c.request_id.as_bytes())
-            .unwrap()
-            .u8(3)
-            .unwrap()
-            .bytes(c.pczt())
-            .unwrap()
-            .u8(4)
-            .unwrap()
-            .bytes(c.request_digest.as_bytes())
-            .unwrap();
-    }
-    e.into_writer()
+    protobuf::encode(MAX_SIGNING_ENVELOPE_BYTES, |w| {
+        w.bytes(2, &[0x31; 32])?;
+        w.number(3, 2)?;
+        w.bytes(4, account.as_bytes())?;
+        for child in &children {
+            w.nested(9, |w| {
+                w.number(1, child.ordinal())?;
+                w.bytes(2, child.request().request_id.as_bytes())?;
+                w.bytes(3, child.request().pczt())?;
+                w.bytes(4, child.request().request_digest.as_bytes())
+            })?;
+        }
+        Ok(())
+    })
+    .unwrap()
+    .to_vec()
 }
 
 fn generated_fixture() -> String {
@@ -170,9 +145,8 @@ fn combined_pczt_and_child_count_boundaries() {
         assert_eq!(rows.len(), 2);
         for row in rows {
             let bytes = unhex(&row.data);
-            // Every child-count row fits the envelope; the member cap refuses it.
-            let oversized = kind == "combined_pczt" && row.expected_decode != "complete";
-            assert_eq!(bytes.len() > MAX_SIGNING_ENVELOPE_BYTES, oversized);
+            // The independent PCZT and count limits apply even inside the byte envelope.
+            assert!(bytes.len() <= MAX_SIGNING_ENVELOPE_BYTES);
             let result = SigningRoundRequest::decode(&bytes);
             if row.expected_decode == "complete" {
                 let request = result.unwrap();
@@ -194,13 +168,6 @@ fn combined_pczt_and_child_count_boundaries() {
                 } else {
                     assert_eq!(request.children().len(), row.size);
                 }
-            } else if oversized {
-                assert_eq!(
-                    result,
-                    Err(Error::EnvelopeTooLarge(bytes.len())),
-                    "{}",
-                    row.id
-                );
             } else {
                 assert_eq!(result, Err(Error::ResourceLimit), "{}", row.id);
             }
@@ -232,12 +199,7 @@ fn single_fragment_payload_at_and_over_limit() {
     for size in [1536, 1537] {
         let body = (1300..1500)
             .map(|len| request_bytes(&[len]))
-            .find(|body| {
-                protobuf::encode(UrMessageType::RoundRequest, body)
-                    .unwrap()
-                    .len()
-                    == size
-            })
+            .find(|body| body.len() == size)
             .unwrap();
         let mut encoder = UrFragmentEncoder::from_encoded_message(
             UrMessageType::RoundRequest,

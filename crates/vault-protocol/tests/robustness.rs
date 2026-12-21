@@ -1,12 +1,6 @@
 //! Generated public inputs only; no custody material or platform adapters.
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
-#[path = "support/retained_round_facts.rs"]
-mod retained;
-#[path = "support/retained_response_facts.rs"]
-mod retained_response_facts;
+#[path = "support/protobuf.rs"]
+mod proto;
 #[path = "support/round_messages.rs"]
 mod round_messages;
 use std::time::Duration;
@@ -70,29 +64,20 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                     let path = root.join(network).join(case);
                     cases.push((
                         UrMessageType::Account,
-                        current_account::encoded(
-                            &std::fs::read(path.join("account-export.cbor")).unwrap(),
-                        ),
+                        std::fs::read(path.join("account-export.pb")).unwrap(),
                     ));
                     for round in 0..if case == "base-ordinary-ironwood" {
                         1
                     } else {
                         2
                     } {
-                        let mut id = [0x92; 32];
-                        id[0] = cases.len() as u8;
-                        let request = retained::request(
-                            &std::fs::read(path.join(format!("rounds/{round:03}-request.cbor")))
-                                .unwrap(),
-                            id,
-                        );
-                        let response = retained_response_facts::structural_response(
-                            &std::fs::read(path.join(format!("rounds/{round:03}-response.cbor")))
-                                .unwrap(),
-                            &request,
-                        );
-                        cases.push((UrMessageType::RoundRequest, request.encode().unwrap()));
-                        cases.push((UrMessageType::RoundResponse, response.encode().unwrap()));
+                        for (family, suffix) in [
+                            (UrMessageType::RoundRequest, "request"),
+                            (UrMessageType::RoundResponse, "response"),
+                        ] {
+                            let file = path.join(format!("rounds/{round:03}-{suffix}.pb"));
+                            cases.push((family, std::fs::read(file).unwrap()));
+                        }
                     }
                 }
             }
@@ -102,21 +87,6 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
             cases
         });
     &CORPUS
-}
-
-fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
-    let mut d = minicbor::Decoder::new(bytes);
-    let count = d.map().unwrap().unwrap();
-    (0..count).all(|_| {
-        let key = d.u8().unwrap();
-        d.skip().unwrap();
-        match kind {
-            UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
-            UrMessageType::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
-            UrMessageType::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
-            UrMessageType::Unknown => false,
-        }
-    })
 }
 
 proptest! {
@@ -131,7 +101,7 @@ proptest! {
             let canonical = decoded.encode().unwrap();
             prop_assert!(canonical.len() <= MAX_SIGNING_ENVELOPE_BYTES);
             prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &canonical).unwrap(), decoded);
-            if top_keys_are_known(kind, &bytes) { prop_assert_eq!(canonical, bytes); }
+            prop_assert_eq!(canonical, bytes);
         }
     }
 
@@ -167,33 +137,24 @@ proptest! {
         if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &mutated) {
             let encoded = decoded.encode().unwrap();
             prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &encoded).unwrap(), decoded);
-            if top_keys_are_known(*kind, &mutated) { prop_assert_eq!(encoded, mutated); }
+            prop_assert_eq!(encoded, mutated);
         }
     }
 
     #[test]
-    fn information_values_are_checked_before_being_omitted(value in any::<u64>(), key in 23u8..64) {
-        let original = response().encode().unwrap();
-        let mut with_info = original.clone();
-        with_info[0] += 1;
-        let mut extra = minicbor::Encoder::new(Vec::new());
-        extra.u8(key).unwrap().u64(value).unwrap();
-        with_info.extend(extra.into_writer());
-        let decoded = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &with_info).unwrap();
-        prop_assert_eq!(decoded.encode().unwrap(), original);
-        let mut nonminimal = with_info;
-        nonminimal[0] = 0xb8;
-        nonminimal.insert(1, 6);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nonminimal).is_err());
+    fn unknown_fields_are_never_ignored(value in any::<u64>(), key in 23u8..64) {
+        let mut with_info=response().encode().unwrap();
+        with_info.extend(proto::varint(u64::from(key)*8));
+        with_info.extend(proto::varint(value));
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&with_info).is_err());
     }
 
     #[test]
-    fn oversized_claimed_container_and_string_lengths_are_refused(
-        length in prop_oneof![Just(u64::MAX), Just(u64::from(u32::MAX)), 65536u64..u64::MAX],
-        major in 2u8..6,
+    fn oversized_claimed_lengths_are_refused(
+        length in prop_oneof![Just(u64::MAX),Just(u64::from(u32::MAX)),65536u64..u64::MAX],
     ) {
-        let mut body = vec![0xa1, 23, (major << 5) | 27];
-        body.extend(length.to_be_bytes());
+        let mut body=vec![18];
+        body.extend(proto::varint(length));
         for kind in UrMessageType::ALL {
             prop_assert!(Message::decode_for_ur_type(kind.as_str(), &body).is_err());
         }
@@ -323,20 +284,14 @@ proptest! {
     }
 
     #[test]
-    fn bounded_unknown_information_rejects_excess_depth_and_nonminimal_integers(
-        depth in 8usize..40, integer in 0u8..24,
-    ) {
-        let original = response().encode().unwrap();
-        let mut nested = original.clone();
-        nested[0] += 1;
-        nested.push(23);
-        nested.extend(std::iter::repeat_n(0x81, depth));
-        nested.push(0);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nested).is_err());
-        let mut nonminimal = original;
-        nonminimal[0] += 1;
-        nonminimal.extend([23, 0x18, integer]);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nonminimal).is_err());
+    fn overlong_varints_and_unknown_nested_fields_are_rejected(depth in 8usize..40) {
+        let original=response().encode().unwrap();
+        let mut nested=original.clone();
+        proto::field(&mut nested,23,&vec![0x81;depth]);
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&nested).is_err());
+        let mut nonminimal=original;
+        nonminimal.splice(1..2,std::iter::once(0xa0).chain(std::iter::repeat_n(128,depth)).chain([0]));
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(),&nonminimal).is_err());
     }
 }
 
@@ -509,7 +464,6 @@ fn every_public_corpus_entry_roundtrips_before_generated_changes() {
     let mut covered = std::collections::HashSet::new();
     for (kind, body) in public_corpus() {
         let decoded = Message::decode_for_ur_type(kind.as_str(), body).unwrap();
-        assert!(top_keys_are_known(*kind, body));
         assert_eq!(decoded.encode().unwrap(), *body);
         covered.insert(*kind);
     }

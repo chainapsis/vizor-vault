@@ -77,7 +77,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
     use vault_protocol::{NetworkId, signing_round::SigningRoundRequestReceiveStatus as Status};
     // package() has replayed all eight cases, including the alternate identity and network.
     let ordinary = "testnet/base-ordinary-ironwood";
-    let load = |case: &str| fs::read(root.join(case).join("rounds/000-request.cbor"));
+    let load = |case: &str| fs::read(root.join(case).join("rounds/000-request.pb"));
     let valid = load(ordinary)?;
     let selected = SigningRoundRequest::decode(&valid)?;
     ensure!(selected.network() == NetworkId::Testnet);
@@ -146,7 +146,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         fs::create_dir_all(&dir)?;
         let encoded = serde_json::to_vec(&frames)?;
         fs::write(dir.join("frames.json"), &encoded)?;
-        fs::write(dir.join("payload.cbor"), &payload)?;
+        fs::write(dir.join("payload.pb"), &payload)?;
         cases.push(json!({
             "name": name, "expectation": expected, "urType": UrMessageType::RoundRequest.as_str(),
             "wireType": if expected == "invalid_input" { "raw-envelope" } else { "SigningRoundRequest" },
@@ -200,7 +200,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         );
         let target = output.join(case);
         fs::create_dir(&target)?;
-        for name in ["account-export.cbor", "case.json"] {
+        for name in ["account-export.pb", "case.json"] {
             copy_checked(
                 root,
                 output,
@@ -211,7 +211,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 &mut descriptors,
             )?;
             let current = match name {
-                "account-export.cbor" => &projected.account_export,
+                "account-export.pb" => &projected.account_export,
                 "case.json" => &projected.case_json,
                 _ => unreachable!("closed projected case file set"),
             };
@@ -224,8 +224,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         for round in 0..*round_count {
             let prefix = format!("rounds/{round:03}");
             for suffix in [
-                "request.cbor",
-                "response.cbor",
+                "request.pb",
+                "response.pb",
                 "review.json",
                 "projection.json",
             ] {
@@ -242,8 +242,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 )?;
                 let current = &projected.rounds[round];
                 let current = match suffix {
-                    "request.cbor" => &current.request,
-                    "response.cbor" => &current.response,
+                    "request.pb" => &current.request,
+                    "response.pb" => &current.response,
                     "review.json" => &current.review,
                     "projection.json" => &current.projection,
                     _ => unreachable!("closed projected round file set"),
@@ -253,7 +253,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 *descriptors.last_mut().context("checked round descriptor")? =
                     descriptor(output, &path)?;
             }
-            let request_bytes = fs::read(rounds.join(format!("{round:03}-request.cbor")))?;
+            let request_bytes = fs::read(rounds.join(format!("{round:03}-request.pb")))?;
             let request = SigningRoundRequest::decode(&request_bytes)
                 .context("decode accepted signing-round request")?;
             let mut encoder =
@@ -317,17 +317,17 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let request_bytes = request.encode()?;
     let response_bytes = response.encode()?;
     for (name, bytes) in [
-        ("request.cbor", request_bytes.as_slice()),
-        ("response.cbor", response_bytes.as_slice()),
+        ("request.pb", request_bytes.as_slice()),
+        ("response.pb", response_bytes.as_slice()),
         ("request-frames.json", manifest.as_slice()),
     ] {
         let path = rounds.join(format!("000-{name}"));
         fs::write(&path, bytes)?;
         descriptors.push(descriptor(output, &path)?);
     }
-    let account_path = output.join("pq16/account-export.cbor");
+    let account_path = output.join("pq16/account-export.pb");
     fs::copy(
-        output.join("base-ordinary-ironwood/account-export.cbor"),
+        output.join("base-ordinary-ironwood/account-export.pb"),
         &account_path,
     )?;
     descriptors.push(descriptor(output, &account_path)?);
@@ -366,24 +366,24 @@ fn annotate_native_account_exports(
 ) -> Result<()> {
     let expected_paths = CASES
         .iter()
-        .map(|(case, _)| format!("{case}/account-export.cbor"))
+        .map(|(case, _)| format!("{case}/account-export.pb"))
         .chain(
             vault_test_host::governance_app_fixture::CASES
                 .iter()
-                .map(|(case, _)| format!("{case}/account-export.cbor")),
+                .map(|(case, _)| format!("{case}/account-export.pb")),
         )
         .chain(
             vault_test_host::sapling_signing_measurement::APP_CASES
                 .iter()
-                .map(|(case, _)| format!("{case}/account-export.cbor")),
+                .map(|(case, _)| format!("{case}/account-export.pb")),
         )
-        .chain(std::iter::once(String::from("pq16/account-export.cbor")))
+        .chain(std::iter::once(String::from("pq16/account-export.pb")))
         .collect::<std::collections::BTreeSet<_>>();
     let mut annotated_paths = std::collections::BTreeSet::new();
 
     for entry in descriptors.iter_mut() {
         let relative = entry["path"].as_str().context("fixture descriptor path")?;
-        if !relative.ends_with("/account-export.cbor") {
+        if !relative.ends_with("/account-export.pb") {
             continue;
         }
         ensure!(

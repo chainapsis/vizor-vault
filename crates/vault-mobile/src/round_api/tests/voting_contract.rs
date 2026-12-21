@@ -233,7 +233,7 @@ fn capture_voting_with_authority_faults(
         VaultNativeStatus::Ok
     );
     json!({"family": if index == 0 { "single" } else { "multi" },
-        "binding_proof": proof, "review": projected, "request_cbor_sha256": hex::encode(Sha256::digest(request.encode().unwrap())),
+        "binding_proof": proof, "review": projected, "request_protobuf_sha256": hex::encode(Sha256::digest(request.encode().unwrap())),
         "source_manifest_sha256": hex::encode(Sha256::digest(source.manifest.as_bytes())),
         "source_pczt_sha256": source.pczts.iter().map(|bytes| hex::encode(Sha256::digest(bytes))).collect::<Vec<_>>()})
 }

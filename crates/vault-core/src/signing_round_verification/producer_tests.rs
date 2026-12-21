@@ -1,9 +1,8 @@
 //! Public synthetic producer facts, never production custody material.
-#[path = "../../../test-support/linked_parent.rs"]
-mod linked_parent;
-use crate::current_account;
 #[path = "../../../test-support/domain_vector.rs"]
 mod domain_vector;
+#[path = "../../../test-support/linked_parent.rs"]
+mod linked_parent;
 use super::*;
 use pczt::Pczt;
 use serde_with::{As, Same};
@@ -13,38 +12,21 @@ use vault_protocol::{
     Message, RequestId, SigningRequest, UrMessageType, logical_manifest::LogicalOperationId,
     signing_round::SigningRoundRequestChild,
 };
-#[path = "../../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod response_facts;
-use crate::retained_round_test_facts as retained;
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::for_signing_request().unwrap()
 }
 fn account(path: &Path) -> SigningAccountContext {
     let Message::AccountExport(e) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &current_account::encoded(&std::fs::read(path).unwrap()),
+        &std::fs::read(path).unwrap(),
     )
     .unwrap() else {
         panic!("public account")
     };
     SigningAccountContext::from_account_export(&e).unwrap()
 }
-fn rebind(
-    p: &PreparedCustodyFreeRound,
-    request: &SigningRoundRequest,
-    path: &Path,
-) -> SigningRoundResponse {
-    let old = response_facts::structural_response(&std::fs::read(path).unwrap(), request);
-    assert!(old.sapling_proof_keys().is_empty());
-    SigningRoundResponse::new(
-        request,
-        ReviewHash::new(*p.review().binding().as_bytes()),
-        old.children().to_vec(),
-    )
-    .unwrap()
-}
 #[test]
-fn all_retained_payment_facts_verify_independently_with_new_review_and_original_signatures() {
+fn canonical_payment_requests_verify_the_exact_recorded_responses() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
     let mut count = 0;
     for network in ["mainnet", "testnet"] {
@@ -55,16 +37,16 @@ fn all_retained_payment_facts_verify_independently_with_new_review_and_original_
             "nfkd-hidden-owned-transparent-two-round",
         ] {
             let path = root.join(network).join(case);
-            let c = account(&path.join("account-export.cbor"));
+            let c = account(&path.join("account-export.pb"));
             for index in 0..if case == "base-ordinary-ironwood" {
                 1
             } else {
                 2
             } {
-                let req = retained::request(
-                    &std::fs::read(path.join(format!("rounds/{index:03}-request.cbor"))).unwrap(),
-                    [count + 1; 32],
-                );
+                let req = SigningRoundRequest::decode(
+                    &std::fs::read(path.join(format!("rounds/{index:03}-request.pb"))).unwrap(),
+                )
+                .unwrap();
                 let p = prepare_request(
                     &c,
                     SpendPolicy::provisional(req.network()),
@@ -72,11 +54,11 @@ fn all_retained_payment_facts_verify_independently_with_new_review_and_original_
                     limits(),
                 )
                 .unwrap();
-                let old: serde_json::Value = serde_json::from_slice(
+                let expected: serde_json::Value = serde_json::from_slice(
                     &std::fs::read(path.join(format!("rounds/{index:03}-review.json"))).unwrap(),
                 )
                 .unwrap();
-                let old_pools = old["pools"]
+                let expected_pools = expected["pools"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -98,24 +80,29 @@ fn all_retained_payment_facts_verify_independently_with_new_review_and_original_
                 assert_eq!(
                     review_snapshot(p.review()),
                     expected_snapshot(
-                        &old_pools,
-                        old["feeZat"].as_u64().unwrap(),
-                        old["totalLeavingZat"].as_u64().unwrap(),
+                        &expected_pools,
+                        expected["feeZat"].as_u64().unwrap(),
+                        expected["totalLeavingZat"].as_u64().unwrap(),
                         false,
                         &[false],
                         &[]
                     )
                 );
-                if case.contains("owned-transparent") && index == 1 {
-                    assert!(!old["verifiedIntermediates"].as_array().unwrap().is_empty());
-                }
-                let resp = rebind(
-                    &p,
-                    &req,
-                    &path.join(format!("rounds/{index:03}-response.cbor")),
+                // Each capture is an independent request. A prior payment does
+                // not supply verified intermediates to the next review.
+                assert!(
+                    expected["verifiedIntermediates"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
                 );
-                let projected = p.response_projection(882).unwrap();
-                let encoded = resp.encode_sensitive().unwrap();
+                assert!(expected["requestDigest"] == hex(req.round_digest().as_bytes()));
+                assert!(expected["aggregateReviewBinding"] == hex(p.review().binding().as_bytes()));
+                let encoded =
+                    std::fs::read(path.join(format!("rounds/{index:03}-response.pb"))).unwrap();
+                let projected = p
+                    .response_projection(vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES)
+                    .unwrap();
                 assert_eq!(projected.canonical_bytes(), encoded.len());
                 p.verify_response(&encoded).unwrap();
                 count += 1;
@@ -134,19 +121,36 @@ fn linked_producers_derive_current_edges_and_reject_signature_or_review_rebindin
         ("testnet", "shielded"),
     ] {
         let path = root.join(format!("linked-ordinary-{parent}-parent-{network}"));
-        let c = account(&path.join("account.cbor"));
-        let req = retained::request(
-            &std::fs::read(path.join("request.cbor")).unwrap(),
-            [0x91; 32],
-        );
+        let c = account(&path.join("account.pb"));
+        let req =
+            SigningRoundRequest::decode(&std::fs::read(path.join("request.pb")).unwrap()).unwrap();
         let policy = SpendPolicy::provisional(req.network());
         assert!(prepare_request(&c, policy, req.clone(), limits()).is_err());
+        let captured = std::fs::read(path.join("response.pb")).unwrap();
+        let response = SigningRoundResponse::decode(&captured).unwrap();
+        response
+            .verify_binding(&req, response.aggregate_review_hash())
+            .unwrap();
+        assert!(response.sapling_proof_keys().is_empty());
+
+        // Declaring the previously missing recipient changes the exact PCZT.
+        // The old response must fail even though consensus effects stay fixed.
         let req = linked_parent::declare_parent(req);
         let p = prepare_request(&c, policy, req.clone(), limits()).unwrap();
         assert_eq!(p.review().verified_intermediates().len(), 1);
-        let response = rebind(&p, &req, &path.join("response.cbor"));
-        let encoded = response.encode_sensitive().unwrap();
-        p.verify_response(&encoded).unwrap();
+        let review = ReviewHash::new(*p.review().binding().as_bytes());
+        assert_eq!(
+            p.verify_response(&captured).err(),
+            Some(SigningRoundVerificationError::Binding)
+        );
+
+        // Exercise the same signatures against the approved declaration.
+        let declared =
+            SigningRoundResponse::new(&req, review, response.children().to_vec()).unwrap();
+        prepare_request(&c, policy, req.clone(), limits())
+            .unwrap()
+            .verify_response(&declared.encode_sensitive().unwrap())
+            .unwrap();
         let p = prepare_request(&c, policy, req.clone(), limits()).unwrap();
         let wrong =
             SigningRoundResponse::new(&req, ReviewHash::new([0; 32]), response.children().to_vec())
@@ -253,7 +257,7 @@ fn flag_producer() -> (SigningAccountContext, SigningRoundRequest) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../fixtures/transparent-tex-operations/linked-ordinary-transparent-parent-testnet",
     );
-    let c = account(&root.join("account.cbor"));
+    let c = account(&root.join("account.pb"));
     let export = c.account_export();
     let pubkey = AccountPubKey::deserialize(&c.transparent_context().serialized_account_pubkey())
         .unwrap()
@@ -511,11 +515,9 @@ fn migration_and_tex_linked_and_split_expected_review_comparison() {
         let path = root
             .join("transparent-tex-operations")
             .join(format!("linked-ordinary-{parent}-parent-{network}"));
-        let context = account(&path.join("account.cbor"));
-        let request = retained::request(
-            &std::fs::read(path.join("request.cbor")).unwrap(),
-            [0xa1; 32],
-        );
+        let context = account(&path.join("account.pb"));
+        let request =
+            SigningRoundRequest::decode(&std::fs::read(path.join("request.pb")).unwrap()).unwrap();
         let request = linked_parent::declare_parent(request);
         let combined = prepare_request(
             &context,
@@ -609,7 +611,7 @@ fn migration_and_tex_linked_and_split_expected_review_comparison() {
     }
     for case in ["consolidation", "direct-canonical"] {
         let path = root.join("approved-schedule-producer").join(case);
-        let context = account(&path.join("account-export.cbor"));
+        let context = account(&path.join("account-export.pb"));
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(path.join("manifest.json")).unwrap()).unwrap();
         let children = manifest["nodes"]

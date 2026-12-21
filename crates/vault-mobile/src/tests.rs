@@ -13,8 +13,8 @@ pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
     static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
     WIRES.get_or_init(|| match selected_network() {
         NetworkId::Testnet => (
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor").to_vec(),
-            include_bytes!("../../../fixtures/native-vault/request.cbor").to_vec(),
+            include_bytes!("../../../fixtures/native-vault/account-export.pb").to_vec(),
+            include_bytes!("../../../fixtures/native-vault/request.pb").to_vec(),
         ),
         NetworkId::Mainnet => {
             let account = account_for(NetworkId::Mainnet);

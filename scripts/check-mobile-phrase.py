@@ -131,7 +131,7 @@ def main():
         observed = array(bytes(32))
         denied = library.vault_round_approve(handle, observed, len(observed), 0)
         assert denied.status == 2 and not any(denied.lease.bytes)
-        account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
+        account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.pb").read_bytes().hex()
         request = library.vault_custody_round_scan_begin()
         assert request.status == 4 and not any(request.scan.bytes)
         assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "invalid_json"}

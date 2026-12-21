@@ -138,12 +138,12 @@ pub(super) struct Measured {
     pub(super) members: usize,
     pub(super) pczt: usize,
     pub(super) round_json: usize,
-    pub(super) cbor: usize,
+    pub(super) protobuf: usize,
     pub(super) largest_member_pczt: usize,
-    pub(super) largest_member_cbor: usize,
+    pub(super) largest_member_protobuf: usize,
     pub(super) largest_member_json: usize,
     pub(super) most_member_json_per_byte: f64,
-    pub(super) most_member_cbor_per_byte: f64,
+    pub(super) most_member_protobuf_per_byte: f64,
 }
 
 /// Scans `request` through the product ABI, requires its review within every
@@ -207,52 +207,52 @@ pub(super) fn expect_review(
         members: pczts.len(),
         pczt: pczts.iter().sum(),
         round_json,
-        cbor: 0,
+        protobuf: 0,
         largest_member_pczt: pczts.iter().copied().max().unwrap(),
-        largest_member_cbor: 0,
+        largest_member_protobuf: 0,
         largest_member_json: 0,
         most_member_json_per_byte: 0.0,
-        most_member_cbor_per_byte: 0.0,
+        most_member_protobuf_per_byte: 0.0,
     };
     for (((_, member), &pczt), &json) in prepared.members().zip(&pczts).zip(&member_json) {
-        let cbor = member.canonical_review_bytes().unwrap().len();
+        let protobuf = member.canonical_review_bytes().unwrap().len();
         if let Some(spend) = member.as_payment() {
             assert_eq!(
-                spend.review().resource_usage.review_cbor_bytes as usize,
-                cbor
+                spend.review().resource_usage.review_protobuf_bytes as usize,
+                protobuf
             );
         }
-        measured.cbor += cbor;
-        measured.largest_member_cbor = measured.largest_member_cbor.max(cbor);
-        measured.most_member_cbor_per_byte = measured
-            .most_member_cbor_per_byte
-            .max(cbor as f64 / pczt as f64);
+        measured.protobuf += protobuf;
+        measured.largest_member_protobuf = measured.largest_member_protobuf.max(protobuf);
+        measured.most_member_protobuf_per_byte = measured
+            .most_member_protobuf_per_byte
+            .max(protobuf as f64 / pczt as f64);
         measured.largest_member_json = measured.largest_member_json.max(json);
         measured.most_member_json_per_byte = measured
             .most_member_json_per_byte
             .max(json as f64 / pczt as f64);
     }
     println!(
-        "{name}: {} members, {} PCZT bytes, round JSON {} ({:.3}/B), CBOR {} ({:.3}/B), \
-         largest member PCZT {} CBOR {} JSON {}, most per member byte JSON {:.3} CBOR {:.3}",
+        "{name}: {} members, {} PCZT bytes, round JSON {} ({:.3}/B), PROTOBUF {} ({:.3}/B), \
+         largest member PCZT {} PROTOBUF {} JSON {}, most per member byte JSON {:.3} PROTOBUF {:.3}",
         measured.members,
         measured.pczt,
         measured.round_json,
         measured.round_json as f64 / measured.pczt as f64,
-        measured.cbor,
-        measured.cbor as f64 / measured.pczt as f64,
+        measured.protobuf,
+        measured.protobuf as f64 / measured.pczt as f64,
         measured.largest_member_pczt,
-        measured.largest_member_cbor,
+        measured.largest_member_protobuf,
         measured.largest_member_json,
         measured.most_member_json_per_byte,
-        measured.most_member_cbor_per_byte,
+        measured.most_member_protobuf_per_byte,
     );
     assert!(
         measured.round_json <= signing_limits::REVIEW_JSON_BYTES,
         "{name}"
     );
     assert!(
-        measured.largest_member_cbor <= signing_limits::MAX_REVIEW_CBOR_BYTES,
+        measured.largest_member_protobuf <= signing_limits::MAX_REVIEW_PROTOBUF_BYTES,
         "{name}"
     );
     assert!(
@@ -422,14 +422,14 @@ fn largest(most: usize, unit: impl Fn(usize) -> Unit) -> usize {
 /// budgets are derived from.
 fn within_factors(name: &str, measured: &Measured) {
     let (json, json_den) = signing_limits::REVIEW_JSON_PER_PCZT_BYTE;
-    let (cbor, cbor_den) = signing_limits::REVIEW_CBOR_PER_PCZT_BYTE;
+    let (protobuf, protobuf_den) = signing_limits::REVIEW_PROTOBUF_PER_PCZT_BYTE;
     assert!(
         measured.round_json * json_den <= measured.pczt * json,
         "{name}: round review JSON per PCZT byte over {json}/{json_den}"
     );
     assert!(
-        measured.cbor * cbor_den <= measured.pczt * cbor,
-        "{name}: review CBOR per PCZT byte over {cbor}/{cbor_den}"
+        measured.protobuf * protobuf_den <= measured.pczt * protobuf,
+        "{name}: review PROTOBUF per PCZT byte over {protobuf}/{protobuf_den}"
     );
 }
 
@@ -575,7 +575,7 @@ fn shielding_and_migration_fit_every_review_budget() {
 fn the_retained_migration_capture_reviews_like_the_synthetic_one() {
     let _guard = crate::lock_process_owner_for_test();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/request.cbor",
+        "../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/request.pb",
     );
     let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
     let selection = install_base_selection();
@@ -845,26 +845,26 @@ fn voting_rounds_fit_every_review_budget() {
     let (one, two) = (&rows[1], &rows[3]);
     assert_eq!((one.members, two.members), (1, 2));
     let member_json = two.round_json - one.round_json;
-    let member_cbor = two.cbor - one.cbor;
+    let member_protobuf = two.protobuf - one.protobuf;
     let members = signing_limits::MEMBERS;
     let extrapolated = Measured {
         members,
         pczt: two.largest_member_pczt * members,
         round_json: one.round_json + member_json * (members - 1),
-        cbor: one.cbor + member_cbor * (members - 1),
+        protobuf: one.protobuf + member_protobuf * (members - 1),
         largest_member_pczt: two.largest_member_pczt,
-        largest_member_cbor: two.largest_member_cbor,
+        largest_member_protobuf: two.largest_member_protobuf,
         largest_member_json: 0,
         most_member_json_per_byte: 0.0,
-        most_member_cbor_per_byte: two.most_member_cbor_per_byte,
+        most_member_protobuf_per_byte: two.most_member_protobuf_per_byte,
     };
     println!(
-        "voting extrapolated to {members} members: {} PCZT bytes, round JSON {} ({:.3}/B), CBOR {} ({:.3}/B)",
+        "voting extrapolated to {members} members: {} PCZT bytes, round JSON {} ({:.3}/B), PROTOBUF {} ({:.3}/B)",
         extrapolated.pczt,
         extrapolated.round_json,
         extrapolated.round_json as f64 / extrapolated.pczt as f64,
-        extrapolated.cbor,
-        extrapolated.cbor as f64 / extrapolated.pczt as f64,
+        extrapolated.protobuf,
+        extrapolated.protobuf as f64 / extrapolated.pczt as f64,
     );
     assert!(extrapolated.round_json <= signing_limits::REVIEW_JSON_BYTES);
     within_factors("voting extrapolated", &extrapolated);

@@ -305,7 +305,7 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     let account = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
         &crate::current_account::encoded(include_bytes!(
-            "../../../../fixtures/native-vault/account-export.cbor"
+            "../../../../fixtures/native-vault/account-export.pb"
         )),
     )
     .unwrap();

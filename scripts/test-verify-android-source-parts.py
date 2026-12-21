@@ -24,10 +24,10 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
         root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
         manifest, files = API["verify_fixture"](root)
         self.assertEqual(set(files), {
-            "manifest.json", "request.cbor", "expected-review-oracle.json",
+            "manifest.json", "request.pb", "expected-review-oracle.json",
             "at-source-limit/frames.json", "over-source-limit/frames.json", "recovery-request/frames.json",
         })
         hashes = API["source_identity"]()
@@ -37,7 +37,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertEqual(manifest["urTypes"], {
             "account": "vv-account", "roundRequest": "vv-round-request", "roundResponse": "vv-round-response",
         })
-        self.assertEqual(len(files["request.cbor"]), 66025)
+        self.assertEqual(len(files["request.pb"]), 65963)
         self.assertEqual(json.loads(files["expected-review-oracle.json"])["profile"], "signing_request")
         for case, count in zip(manifest["cases"], (256, 257, 83)):
             carrier = json.loads(files[case["frames"]])

@@ -415,7 +415,7 @@ fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
         let checked = prepare_request(&c, p, r, l).unwrap();
         assert_eq!(
             checked.response_projection(882).unwrap().canonical_bytes(),
-            if count == 1 { 8034 } else { 125304 }
+            if count == 1 { 8036 } else { 125292 }
         );
         assert_eq!(
             checked.review().verified_intermediates()[0].action_index(),
@@ -517,8 +517,8 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     assert_eq!(
         hash.as_bytes(),
         &[
-            3, 116, 187, 62, 29, 95, 96, 36, 25, 213, 89, 173, 244, 58, 126, 89, 127, 119, 173,
-            234, 230, 117, 253, 189, 248, 109, 235, 170, 108, 19, 75, 119
+            174, 94, 193, 222, 53, 225, 51, 135, 116, 137, 6, 37, 60, 111, 161, 103, 35, 131, 1,
+            194, 197, 232, 137, 57, 160, 20, 231, 213, 60, 62, 117, 192
         ]
     );
     let (signed, _) = w.sign_coins_itself(&unsigned).unwrap();

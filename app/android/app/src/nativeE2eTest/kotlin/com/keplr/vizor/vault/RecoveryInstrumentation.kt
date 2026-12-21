@@ -633,7 +633,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(accountFailure == null && account == null)
             enterPublicTestWalletPasscode(activity, setPasscode = false)
             await { account != null }
-            val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
+            val expected = targetContext.assets.open("native-vault/compiled-account-export.pb").use { it.readBytes() }
             AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
             await { !activity.nativeVault.isBusy }
@@ -1152,7 +1152,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(reviewOracle.getString("profile") == "signing_request")
         check(reviewOracle.getString("purpose") == "payment")
         check(reviewOracle.getJSONArray("members").length() == manifest.getInt("memberCount"))
-        val request = targetContext.assets.open("source-part-boundary/request.cbor").use { it.readBytes() }
+        val request = targetContext.assets.open("source-part-boundary/request.pb").use { it.readBytes() }
         check(request.size == manifest.getInt("requestBytes"))
         check(sha256(request) == manifest.getString("requestSha256"))
         request.fill(0)
@@ -1834,8 +1834,8 @@ class RecoveryInstrumentation : Instrumentation() {
             "nfkd-hidden-owned-transparent-two-round" to 0 -> 8
             else -> 3
         })
-        val request = targetContext.assets.open("$root-request.cbor").use { it.readBytes() }
-        val response = targetContext.assets.open("$root-response.cbor").use { it.readBytes() }
+        val request = targetContext.assets.open("$root-request.pb").use { it.readBytes() }
+        val response = targetContext.assets.open("$root-response.pb").use { it.readBytes() }
         return SigningRoundAsset(case, round, frames, sha256(request), sha256(response))
     }
 
@@ -1877,7 +1877,7 @@ class RecoveryInstrumentation : Instrumentation() {
         checkUrMessageType(urTypes.getString("roundRequest"), VaultUrMessageType.ROUND_REQUEST)
         checkUrMessageType(urTypes.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
         fun readAccountExport(caseName: String): ByteArray {
-            val path = "$caseName/account-export.cbor"
+            val path = "$caseName/account-export.pb"
             val files = index.getJSONArray("files")
             val descriptor = (0 until files.length()).map { files.getJSONObject(it) }.single {
                 it.getString("path") == path
@@ -5781,7 +5781,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
-            "native-vault-producer/$profile/account-export.cbor",
+            "native-vault-producer/$profile/account-export.pb",
         ).use { it.readBytes() }
         val descriptor = targetContext.assets.open("native-vault-producer/$profile/manifest.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
@@ -5794,13 +5794,13 @@ class RecoveryInstrumentation : Instrumentation() {
         checkUrMessageType(descriptor.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val account = descriptor.getJSONObject("files").getJSONObject("account")
         check(account.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
-        check(account.getString("path") == "account-export.cbor")
+        check(account.getString("path") == "account-export.pb")
         val retained = targetContext.assets.open(
-            "native-vault-producer/$profile/source-account-export.cbor",
+            "native-vault-producer/$profile/source-account-export.pb",
         ).use { it.readBytes() }
         check(account.getInt("bytes") == retained.size)
         check(account.getString("sha256") == sha256(retained))
-        check(sha256(expected) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
+        check(sha256(expected) == "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da")
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
@@ -5820,14 +5820,14 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
-            "native-producer-roundtrip/$case/account-export.cbor",
+            "native-producer-roundtrip/$case/account-export.pb",
         ).use { it.readBytes() }
         val sourceManifestBytes = targetContext.assets.open(
             "native-producer-roundtrip/$case/source-manifest.json",
         ).use { it.readBytes() }
         val sourceManifest = JSONObject(sourceManifestBytes.toString(Charsets.UTF_8))
         val request = targetContext.assets.open(
-            "native-producer-roundtrip/$case/request.cbor",
+            "native-producer-roundtrip/$case/request.pb",
         ).use { it.readBytes() }
         val generatedManifest = targetContext.assets.open(
             "native-producer-roundtrip/$case/manifest.json",
@@ -5866,9 +5866,9 @@ class RecoveryInstrumentation : Instrumentation() {
         checkUrMessageType(sourceManifest.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val sourceAccount = sourceManifest.getJSONObject("files").getJSONObject("account")
         check(sourceAccount.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
-        check(sourceAccount.getString("path") == "account-export.cbor")
+        check(sourceAccount.getString("path") == "account-export.pb")
         val retained = targetContext.assets.open(
-            "native-producer-roundtrip/$case/source-account-export.cbor",
+            "native-producer-roundtrip/$case/source-account-export.pb",
         ).use { it.readBytes() }
         check(sourceAccount.getInt("bytes") == retained.size)
         check(sourceAccount.getString("sha256") == sha256(retained))
@@ -5903,8 +5903,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
-        val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
-        val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
+        val expected = targetContext.assets.open("$root/account-export.pb").use { it.readBytes() }
+        val request = targetContext.assets.open("$root/request.pb").use { it.readBytes() }
         val sourceIndex = targetContext.assets.open("$root/source-index.json").use { it.readBytes() }
         val cases = targetContext.assets.open("$root/cases.json").use { it.readBytes() }
         val requestFrames = targetContext.assets.open("$root/request-frames.json").use {

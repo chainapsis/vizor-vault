@@ -16,14 +16,14 @@
       "sha256": "3d0e77cbe3492a39f9629f9cce5e8b673589efcea31e3cea44f3b585394cbbe0"
     },
     {
-      "path": "sapling/round-request.cbor",
-      "bytes": 4719,
-      "sha256": "c53b1d0466974e6a80168cf6fde6ac85831f2e48ce56fce81782be62311a2dd6"
+      "path": "sapling/round-request.pb",
+      "bytes": 4489,
+      "sha256": "7ff13fb81295cb709401891c1f66b0aacd5cd32e315985fe33a24a347b39b2aa"
     },
     {
-      "path": "sapling/public-response.cbor",
-      "bytes": 494,
-      "sha256": "23148c9c03290701d0ae1bf6f69df5b161b7cbec87ebd44068667509c51e7a3a"
+      "path": "sapling/public-response.pb",
+      "bytes": 419,
+      "sha256": "a8915747ed5485905680902e92bad2fd67daaefbfb52da14056f770308e7c155"
     },
     {
       "path": "sapling/sanitized-checkpoint.pczt",
@@ -46,14 +46,14 @@
       "sha256": "ba092fe5fe472559cfb64fd074c06537ce139a116627c3838370dd0c2691e68b"
     },
     {
-      "path": "orchard/round-request.cbor",
-      "bytes": 5824,
-      "sha256": "dfa3c34e094bb411f1e8945a7f74b931d6aae915fbb4b361a0ed67c325ede63b"
+      "path": "orchard/round-request.pb",
+      "bytes": 5594,
+      "sha256": "2851fca97188fd1e92bb71d917eb2b0efd15aebd7c336ac0ed4cd8da53e1f1e0"
     },
     {
-      "path": "orchard/public-response.cbor",
-      "bytes": 632,
-      "sha256": "df9498827b461e3d82673673509f20d280cb79ebcc85afbfc7769830439940af"
+      "path": "orchard/public-response.pb",
+      "bytes": 555,
+      "sha256": "e4385ee0d445f9ae3bcc97dd83f150ab686a7cc39120d2bf15d36ebdee004b98"
     },
     {
       "path": "orchard/sanitized-checkpoint.pczt",
@@ -76,14 +76,14 @@
       "sha256": "95a812233adcb1d8843ecb197118bf59906fb1cf0ee475066d8d50cf1105468d"
     },
     {
-      "path": "ironwood/round-request.cbor",
-      "bytes": 5952,
-      "sha256": "b8148dad0fe63031cd18823935cde4cb55fda69bf73867323b370413f9585c21"
+      "path": "ironwood/round-request.pb",
+      "bytes": 5722,
+      "sha256": "12f15344ba8ba06e2a1200212cc871679e31e336bdb531ebbd529bc2d0765237"
     },
     {
-      "path": "ironwood/public-response.cbor",
-      "bytes": 494,
-      "sha256": "e2b09cb4cf6281fc6c0e0dfbb62d1f58f0bd20dcca96ef15b06a3bdf52ed3631"
+      "path": "ironwood/public-response.pb",
+      "bytes": 419,
+      "sha256": "199f8b8671860beaed5124f95a5203af00feeb9481f45a2b598b60540ef86a67"
     },
     {
       "path": "ironwood/sanitized-checkpoint.pczt",

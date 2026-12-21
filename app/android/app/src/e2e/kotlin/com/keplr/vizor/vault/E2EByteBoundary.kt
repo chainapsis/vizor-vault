@@ -26,7 +26,7 @@ internal class E2EByteBoundaryInput private constructor(
             val manifest = JSONObject(read(assets, "manifest.json", 16 * 1024).toString(Charsets.UTF_8))
             check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1" && manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("sourceRequestSha256") == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee")
+            check(manifest.getString("sourceRequestSha256") == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a")
             val cases = manifest.getJSONArray("cases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == caseIds)
             val recovery = id.endsWith("-recovery")
@@ -59,7 +59,7 @@ internal class E2EByteBoundaryInput private constructor(
         }
 
         fun read(assets: AssetManager, path: String, maximum: Int): ByteArray {
-            check(path.matches(Regex("^[a-z0-9-]+(?:/[a-z0-9-]+)?\\.(json|cbor)$")))
+            check(path.matches(Regex("^[a-z0-9-]+(?:/[a-z0-9-]+)?\\.(json|protobuf)$")))
             return assets.open("byte-boundaries/$path").use { stream ->
                 stream.readNBytes(maximum + 1).also { check(it.size in 1..maximum) }
             }

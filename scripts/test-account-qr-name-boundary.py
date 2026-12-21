@@ -29,8 +29,8 @@ class NameBoundary(unittest.TestCase):
         schema = section.partition('\n#')[0]
         self.assertRegex(schema, r'(?m)^\| 21 \| text \| account name\b')
 
-        codec = production('crates/vault-protocol/src/map_codec.rs')
-        self.assertRegex(codec, r'\.display_name\s*\{\s*key\(e, 21\)')
+        codec = production('crates/vault-protocol/src/protobuf/body.rs')
+        self.assertRegex(codec, r'\.display_name\s*\{\s*w\.bytes\(21, name\.as_bytes\(\)\)')
 
         architecture = ' '.join((ROOT / 'docs/ARCHITECTURE.md').read_text().split())
         self.assertIn(

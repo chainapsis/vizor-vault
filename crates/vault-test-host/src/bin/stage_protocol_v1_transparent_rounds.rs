@@ -111,7 +111,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
     let Message::AccountExport(source_account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &fs::read(source.join("account.cbor"))?,
+        &fs::read(source.join("account.pb"))?,
     )?
     else {
         bail!("{label}: retained account has the wrong message type");
@@ -137,14 +137,14 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         "{label}: retained account envelope is not bound to the current O+S+T identity"
     );
 
-    let request = SigningRoundRequest::decode(&fs::read(source.join("request.cbor"))?)
+    let request = SigningRoundRequest::decode(&fs::read(source.join("request.pb"))?)
         .with_context(|| format!("{label}: decode retained round request"))?;
     ensure!(request.network() == network, "{label}: network differs");
     ensure!(
         request.account_commitment() == account.account_commitment,
         "{label}: retained round is not bound to the O+S+T account identity"
     );
-    let source_response = SigningRoundResponse::decode(&fs::read(source.join("response.cbor"))?)
+    let source_response = SigningRoundResponse::decode(&fs::read(source.join("response.pb"))?)
         .with_context(|| format!("{label}: decode retained round response"))?;
     ensure!(
         source_response.operation_id() == request.operation_id(),
@@ -208,9 +208,9 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let response_bytes = response_message.encode()?;
     let request_frames = serde_json::to_vec_pretty(&encode_ur_fragments(&request_message)?)?;
 
-    fs::write(destination.join("account.cbor"), &account_bytes)?;
-    fs::write(destination.join("request.cbor"), &request_bytes)?;
-    fs::write(destination.join("response.cbor"), &response_bytes)?;
+    fs::write(destination.join("account.pb"), &account_bytes)?;
+    fs::write(destination.join("request.pb"), &request_bytes)?;
+    fs::write(destination.join("response.pb"), &response_bytes)?;
     fs::write(destination.join("request-frames.json"), &request_frames)?;
     let review_path = destination.join("review.json");
     let mut review = read_json(&review_path)?;
@@ -218,9 +218,9 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let review_bytes = pretty(&review)?;
     fs::write(&review_path, &review_bytes)?;
 
-    manifest["files"]["account.cbor"] = descriptor(&account_bytes);
-    manifest["files"]["request.cbor"] = descriptor(&request_bytes);
-    manifest["files"]["response.cbor"] = descriptor(&response_bytes);
+    manifest["files"]["account.pb"] = descriptor(&account_bytes);
+    manifest["files"]["request.pb"] = descriptor(&request_bytes);
+    manifest["files"]["response.pb"] = descriptor(&response_bytes);
     manifest["files"]["request-frames.json"] = descriptor(&request_frames);
     manifest["files"]["review.json"] = descriptor(&review_bytes);
     manifest["producer_manifest"]["canonical_ufvk"] = json!(account.canonical_ufvk);

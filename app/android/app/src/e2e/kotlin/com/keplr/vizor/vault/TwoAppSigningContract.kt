@@ -237,7 +237,7 @@ internal class TwoAppSigningContract private constructor(
             "signer-ready.json",
             "result.json",
             "handoff-complete.json",
-            "native-response.cbor",
+            "native-response.pb",
             "response-captures.json",
             "response-frame-001.png",
             "response-frame-002.png",
@@ -337,11 +337,11 @@ internal class TwoAppSigningContract private constructor(
 
     fun publishNativeResponse(bytes: ByteArray) {
         require(bytes.size in 1..1536) { "invalid_native_response" }
-        atomicBytes("native-response.cbor", bytes, replace = false)
+        atomicBytes("native-response.pb", bytes, replace = false)
     }
 
     fun retireNativeResponse(expectedSha256: String) {
-        val bytes = stableRead("native-response.cbor", 1536, 0)
+        val bytes = stableRead("native-response.pb", 1536, 0)
         try {
             require(shaPattern.matches(expectedSha256) && sha256(bytes) == expectedSha256) {
                 "wrong_native_response"
@@ -349,7 +349,7 @@ internal class TwoAppSigningContract private constructor(
         } finally {
             bytes.fill(0)
         }
-        Files.delete(root.resolve("native-response.cbor"))
+        Files.delete(root.resolve("native-response.pb"))
     }
 
     fun publishResult(

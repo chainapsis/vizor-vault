@@ -33,6 +33,8 @@ class Transport(unittest.TestCase):
         for label, values in (
                 ("row", (600, 2, 300, 4)), ("row", (600, 2, 300, -1)),
                 ("row", (600, 2, 600, 1)), ("row", (7, 1, 8, 1)),
+                ("row", (600, 4, 300, 1)), ("row", (600, 3, 400, 0)),
+                ("row", (600, 4, 600, 0)),
                 ("source parts", (76801, 257, 300, 1)),
                 ("source parts", (2, 2, 2, 0)), ("body", (131073, 219, 600, 1)),
                 ("data", (3074, 2, 1537, 1)), ("padding", (601, 2, 301, 1))):
@@ -71,7 +73,7 @@ class Transport(unittest.TestCase):
         for size, count, slots, coarse in (
                 (142, 1, 1, 4), (882, 1, 1, 4), (883, 2, 4, 8),
                 (56448, 64, 128, 256), (56449, 65, 130, 0),
-                (57570, 66, 132, 0), (125234, 142, 284, 0),
+                (57570, 66, 132, 0), (125218, 142, 284, 0),
                 (131072, 149, 298, 0)):
             s = qr.response_schedule(size)
             self.assertEqual((s.primary, s.slots), (count, slots))
@@ -123,51 +125,45 @@ class Transport(unittest.TestCase):
 
 class Ordinary(unittest.TestCase):
     def compare(self, children):
-        sizes = vectors.ordinary_lengths(children)
-        self.assertEqual(model.ordinary_sizes(children), sizes)
-        self.assertEqual(model.wire_sizes(children), vectors.wire_lengths(children))
+        sizes = vectors.wire_lengths(children)
+        self.assertEqual(model.wire_sizes(children), sizes)
         return sizes
 
     def test_width_transitions(self):
-        for value, width in ((0, 1), (23, 1), (24, 2), (255, 2), (256, 3),
-                             (65535, 3), (65536, 5), (0xffffffff, 5)):
-            self.assertEqual(qr.width(value), width)
-            self.compare([model.Child(min(value + 1, 65536), ((4, value),))])
         for value in (-1, True, 1 << 32):
             with self.assertRaises(ValueError):
-                qr.width(value)
+                qr.varint(value)
         for value, width in ((0, 1), (127, 1), (128, 2), (16383, 2),
                              (16384, 3), (0xffffffff, 5)):
             self.assertEqual(qr.varint(value), width)
             self.compare([model.Child(min(value + 1, 65536), ((4, value),))])
         for n in (1, 23, 24, 25, 40, 41, 64, 65, 255, 256, 257):
             self.compare([model.Child(1)] * n)
-        for length in (1, 23, 24, 255, 256, 65535, 65536):
+        for length in (1, 127, 128, 16383, 16384, 65535, 65536):
             self.compare([model.Child(length)])
 
     def test_structural_children(self):
-        for n, size in ((64, 4980), (65, 5057)):
+        for n, size in ((64, 4868), (65, 4943)):
             members = [model.Child(1)] * n
             self.assertEqual(self.compare(members)[0], size)
             for narrow in (False, True):
                 self.assertEqual(model.ordinary_fits(members, narrow), n <= 64)
 
-    def test_pczt_aggregate_and_info(self):
+    def test_pczt_aggregate_and_wire_limits(self):
+        # On desktop the aggregate compact limit is reached five bytes
+        # before the Protobuf envelope limit. Mobile fills 256 * 420.
         for narrow, first, second, limit in (
-                (False, 65535, 65308, 131072), (True, 53648, 53648, 107520)):
+                (False, 65535, 65308, 131067), (True, 53648, 53648, 107520)):
             for over in (0, 1):
                 members = [model.Child(first), model.Child(second + over)]
-                canonical = self.compare(members)[0]
-                actual = model.wire_sizes(members)[0] if narrow else canonical
-                self.assertEqual(actual, limit + over)
+                self.assertEqual(self.compare(members)[0], limit + over)
                 self.assertEqual(model.ordinary_fits(members, narrow), not over)
-            if narrow:
-                continue
-            members = [model.Child(first), model.Child(second - 2)]
-            for extra in (0, 1):
-                req, _ = vectors.ordinary_lengths(members, extra)
-                self.assertEqual(req, limit + extra)
-                self.assertEqual(qr.fits(req, qr.WIDE), not extra)
+        # A third child pushes the envelope past the bound before the
+        # aggregate compact limit. Exercise both sides of that boundary.
+        for over in (0, 1):
+            members = [model.Child(50000), model.Child(50000), model.Child(30770 + over)]
+            self.assertEqual(self.compare(members)[0], qr.BODY + over)
+            self.assertEqual(model.ordinary_fits(members), not over)
         self.assertTrue(model.ordinary_fits([model.Child(65536)]))
         for length in (0, 65537):
             with self.assertRaisesRegex(ValueError, "compact child"):
@@ -179,34 +175,42 @@ class Ordinary(unittest.TestCase):
             response = self.compare(members)[1]
             self.assertEqual(model.ordinary_fits(members, True), n <= 817)
             if n in (817, 818):
-                self.assertEqual(response, {817: 56544, 818: 56613}[n])
+                self.assertEqual(response, {817: 55785, 818: 55853}[n])
             if n == 817:
                 self.assertEqual(plan(members, True), (13,))
 
-    def test_widest_response_fills_the_ordinary_ceiling(self):
-        # Two-byte indices below 64, 32 two-byte counts and both Sapling keys.
-        counts = [24] * 32 + [1] * 32
-        rest = model.SIGNATURES - sum(counts)
-        for i in reversed(range(64)):
-            add = min(rest, (64 if i < 32 else 23) - counts[i])
-            counts[i] += add
-            rest -= add
-        members = [model.Child(1, tuple(((2, 3)[j // 40], 24 + j % 40) for j in range(c)),
-                               (0, 1) if c > 1 else (0,)) for c in counts]
-        self.assertEqual(self.compare(members)[1], model.ORDINARY_RESPONSE)
-        self.assertEqual(qr.ceil_div(model.ORDINARY_RESPONSE, qr.WIDE), 66)
+    def test_widest_ordinary_profile_and_independent_byte_ceiling(self):
+        # Maximize the two-byte member length prefixes. Every real action
+        # index is below 64 and therefore uses a single byte.
+        counts = [13] * 49 + [12] * 15
+        self.assertEqual(sum(counts), model.SIGNATURES)
+        members = [model.Child(1, tuple((2, i) for i in range(n)), (0, 1))
+                   for n in counts]
+        self.assertEqual(self.compare(members)[1], 56280)
+        self.assertEqual(qr.response_schedule(56280).primary, 64)
         self.assertTrue(model.ordinary_fits(members))
-        # The protocol admits any u32 index; a wider encoding forces a split.
-        members[0] = model.Child(1, tuple((p, i + 65536) for p, i in members[0].actions),
-                                 members[0].scopes)
-        self.assertFalse(model.ordinary_fits(members))
+        # Structural u32 coordinates can exceed the product range. Widen
+        # exactly 645 indices by two bytes, then one more by a single byte.
+        for over in (0, 1):
+            wide = []
+            remaining = 645
+            for count in counts:
+                n = min(count, remaining)
+                medium = int(over and 0 < remaining < count)
+                remaining -= n
+                indices = [*range(count - n - medium), *range(128, 128 + medium),
+                           *range(16384, 16384 + n)]
+                wide.append(model.Child(1, tuple((2, i) for i in indices), (0, 1)))
+            self.assertEqual(self.compare(wide)[1], model.ORDINARY_RESPONSE + over)
+            self.assertEqual(model.ordinary_fits(wide), not over)
+        self.assertEqual(qr.response_schedule(model.ORDINARY_RESPONSE).primary, 66)
 
     def test_scopes_and_coordinates(self):
-        for scopes, addition in (((), 0), ((0,), 70), ((1,), 70), ((0, 1), 138)):
+        for scopes, addition in (((), 0), ((0,), 68), ((1,), 70), ((0, 1), 138)):
             pool = 2 if scopes else 3
             member = model.Child(23, ((pool, 0), (pool, 1)), scopes)
             self.assertTrue(model.ordinary_fits([member, member]))
-            self.assertEqual(self.compare([member, member])[1], 145 + 2 + 4 * 69 + addition)
+            self.assertEqual(self.compare([member, member])[1], 138 + 2 * 7 + 4 * 68 + addition)
         for member in (
                 model.Child(1, ()), model.Child(1, ((1, 1), (1, 1))),
                 model.Child(1, ((3, 1), (1, 1))), model.Child(1, ((6, 0),)),
@@ -261,18 +265,17 @@ class PostQuantum(unittest.TestCase):
         for move, maximum in ((False, 16), (True, 20)):
             for n in range(1, maximum + 1):
                 children = [model.coin_child(8192, n, move)]
-                sizes = vectors.ordinary_lengths(children)
-                self.assertEqual(model.ordinary_sizes(children), sizes)
-                self.assertEqual(model.wire_sizes(children), vectors.wire_lengths(children))
-                self.assertEqual(sizes[1], 146 + (69 if move else 7818) * n)
+                sizes = vectors.wire_lengths(children)
+                self.assertEqual(model.wire_sizes(children), sizes)
+                member = 4 + (68 if move else 7817) * n
+                self.assertEqual(sizes[1], 138 + 1 + qr.varint(member) + member)
                 self.assertTrue(model.ordinary_fits(children, narrow=True))
             with self.assertRaises(ValueError):
                 model.coin_child(8192, maximum + 1, move)
         full = model.coin_child(8192, 16)
         linked = [full, model.coin_child(8192, 1, move=True)]
-        self.assertEqual(vectors.ordinary_lengths(linked), (16613, 125304))
         self.assertEqual(vectors.wire_lengths(linked), (16604, 125292))
-        self.assertEqual(qr.response_schedule(model.ordinary_sizes(linked)[1]).primary, 143)
+        self.assertEqual(qr.response_schedule(model.wire_sizes(linked)[1]).primary, 143)
         self.assertTrue(model.ordinary_fits(linked))
         self.assertFalse(model.ordinary_fits([full, model.coin_child(1, 1)]))
 

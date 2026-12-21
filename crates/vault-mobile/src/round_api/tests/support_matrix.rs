@@ -125,7 +125,7 @@ fn immediate_migration(network: NetworkId) -> Outcome {
     };
     all([3, 17].map(|inputs| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../fixtures/hash-domains-v1/native-immediate-producer/{name}-immediate-{inputs}/request.cbor"
+            "../../fixtures/hash-domains-v1/native-immediate-producer/{name}-immediate-{inputs}/request.pb"
         ));
         let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
         let _guard = crate::lock_process_owner_for_test();
@@ -207,7 +207,7 @@ fn sapling(family: &str, case: &str, network: NetworkId) -> Outcome {
         "Sapling samples are Testnet only"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let path = root.join(family).join(case).join("round-request.cbor");
+    let path = root.join(family).join(case).join("round-request.pb");
     let request =
         vault_test_host::round_fixture::retained_public_request(&std::fs::read(path).unwrap());
     let _guard = crate::lock_process_owner_for_test();
@@ -1037,7 +1037,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             // Retain only randomized Ironwood requests.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
-                .join(format!("{name}.cbor"));
+                .join(format!("{name}.pb"));
             if !path.exists()
                 && std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1")
             {

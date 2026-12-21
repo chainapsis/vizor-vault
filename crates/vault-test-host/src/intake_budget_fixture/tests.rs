@@ -22,7 +22,7 @@ fn fixture_output_is_deterministic_and_never_replaces_a_destination() {
     write_fixtures(&second).unwrap();
     for relative in [
         "manifest.json",
-        "request.cbor",
+        "request.pb",
         "expected-review.json",
         "recovery-request/frames.json",
         "ingest-attempt-limit/frames.json",

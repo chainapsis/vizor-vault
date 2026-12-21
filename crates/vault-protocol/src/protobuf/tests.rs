@@ -3,23 +3,19 @@ use crate::{
     ActionSignature, Message, PoolId, ReviewHash, SaplingProofKeyScope, ScopedSaplingProofKey,
     signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
 };
+use crate::{UrMessageType, pq_keys::AccountPqKeys};
 
 const SOURCE: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/request.cbor"
+    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/request.pb"
 );
 const ACCOUNT: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/account-export.cbor"
+    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/account-export.pb"
 );
 
 fn roundtrip(kind: UrMessageType, body: &[u8], pq: bool) -> usize {
-    let wire = encode(kind, body).unwrap();
-    assert_ne!(wire.first(), body.first());
-    let restored = decode(kind, &wire).unwrap();
-    assert!(*restored == body);
-    let typed = crate::map_codec::decode_pending(kind, &restored, pq).unwrap();
+    let typed = decode_pending(kind, body, pq).unwrap();
     assert!(*typed.encode_sensitive().unwrap() == body);
-    assert!(decode(kind, body).is_err());
-    wire.len()
+    body.len()
 }
 
 #[test]
@@ -30,13 +26,13 @@ fn production_shapes_preserve_the_exact_sdk_message() {
         (
             UrMessageType::RoundRequest,
             &include_bytes!(
-                "../../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/request.cbor"
+                "../../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/request.pb"
             )[..],
         ),
         (
             UrMessageType::RoundResponse,
             &include_bytes!(
-                "../../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.cbor"
+                "../../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.pb"
             )[..],
         ),
     ] {
@@ -47,7 +43,7 @@ fn production_shapes_preserve_the_exact_sdk_message() {
 #[test]
 fn account_preserves_optional_display_name_and_key_binding() {
     let Message::AccountExport(account) =
-        crate::map_codec::decode(UrMessageType::Account, ACCOUNT).unwrap()
+        decode_pending(UrMessageType::Account, ACCOUNT, false).unwrap()
     else {
         unreachable!()
     };
@@ -63,10 +59,10 @@ fn account_preserves_optional_display_name_and_key_binding() {
             ));
         let body = Message::AccountExport(account).encode_sensitive().unwrap();
         roundtrip(UrMessageType::Account, &body, false);
-        let mut wire = encode(UrMessageType::Account, &body).unwrap();
+        let mut wire = body;
         let end = wire.len() - 67;
         wire.truncate(end);
-        assert!(decode(UrMessageType::Account, &wire).is_err());
+        assert!(decode_pending(UrMessageType::Account, &wire, false).is_err());
     }
 }
 
@@ -116,11 +112,10 @@ fn scoped_proof_keys_and_pending_pq_are_preserved() {
 #[test]
 fn malformed_wire_has_no_alternative_parse() {
     let kind = UrMessageType::RoundRequest;
-    let bytes = encode(kind, SOURCE).unwrap();
+    let bytes = SOURCE;
     assert_eq!(bytes[0], 0x12);
     for len in 0..bytes.len() {
-        let result =
-            decode(kind, &bytes[..len]).and_then(|body| SigningRoundRequest::decode(&body));
+        let result = SigningRoundRequest::decode(&bytes[..len]);
         assert!(result.is_err());
     }
     for bad in [
@@ -132,9 +127,9 @@ fn malformed_wire_has_no_alternative_parse() {
         &[0x08, 0x01, 0x12],                   // unknown field
     ] {
         let bad = Zeroizing::new([bad, &bytes[1..]].concat());
-        assert!(decode(kind, &bad).is_err());
+        assert!(decode_pending(kind, &bad, false).is_err());
     }
-    assert!(decode(UrMessageType::Unknown, &bytes).is_err());
+    assert!(decode_pending(UrMessageType::Unknown, bytes, false).is_err());
     assert!(Reader(&[8, 0]).number(1).is_err());
     assert!(Reader(&[8, 0x80, 0]).number(1).is_err());
     assert!(Reader(&[10, 0, 10, 0]).repeated(1, 1).is_err());
@@ -143,23 +138,43 @@ fn malformed_wire_has_no_alternative_parse() {
 #[test]
 fn unequal_packed_fields_are_not_truncated() {
     let kind = UrMessageType::RoundResponse;
-    let mut body = Zeroizing::new(vec![
-        18, 0, 24, 1, 34, 0, 58, 0, 66, 0, 82, 8, 10, 1, 2, 18, 1, 0, 26, 0,
-    ]);
-    body[11] = 9;
-    body[13] = 2;
-    body.insert(15, 2);
-    assert!(decode(kind, &body).is_err());
+    let original = include_bytes!(
+        "../../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.pb"
+    );
+    let sample = SigningRoundResponse::decode(original).unwrap();
+    for extra in [1, 2] {
+        let malformed = encode(original.len() + 32, |w| {
+            w.bytes(2, sample.operation_id().as_bytes())?;
+            w.number(3, sample.network() as u32)?;
+            w.bytes(4, sample.account_commitment().as_bytes())?;
+            w.bytes(7, sample.round_digest().as_bytes())?;
+            w.bytes(8, sample.aggregate_review_hash().as_bytes())?;
+            w.nested(10, |w| {
+                w.bytes(1, if extra == 1 { &[3, 3] } else { &[3] })?;
+                w.bytes(2, if extra == 2 { &[0, 1] } else { &[0] })?;
+                w.bytes(3, &[4; 64])
+            })
+        })
+        .unwrap();
+        assert!(decode_pending(kind, &malformed, false).is_err());
+    }
 }
 
 #[test]
-fn refuses_unrepresented_child_keys_instead_of_changing_the_request() {
-    let mut request = Zeroizing::new(SOURCE.to_vec());
-    let i = request
-        .windows(5)
-        .position(|w| w == [9, 0x81, 0xa4, 1, 0])
-        .unwrap();
-    request[i + 2] = 0xa5;
-    request.extend_from_slice(&[21, 0]);
-    assert!(encode(UrMessageType::RoundRequest, &request).is_err());
+fn required_integer_codec_handles_explicit_defaults_and_u64_limits() {
+    let data = encode(32, |w| {
+        w.uint(1, 0)?;
+        w.uint(2, u64::MAX)
+    })
+    .unwrap();
+    let mut reader = Reader::new(&data);
+    assert_eq!(reader.uint(1), Ok(0));
+    assert_eq!(reader.uint(2), Ok(u64::MAX));
+    reader.finish().unwrap();
+    assert!(Reader::new(&[8, 128, 0]).uint(1).is_err());
+    assert!(
+        Reader::new(&[8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2])
+            .uint(1)
+            .is_err()
+    );
 }

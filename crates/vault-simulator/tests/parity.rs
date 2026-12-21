@@ -15,8 +15,6 @@ use vault_protocol::{
 };
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 #[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
 #[path = "../../test-support/governance/governance_recoverable_fixture.rs"]

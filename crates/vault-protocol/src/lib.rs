@@ -10,12 +10,11 @@ use zeroize::{Zeroize, Zeroizing};
 
 mod erasure;
 mod frame;
-mod protobuf;
+pub mod protobuf;
 pub use frame::{UrFragmentEncoder, is_primary_frame, qr_frame_bytes, qr_frame_text};
 pub mod hash_domains;
 pub mod logical_manifest;
-mod map_cbor;
-mod map_codec;
+
 pub mod pq_keys;
 mod resource_policy;
 mod sapling_proof_key;
@@ -52,7 +51,6 @@ pub const MAX_PCZT_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes / 2;
 /// decides which scopes it applies to.
 pub const TRANSPARENT_INDEX_WARNING_THRESHOLD: u32 = 1_000;
 pub const MAX_ENVELOPE_BYTES: usize = 70 * 1024;
-pub const MAX_UR_PAYLOAD_BYTES: usize = MAX_ENVELOPE_BYTES;
 pub const DEFAULT_FRAGMENT_DATA_BYTES: usize = 800;
 pub const MAX_FRAGMENT_DATA_BYTES: usize = 1536;
 pub const MAX_UR_FRAGMENT_BYTES: usize = 4096;
@@ -67,15 +65,9 @@ pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = UNIFIED_TRANSPORT.i
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
     UNIFIED_TRANSPORT.cumulative_ur_bytes;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
-/// The most PCZT bytes one signing request carries: what the envelope leaves
-/// after the round request around two children just under
-/// [`MAX_PCZT_BYTES`], the fewest children with the shortest length heads that
-/// reach it. A child of exactly [`MAX_PCZT_BYTES`] takes a longer length head
-/// and each further child more framing, so such a request meets the envelope
-/// with fewer PCZT bytes: [`signing_round_request_framing`] gives the exact
-/// framing of any request, and the envelope limit applies to the whole of it.
-pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes
-    - signing_round_request_framing(&[MAX_PCZT_BYTES - 1, MAX_PCZT_BYTES - 1]);
+/// Aggregate transaction budget measured on device. Envelope framing is
+/// checked independently. More efficient serialization never raises custody limits.
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = 130_843;
 /// Shared transport ceilings for ordinary and post-quantum responses. An ordinary
 /// response envelope is further bounded by [signing_limits::ORDINARY_RESPONSE].
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
@@ -125,69 +117,40 @@ const fn response_limit(bytes: usize) -> ResponseLimit {
     }
 }
 
-/// The exact canonical CBOR bytes of a round request around children of
-/// these PCZT lengths, in order, excluding the PCZT bytes: the operation ID,
-/// network, account and children keys, then per child its ordinal, request
-/// ID, PCZT length head and request hash. With the PCZT lengths it gives the
-/// request's envelope length.
+/// Canonical Protobuf overhead for the given PCZT lengths, excluding PCZT bytes.
 pub const fn signing_round_request_framing(pczt_lengths: &[usize]) -> usize {
-    const ROUND_FIELDS: usize = 1 + (1 + 2 + 32) + (1 + 1) + (1 + 2 + 32) + 1;
-    const CHILD_FIELDS: usize = 1 + 1 + (1 + 2 + 32) + 1 + (1 + 2 + 32);
-    let mut framing = ROUND_FIELDS + cbor_head_bytes(pczt_lengths.len());
+    // Two 32-byte bindings plus the network. Each child has two further
+    // 32-byte bindings, an omitted ordinal zero, and a delimited PCZT.
+    let mut framing = 34 + 2 + 34;
     let mut ordinal = 0;
     while ordinal < pczt_lengths.len() {
-        framing += CHILD_FIELDS + cbor_head_bytes(ordinal) + cbor_head_bytes(pczt_lengths[ordinal]);
+        let size = pczt_lengths[ordinal];
+        let header = 34
+            + 34
+            + 1
+            + varint_len(size)
+            + if ordinal == 0 {
+                0
+            } else {
+                1 + varint_len(ordinal)
+            };
+        framing += 1 + varint_len(size + header) + header;
         ordinal += 1;
     }
     framing
 }
-
-/// Canonical CBOR head length of an unsigned value.
-const fn cbor_head_bytes(value: usize) -> usize {
-    if value < 24 {
-        1
-    } else if value < 256 {
-        2
-    } else if value < 65_536 {
-        3
-    } else {
-        5
+const fn varint_len(mut n: usize) -> usize {
+    let mut size = 1;
+    while n >= 128 {
+        size += 1;
+        n >>= 7;
     }
+    size
 }
 
-/// Largest canonical round response that the member and signature caps admit.
-///
-/// Every signature takes the widest action index a reviewed PCZT can carry,
-/// as many members as possible take a two-byte signature count, and both
-/// Sapling proof keys are present. The response map fields are fixed size.
-const fn max_round_response_bytes(members: usize, signatures: usize) -> usize {
-    const FIXED_MAP: usize = 144;
-    const SIGNATURE_WITHOUT_INDEX: usize = 68;
-    const SAPLING_PROOF_KEYS: usize = 2 + 2 * 68;
-    let widest_index = if signing_limits::MAX_ACTIONS_PER_POOL > MAX_ACTION_SIGNATURES {
-        signing_limits::MAX_ACTIONS_PER_POOL
-    } else {
-        MAX_ACTION_SIGNATURES
-    } - 1;
-    // A count of 24 or more takes a two-byte head; every other member keeps one signature.
-    let mut wide_counts = (signatures - members) / 23;
-    if wide_counts > members {
-        wide_counts = members;
-    }
-    FIXED_MAP
-        + cbor_head_bytes(members)
-        + members
-        + wide_counts
-        + signatures * (SIGNATURE_WITHOUT_INDEX + cbor_head_bytes(widest_index))
-        + SAPLING_PROOF_KEYS
-}
-
-/// Display and receive ceiling of an ordinary round response, derived from the
-/// member and signature caps.
-const ORDINARY_RESPONSE: ResponseLimit = response_limit(max_round_response_bytes(
-    MAX_SIGNING_ROUND_MEMBERS,
-    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-));
+/// Measured device ceiling, independent of the exact encoded response
+/// length. The projection runs the same encoder over fixed-width placeholders.
+const ORDINARY_RESPONSE: ResponseLimit = response_limit(57_570);
 
 const ROUND_RESPONSE_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
     envelope_bytes: ORDINARY_RESPONSE.bytes,
@@ -213,25 +176,9 @@ pub mod signing_limits {
     // measured the member and signature caps. Do not scale them with those counts.
     pub const FACTS: usize = 5_120;
     pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
-    // A review grows with the PCZT it describes, so its budgets follow the
-    // PCZT budgets. Each factor is the expansion of a request the bytes bind:
-    // the most review bytes per compact PCZT byte of any request kind packed
-    // until one more member would not form a request. Over every kind of round
-    // request Vault accepts, measured through the mobile adapter, that is at
-    // most JSON 3.257 and CBOR 1.287 (one recipient and three change outputs);
-    // packings the member ceiling stops reach 3.718 and 1.342 (one recipient
-    // and one change output). Each factor is rounded up from those, then
-    // given an eighth more.
-    //
-    // A request that a count stops first is bounded by that count, not by the
-    // factors. Quantum-Safe coins (`MAX_PQ_INPUTS`), the member ceiling and
-    // the intermediates let small members reach about 9.3 JSON bytes per
-    // PCZT byte, but only on a small fraction of the PCZT budget. The
-    // vault-mobile request kind gate packs every kind until the first limit
-    // stops it and requires each review within these absolute budgets, so
-    // raising a count limit fails the gate if the larger round would not fit.
+    // Retain the measured review budgets across changes to serialization.
     pub const REVIEW_JSON_PER_PCZT_BYTE: (usize, usize) = (15, 4);
-    pub const REVIEW_CBOR_PER_PCZT_BYTE: (usize, usize) = (11, 8);
+    pub const REVIEW_PROTOBUF_PER_PCZT_BYTE: (usize, usize) = (11, 8);
     pub const REVIEW_HEADROOM: (usize, usize) = (9, 8);
 
     const fn review_budget(pczt_bytes: usize, (num, den): (usize, usize)) -> usize {
@@ -258,9 +205,9 @@ pub mod signing_limits {
     pub const MAX_ACTIONS_PER_POOL: usize = 64;
     pub const MAX_TOTAL_ACTIONS: usize = 128;
     pub const MAX_REVIEW_ITEMS: usize = 128;
-    /// One member's review CBOR, for a PCZT at its limit.
-    pub const MAX_REVIEW_CBOR_BYTES: usize =
-        review_budget(super::MAX_PCZT_BYTES, REVIEW_CBOR_PER_PCZT_BYTE);
+    /// One member's review Protobuf, for a PCZT at its limit.
+    pub const MAX_REVIEW_PROTOBUF_BYTES: usize =
+        review_budget(super::MAX_PCZT_BYTES, REVIEW_PROTOBUF_PER_PCZT_BYTE);
     pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
     pub const MAX_INTERMEDIATES: usize = 64;
     pub const MAX_PQ_OUTPUTS: usize = 16;
@@ -290,7 +237,7 @@ impl UrMessageType {
     }
 }
 
-/// Whether one UR reassembly session has the canonical transport timeout.
+/// Whether one QR reassembly session has the canonical transport timeout.
 ///
 /// Callers must pass elapsed time from one monotonic epoch to every receive
 /// call in either mode. [`Self::Untimed`] disables only the session timeout;
@@ -314,6 +261,8 @@ pub const MAX_SIGNING_ROUND_MEMBERS: usize = 64;
 /// response: the largest signature count measured on devices.
 pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 817;
 pub const MAX_UFVK_BYTES: usize = 1024;
+/// Upper bound for an account body across all QR densities.
+pub const MAX_ACCOUNT_BODY_BYTES: usize = 2048;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 
@@ -704,7 +653,7 @@ impl ActionSignature {
         self.signature
             .as_ref()
             .try_into()
-            .map_err(|_| Error::CborShape)
+            .map_err(|_| Error::InvalidProtobuf)
     }
 }
 
@@ -818,28 +767,20 @@ impl Message {
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
-        let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-        map_codec::encode(self, &mut counter)?;
-        let length = counter.into_writer().len();
-        if length
-            > match self {
-                Self::SigningRoundResponse(r) => r.limit().bytes,
-                _ => self.message_type().admission().envelope_bytes,
+        match self {
+            Self::AccountExport(a) => {
+                protobuf::encode(MAX_ACCOUNT_BODY_BYTES, |w| protobuf::account(w, a))
             }
-            || (matches!(self, Self::AccountExport(_)) && length > 2048)
-        {
-            return Err(Error::EnvelopeTooLarge(length));
+            Self::SigningRoundRequest(r) => {
+                protobuf::encode(MAX_SIGNING_ENVELOPE_BYTES, |w| protobuf::request(w, r))
+            }
+            Self::SigningRoundResponse(r) => {
+                protobuf::encode(r.limit().bytes, |w| protobuf::response(w, r))
+            }
         }
-        let mut encoder =
-            minicbor::Encoder::new(sensitive::SensitiveWriter::try_with_capacity(length)?);
-        map_codec::encode(self, &mut encoder)?;
-        encoder
-            .into_writer()
-            .finish()
-            .map_err(|_| Error::CborEncode)
     }
     pub fn decode_for_ur_type(ur_type: &str, bytes: &[u8]) -> Result<Self, Error> {
-        map_codec::decode(UrMessageType::from_ur_type(ur_type), bytes)
+        protobuf::decode_pending(UrMessageType::from_ur_type(ur_type), bytes, false)
     }
     fn validate_for_encode(&self) -> Result<(), Error> {
         match self {
@@ -870,7 +811,7 @@ pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Resu
         .iter()
         .any(|s| s.signature.len() != s.pool.signature_bytes())
     {
-        return Err(Error::CborShape);
+        return Err(Error::InvalidProtobuf);
     }
     for pair in signatures.windows(2) {
         let left = (pair[0].pool as u8, pair[0].action_index);
@@ -897,37 +838,15 @@ pub fn compute_account_commitment(
     canonical_ufvk: &str,
 ) -> Result<AccountCommitment, Error> {
     validate_ufvk(canonical_ufvk)?;
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    encode_account_commitment_preimage(&mut counter, network, account_index, canonical_ufvk)?;
-    let measured = counter.into_writer().len();
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encode_account_commitment_preimage(&mut encoder, network, account_index, canonical_ufvk)?;
-    let preimage = encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)?;
+    let preimage = protobuf::encode(MAX_UFVK_BYTES + 16, |w| {
+        w.number(1, network as u32)?;
+        w.number(2, account_index)?;
+        w.bytes(3, canonical_ufvk.as_bytes())
+    })?;
     Ok(AccountCommitment(domain_hash(
         hash_domains::ACCOUNT,
         &preimage,
     )))
-}
-
-fn encode_account_commitment_preimage<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    network: NetworkId,
-    account_index: u32,
-    canonical_ufvk: &str,
-) -> Result<(), Error> {
-    encoder
-        .array(3)
-        .map_err(|_| Error::CborEncode)?
-        .u8(network as u8)
-        .map_err(|_| Error::CborEncode)?
-        .u32(account_index)
-        .map_err(|_| Error::CborEncode)?
-        .str(canonical_ufvk)
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
 }
 
 pub fn compute_request_digest(
@@ -937,27 +856,19 @@ pub fn compute_request_digest(
     exact_pczt: &[u8],
 ) -> Result<RequestDigest, Error> {
     validate_pczt(exact_pczt)?;
-    let capacity = exact_pczt.len().checked_add(128).ok_or(Error::CborEncode)?;
-    let mut preimage = Zeroizing::new(Vec::with_capacity(capacity));
-    let mut encoder = minicbor::Encoder::new(&mut *preimage);
-    encoder
-        .array(4)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(request_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .u8(network as u8)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(account_commitment.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(exact_pczt)
-        .map_err(|_| Error::CborEncode)?;
+    let preimage = protobuf::encode(MAX_PCZT_BYTES + 80, |w| {
+        w.bytes(1, request_id.as_bytes())?;
+        w.number(2, network as u32)?;
+        w.bytes(3, account_commitment.as_bytes())?;
+        w.bytes(4, exact_pczt)
+    })?;
     Ok(RequestDigest(domain_hash(hash_domains::REQUEST, &preimage)))
 }
 
-fn domain_hash(domain: &[u8], canonical_cbor: &[u8]) -> [u8; 32] {
+fn domain_hash(domain: &[u8], canonical_bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(domain);
-    hasher.update(canonical_cbor);
+    hasher.update(canonical_bytes);
     hasher.finalize().into()
 }
 
@@ -1240,12 +1151,7 @@ pub enum Error {
     UnsupportedMessageKind(u8),
     UnsupportedNetwork(u8),
     UnsupportedPool(u8),
-    CborEncode,
-    CborDecode,
-    CborShape,
-    IndefiniteCbor,
-    TrailingCbor,
-    NonCanonicalCbor,
+    InvalidProtobuf,
     InvalidFixedLength { expected: usize },
     EmptyPczt,
     PcztTooLarge(usize),
@@ -1273,7 +1179,6 @@ pub enum Error {
     EncoderExhausted,
     InvalidUrType,
     InvalidUrFraming,
-    InvalidUrBytesCbor,
     UrFragmentTooLarge(usize),
     FragmentDataLimit(usize),
     FragmentCountLimit(u32),

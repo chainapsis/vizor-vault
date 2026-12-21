@@ -15,13 +15,6 @@ def ceil_div(n, d):
     return (n + d - 1) // d
 
 
-def width(x):
-    """Canonical local CBOR, for SDK admission and response scheduling."""
-    if type(x) is not int or not 0 <= x <= 0xffffffff:
-        raise ValueError("u32")
-    return 1 if x < 24 else 2 if x < 256 else 3 if x < 65536 else 5
-
-
 def varint(x):
     if type(x) is not int or not 0 <= x <= 0xffffffff:
         raise ValueError("u32")
@@ -37,6 +30,13 @@ def shard_size(size, k):
     return 2 * ceil_div(size, 2 * k)
 
 
+def check_rows(k, first, packing):
+    # Signing frames pack one or two aligned rows of the same data/parity set.
+    if (packing not in (1, 2) or k % packing or first % packing
+            or not 0 <= first < 2 * k or (k == 1 and first != 0)):
+        raise ValueError("row")
+
+
 def check_header(size, k, payload, first):
     if not 1 <= size <= BODY:
         raise ValueError("body")
@@ -47,9 +47,7 @@ def check_header(size, k, payload, first):
     packing, extra = divmod(payload, shard_size(size, k))
     if extra:
         raise ValueError("padding")
-    if (not 0 <= first < 2 * k or first % k + packing > k
-            or (k == 1 and first != 0)):
-        raise ValueError("row")
+    check_rows(k, first, packing)
 
 
 def frame_size(size, k, packing, first):
@@ -77,10 +75,8 @@ class Intake:
             raise ValueError("attempts")
         if self.text + text > TEXT:
             raise ValueError("text")
+        check_rows(self.k, first, packing)
         rows = set(range(first, first + packing))
-        if (not rows or first < 0 or first >= 2 * self.k
-                or first % self.k + packing > self.k or (self.k == 1 and first)):
-            raise ValueError("row")
         self.attempts += 1
         self.text += text
         if rows - self.seen:
@@ -130,10 +126,10 @@ def request_schedule(wire_bytes, piece):
     return Schedule(count * packing, packing)
 
 
-def response_schedule(canonical_bytes):
-    if not 1 <= canonical_bytes <= BODY:
+def response_schedule(wire_bytes):
+    if not 1 <= wire_bytes <= BODY:
         raise ValueError("response")
-    count = ceil_div(canonical_bytes, WIDE)
+    count = ceil_div(wire_bytes, WIDE)
     packing = 2 if count * 2 <= COARSE_LIMIT else 1
     return Schedule(count * packing, packing)
 
@@ -170,12 +166,9 @@ def sweep():
             schedule = request_schedule(size, piece)
             check(schedule, size)
         requests[piece] = dict(lengths=limit, **schedule.sample())
-    # Responses use the canonical local length to select their geometry.
-    # Allow six extra wire bytes per member for nested and packed field
-    # headers. Each member contains at least one signature (70 local bytes).
-    # Even an otherwise empty single-frame response requires two GF16 rows.
+    # The primary and coarse geometries both use the exact Protobuf
+    # length. Two nonempty GF16 rows require at least three input bytes.
     for size in range(3, BODY + 1):
-        wire_bound = min(BODY, size + 6 * min(64, size // 70))
-        check(response_schedule(size), wire_bound)
+        check(response_schedule(size), size)
     return dict(requests=requests, responseLengths=BODY - 2, schedules=len(checked),
                 maxSlots=max_slots, maxFrameBytes=max_bytes, maxTwoLoopTextBound=max_text)

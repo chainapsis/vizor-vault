@@ -38,7 +38,7 @@ fn generated_fixture_pins_exact_boundaries_and_economic_review() {
 
     let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::RoundRequest.as_str(),
-        &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap(),
+        &fs::read(destination.join("pczt-at-limit/payload.pb")).unwrap(),
     )
     .unwrap() else {
         panic!("boundary request is not a sign-request")
@@ -46,7 +46,7 @@ fn generated_fixture_pins_exact_boundaries_and_economic_review() {
     let boundary = round.children()[0].request();
     assert_eq!(boundary.pczt().len(), PCZT_LIMIT);
     assert_eq!(
-        fs::read(destination.join("recovery-request/payload.cbor")).unwrap(),
+        fs::read(destination.join("recovery-request/payload.pb")).unwrap(),
         NativeImmediateCase::TestnetSeventeen.request_bytes()
     );
     assert_ne!(

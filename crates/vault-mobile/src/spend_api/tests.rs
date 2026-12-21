@@ -12,7 +12,7 @@ fn vault_material() -> vault_store::native_vault::VaultMaterial {
 fn request() -> vault_protocol::SigningRequest {
     let bytes = match selected_network() {
         NetworkId::Testnet => {
-            include_bytes!("../../../../fixtures/native-vault/request.cbor").as_slice()
+            include_bytes!("../../../../fixtures/native-vault/request.pb").as_slice()
         }
         NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
     };

@@ -7,28 +7,22 @@ use vault_protocol::SigningRequest;
 use vault_protocol::logical_manifest::LogicalOperationId;
 use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
 
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-mod retained_round_facts;
-
 /// The approved schedules share one frozen public account. Resolve its
 /// current commitment from the same pinned corpus as the retained requests.
 pub fn approved_schedule_account(source: &[u8]) -> Result<Vec<u8>> {
     anyhow::ensure!(
         source
             == include_bytes!(
-                "../../../fixtures/approved-schedule-producer/direct-canonical/account-export.cbor"
+                "../../../fixtures/approved-schedule-producer/direct-canonical/account-export.pb"
             ),
         "unexpected retained schedule account"
     );
     Ok(crate::current_account::encoded(source))
 }
 
-/// Extracts public PCZT facts from the retained synthetic corpus into a new
-/// independent request. The production decoder never admits the former header,
-/// and this helper does not reuse its aggregate review or response binding.
+/// Decode the canonical synthetic request without changing its operation ID.
 pub fn retained_public_request(bytes: &[u8]) -> SigningRoundRequest {
-    use sha2::{Digest as _, Sha256};
-    retained_round_facts::request(bytes, Sha256::digest(bytes).into())
+    SigningRoundRequest::decode(bytes).expect("public request")
 }
 
 /// The public transparent-only Internal/1001 producer pinned by the independent

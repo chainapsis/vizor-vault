@@ -49,9 +49,6 @@ mod branch_admission;
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[cfg(test)]
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 
 mod display;
 mod experimental_policy;

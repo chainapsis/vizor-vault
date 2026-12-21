@@ -1,16 +1,9 @@
-#[path = "support/retained_response_facts.rs"]
-mod retained_response_facts;
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
     Error, Message, ReceiveStatus, ReviewHash, UrFragmentEncoder, UrMessageType, UrReassembler,
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
-
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
-#[path = "support/retained_round_facts.rs"]
-mod retained;
 
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
@@ -32,12 +25,10 @@ fn fixture_rounds() -> Vec<(SigningRoundRequest, SigningRoundResponse)> {
     for (case, round_count) in CASES {
         for round in 0..*round_count {
             let root = fixture_root().join(case).join("rounds");
-            let request = fs::read(root.join(format!("{round:03}-request.cbor"))).unwrap();
-            let response = fs::read(root.join(format!("{round:03}-response.cbor"))).unwrap();
-            let mut id = [0x91; 32];
-            id[0] = rounds.len() as u8;
-            let request = retained::request(&request, id);
-            let response = retained_response_facts::structural_response(&response, &request);
+            let request = fs::read(root.join(format!("{round:03}-request.pb"))).unwrap();
+            let response = fs::read(root.join(format!("{round:03}-response.pb"))).unwrap();
+            let request = SigningRoundRequest::decode(&request).unwrap();
+            let response = SigningRoundResponse::decode(&response).unwrap();
             rounds.push((request, response));
         }
     }
@@ -72,7 +63,7 @@ fn reassemble(fragments: &[String]) -> SigningRoundResponse {
 }
 
 #[test]
-fn frozen_round_response_maps_reassemble_in_primary_and_reverse_order() {
+fn frozen_round_responses_reassemble_in_primary_and_reverse_order() {
     for (_, response) in fixture_rounds() {
         let primary = fragments(&response, 800);
         assert_eq!(reassemble(&primary), response);
@@ -236,8 +227,9 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
 #[test]
 fn response_density_change_preserves_repair_and_primary_shards() {
     let response = SigningRoundResponse::decode(include_bytes!(
-        "../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.cbor"
-    )).unwrap();
+        "../../../fixtures/hash-domains-v1/native-immediate-producer/main-immediate-17/response.pb"
+    ))
+    .unwrap();
     let dense = UrFragmentEncoder::for_signing_round_response(
         &response,
         vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,

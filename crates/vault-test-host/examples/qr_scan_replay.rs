@@ -307,16 +307,16 @@ fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let ur_type = args.next().context(
-        "usage: qr_scan_replay <ur-type> <canonical.cbor> <report.json> [scenarios.json]",
-    )?;
+    let ur_type = args
+        .next()
+        .context("usage: qr_scan_replay <ur-type> <canonical.pb> <report.json> [scenarios.json]")?;
     let ur_type = ur_type.to_str().context("message type must be UTF-8")?;
     let ur_type = vault_protocol::UrMessageType::from_ur_type(ur_type);
     ensure!(
         ur_type != vault_protocol::UrMessageType::Unknown,
         "unsupported message type"
     );
-    let input = args.next().context("missing canonical CBOR path")?;
+    let input = args.next().context("missing canonical PROTOBUF path")?;
     let output = args.next().context("missing report path")?;
     let scenarios = args.next();
     ensure!(args.next().is_none(), "unexpected extra argument");
@@ -366,7 +366,7 @@ mod tests {
         Message::decode_for_ur_type(
             vault_protocol::UrMessageType::RoundRequest.as_str(),
             include_bytes!(
-                "../../../fixtures/hash-domains-v1/native-immediate-producer/test-immediate-17/request.cbor"
+                "../../../fixtures/hash-domains-v1/native-immediate-producer/test-immediate-17/request.pb"
             ),
         )
         .unwrap()

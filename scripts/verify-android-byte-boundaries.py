@@ -19,8 +19,8 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-SOURCE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-MANIFEST_SHA256 = "4289c9f18640e1d138a9ed6638be2a8985afe457a398bde768d305fd1fbb4060"
+SOURCE_REQUEST_SHA256 = "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
+MANIFEST_SHA256 = "a05d19f47f7943595f78d7b67d049da852f3bca26b6ab466d52a2177885de324"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]
@@ -45,7 +45,7 @@ def verify_fixture(root):
                 if field != "expectedReview" or spec[field + "Sha256"] is not None:
                     raise RuntimeError("Unexpected absent fixture field")
                 continue
-            if relative != name + "/" + {"frames":"frames.json", "payload":"payload.cbor", "expectedReview":"expected-review.json"}[field]:
+            if relative != name + "/" + {"frames":"frames.json", "payload":"payload.pb", "expectedReview":"expected-review.json"}[field]:
                 raise RuntimeError("Byte-boundary fixture path changed")
             payload = read_regular(root / relative, limit)
             if digest(payload) != spec[field + "Sha256"]:

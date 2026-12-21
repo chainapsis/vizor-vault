@@ -1,4 +1,5 @@
-use minicbor::Encoder;
+#[path = "support/protobuf.rs"]
+mod proto;
 use std::{fs, path::Path, time::Duration};
 use vault_protocol::{
     AccountExport, Error, Message, NetworkId, ReceiveStatus, SeedFingerprint, UrFragmentEncoder,
@@ -60,8 +61,7 @@ fn account_index_is_checked_on_import_and_reencoding() {
         Message::AccountExport(export).encode(),
         Err(Error::InvalidAccountIndex(1))
     ));
-    let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
-    bytes[offset + 1] = 1;
+    bytes.splice(2..2, [24, 1]);
     assert!(matches!(decode(&bytes), Err(Error::InvalidAccountIndex(1))));
 }
 
@@ -82,7 +82,7 @@ fn single_account_producers_match_the_receiver_data_limit() {
             .with_pq_keys(Some(keys(10))),
         );
         let body = message.encode().unwrap();
-        assert_eq!(body.len(), ufvk_bytes + 644);
+        assert_eq!(body.len(), ufvk_bytes + 633);
         assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
         for producer in [
             UrFragmentEncoder::for_account(&message),
@@ -153,9 +153,9 @@ fn accounts_encode_exactly_as_recorded() {
 
 #[test]
 fn undeclared_account_information_is_rejected_at_the_qr_boundary() {
+    assert!(decode(&fixture("mainnet-named-former-start-height")).is_err());
     let mut body = fixture("mainnet-named");
-    body[0] += 1;
-    body.extend_from_slice(&[22, 0x61, b'x']);
+    proto::field(&mut body, 22, b"x");
     assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600).is_err());
 }
 
@@ -190,9 +190,8 @@ fn keys(count: usize) -> AccountPqKeys {
 // an independent negative control for a missing signature.
 fn paired_fixture() -> Vec<u8> {
     let mut body = fixture("testnet-quantum-storage");
-    assert_eq!(decode(&body), Err(Error::CborShape));
-    body[0] += 1;
-    body.extend([0x18, 24, 0x58, 64]);
+    assert_eq!(decode(&body), Err(Error::InvalidProtobuf));
+    body.extend([0xc2, 1, 64]);
     body.extend([0x42; 64]);
     body
 }
@@ -204,17 +203,15 @@ fn binding_is_required_in_both_directions_and_has_exact_width() {
     assert!(unsigned.binding_signature().is_none());
     assert_eq!(
         Message::AccountExport(base.with_pq_keys(Some(unsigned))).encode(),
-        Err(Error::CborShape)
+        Err(Error::InvalidProtobuf)
     );
     let mut orphan = fixture("testnet");
-    orphan[0] += 1;
-    orphan.extend([0x18, 24, 0x58, 64]);
+    orphan.extend([0xc2, 1, 64]);
     orphan.extend([0x42; 64]);
-    assert_eq!(decode(&orphan), Err(Error::CborShape));
+    assert_eq!(decode(&orphan), Err(Error::InvalidProtobuf));
     for len in [63, 65] {
         let mut body = fixture("testnet-quantum-storage");
-        body[0] += 1;
-        body.extend([0x18, 24, 0x58, len]);
+        body.extend([0xc2, 1, len]);
         body.extend(vec![0x42; usize::from(len)]);
         assert_eq!(
             decode(&body),
@@ -293,11 +290,13 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
         for count in [1, usize::from(ACCOUNT_QR_PQ_KEYS), MAX_PQ_KEYS] {
             let with = named.clone().with_pq_keys(Some(keys(count)));
             let bytes = Message::AccountExport(with.clone()).encode().unwrap();
-            // Key 23 and its map header, then a 2-byte header for each key.
-            assert_eq!(bytes.len(), without.len() + 10 + 42 * count + 68);
-            assert_eq!(bytes[0], without[0] + 2);
-            assert_eq!(&bytes[1..without.len()], &without[1..]);
-            assert_eq!(bytes[without.len()], 23);
+            let nested = 2 + 42 * count;
+            assert_eq!(
+                bytes.len(),
+                without.len() + 2 + proto::varint(nested as u64).len() + nested + 67
+            );
+            assert!(bytes.starts_with(&without));
+            assert_eq!(&bytes[without.len()..][..2], &[0xba, 1]);
             let decoded = account(decode(&bytes).unwrap());
             // Equality ignores the keys, so the bytes and the keys are compared too.
             assert_eq!(decoded, with);
@@ -319,7 +318,7 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
     for count in [0, MAX_PQ_KEYS + 1] {
         assert_eq!(
             AccountPqKeys::new(vec![[1; PQ_PUBLIC_KEY_BYTES]; count]),
-            Err(Error::CborShape)
+            Err(Error::InvalidProtobuf)
         );
     }
     assert_eq!(format!("{:?}", keys(2)), "AccountPqKeys { count: 2, .. }");
@@ -328,26 +327,22 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
 /// The testnet account with `value` written as its key 23.
 fn with_key_23(value: &[u8]) -> Vec<u8> {
     let mut body = fixture("testnet");
-    body[0] += 2;
-    body.push(23);
-    body.extend_from_slice(value);
-    body.extend([0x18, 24, 0x58, 64]);
-    body.extend([0x42; 64]);
+    proto::field(&mut body, 23, value);
+    proto::field(&mut body, 24, &[0x42; 64]);
     body
 }
-
-/// A key 23 value written without this crate's encoder.
 fn value(fields: &[(u8, u64)], keys: &[&[u8]]) -> Vec<u8> {
-    let mut e = Encoder::new(Vec::new());
-    e.map(fields.len() as u64 + 1).unwrap();
-    for (key, value) in fields {
-        e.u8(*key).unwrap().u64(*value).unwrap();
+    let mut out = vec![];
+    for &(id, n) in fields {
+        if n != 0 {
+            out.push(id << 3);
+            out.extend(proto::varint(n));
+        }
     }
-    e.u8(4).unwrap().array(keys.len() as u64).unwrap();
     for key in keys {
-        e.bytes(key).unwrap();
+        proto::field(&mut out, 4, key);
     }
-    e.into_writer()
+    out
 }
 
 #[test]
@@ -358,29 +353,28 @@ fn quantum_storage_keys_are_validated_strictly() {
     assert_eq!(decoded.pq_keys.as_ref().unwrap().public_keys().len(), 2);
     for (fields, error) in [
         // Another scheme, profile or first index.
-        ([(1, 2), (2, 0), (3, 0)], Error::CborShape),
-        ([(1, 0), (2, 0), (3, 0)], Error::CborShape),
-        ([(1, 1), (2, 1), (3, 0)], Error::CborShape),
-        ([(1, 1), (2, 0), (3, 1)], Error::CborShape),
-        ([(1, 1), (2, 0), (3, 1 << 32)], Error::CborDecode),
+        ([(1, 2), (2, 0), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 0), (2, 0), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 1), (3, 0)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 0), (3, 1)], Error::InvalidProtobuf),
+        ([(1, 1), (2, 0), (3, 1 << 32)], Error::InvalidProtobuf),
         // Another key in a field's place.
-        ([(0, 1), (2, 0), (3, 0)], Error::CborShape),
+        ([(0, 1), (2, 0), (3, 0)], Error::InvalidProtobuf),
     ] {
         assert_eq!(decode(&with_key_23(&value(&fields, &[key]))), Err(error));
     }
     // A missing or an extra field.
     assert_eq!(
-        decode(&with_key_23(&value(&good[..2], &[key]))),
-        Err(Error::CborShape)
+        decode(&with_key_23(&value(&good[1..], &[key]))),
+        Err(Error::InvalidProtobuf)
     );
     let mut extra = value(&good, &[key]);
-    extra[0] += 1;
-    extra.extend([5, 0]);
-    assert_eq!(decode(&with_key_23(&extra)), Err(Error::CborShape));
+    extra.extend([40, 1]);
+    assert_eq!(decode(&with_key_23(&extra)), Err(Error::InvalidProtobuf));
     // From none to more keys than a request may ask for.
     assert_eq!(
         decode(&with_key_23(&value(&good, &[]))),
-        Err(Error::CborShape)
+        Err(Error::InvalidProtobuf)
     );
     decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS]))).unwrap();
     assert_eq!(
@@ -395,42 +389,17 @@ fn quantum_storage_keys_are_validated_strictly() {
             })
         );
     }
-    // A key as text, and values that are not the map.
-    let mut text = Encoder::new(Vec::new());
-    text.map(4).unwrap();
-    for (key, value) in good {
-        text.u8(key).unwrap().u8(value as u8).unwrap();
+    // Wrong wire type, duplicate scheme, reversed fields and explicit default.
+    for prefix in [
+        vec![8, 1, 32, 0],
+        vec![8, 1, 8, 1],
+        vec![16, 1, 8, 1],
+        vec![8, 1, 16, 0],
+    ] {
+        let mut malformed = prefix;
+        proto::field(&mut malformed, 4, key);
+        assert!(decode(&with_key_23(&malformed)).is_err());
     }
-    text.u8(4)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .str(&"k".repeat(40))
-        .unwrap();
-    assert_eq!(
-        decode(&with_key_23(&text.into_writer())),
-        Err(Error::CborDecode)
-    );
-    for other in [&[0x01][..], &[0x61, b'x'], &[0x80], &[0xa0], &[0xf6]] {
-        assert!(decode(&with_key_23(other)).is_err(), "{other:?}");
-    }
-    // Canonical order still comes first.
-    let mut reordered = Encoder::new(Vec::new());
-    reordered.map(4).unwrap();
-    reordered.u8(2).unwrap().u8(0).unwrap();
-    reordered.u8(1).unwrap().u8(1).unwrap();
-    reordered.u8(3).unwrap().u8(0).unwrap();
-    reordered
-        .u8(4)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .bytes(key)
-        .unwrap();
-    assert_eq!(
-        decode(&with_key_23(&reordered.into_writer())),
-        Err(Error::NonCanonicalCbor)
-    );
 }
 
 #[test]

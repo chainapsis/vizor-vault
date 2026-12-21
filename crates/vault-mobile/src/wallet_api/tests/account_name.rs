@@ -89,7 +89,7 @@ fn record_vector(id: &str, message: Message, actual_display: &[u8]) {
         // Only this test's explicitly public fixed BIP-39 fixture is written.
         let root = std::path::Path::new(&root);
         std::fs::create_dir_all(root).unwrap();
-        std::fs::write(root.join(format!("{id}.cbor")), &bytes).unwrap();
+        std::fs::write(root.join(format!("{id}.pb")), &bytes).unwrap();
         std::fs::write(root.join(format!("{id}.display.json")), actual_display).unwrap();
         std::fs::write(
             root.join(format!("{id}.ur.json")),
@@ -164,8 +164,8 @@ fn assert_forms(
     let expected_message = Message::AccountExport(account.with_pq_keys(Some(keys)));
     let canonical = expected_message.encode_sensitive().unwrap();
     if id == "testnet-named64" {
-        assert_eq!(plain.len(), 660);
-        assert_eq!(canonical.len(), 780);
+        assert_eq!(plain.len(), 654);
+        assert_eq!(canonical.len(), 768);
     }
     let actual = copied_native(unsafe {
         // SAFETY: The test-owned protected record lives for this synchronous call.
@@ -292,7 +292,7 @@ fn mainnet_generated_and_named64_producers_keep_all_three_density_bounds() {
     edit_name(&root, &mut current, &name);
     let (plain, account) = plain_account();
     assert_eq!(account.display_name.as_deref(), Some(name.as_str()));
-    assert_eq!(plain.len(), 656);
+    assert_eq!(plain.len(), 650);
     record_vector(
         "mainnet-named64-plain",
         Message::AccountExport(account),

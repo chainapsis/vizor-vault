@@ -207,7 +207,8 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
             .unwrap(),
         shielded
     );
-    assert_eq!(bytes.len(), shielded.len() + 10 + 42 + 68);
+    // Field 23 carries the scheme and one key, field 24 the binding signature.
+    assert_eq!(bytes.len(), shielded.len() + 47 + 67);
     let keys = account.pq_keys.as_ref().unwrap();
     assert_eq!(ACCOUNT_QR_PQ_KEYS, 1);
     assert!(keys.binding_signature().is_some());

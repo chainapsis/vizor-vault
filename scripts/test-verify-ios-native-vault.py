@@ -400,7 +400,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):
         response = b"canonical response from XCTest"
         with tempfile.TemporaryDirectory() as temporary:
-            artifact = Path(temporary) / "response.cbor"
+            artifact = Path(temporary) / "response.pb"
             with mock.patch.object(MODULE.subprocess, "run") as run:
                 MODULE.verify_response(response, artifact, "mainnet")
 

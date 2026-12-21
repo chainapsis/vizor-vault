@@ -1,4 +1,4 @@
-"""Independent CBOR and Protobuf length oracles for public synthetic shapes.
+"""Independent Protobuf length oracle for public synthetic shapes.
 
 All fixed fields, transaction bodies and signature slots are inert placeholders.
 Only lengths leave this module. No wallet, keys, QR encoder or file inputs.
@@ -8,54 +8,6 @@ import random
 import struct
 
 from sizing import Child
-
-
-def _head(major, value):
-    if 0 <= value < 24:
-        return bytes([major << 5 | value])
-    for code, fmt in enumerate(("B", "H", "I"), start=24):
-        if 0 <= value < 1 << (8 * struct.calcsize(fmt)):
-            return bytes([major << 5 | code]) + struct.pack(">" + fmt, value)
-    raise ValueError("unsupported integer")
-
-
-def _encode(value):
-    if type(value) is int:
-        return _head(0, value)
-    if isinstance(value, bytes):
-        return _head(2, len(value)) + value
-    if isinstance(value, list):
-        return _head(4, len(value)) + b"".join(map(_encode, value))
-    if isinstance(value, dict):
-        return _head(5, len(value)) + b"".join(
-            _encode(k) + _encode(value[k]) for k in sorted(value)
-        )
-    raise TypeError("unsupported CBOR type")
-
-
-def ordinary_lengths(children, extra=None):
-    # Permit one-past controls, but bound fixture allocations independently.
-    if (len(children) > 257 or sum(c.size for c in children) > 64 * 65536
-            or sum(len(c.actions) for c in children) > 4096):
-        raise ValueError("fixture size")
-    members, signatures = [], []
-    scopes = set()
-    for i, child in enumerate(children):
-        members.append({1: i, 2: (i + 1).to_bytes(32, "big"), 3: bytes(child.size),
-                        4: (i + 1 + len(children)).to_bytes(32, "big")})
-        signatures.append([[p, index, bytes(7812 if p == 5 else 64)] for p, index in child.actions])
-        scopes.update(child.scopes)
-    request = {2: bytes(32), 3: 2, 4: bytes(32), 9: members}
-    response = {2: bytes(32), 3: 2, 4: bytes(32), 7: bytes(32), 8: bytes(32),
-                10: signatures}
-    if scopes:
-        response[11] = [[scope, bytes(64)] for scope in sorted(scopes)]
-    if extra is not None:
-        if not 0 <= extra <= 1024:
-            raise ValueError("information size")
-        request[21] = bytes(extra)
-        response[21] = bytes(extra)
-    return len(_encode(request)), len(_encode(response))
 
 
 def _varint(value):
@@ -122,11 +74,13 @@ def exhaustive(children, narrow, eligible):
     allowed = set()
     for start in range(n):
         for end in range(start + 1, n + 1):
-            request, response = ordinary_lengths(children[start:end])
-            wire_request, wire_response = wire_lengths(children[start:end])
-            if (request <= 131072 and response <= 57570
-                    and wire_request <= (107520 if narrow else 131072)
-                    and wire_response <= 131072
+            group = children[start:end]
+            request, response = wire_lengths(group)
+            actions = [p for child in group for p, _ in child.actions]
+            coins = actions.count(5)
+            if (sum(c.size for c in group) <= 130843 and len(actions) <= 817
+                    and coins <= 16 and response <= (131072 if coins else 57570)
+                    and request <= (107520 if narrow else 131072)
                     and eligible(start, end)):
                 allowed.add((start, end))
     best = None

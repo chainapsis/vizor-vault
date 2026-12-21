@@ -20,13 +20,13 @@ Split a body of L bytes into K shards of `2 * ceil(L / (2 * K))` bytes with zero
 
 A sender can change how many consecutive shards it packs into each QR while preserving K. For example, an account with eight shards can display two, four or eight primary frames. A receiver counts distinct shard indices toward K, ignores identical repeats, and rejects conflicting repeats or mismatched session metadata. Any K consistent distinct shards recover the original message. The receiver verifies zero padding, message CRC, message structure and semantic constraints before review.
 
-The native text bridge represents binary frames as `VQ:` followed by hexadecimal bytes. QR renderers remove this representation and encode the original bytes in one byte segment. The SDK still uses deterministic CBOR for local APIs, stored objects and existing hash inputs. The QR codec translates each structured field and never transmits a CBOR envelope.
+The native text bridge represents binary frames as `VQ:` followed by hexadecimal bytes. QR renderers remove this representation and encode the original bytes in one byte segment. The exact canonical Protobuf body passes between the SDK, the QR shard encoder and the receiver. It is never compressed or wrapped in an opaque message.
 
 ## Message schemas
 
 ### `vv-account`
 
-The Account message exports public viewing material for the selected account/network. The SDK validates the reconstructed account via `src/map_codec.rs`.
+The Account message exports public viewing material for the selected account/network. The SDK validates the reconstructed account via [the typed decoder](src/protobuf/body.rs). The network and account commitment are required. The account index is always zero and therefore omitted.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -34,11 +34,13 @@ The Account message exports public viewing material for the selected account/net
 
 #### Quantum-safe keys
 
-Account export includes only index 0 (single-key restriction); decoder accepts up to the protocol upper bound for forward-bounded parsing.
+Vault exports one key at index zero. A decoder accepts up to ten keys. Fields 23 and 24 must appear together. Field 23 carries the scheme and repeated 40-byte keys. The profile and start index are zero and omitted. Field 24 carries the 64-byte binding signature. Its digest is SHA-256 over the concatenation of the ASCII bytes of `VizorVault/PQKeys/v1`, the 32-byte account commitment and the encoded `PqKeys` submessage, excluding field 23’s tag and length.
 
 ### `vv-round-request`
 
-Signing round request carrying bounded PCZT member payloads, network, account binding, and optional linked-member metadata. Exact field keys and byte budgets are enforced in `crates/vault-protocol/src/signing_round.rs` and `crates/vault-protocol/src/resource_policy.rs`.
+A request carries a 32-byte operation ID, network, 32-byte account commitment and up to 64 ordered transaction children. Each child has a zero-based ordinal, a unique 32-byte request ID, the exact PCZT and its 32-byte request digest. A single PCZT is at most 65,536 bytes. Their sum is at most 130,843 bytes. Both that limit and the encoded message limit apply independently.
+
+The request header is 70 bytes. For a PCZT of n bytes at ordinal i, the child size is `s = 68 + 1 + varint_size(n) + n` plus two bytes when i is nonzero. Each child contributes `1 + varint_size(s) + s` bytes including its field tag and length.
 
 #### Coin-funded version 7 members
 
@@ -54,7 +56,7 @@ Linked TEX rounds bind the transparent/shielded intermediate member and final TE
 
 ### `vv-round-response`
 
-Signed round response carrying per-member signatures, request binding hash, and any approved scoped Sapling proof keys.
+The response echoes the operation ID, network and account commitment. It includes the round digest, the aggregate review hash, ordered per-member signatures and any approved scoped Sapling proof keys. Each signature has a fixed width determined by its pool. The encoded length includes the actual packed index widths and every nested length prefix. Response admission uses the exact projected bytes and primary frame count. A sender cannot select the larger response budget through a payload field.
 
 #### Scoped Sapling proof-key responses
 
@@ -66,7 +68,15 @@ Retired, unknown or malformed message types and non-canonical encodings are refu
 
 ## Hash definitions
 
-Every semantic binding hash uses a distinct domain separation tag checked by `scripts/check-hash-domains.py` (`crates/vault-protocol/src/hash_domains.rs`).
+The account commitment, request digest and round digest each use SHA-256 over the domain bytes in [hash_domains.rs](src/hash_domains.rs), including the single trailing NUL, followed by the canonical [Protobuf preimage](src/protobuf/body.proto). The same order, shortest-varint and scalar omission rules apply as for QR bodies.
+
+| Binding | Domain constant | Preimage |
+| --- | --- | --- |
+| Account commitment | `ACCOUNT` | `AccountPreimage` with network, account index and canonical UFVK |
+| Child request digest | `REQUEST` | `RequestPreimage` with request ID, network, account commitment and exact PCZT |
+| Round digest | `INDEPENDENT_REQUEST` | `RoundPreimage` with operation ID, network, account commitment and each ordered `ChildPreimage` containing ordinal, request ID and request digest |
+
+The seed fingerprint and display name do not affect the account commitment. Approval binds the aggregate review hash separately. `scripts/check-hash-domains.py` verifies the domain definitions.
 
 ## Admission, refusal, and response handling
 

@@ -164,10 +164,10 @@ internal class CanonicalPairedSigningContract private constructor(
             }
         }
         listOf(
-            "pairing.cbor",
+            "pairing.pb",
             "pairing-ready.json",
             "pairing-consumed.json",
-            "request.cbor",
+            "request.pb",
             "request.json",
             "response-ready.json",
             "response-consumed.json",
@@ -276,7 +276,7 @@ internal class CanonicalPairedSigningContract private constructor(
 
     fun publishPairing(bytes: ByteArray): Long {
         require(bytes.size in 1..2048) { "invalid_pairing" }
-        atomicBytes("pairing.cbor", bytes, replace = false)
+        atomicBytes("pairing.pb", bytes, replace = false)
         return atomicJson(
             "pairing-ready.json",
             sourceJson("vault.canonical-paired-android-pairing-ready.v1")
@@ -309,7 +309,7 @@ internal class CanonicalPairedSigningContract private constructor(
         }
     }
 
-    fun requestExists(): Boolean = exists("request.cbor") && exists("request.json")
+    fun requestExists(): Boolean = exists("request.pb") && exists("request.json")
 
     fun readRequest(notBeforeSeconds: Long, pairingSha256: String): CanonicalPairedRequest {
         val value = stableJson("request.json", notBeforeSeconds)
@@ -356,7 +356,7 @@ internal class CanonicalPairedSigningContract private constructor(
             companionRequestArtifactPath.isNotEmpty() && companionRequestArtifactPath.length <= 1024) {
             "invalid_request_identity"
         }
-        val request = stableRead("request.cbor", MAX_REQUEST_BYTES, notBeforeSeconds)
+        val request = stableRead("request.pb", MAX_REQUEST_BYTES, notBeforeSeconds)
         try {
             require(request.size == value.getInt("requestBytes")) { "wrong_request_size" }
             require(sha256(request) == expectedSha256) { "wrong_request_hash" }

@@ -76,15 +76,15 @@ private func integer(_ value: Any?, label: String) throws -> Int {
 
 private func decodeHex(_ value: String) throws -> Data {
   try require(!value.isEmpty && value.utf8.count <= 4096 && value.utf8.count.isMultiple(of: 2),
-              "expectedCbor has an invalid length")
+              "expectedProtobuf has an invalid length")
   try require(value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) },
-              "expectedCbor must be lowercase hex")
+              "expectedProtobuf must be lowercase hex")
   var bytes = Data(capacity: value.utf8.count / 2)
   var index = value.startIndex
   while index < value.endIndex {
     let next = value.index(index, offsetBy: 2)
     guard let byte = UInt8(value[index..<next], radix: 16) else {
-      throw VerificationFailure(description: "expectedCbor contains invalid hex")
+      throw VerificationFailure(description: "expectedProtobuf contains invalid hex")
     }
     bytes.append(byte)
     index = next
@@ -169,16 +169,16 @@ private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
   return image
 }
 
-private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, cborBytes: Int) {
+private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, protobufBytes: Int) {
   // The current account frame kind is fixed by the protocol.
   let accountPrefix = "vq:08011001"
   let document = try jsonObject(evidence, label: "pairing evidence")
-  try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedCbor", "frames"],
+  try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedProtobuf", "frames"],
               "pairing evidence keys differ")
   try require(document["schema"] as? String == evidenceSchema, "pairing evidence schema differs")
   try require(document["syntheticOnly"] as? Bool == true,
               "pairing evidence is not marked synthetic-only")
-  guard let expectedHex = document["expectedCbor"] as? String,
+  guard let expectedHex = document["expectedProtobuf"] as? String,
         let frames = document["frames"] as? [[String: Any]] else {
     throw VerificationFailure(description: "pairing evidence fields have invalid types")
   }
@@ -213,7 +213,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
 
   let artifact = root.appendingPathComponent("artifacts/ios-native-pairing", isDirectory: true)
   try FileManager.default.createDirectory(at: artifact, withIntermediateDirectories: true)
-  let expectedPath = artifact.appendingPathComponent("expected.cbor")
+  let expectedPath = artifact.appendingPathComponent("expected.pb")
   let framesPath = artifact.appendingPathComponent("decoded-frames.json")
   try expected.write(to: expectedPath, options: .atomic)
   try JSONSerialization.data(withJSONObject: [
@@ -233,7 +233,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
     "attachment": evidenceName,
     "schema": evidenceSchema,
     "frameCount": decoded.count,
-    "expectedCborBytes": expected.count,
+    "expectedProtobufBytes": expected.count,
     "decoder": "macOS Vision QR software raster",
     "scope": "synthetic native matrices and software raster decode; no camera or physical-device claim",
   ], options: [.prettyPrinted, .sortedKeys])
@@ -252,4 +252,4 @@ try require(FileManager.default.fileExists(atPath: bundle.path, isDirectory: &is
               && isDirectory.boolValue, "xcresult bundle does not exist")
 let evidence = try loadEvidence(from: bundle)
 let result = try verifyEvidence(evidence, root: root)
-print("Verified \(result.frames) attached native account QR frames against \(result.cborBytes) exact canonical account-map CBOR bytes on the macOS host.")
+print("Verified \(result.frames) attached native account QR frames against \(result.protobufBytes) exact canonical account-map PROTOBUF bytes on the macOS host.")

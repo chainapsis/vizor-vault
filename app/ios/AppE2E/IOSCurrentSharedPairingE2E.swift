@@ -221,7 +221,7 @@ enum IOSCanonicalPairedE2E {
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && !pairing.isEmpty && !frames.isEmpty)
       pairingFrameCount = frames.count
-      Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.cbor"))
+      Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.pb"))
       var value = sourceJSON("vault.canonical-paired-ios-pairing-ready.v2")
       value["runId"] = expectedRunId
       value["pairingSha256"] = Self.sha256(pairing)
@@ -537,7 +537,7 @@ enum IOSCanonicalPairedE2E {
             Self.integer(value["requestFrameCount"]) == frames.count else {
         throw InputError.code("invalid_request")
       }
-      let raw = try Self.readRegular(root.appendingPathComponent("request.cbor"),
+      let raw = try Self.readRegular(root.appendingPathComponent("request.pb"),
                                      maximum: 64 * 1024, minimumDate: pairingPublishedAt)
       guard Self.integer(value["requestBytes"]) == raw.count, Self.sha256(raw) == hash else {
         throw InputError.code("wrong_request_bytes")
@@ -610,7 +610,7 @@ enum IOSCanonicalPairedE2E {
                 && self.isCapturePath(item["sandboxPngPath"] as? String,
                                       phase: "response", index: index)
             }) else { throw InputError.code("invalid_response_observation") }
-      let raw = try Self.readRegular(root.appendingPathComponent("response.cbor"),
+      let raw = try Self.readRegular(root.appendingPathComponent("response.pb"),
                                      maximum: 64 * 1024, minimumDate: responseRenderedAt)
       guard Self.integer(value["responseBytes"]) == raw.count,
             value["responseSha256"] as? String == Self.sha256(raw) else {

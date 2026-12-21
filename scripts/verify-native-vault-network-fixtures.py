@@ -102,7 +102,7 @@ def validate_case(index_entry: dict) -> dict:
     if not isinstance(files, dict) or not {"account", "request", "response", "original"} <= set(files):
         raise ValueError("native producer file inventory is incomplete")
     if (not isinstance(files["account"], dict)
-            or files["account"].get("path") != "account-export.cbor"):
+            or files["account"].get("path") != "account-export.pb"):
         raise ValueError("native producer does not use the semantic account export")
     for name, entry in files.items():
         resolve_entry(case_root, entry, f"{fixture} {name}")

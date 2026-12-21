@@ -1,4 +1,7 @@
-use minicbor::encode::Write;
+pub(crate) trait Write {
+    type Error;
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
+}
 use zeroize::{Zeroize, Zeroizing};
 
 /// Copy directly into a checked allocation for a zeroizing owner.
@@ -11,7 +14,7 @@ pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, crate::Error> {
     Ok(owned)
 }
 
-/// Counts canonical CBOR bytes without retaining the encoded value.
+/// Counts canonical Protobuf bytes without retaining the encoded value.
 #[derive(Default)]
 pub(crate) struct CountingWriter {
     len: usize,
@@ -32,7 +35,7 @@ impl Write for CountingWriter {
     }
 }
 
-/// A fixed-capacity CBOR writer whose owned bytes are erased on every exit path.
+/// A fixed-capacity Protobuf writer whose owned bytes are erased on every exit path.
 ///
 /// Callers measure the canonical encoding first. Rejecting writes beyond that
 /// measurement prevents reallocations from leaving superseded private copies.
@@ -55,6 +58,7 @@ impl SensitiveWriter {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn with_capacity(limit: usize) -> Self {
         Self {
             bytes: Some(Zeroizing::new(Vec::with_capacity(limit))),

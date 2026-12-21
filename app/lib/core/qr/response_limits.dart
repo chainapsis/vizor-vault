@@ -22,8 +22,8 @@ abstract final class ResponseLimits {
   static const maximumResponseSlots = 512;
   static const maximumReviewAddressBytes = 512;
   static const maximumReviewBytes = 551994;
-  static const maximumReviewCborBytes = 101376;
   static const maximumReviewItems = 128;
+  static const maximumReviewProtobufBytes = 101376;
   static const maximumRoundAddressBytes = 128;
   static const maximumRoundNameBytes = 384;
   static const maximumSequenceNumber = 1024;

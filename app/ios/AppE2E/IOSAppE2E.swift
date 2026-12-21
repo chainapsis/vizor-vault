@@ -1507,7 +1507,7 @@ private enum IOSSigningRoundE2E {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
+      precondition(digest(ordinary) == "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
     CFNotificationCenterAddObserver(
@@ -1862,7 +1862,7 @@ private enum IOSSigningRoundE2E {
 
   private static func pairing(caseName: String) -> Data {
     let url = Bundle.main.url(
-      forResource: "account-export", withExtension: "cbor",
+      forResource: "account-export", withExtension: "pb",
       subdirectory: "vault-app-e2e/signing-round-v1/\(caseName)")!
     let data = try! Data(contentsOf: url)
     precondition(!data.isEmpty && data.count <= 16 * 1024)
@@ -2716,15 +2716,15 @@ enum IOSAppE2E {
     private static let specs = [
       FixtureSpec(
         name: "at-source-limit", count: 256, fragmentBytes: 258, framesBytes: 148_657,
-        framesSha256: "f63b43a5353ad5b24b105e8342c9d76915eef3470d0a409ab2cac3a57f7b78bd",
+        framesSha256: "dade2fb4657ea5d8aabb8a1eae1eeea1988b3ea2bf46c240128d53e460bda75f",
         admission: "review", firstFrameRejects: false),
       FixtureSpec(
         name: "over-source-limit", count: 257, fragmentBytes: 258, framesBytes: 149_238,
-        framesSha256: "a49f770c1e3c0017717c913fbdf37b43d7a55beea21b5d5b13c1232dcde25e9c",
+        framesSha256: "059205d118220da44aa72e3e05e5750853d531dc0af09bc250419dca6a219fcc",
         admission: "transport_limit", firstFrameRejects: true),
       FixtureSpec(
         name: "recovery-request", count: 83, fragmentBytes: 800, framesBytes: 137_375,
-        framesSha256: "74b9c09acfcb02e13f0f0ac4d4aed573a09f3ad18c4ddac248be7dfef186b19e",
+        framesSha256: "a49dead460807a4da141d81066920f9432bbc1b780ef565c40d67ea6733e1d87",
         admission: "review", firstFrameRejects: false),
     ]
 
@@ -2771,7 +2771,7 @@ enum IOSAppE2E {
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "vault-app-e2e/source-parts", maximum: 4 * 1024)
       precondition(manifestData.count == 2_086
-        && Self.digest(manifestData) == "3665ba080b5c778ac3ece4b86b6391dd396fe1cd0ec4d13de5f4b9c6e2f579b2")
+        && Self.digest(manifestData) == "adfcc041a80def21e0540ae48a28d0260ccf9234d52fa92c58174cf468e80c02")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
@@ -2782,16 +2782,16 @@ enum IOSAppE2E {
       precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v2"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourcePartLimit"] as? Int == 256
-        && manifest["requestBytes"] as? Int == 66_025
-        && manifest["requestSha256"] as? String == "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
+        && manifest["requestBytes"] as? Int == 65_963
+        && manifest["requestSha256"] as? String == "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
         && manifest["memberCount"] as? Int == 39
         && manifest["requiredSignatures"] as? Int == 94
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
         && manifest["sourceBuilder"] as? String == "public-testnet-account-export-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourceAccountExportSha256"] as? String == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-        && manifest["accountCommitment"] as? String == "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
-        && manifest["reviewOracleSha256"] as? String == "6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a")
+        && manifest["sourceAccountExportSha256"] as? String == "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
+        && manifest["accountCommitment"] as? String == "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
+        && manifest["reviewOracleSha256"] as? String == "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363")
       let caseRecords = manifest["cases"] as! [[String: Any]]
       precondition(caseRecords.count == Self.specs.count)
 
@@ -2841,7 +2841,7 @@ enum IOSAppE2E {
         && expectedReview["profile"] as? String == "signing_request"
         && expectedReview["purpose"] as? String == "payment"
         && (expectedReview["members"] as? [[String: Any]])?.count == 39
-        && expectedReview["reviewBinding"] as? String == "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18")
+        && expectedReview["reviewBinding"] as? String == "8d5260affd9e8234e171e3ca05dc5adbb73e212927f1bd9ebf7145f3e108249e")
     }
 
     func reset() {
@@ -3301,7 +3301,7 @@ enum IOSAppE2E {
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "vault-app-e2e/intake-budgets", maximum: 8 * 1024)
       precondition(manifestData.count == 3_587
-        && Self.digest(manifestData) == "cd7a77de45874811930ca722b4e0850fcc44ace3560a96ab3a4088624f5f46d3")
+        && Self.digest(manifestData) == "8b044e311b492ceee57768b80b1bb36dba0562623e57efb12c027afcdac7829d")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "canonicalRequestRoundTrip", "expectedReviewSha256", "failureCases", "limits",
@@ -3313,9 +3313,9 @@ enum IOSAppE2E {
       precondition(manifest["schema"] as? String == "seal.intake-budget-fixtures.v1"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourceCase"] as? String == "test-immediate-17"
-        && manifest["sourceIndexSha256"] as? String == "cb6890fb5b94ca468583a31304a1ae645657401d2b0b6ebf437f812c7c09d166"
-        && manifest["requestBytes"] as? Int == 20_826
-        && manifest["requestSha256"] as? String == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
+        && manifest["sourceIndexSha256"] as? String == "645183c222b9d58c644f6219eff2b79bac1e66cf906e10aa685488d7c690ada4"
+        && manifest["requestBytes"] as? Int == 20_820
+        && manifest["requestSha256"] as? String == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
         && manifest["requiredSignatures"] as? Int == 17
         && manifest["canonicalRequestRoundTrip"] as? Bool == true
         && manifest["decodedPayloadMatchesProducerRequest"] as? Bool == true
@@ -3328,15 +3328,15 @@ enum IOSAppE2E {
 
       let reviewData = Self.readResource(
         name: "expected-review", subdirectory: "vault-app-e2e/intake-budgets", maximum: 16 * 1024)
-      precondition(reviewData.count == 8_393
-        && Self.digest(reviewData) == "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
+      precondition(reviewData.count == 8_397
+        && Self.digest(reviewData) == "2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe"
         && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
       precondition(expectedReview["network"] as? String == "testnet"
         && expectedReview["schema_version"] as? Int == 1
         && (expectedReview["required_signatures"] as? [[String: Any]])?.count == 17
         && expectedReview["review_hash"] as? String
-          == "1f3ef94e5f9830a70040232dc2b323eff97b4824fcf269d34aa722ed0c9efda8")
+          == "37c0ff10efd3fe6c24c5bf8b9f22d7bbc4fd741f364cfab9aec3a9aa171fd9e7")
 
       let recovery = manifest["recovery"] as! [String: Any]
       precondition(Set(recovery.keys) == Set([
@@ -3389,18 +3389,18 @@ enum IOSAppE2E {
         && loadedCases[0].acceptedAttempts == 1_024 && loadedCases[0].deliveredAttempts == 1_025
         && loadedCases[0].acceptedCumulativeBytes == 463_872
         && loadedCases[0].rejectedFrameBytes == 453
-        && loadedCases[0].framesSha256 == "e1a86d4d548b517760e2e81a257d274d2208be421fde55596f5526b52f6d9fc5"
+        && loadedCases[0].framesSha256 == "5e6e95de759775270e65eaca5e154b26de9834bc00f83e3b62e9fac0527536d4"
         && loadedCases[1].expectedError == "CumulativeByteLimit"
         && loadedCases[1].acceptedAttempts == 772 && loadedCases[1].deliveredAttempts == 773
         && loadedCases[1].acceptedCumulativeBytes == 1_572_564
         && loadedCases[1].rejectedFrameBytes == 2_037
-        && loadedCases[1].framesSha256 == "968bc6a6d4a2057dde920643b4b0be8a99fa32ece8c3ca150780bf693bfd41cb"
+        && loadedCases[1].framesSha256 == "de2dd5b5ade53162c25a9d2a70942d05117edebe5f384b235e5abdf38da3f58b"
         && loadedCases[2].expectedError == "MixedSession"
         && loadedCases[2].acceptedAttempts == 512 && loadedCases[2].deliveredAttempts == 513
         && loadedCases[2].uniqueBeforeRejection == 2
         && loadedCases[2].acceptedCumulativeBytes == 231_936
         && loadedCases[2].rejectedFrameBytes == 453
-        && loadedCases[2].framesSha256 == "a9767873f759f449a58a6fc9fee5051351ec177c6539e089afd087ed80763341"
+        && loadedCases[2].framesSha256 == "ac748c5f3b1bc25a246d812dabec9257a9bd5422a6a4f245dfdd0044e019653e"
         && loadedCases[3].expectedError == "UrFragmentTooLarge(4097)"
         && loadedCases[3].acceptedAttempts == 0 && loadedCases[3].deliveredAttempts == 1
         && loadedCases[3].acceptedCumulativeBytes == 0
@@ -3676,8 +3676,8 @@ enum IOSAppE2E {
       precondition(positions.count == 1)
 
       let manifestData = Self.readResource(relative: "manifest.json", maximum: 16 * 1024)
-      precondition(manifestData.count == 6_886
-        && Self.digest(manifestData) == "4289c9f18640e1d138a9ed6638be2a8985afe457a398bde768d305fd1fbb4060")
+      precondition(manifestData.count == 6_876
+        && Self.digest(manifestData) == "a05d19f47f7943595f78d7b67d049da852f3bca26b6ab466d52a2177885de324")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
@@ -3687,9 +3687,9 @@ enum IOSAppE2E {
       precondition(manifest["schema"] as? String == "seal.byte-boundary-fixtures.v1"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourceCase"] as? String == "test-immediate-17"
-        && manifest["sourceIndexSha256"] as? String == "cb6890fb5b94ca468583a31304a1ae645657401d2b0b6ebf437f812c7c09d166"
-        && manifest["sourceRequestBytes"] as? Int == 20_826
-        && manifest["sourceRequestSha256"] as? String == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
+        && manifest["sourceIndexSha256"] as? String == "645183c222b9d58c644f6219eff2b79bac1e66cf906e10aa685488d7c690ada4"
+        && manifest["sourceRequestBytes"] as? Int == 20_820
+        && manifest["sourceRequestSha256"] as? String == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
         && manifest["sourcePcztBytes"] as? Int == 20_674
         && manifest["sourcePcztSha256"] as? String == "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3")
       let limits = manifest["limits"] as! [String: Any]
@@ -3717,9 +3717,9 @@ enum IOSAppE2E {
       precondition(loaded[0].category == "review" && loaded[0].expectedTerminal == "preflightComplete"
         && loaded[0].sourceParts == 65 && loaded[0].acceptedAttempts == 65
         && loaded[0].deliveredAttempts == 65
-        && loaded[0].expectedReviewSha256 == "ec226db698319c75d2cbd36c5aa8999d7325cae0061d3e39259615c4b6e64448"
+        && loaded[0].expectedReviewSha256 == "b97451fd3503334682d2b366c31617a4eab13b4268f3761a845093e64c15172c"
         && loaded[0].expectedReview?["review_hash"] as? String
-          == "161330e7037ff3f75f29b9b7220a6cfaf2795a42c7f8799a5e6f0cb6c792e284"
+          == "836de53b8ba45869699337ffce2fa7885506bbea3de2029538e1535fc777f6ee"
         && loaded[1].category == "resource_limit" && loaded[1].expectedTerminal == "resource_limit"
         && loaded[1].sourceParts == 65 && loaded[1].acceptedAttempts == 64
         && loaded[1].deliveredAttempts == 65
@@ -3744,9 +3744,9 @@ enum IOSAppE2E {
         && loadedRecovery.acceptedAttempts == 105
         && loadedRecovery.deliveredAttempts == 105
         && loadedRecovery.expectedReviewSha256
-          == "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
+          == "2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe"
         && loadedRecovery.expectedReview?["review_hash"] as? String
-          == "1f3ef94e5f9830a70040232dc2b323eff97b4824fcf269d34aa722ed0c9efda8")
+          == "37c0ff10efd3fe6c24c5bf8b9f22d7bbc4fd741f364cfab9aec3a9aa171fd9e7")
       recovery = loadedRecovery
     }
 
@@ -3996,7 +3996,7 @@ enum IOSAppE2E {
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
-    .appendingPathComponent("vault-app-e2e-signed-response.cbor")
+    .appendingPathComponent("vault-app-e2e-signed-response.pb")
   private static let presentationEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("vault-ios-presentation-preferences-evidence.json")
   private static var presentationEvents: [[String: Any]] = []
@@ -4801,7 +4801,7 @@ enum IOSAppE2E {
     }
     // All values originate from the bundled public fixture. Keep the typed
     // review and binding for cross-layer verification, but never record the
-    // protected phrase, canonical response CBOR, or signature bytes here.
+    // protected phrase, canonical response PROTOBUF, or signature bytes here.
     sharedSpendEvents.append(["id": id, "phase": phase, "result": result])
     if phase == "review" && sharedRouteCase != nil {
       precondition(sharedRouteBeforeSlide == nil)

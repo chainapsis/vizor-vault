@@ -44,7 +44,7 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/signing-round-v1")
         .join(other)
-        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+        .join("base-ordinary-ironwood/rounds/000-request.pb");
     let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
         &std::fs::read(path).unwrap(),
     ));
@@ -94,7 +94,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/signing-round-v1")
         .join(other)
-        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+        .join("base-ordinary-ironwood/rounds/000-request.pb");
     let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
         &std::fs::read(path).unwrap(),
     ));
@@ -204,7 +204,7 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
 #[test]
 fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
     const REQUEST: &[u8] =
-        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/request.cbor");
+        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/request.pb");
     const MANIFEST: &[u8] =
         include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/manifest.json");
     const FRAMES: &[u8] = include_bytes!(
@@ -874,7 +874,7 @@ fn scan_reservation_keeps_explicit_policy_and_all_five_limits() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let mut policy = SpendPolicy::provisional(crate::selected_network());
-    policy.max_review_cbor_bytes -= 1;
+    policy.max_review_protobuf_bytes -= 1;
     let explicit_limits = SigningRoundLimits::new(7, 701, 31, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
     {
@@ -902,7 +902,7 @@ fn nondefault_policy_reaches_core_preparation_as_a_typed_failure() {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let mut policy = SpendPolicy::provisional(crate::selected_network());
-    policy.max_review_cbor_bytes = 1;
+    policy.max_review_protobuf_bytes = 1;
     let begun = scan_begin(policy, limits()).unwrap();
     feed(&begun.scan, &request);
     let hidden = camera_stopped(&begun.scan).unwrap().hidden;

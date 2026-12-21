@@ -50,8 +50,6 @@ mod tests {
 
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 
 #[cfg(test)]
 mod anchor_completion;
@@ -88,6 +86,3 @@ pub mod spend_review;
 pub mod vault_fixture;
 
 pub mod round_fixture;
-
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-pub(crate) mod retained_response_facts;

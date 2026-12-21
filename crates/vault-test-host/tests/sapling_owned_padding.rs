@@ -683,26 +683,22 @@ fn scoped_key_field_has_exact_cost_and_cannot_accompany_non_sapling_signatures()
         vault_store::signing_round_capacity_fixture::SigningRoundCapacityShape::LowIndices,
     );
     let original = fixture.response.encode_sensitive().unwrap();
-    assert_eq!(original[0], 0xa6); // Six required fields without key 11.
-    for (scopes, expected_bytes) in [(&[0u8][..], 70), (&[1u8][..], 70), (&[0, 1][..], 138)] {
-        let mut field = minicbor::Encoder::new(Vec::new());
-        field.u8(11).unwrap().array(scopes.len() as u64).unwrap();
-        for scope in scopes {
-            field
-                .array(2)
-                .unwrap()
-                .u8(*scope)
-                .unwrap()
-                .bytes(&[0u8; 64])
-                .unwrap();
-        }
-        let field = field.into_writer();
+    for (scopes, expected_bytes) in [(&[0u8][..], 68), (&[1u8][..], 70), (&[0, 1][..], 138)] {
+        let field = vault_protocol::protobuf::encode(138, |w| {
+            for scope in scopes {
+                w.nested(11, |proof| {
+                    proof.number(1, (*scope).into())?;
+                    proof.bytes(2, &[0; 64])
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(field.len(), expected_bytes);
         // Nonsecret size placeholders, not actual proof keys or a valid
         // Sapling response. This ordinary response has no Sapling signature.
         let mut proposed = original.to_vec();
-        proposed[0] = 0xa7; // Add key 11 to the six-field map.
-        proposed.extend(field);
+        proposed.extend_from_slice(&field);
         assert_eq!(proposed.len(), original.len() + expected_bytes);
         assert!(matches!(
             vault_protocol::signing_round::SigningRoundResponse::decode(&proposed),

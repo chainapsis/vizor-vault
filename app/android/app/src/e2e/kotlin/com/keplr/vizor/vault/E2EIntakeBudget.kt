@@ -32,7 +32,7 @@ internal class E2EIntakeBudgetInput private constructor(
             check(manifest.getString("schema") == "seal.intake-budget-fixtures.v1")
             check(manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("requestSha256") == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee")
+            check(manifest.getString("requestSha256") == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a")
             val cases = manifest.getJSONArray("failureCases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == failureIds)
             val expected = if (recovery) manifest.getJSONObject("recovery") else

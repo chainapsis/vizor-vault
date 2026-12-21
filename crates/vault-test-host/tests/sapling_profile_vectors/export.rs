@@ -19,7 +19,7 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
         let selected = Projection::from_local(&reference).unwrap().pin().unwrap();
         let current = reference.pq_keys.as_ref().unwrap();
         let label = "é".repeat(32);
-        for (mode, size) in [(Mode::Plain, 446), (Mode::Quantum, 566)] {
+        for (mode, size) in [(Mode::Plain, 438), (Mode::Quantum, 552)] {
             for name in [None, Some(label.as_str())] {
                 let candidate = SyntheticExport::restore(network, &selected, mode, name).unwrap();
                 assert_eq!(
@@ -44,9 +44,9 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                 let measurements = candidate.measure().unwrap();
                 let expected = match (mode, name.is_some()) {
                     (Mode::Plain, false) => [(2, 248, 61), (4, 135, 49), (8, 79, 37)],
-                    (Mode::Plain, true) => [(2, 288, 69), (4, 156, 53), (8, 89, 41)],
-                    (Mode::Quantum, false) => [(2, 312, 69), (4, 168, 53), (8, 95, 41)],
-                    (Mode::Quantum, true) => [(2, 344, 73), (4, 184, 57), (8, 103, 41)],
+                    (Mode::Plain, true) => [(2, 280, 65), (4, 152, 49), (8, 87, 41)],
+                    (Mode::Quantum, false) => [(2, 304, 69), (4, 164, 53), (8, 93, 41)],
+                    (Mode::Quantum, true) => [(2, 336, 73), (4, 180, 53), (8, 101, 41)],
                 };
                 assert_eq!(
                     measurements.map(|d| (d.frames, d.max_fragment_bytes, d.max_side)),

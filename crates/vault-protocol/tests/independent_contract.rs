@@ -1,5 +1,6 @@
 //! Public synthetic authority, canonical identity and bounds counterexamples.
-use minicbor::{Decoder, Encoder};
+#[path = "support/protobuf.rs"]
+mod proto;
 use sha2::{Digest, Sha256};
 use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
@@ -45,40 +46,40 @@ fn response(r: &SigningRoundRequest) -> SigningRoundResponse {
     )
     .unwrap()
 }
-fn fields(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
-    let mut d = Decoder::new(bytes);
-    let count = d.map().unwrap().unwrap();
-    let mut fields = Vec::new();
-    for _ in 0..count {
-        let key = d.u8().unwrap();
-        let start = d.position();
-        d.skip().unwrap();
-        fields.push((key, bytes[start..d.position()].to_vec()));
+// The synthetic rounds above use single-byte tags, lengths and networks.
+fn fields(mut bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut result = Vec::new();
+    while !bytes.is_empty() {
+        let n = match bytes[0] & 7 {
+            0 => 1,
+            2 => 1 + usize::from(bytes[1]),
+            _ => panic!(),
+        };
+        result.push((bytes[0] >> 3, bytes[1..1 + n].to_vec()));
+        bytes = &bytes[1 + n..];
     }
-    fields
+    result
 }
-fn map(mut fields: Vec<(u8, Vec<u8>)>) -> Vec<u8> {
-    fields.sort_by_key(|(k, _)| *k);
-    let mut e = Encoder::new(Vec::new());
-    e.map(fields.len() as u64).unwrap();
-    for (k, v) in fields {
-        e.u8(k).unwrap();
-        e.writer_mut().extend(v);
+fn assemble(fields: Vec<(u8, Vec<u8>)>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (id, value) in fields {
+        out.push(id << 3 | if id == 3 { 0 } else { 2 });
+        out.extend(value);
     }
-    e.into_writer()
+    out
 }
 fn add(bytes: &[u8], key: u8, value: Vec<u8>) -> Vec<u8> {
-    let mut f = fields(bytes);
-    f.push((key, value));
-    map(f)
+    let mut out = bytes.to_owned();
+    proto::field(&mut out, key, &value);
+    out
 }
 #[test]
-fn each_removed_authority_key_rejects_even_null() {
+fn each_removed_authority_key_rejects_even_empty() {
     let r = request();
     let request = r.encode().unwrap();
     let response = response(&r).encode().unwrap();
     for key in [5, 6, 7, 8, 10] {
-        for value in [vec![0xf6], vec![0]] {
+        for value in [vec![], vec![0]] {
             assert!(
                 SigningRoundRequest::decode(&add(&request, key, value)).is_err(),
                 "key {key}"
@@ -86,7 +87,7 @@ fn each_removed_authority_key_rejects_even_null() {
         }
     }
     for key in [5, 6, 9] {
-        for value in [vec![0xf6], vec![0]] {
+        for value in [vec![], vec![0]] {
             assert!(
                 SigningRoundResponse::decode(&add(&response, key, value)).is_err(),
                 "key {key}"
@@ -95,83 +96,56 @@ fn each_removed_authority_key_rejects_even_null() {
     }
 }
 #[test]
-fn admitted_information_has_canonical_authority_identity_but_invalid_information_rejects() {
+fn undeclared_information_fields_are_rejected() {
     let r = request();
-    let bytes = r.encode().unwrap();
-    for info in [vec![0xf6], vec![0x82, 0x01, 0xf5], vec![0x61, b'x']] {
-        let body = add(&bytes, 21, info);
-        assert_ne!(body, bytes);
-        let decoded = SigningRoundRequest::decode(&body).unwrap();
-        assert_eq!(decoded, r);
-        assert_eq!(decoded.round_digest(), r.round_digest());
-        assert_eq!(decoded.encode().unwrap(), bytes);
+    let request = r.encode().unwrap();
+    let response = response(&r).encode().unwrap();
+    for value in [vec![], vec![1], vec![0; 1025]] {
+        assert!(SigningRoundRequest::decode(&add(&request, 21, value.clone())).is_err());
+        assert!(SigningRoundResponse::decode(&add(&response, 21, value)).is_err());
     }
-    for invalid in [vec![0x18, 0x00], vec![0x9f, 0xff], {
-        let mut e = Encoder::new(Vec::new());
-        e.bytes(&vec![0; 1025]).unwrap();
-        e.into_writer()
-    }] {
-        assert!(SigningRoundRequest::decode(&add(&bytes, 21, invalid)).is_err());
-    }
-    let resp = response(&r);
-    let body = resp.encode().unwrap();
-    let decorated = SigningRoundResponse::decode(&add(&body, 21, vec![0xf6])).unwrap();
-    assert_eq!(decorated, resp);
 }
 #[test]
-fn required_fields_canonical_map_order_trailing_data_and_closed_children_are_enforced() {
+fn required_fields_canonical_field_order_trailing_data_and_closed_children_are_enforced() {
     let r = request();
     let bytes = r.encode().unwrap();
     for key in [2, 3, 4, 9] {
         assert!(
-            SigningRoundRequest::decode(&map(fields(&bytes)
-                .into_iter()
-                .filter(|(k, _)| *k != key)
-                .collect()))
+            SigningRoundRequest::decode(&assemble(
+                fields(&bytes)
+                    .into_iter()
+                    .filter(|(k, _)| *k != key)
+                    .collect()
+            ))
             .is_err()
         );
     }
     let resp = response(&r).encode().unwrap();
     for key in [2, 3, 4, 7, 8, 10] {
         assert!(
-            SigningRoundResponse::decode(&map(fields(&resp)
-                .into_iter()
-                .filter(|(k, _)| *k != key)
-                .collect()))
+            SigningRoundResponse::decode(&assemble(
+                fields(&resp)
+                    .into_iter()
+                    .filter(|(k, _)| *k != key)
+                    .collect()
+            ))
             .is_err()
         );
     }
-    assert!(SigningRoundRequest::decode(&add(&bytes, 2, vec![0xf6])).is_err());
+    assert!(SigningRoundRequest::decode(&add(&bytes, 2, vec![])).is_err());
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(SigningRoundRequest::decode(&trailing).is_err());
     let mut reversed = fields(&bytes);
     reversed.reverse();
-    let mut e = Encoder::new(Vec::new());
-    e.map(4).unwrap();
-    for (k, v) in reversed {
-        e.u8(k).unwrap();
-        e.writer_mut().extend(v);
-    }
-    assert!(SigningRoundRequest::decode(&e.into_writer()).is_err());
+    assert!(SigningRoundRequest::decode(&assemble(reversed)).is_err());
     let mut fs = fields(&bytes);
-    let children = fs.iter_mut().find(|(k, _)| *k == 9).unwrap();
-    let mut d = Decoder::new(&children.1);
-    let n = d.array().unwrap().unwrap();
-    let mut e = Encoder::new(Vec::new());
-    e.array(n).unwrap();
-    for i in 0..n {
-        let start = d.position();
-        d.skip().unwrap();
-        let b = &children.1[start..d.position()];
-        e.writer_mut().extend(if i == 0 {
-            add(b, 21, vec![0xf6])
-        } else {
-            b.to_vec()
-        });
-    }
-    children.1 = e.into_writer();
-    assert!(SigningRoundRequest::decode(&map(fs)).is_err());
+    assert_eq!(assemble(fs.clone()), bytes);
+    let child = fs.iter_mut().find(|(key, _)| *key == 9).unwrap();
+    let changed = add(&child.1[1..], 21, vec![1]);
+    child.1 = proto::varint(changed.len() as u64);
+    child.1.extend(changed);
+    assert!(SigningRoundRequest::decode(&assemble(fs)).is_err());
 }
 #[test]
 fn constructor_checks_identity_order_network_account_and_exact_child_hash() {
@@ -206,28 +180,19 @@ fn constructor_checks_identity_order_network_account_and_exact_child_hash() {
 #[test]
 fn request_hash_matches_exact_domain_and_deterministic_preimage_and_binds_authority() {
     let r = request();
-    let mut e = Encoder::new(Vec::new());
-    e.array(4)
-        .unwrap()
-        .bytes(r.operation_id().as_bytes())
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(r.account_commitment().as_bytes())
-        .unwrap()
-        .array(2)
-        .unwrap();
+    let mut preimage = Vec::new();
+    proto::field(&mut preimage, 1, r.operation_id().as_bytes());
+    preimage.extend([16, 2]);
+    proto::field(&mut preimage, 3, r.account_commitment().as_bytes());
     for c in r.children() {
-        e.array(3)
-            .unwrap()
-            .u32(c.ordinal())
-            .unwrap()
-            .bytes(c.request().request_id.as_bytes())
-            .unwrap()
-            .bytes(c.request().request_digest.as_bytes())
-            .unwrap();
+        let mut encoded = Vec::new();
+        if c.ordinal() != 0 {
+            encoded.extend([8, c.ordinal() as u8]);
+        }
+        proto::field(&mut encoded, 2, c.request().request_id.as_bytes());
+        proto::field(&mut encoded, 3, c.request().request_digest.as_bytes());
+        proto::field(&mut preimage, 4, &encoded);
     }
-    let preimage = e.into_writer();
     let mut h = Sha256::new();
     h.update(vault_protocol::hash_domains::INDEPENDENT_REQUEST);
     h.update(&preimage);
@@ -301,7 +266,7 @@ fn each_response_authority_header_rejects_an_isolated_substitution() {
             let last = field.1.len() - 1;
             field.1[last] ^= 1;
         }
-        let changed = map(changed);
+        let changed = assemble(changed);
         let before = fields(&original);
         let after = fields(&changed);
         assert_eq!(

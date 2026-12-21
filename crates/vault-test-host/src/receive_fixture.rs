@@ -91,7 +91,7 @@ fn fixture_for(
 fn fixture() -> Result<serde_json::Value> {
     fixture_for(
         NetworkId::Testnet,
-        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.pb"),
         include_bytes!("../../../fixtures/hash-domains-v1/native-vault/review.json"),
     )
 }

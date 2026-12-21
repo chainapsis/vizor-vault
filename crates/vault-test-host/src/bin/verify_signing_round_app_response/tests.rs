@@ -41,7 +41,7 @@ fn decoded_frames_reassemble_before_original_bound_verification() {
         })
     };
     let bytes =
-        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
+        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.pb")).unwrap();
     let response = SigningRoundResponse::decode(&bytes).unwrap();
     let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 400).unwrap();
     let frames = (0..encoder.fragment_count())

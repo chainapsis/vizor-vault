@@ -72,7 +72,7 @@ pub struct ComparisonRule {
 /// Static artifact/field contract used by generation and replay.
 pub const COMPARISON_RULES: &[ComparisonRule] = &[
     ComparisonRule {
-        artifact: "account-export.cbor",
+        artifact: "account-export.pb",
         field: "complete canonical bytes",
         class: ComparisonClass::ExactBytes,
         verifier: "canonical decode and account/network binding",
@@ -90,13 +90,13 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         verifier: "exact Compact transform of this capture's original",
     },
     ComparisonRule {
-        artifact: "rounds/*-request.cbor",
+        artifact: "rounds/*-request.pb",
         field: "complete canonical bytes and dependent digests",
         class: ComparisonClass::RandomizedBoundAndVerified,
         verifier: "independent identity, local member order and exact current capture bindings",
     },
     ComparisonRule {
-        artifact: "rounds/*-response.cbor",
+        artifact: "rounds/*-response.pb",
         field: "signing-RNG signatures and dependent bytes",
         class: ComparisonClass::RandomizedBoundAndVerified,
         verifier: "typed binding plus cryptographic signatures",
@@ -263,11 +263,11 @@ pub fn expected_relative_paths() -> Vec<String> {
         let base = format!("{}/{}", network_label(case.network), case.directory);
         for leaf in [
             "case.json",
-            "account-export.cbor",
+            "account-export.pb",
             "members/000-original.pczt",
             "members/000-signer.pczt",
-            "rounds/000-request.cbor",
-            "rounds/000-response.cbor",
+            "rounds/000-request.pb",
+            "rounds/000-response.pb",
             "rounds/000-review.json",
             "rounds/000-projection.json",
         ] {
@@ -277,8 +277,8 @@ pub fn expected_relative_paths() -> Vec<String> {
             for leaf in [
                 "members/001-original.pczt",
                 "members/001-signer.pczt",
-                "rounds/001-request.cbor",
-                "rounds/001-response.cbor",
+                "rounds/001-request.pb",
+                "rounds/001-response.pb",
                 "rounds/001-review.json",
                 "rounds/001-projection.json",
             ] {
@@ -354,8 +354,8 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         let relative = PathBuf::from(network_label(case.network)).join(case.directory);
         let left_case = left.join(&relative);
         let right_case = right.join(&relative);
-        let left_pairing_bytes = fs::read(left_case.join("account-export.cbor"))?;
-        let right_pairing_bytes = fs::read(right_case.join("account-export.cbor"))?;
+        let left_pairing_bytes = fs::read(left_case.join("account-export.pb"))?;
+        let right_pairing_bytes = fs::read(right_case.join("account-export.pb"))?;
         let Message::AccountExport(left_pairing) = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
             &left_pairing_bytes,
@@ -672,15 +672,15 @@ pub fn load_captured_case(root: &Path, case_name: &str) -> Result<CapturedCase> 
     let rounds = (0..count)
         .map(|index| {
             Ok(CapturedRound {
-                request: fs::read(base.join(format!("rounds/{index:03}-request.cbor")))?,
-                response: fs::read(base.join(format!("rounds/{index:03}-response.cbor")))?,
+                request: fs::read(base.join(format!("rounds/{index:03}-request.pb")))?,
+                response: fs::read(base.join(format!("rounds/{index:03}-response.pb")))?,
                 review: fs::read(base.join(format!("rounds/{index:03}-review.json")))?,
                 projection: fs::read(base.join(format!("rounds/{index:03}-projection.json")))?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(CapturedCase {
-        account_export: fs::read(base.join("account-export.cbor"))?,
+        account_export: fs::read(base.join("account-export.pb"))?,
         case_json: fs::read(base.join("case.json"))?,
         rounds,
     })
@@ -718,7 +718,7 @@ fn app_capture_root(packaging: bool) -> Result<PathBuf> {
 }
 
 fn pinned_app_capture(directory: &Path, packaging: bool) -> Result<PathBuf> {
-    let capture = directory.join("signing-round-app-authority-v1");
+    let capture = directory.join("signing-round-app-authority-protobuf-v1");
     let root = capture.join("originals");
     let pin = capture.join("inventory.sha256");
     if packaging && !path_exists(&capture) {
@@ -775,7 +775,7 @@ pub fn verify_captured_signing_round_response_at(
         "captured response round is outside the case"
     );
     let base = root.join("testnet").join(case.directory);
-    let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
+    let pairing_bytes = fs::read(base.join("account-export.pb"))?;
     let Message::AccountExport(pairing) = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
         &pairing_bytes,
@@ -798,7 +798,7 @@ pub fn verify_captured_signing_round_response_at(
     validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
     let context = SigningAccountContext::from_account_export(&pairing)?;
     let request = SigningRoundRequest::decode(&fs::read(
-        base.join(format!("rounds/{round_index:03}-request.cbor")),
+        base.join(format!("rounds/{round_index:03}-request.pb")),
     )?)?;
     let prepared = custody_rounds::prepare_request(
         &context,
@@ -1133,13 +1133,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn comparison_class_for_path(path: &str) -> Result<ComparisonClass> {
     let leaf = path.rsplit('/').next().context("artifact leaf")?;
     Ok(match leaf {
-        "account-export.cbor" => ComparisonClass::ExactBytes,
+        "account-export.pb" => ComparisonClass::ExactBytes,
         "case.json" | "SHA256SUMS" => ComparisonClass::RandomizedBoundAndVerified,
         value
             if value.ends_with("-original.pczt")
                 || value.ends_with("-signer.pczt")
-                || value.ends_with("-request.cbor")
-                || value.ends_with("-response.cbor")
+                || value.ends_with("-request.pb")
+                || value.ends_with("-response.pb")
                 || value.ends_with("-review.json")
                 || value.ends_with("-projection.json") =>
         {

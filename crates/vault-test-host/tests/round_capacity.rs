@@ -159,12 +159,12 @@ fn measure(
     println!(
         "orchard funding {orchard} notes={notes} recipients={recipients} orchard={} \
          ironwood={} compact={} envelope={envelope} frames420={mobile:?} frames882={wide} \
-         review_cbor={} member_json={} signatures={} response={} response_frames={} \
+         review_protobuf={} member_json={} signatures={} response={} response_frames={} \
          core_budget={low}",
         built.orchard_actions,
         built.ironwood_actions,
         built.signer_pczt.len(),
-        review.resource_usage.review_cbor_bytes,
+        review.resource_usage.review_protobuf_bytes,
         json.len(),
         member.required_signatures().len(),
         projection.canonical_bytes(),
@@ -176,7 +176,8 @@ fn measure(
         .filter(|output| output.role == OutputRole::ExternalPayment);
     assert_eq!(paid.count(), recipients);
     assert!(
-        review.resource_usage.review_cbor_bytes as usize <= signing_limits::MAX_REVIEW_CBOR_BYTES
+        review.resource_usage.review_protobuf_bytes as usize
+            <= signing_limits::MAX_REVIEW_PROTOBUF_BYTES
     );
     assert!(json.len() <= signing_limits::MEMBER_JSON_BYTES);
     (built, request)

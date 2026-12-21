@@ -20,7 +20,6 @@ fn profile() -> QrTransportProfile {
 fn admits_the_frozen_seventeen_input_transport_request() {
     let shape = profile().shape(20_786).unwrap();
     assert_eq!(shape.envelope_bytes, 20_786);
-    assert_eq!(shape.ur_payload_bytes, 20_786);
     assert_eq!(shape.primary_parts, 26);
     assert_eq!(shape.primary_cycle, Duration::from_millis(5_200));
 }
@@ -104,13 +103,13 @@ fn source_part_limit_is_checked_before_transport_use() {
 #[test]
 fn rejects_part_counts_that_cannot_enter_duration_arithmetic() {
     let permissive = QrTransportProfile {
-        fragment_data_bytes: 1,
+        fragment_data_bytes: 2,
         max_source_parts: usize::MAX,
         max_transport_bytes: usize::MAX,
         ..profile()
     };
     assert_eq!(
-        permissive.shape(u32::MAX as usize + 1),
+        permissive.shape((u32::MAX as usize + 1) * 2),
         Err(ResourcePolicyError::DurationOverflow)
     );
 }
@@ -183,4 +182,18 @@ fn scan_cap_must_fit_one_complete_cycle_and_startup_grace() {
             maximum: Duration::from_secs(10),
         })
     );
+}
+
+#[test]
+fn source_count_uses_whole_field_words_even_for_odd_payload_targets() {
+    let odd = QrTransportProfile {
+        fragment_data_bytes: 441,
+        ..profile()
+    };
+    assert_eq!(odd.shape(881).unwrap().primary_parts, 3);
+    let too_small = QrTransportProfile {
+        fragment_data_bytes: 1,
+        ..profile()
+    };
+    assert_eq!(too_small.shape(1), Err(ResourcePolicyError::EmptyFragment));
 }

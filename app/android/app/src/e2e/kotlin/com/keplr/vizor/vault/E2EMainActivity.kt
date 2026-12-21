@@ -1680,7 +1680,7 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             // The coordinator owns one export lease. Only ACCOUNT returns pairing
-            // CBOR. RECEIVE_ADDRESS returns the native display packet directly.
+            // PROTOBUF. RECEIVE_ADDRESS returns the native display packet directly.
             @Volatile private var activeExportKind = 0
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
                 val context = checkNotNull(nativeVault.walletContext())

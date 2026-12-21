@@ -572,9 +572,9 @@ def packaged_fixture_contract(app: Path) -> dict:
         if len(data) != entry["bytes"] or sha256_bytes(data) != entry["sha256"]:
             raise AdapterError("packaged fixture differs from the shared manifest")
     for case in EXPECTED_FIXTURE_CASES:
-        if f"{case}/account-pairing.cbor" in committed:
+        if f"{case}/account-pairing.pb" in committed:
             raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
-        if f"{case}/account-export.cbor" not in committed:
+        if f"{case}/account-export.pb" not in committed:
             raise AdapterError("semantic account export is absent from the shared manifest")
     counts = {}
     for case, round_index in sorted(
@@ -601,7 +601,7 @@ def packaged_fixture_contract(app: Path) -> dict:
             raise AdapterError("expected 18 PQ16 request frames")
         counts[case, round_index] = len(frames["frames"])
     account_export_sha256 = {
-        case: committed[f"{case}/account-export.cbor"]["sha256"]
+        case: committed[f"{case}/account-export.pb"]["sha256"]
         for case in EXPECTED_FIXTURE_CASES
     }
     return {"requestCounts": counts, "urTypes": ur_types,

@@ -79,7 +79,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
     let pairing_bytes = Message::AccountExport(pairing.clone()).encode()?;
     write_case_file(
         root,
-        &base.join("account-export.cbor"),
+        &base.join("account-export.pb"),
         &pairing_bytes,
         ComparisonClass::ExactBytes,
         descriptors,
@@ -181,14 +181,14 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         });
         write_case_file(
             root,
-            &base.join(format!("rounds/{round_index:03}-request.cbor")),
+            &base.join(format!("rounds/{round_index:03}-request.pb")),
             &request.encode()?,
             ComparisonClass::RandomizedBoundAndVerified,
             descriptors,
         )?;
         write_case_file(
             root,
-            &base.join(format!("rounds/{round_index:03}-response.cbor")),
+            &base.join(format!("rounds/{round_index:03}-response.pb")),
             completed.canonical_response(),
             ComparisonClass::RandomizedBoundAndVerified,
             descriptors,

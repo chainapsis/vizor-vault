@@ -5284,7 +5284,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads, "Hidden receive uses no extra protected read")
     let hiddenPlain = try XCTUnwrap(export(coordinator))
     let hiddenAccount = try TestAccountExport(XCTUnwrap(sessions.renderedPairings.last))
-    XCTAssertEqual(hiddenAccount.fieldCount, 6, "Plain hidden export has key21 and no key23")
+    XCTAssertEqual(hiddenAccount.fieldCount, 5, "Plain hidden export has key21 and no key23")
     XCTAssertNotEqual(hiddenAccount.seedFingerprint, baseAccount.seedFingerprint)
     XCTAssertNotEqual(hiddenAccount.accountCommitment, baseAccount.accountCommitment)
     XCTAssertNotEqual(hiddenAccount.displayName, baseAccount.displayName)
@@ -5800,9 +5800,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.renderedPairings.count, 2)
     XCTAssertEqual(sessions.renderedPairings[0], sessions.renderedPairings[1])
     let plainAccount = try TestAccountExport(sessions.renderedPairings[1])
-    XCTAssertEqual(sessions.renderedPairings[1].first, 0xa6, "Six keys: 2–6 and 21; no 22/23")
+    XCTAssertEqual(sessions.renderedPairings[1].first, 0x10, "The first field is the network")
     XCTAssertEqual(plainAccount.displayName, try store.selectedPresentation().name)
-    XCTAssertEqual(plainAccount.fieldCount, 6)
+    XCTAssertEqual(plainAccount.fieldCount, 5)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
     XCTAssertNil(display["quantumStorage"])
     XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
@@ -5841,30 +5841,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(account.seedFingerprint.count, 32)
     XCTAssertEqual(account.accountCommitment.count, 32)
 
-    XCTAssertEqual(pairingBytes.first, 0xa6)
-    XCTAssertEqual(account.fieldCount, 6)
+    XCTAssertEqual(pairingBytes.first, 0x10)
+    XCTAssertEqual(account.fieldCount, 5)
     XCTAssertEqual(account.displayName, try store.selectedPresentation().name)
-    // Preserve a separate five-key receiver fixture. Every mutation declares
-    // its actual entry count and keeps canonical key order except the duplicate.
     XCTAssertNoThrow(try TestAccountExport(account.identityBytes))
-    let nameField = pairingBytes.dropFirst(account.identityBytes.count)
-    var removedVersion = Data([0xa7, 1, 1])
-    removedVersion.append(pairingBytes.dropFirst())
-    XCTAssertThrowsError(try TestAccountExport(removedVersion))
-    var removedSoftware = Data([0xa7])
-    removedSoftware.append(account.identityBytes.dropFirst())
-    removedSoftware.append(contentsOf: [20, 0x83, 1, 0, 0])
-    removedSoftware.append(nameField)
-    XCTAssertThrowsError(try TestAccountExport(removedSoftware))
-    var duplicateName = Data([0xa7])
-    duplicateName.append(pairingBytes.dropFirst())
-    duplicateName.append(nameField)
-    XCTAssertThrowsError(try TestAccountExport(duplicateName))
-    for field in [UInt8(22), UInt8(23)] {
-      var forbiddenCapability = Data([0xa7])
-      forbiddenCapability.append(pairingBytes.dropFirst())
-      forbiddenCapability.append(contentsOf: [field, 0])
-      XCTAssertThrowsError(try TestAccountExport(forbiddenCapability))
+    let nameField = Data(pairingBytes.dropFirst(account.identityBytes.count))
+    let malformedAccounts: [Data] = [
+      Data([8, 1]) + pairingBytes,
+      Data([0x90, 0]) + Data(pairingBytes.dropFirst()),
+      account.identityBytes + Data([0xa2, 1, 1, 0]) + nameField,
+      pairingBytes + nameField,
+      pairingBytes + Data([0xb0, 1, 1]),
+      pairingBytes + Data([0xba, 1, 0]),
+    ]
+    for malformed in malformedAccounts {
+      XCTAssertThrowsError(try TestAccountExport(malformed))
     }
 
     let display = try XCTUnwrap(
@@ -5900,7 +5891,7 @@ final class VaultTests: XCTestCase {
     for retired in [
       ["op": "displayaccount", "account": pairingBytes.hex],
       ["op": "scanbegin", "account": pairingBytes.hex],
-      ["op": "open", "account": pairingBytes.hex, "request": fixture("request", "cbor").hex],
+      ["op": "open", "account": pairingBytes.hex, "request": fixture("request", "pb").hex],
     ] {
       XCTAssertEqual(nativeJSON(retired)["ok"] as? Bool, false)
     }
@@ -9799,68 +9790,40 @@ private enum TestPairingDecodeError: Error {
   case frameModuleAlphabet(index: Int, size: Int)
 }
 
-private struct TestCborReader {
+private struct TestProtobufReader {
   private let bytes: [UInt8]
   private(set) var offset = 0
 
   init(_ data: Data) { bytes = Array(data) }
 
-  mutating func array() throws -> Int { try value(major: 4) }
-  mutating func map() throws -> Int { try value(major: 5) }
-  mutating func unsigned() throws -> Int { try value(major: 0) }
-
-  mutating func data() throws -> Data {
-    let count = try value(major: 2)
-    guard count >= 0, offset <= bytes.count, count <= bytes.count - offset else {
-      throw TestPairingDecodeError.invalid
+  mutating func unsigned() throws -> Int {
+    var value = 0
+    for shift in stride(from: 0, through: 28, by: 7) {
+      guard offset < bytes.count else { throw TestPairingDecodeError.invalid }
+      let byte = bytes[offset]
+      offset += 1
+      guard shift != 28 || byte < 16, shift == 0 || byte != 0 else {
+        throw TestPairingDecodeError.invalid
+      }
+      value |= Int(byte & 127) << shift
+      if byte < 128 { return value }
     }
+    throw TestPairingDecodeError.invalid
+  }
+
+  mutating func data(_ field: Int) throws -> Data {
+    guard try unsigned() == field * 8 + 2 else { throw TestPairingDecodeError.invalid }
+    let count = try unsigned()
+    guard count <= bytes.count - offset else { throw TestPairingDecodeError.invalid }
     defer { offset += count }
     return Data(bytes[offset..<(offset + count)])
   }
 
-  mutating func string() throws -> String {
-    guard let value = String(data: try data(major: 3), encoding: .utf8) else {
+  mutating func string(_ field: Int) throws -> String {
+    guard let value = String(data: try data(field), encoding: .utf8) else {
       throw TestPairingDecodeError.invalid
     }
     return value
-  }
-
-  mutating func finish() throws {
-    guard offset == bytes.count else { throw TestPairingDecodeError.invalid }
-  }
-
-  private mutating func data(major: UInt8) throws -> Data {
-    let count = try value(major: major)
-    guard count >= 0, offset <= bytes.count, count <= bytes.count - offset else {
-      throw TestPairingDecodeError.invalid
-    }
-    defer { offset += count }
-    return Data(bytes[offset..<(offset + count)])
-  }
-
-  private mutating func value(major: UInt8) throws -> Int {
-    guard offset < bytes.count else { throw TestPairingDecodeError.invalid }
-    let head = bytes[offset]
-    offset += 1
-    guard head >> 5 == major else { throw TestPairingDecodeError.invalid }
-    let additional = head & 0x1f
-    if additional < 24 { return Int(additional) }
-    let count: Int
-    switch additional {
-    case 24: count = 1
-    case 25: count = 2
-    case 26: count = 4
-    case 27: count = 8
-    default: throw TestPairingDecodeError.invalid
-    }
-    guard offset <= bytes.count, count <= bytes.count - offset else {
-      throw TestPairingDecodeError.invalid
-    }
-    var value: UInt64 = 0
-    for byte in bytes[offset..<(offset + count)] { value = (value << 8) | UInt64(byte) }
-    offset += count
-    guard value <= UInt64(Int.max) else { throw TestPairingDecodeError.invalid }
-    return Int(value)
   }
 }
 
@@ -9873,38 +9836,25 @@ private struct TestAccountExport {
   let accountCommitment: Data
 
   init(_ bytes: Data) throws {
-    var reader = TestCborReader(bytes)
-    let fields = try reader.map()
-    fieldCount = fields
-    guard (5...8).contains(fields),
-          try reader.unsigned() == 2 else { throw TestPairingDecodeError.invalid }
+    var reader = TestProtobufReader(bytes)
+    guard try reader.unsigned() == 16 else { throw TestPairingDecodeError.invalid }
     network = try reader.unsigned()
-    guard [1, 2].contains(network),
-          try reader.unsigned() == 3, try reader.unsigned() == 0,
-          try reader.unsigned() == 4 else { throw TestPairingDecodeError.invalid }
-    seedFingerprint = try reader.data()
-    guard try reader.unsigned() == 5 else { throw TestPairingDecodeError.invalid }
-    let ufvk = try reader.string()
-    guard !ufvk.isEmpty, ufvk.utf8.count <= 1024,
-          try reader.unsigned() == 6 else { throw TestPairingDecodeError.invalid }
-    accountCommitment = try reader.data()
-    identityBytes = Data([0xa5]) + bytes.dropFirst().prefix(reader.offset - 1)
-    var name: String?
-    var lastKey = 6
-    for _ in 5..<fields {
-      let key = try reader.unsigned()
-      guard key > lastKey else { throw TestPairingDecodeError.invalid }
-      lastKey = key
-      switch key {
-      case 21:
-        let value = try reader.string()
-        guard !value.isEmpty, value.utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
-        name = value
-      default: throw TestPairingDecodeError.invalid
-      }
+    guard (1...2).contains(network) else { throw TestPairingDecodeError.invalid }
+    seedFingerprint = try reader.data(4)
+    let ufvk = try reader.string(5)
+    guard !ufvk.isEmpty, ufvk.utf8.count <= 1024 else { throw TestPairingDecodeError.invalid }
+    accountCommitment = try reader.data(6)
+    identityBytes = bytes.prefix(reader.offset)
+    if reader.offset < bytes.count {
+      let name = try reader.string(21)
+      guard !name.isEmpty, name.utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
+      displayName = name
+      fieldCount = 5
+    } else {
+      displayName = nil
+      fieldCount = 4
     }
-    displayName = name
-    try reader.finish()
+    guard reader.offset == bytes.count else { throw TestPairingDecodeError.invalid }
     guard seedFingerprint.count == 32, accountCommitment.count == 32 else {
       throw TestPairingDecodeError.invalid
     }
@@ -9921,7 +9871,7 @@ private enum TestPairingQr {
     return try JSONSerialization.data(withJSONObject: [
       "schema": "vault.ios-pairing-qr-evidence.v1",
       "syntheticOnly": true,
-      "expectedCbor": expected.hex,
+      "expectedProtobuf": expected.hex,
       "frames": frames,
     ], options: [.prettyPrinted, .sortedKeys])
   }

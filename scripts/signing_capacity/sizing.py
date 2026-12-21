@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 
-from transport import MOBILE, WIDE, fits, varint, width
+from transport import MOBILE, WIDE, fits, varint
 
 OPERATION = 64
 STATE = 8388608
-# Members and signatures equal the measured device maxima. The ordinary
-# response ceiling is the widest response those counts admit.
+# Retain all measured device maxima independently of serialization size.
 CHILDREN, PCZT, SIGNATURES = 64, 65536, 817
-ORDINARY_RESPONSE = 57570
+TOTAL_PCZT, ORDINARY_RESPONSE = 130843, 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
 COIN_PCZT = 8192
@@ -31,7 +30,7 @@ class Child:
         previous = (0, 0)
         sapling = 0
         for pool, index in self.actions:
-            width(index)
+            varint(index)
             if pool not in (1, 2, 3, 4, 5) or previous >= (pool, index):
                 raise ValueError("coordinate")
             previous = (pool, index)
@@ -39,22 +38,6 @@ class Child:
         if (self.scopes not in ((), (0,), (1,), (0, 1))
                 or bool(sapling) != bool(self.scopes) or len(self.scopes) > sapling):
             raise ValueError("scopes")
-
-
-def ordinary_sizes(children):
-    """Canonical SDK lengths, including oversize controls. Ordinals restart in each slice."""
-    header = width(len(children))
-    request = 74 + header
-    response = 144 + header
-    scopes = set()
-    for i, child in enumerate(children):
-        request += 73 + width(i) + width(child.size) + child.size
-        response += width(len(child.actions))
-        response += sum((7817 if pool == 5 else 68) + width(index) for pool, index in child.actions)
-        scopes.update(child.scopes)
-    if scopes:
-        response += 2 + 68 * len(scopes)
-    return request, response
 
 
 def wire_sizes(children):
@@ -85,11 +68,11 @@ def ordinary_fits(children, narrow=False):
     if sum(len(c.actions) for c in children) > SIGNATURES:
         return False
     coins = sum(pool == 5 for c in children for pool, _ in c.actions)
-    request, response = ordinary_sizes(children)
-    wire_request, wire_response = wire_sizes(children)
-    return (fits(request, WIDE) and fits(wire_request, MOBILE if narrow else WIDE)
+    request, response = wire_sizes(children)
+    return (sum(c.size for c in children) <= TOTAL_PCZT
+            and fits(request, MOBILE if narrow else WIDE)
             and coins <= PQ_INPUTS and (coins or response <= ORDINARY_RESPONSE)
-            and fits(response, WIDE) and fits(wire_response, WIDE))
+            and fits(response, WIDE))
 
 
 def coin_child(pczt, inputs, move=False):

@@ -61,7 +61,7 @@ fn response_limits_fixture_matches_rust() {
         "maximumPqInputs": policy::MAX_PQ_INPUTS,
         "maximumPqOutputs": policy::MAX_PQ_OUTPUTS,
         "maximumMemberJsonBytes": policy::MEMBER_JSON_BYTES,
-        "maximumReviewCborBytes": policy::MAX_REVIEW_CBOR_BYTES,
+        "maximumReviewProtobufBytes": policy::MAX_REVIEW_PROTOBUF_BYTES,
         "maximumSignerPcztBytes": vault_protocol::MAX_PCZT_BYTES,
         "maximumActionsPerPool": policy::MAX_ACTIONS_PER_POOL,
         "maximumTotalActions": policy::MAX_TOTAL_ACTIONS,

@@ -548,9 +548,9 @@ def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
             if len(data) != entry["bytes"] or sha_bytes(data) != entry["sha256"]:
                 raise AdapterError("installed fixture differs from the shared manifest")
     for case in EXPECTED_FIXTURE_CASES:
-        if f"{case}/account-pairing.cbor" in committed:
+        if f"{case}/account-pairing.pb" in committed:
             raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
-        if f"{case}/account-export.cbor" not in committed:
+        if f"{case}/account-export.pb" not in committed:
             raise AdapterError("semantic account export is absent from the shared manifest")
     return {"files": committed, "urTypes": ur_types}
 
@@ -605,8 +605,8 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     case, round_index = expected
     if not isinstance(value, dict) or set(value) != fields:
         raise AdapterError("Android signing-round case evidence shape changed")
-    request = apk_fixture(app_apk, case, round_index, "request.cbor")
-    response = apk_fixture(app_apk, case, round_index, "response.cbor")
+    request = apk_fixture(app_apk, case, round_index, "request.pb")
+    response = apk_fixture(app_apk, case, round_index, "response.pb")
     try:
         frame_manifest = json.loads(
             apk_fixture(app_apk, case, round_index, "request-frames.json"))
@@ -864,7 +864,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     # protocol identity or authority to sign/adopt an operation.
     require_sha(value.get("pairingSha256"), "captured account export digest")
     with zipfile.ZipFile(app_apk) as apk:
-        identity_fixtures = [apk.read(f"assets/signing-round-v1/{case}/account-export.cbor")
+        identity_fixtures = [apk.read(f"assets/signing-round-v1/{case}/account-export.pb")
                              for case, _ in EXPECTED_ROUNDS[invocation]]
     try:
         ACCOUNT_EVIDENCE["verify_pairing_evidence"](

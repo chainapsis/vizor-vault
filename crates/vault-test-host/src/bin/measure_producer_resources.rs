@@ -298,7 +298,7 @@ struct RoundGeometry {
     pczt_bytes: usize,
     total_actions: usize,
     required_signatures: usize,
-    sum_of_member_review_cbor_bytes: usize,
+    sum_of_member_review_protobuf_bytes: usize,
     fit: bool,
     failures: Vec<&'static str>,
 }
@@ -403,7 +403,7 @@ fn inspect_unified_rounds(root: &Path) -> Result<Value> {
             "companionReceiverAcceptance": "not_implemented",
             "nativePrefixLayoutAndCapacity": "not_implemented",
             "nativeAggregateApproval": "not_implemented",
-            "nativeCarrierAcceptance": "not_implemented; 192 KiB describes the rendered matrix carrier, not a CBOR admission bound",
+            "nativeCarrierAcceptance": "not_implemented; 192 KiB describes the rendered matrix carrier, not a PROTOBUF admission bound",
             "aggregateReviewBytes": "not_implemented; reported member review bytes are not an aggregate review encoding",
             "cameraOrOpticalClaim": false,
         },
@@ -582,7 +582,7 @@ fn inspect_unified_fixture(
                 "pcztBytes": measured.pczt_bytes,
                 "totalActions": measured.total_actions,
                 "requiredSignatures": measured.required_signatures,
-                "sumOfMemberReviewCborBytes": measured.sum_of_member_review_cbor_bytes,
+                "sumOfMemberReviewProtobufBytes": measured.sum_of_member_review_protobuf_bytes,
                 "aggregateReviewBytes": "not_implemented",
                 "request": {
                     "canonicalBytes": measured.request_bytes,
@@ -802,9 +802,9 @@ fn measure_round(
             *per_pool_actions.entry(count.pool as u8).or_default() += count.actions as usize;
         }
     }
-    let sum_of_member_review_cbor_bytes = nodes[start..end]
+    let sum_of_member_review_protobuf_bytes = nodes[start..end]
         .iter()
-        .map(|node| node.validated.review().resource_usage.review_cbor_bytes as usize)
+        .map(|node| node.validated.review().resource_usage.review_protobuf_bytes as usize)
         .sum::<usize>();
     let mut failures = Vec::new();
     if pczt_bytes > MAX_SIGNING_TOTAL_PCZT_BYTES {
@@ -850,7 +850,7 @@ fn measure_round(
         pczt_bytes,
         total_actions,
         required_signatures,
-        sum_of_member_review_cbor_bytes,
+        sum_of_member_review_protobuf_bytes,
         fit: failures.is_empty(),
         failures,
     })

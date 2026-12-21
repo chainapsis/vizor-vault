@@ -8,10 +8,10 @@ use vault_protocol::{
 };
 
 const PQ: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
+    "../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.pb"
 );
 const PAY: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
 );
 
 fn send(s: &mut Session, mut cmd: Value, event: &str) -> Value {

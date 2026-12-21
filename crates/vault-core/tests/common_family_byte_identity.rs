@@ -1,7 +1,3 @@
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -41,29 +37,26 @@ fn every_pinned_original_and_signer_pczt_keeps_exact_serialized_bytes() {
 }
 
 #[test]
-fn frozen_accounts_keep_bytes_and_former_chained_envelopes_are_rejected() {
+fn frozen_account_and_signing_envelopes_are_canonical_protobuf() {
     let root = workspace().join("fixtures/signing-round-v1");
     let mut paths = Vec::new();
-    collect(&root, "cbor", &mut paths);
+    collect(&root, "pb", &mut paths);
     paths.sort();
     assert_eq!(
         paths.len(),
-        44,
-        "eight accounts/manifests and fourteen request/response pairs"
+        36,
+        "eight accounts and fourteen request/response pairs"
     );
     for path in paths {
         let bytes = fs::read(&path).unwrap();
-        if path.file_name().unwrap() == "manifest.cbor" {
-            continue;
-        }
-        let kind = if path.file_name().unwrap() == "account-export.cbor" {
+        let kind = if path.file_name().unwrap() == "account-export.pb" {
             UrMessageType::Account
         } else if path
             .file_name()
             .unwrap()
             .to_str()
             .unwrap()
-            .ends_with("-request.cbor")
+            .ends_with("-request.pb")
         {
             UrMessageType::RoundRequest
         } else {
@@ -72,23 +65,10 @@ fn frozen_accounts_keep_bytes_and_former_chained_envelopes_are_rejected() {
                     .unwrap()
                     .to_str()
                     .unwrap()
-                    .ends_with("-response.cbor")
+                    .ends_with("-response.pb")
             );
             UrMessageType::RoundResponse
         };
-        if kind != UrMessageType::Account {
-            assert!(
-                Message::decode_for_ur_type(kind.as_str(), &bytes).is_err(),
-                "old chain authority must reject: {}",
-                path.display()
-            );
-            continue;
-        }
-        assert_eq!(
-            Message::decode_for_ur_type(kind.as_str(), &bytes),
-            Err(vault_protocol::Error::AccountCommitmentMismatch)
-        );
-        let bytes = current_account::encoded(&bytes);
         let decoded = Message::decode_for_ur_type(kind.as_str(), &bytes).unwrap();
         assert_eq!(decoded.encode().unwrap(), bytes, "{}", path.display());
     }

@@ -5,11 +5,6 @@ use vault_protocol::{
     UrReassembler, signing_round::SigningRoundRequest,
 };
 
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
-#[path = "support/retained_round_facts.rs"]
-mod retained;
-
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
     ("mainnet/base-independent-two-round", 2),
@@ -32,12 +27,10 @@ fn fixture_requests() -> Vec<SigningRoundRequest> {
             let bytes = fs::read(
                 fixture_root()
                     .join(case)
-                    .join(format!("rounds/{round:03}-request.cbor")),
+                    .join(format!("rounds/{round:03}-request.pb")),
             )
             .unwrap();
-            let mut id = [0x93; 32];
-            id[0] = requests.len() as u8;
-            requests.push(retained::request(&bytes, id));
+            requests.push(SigningRoundRequest::decode(&bytes).unwrap());
         }
     }
     assert_eq!(requests.len(), 14);
@@ -71,7 +64,7 @@ fn reassemble(fragments: &[String], start_ms: u64) -> SigningRoundRequest {
 }
 
 #[test]
-fn frozen_round_request_maps_reassemble_in_primary_and_reverse_order() {
+fn frozen_round_requests_reassemble_in_primary_and_reverse_order() {
     for request in fixture_requests() {
         let primary = fragments(&request, 800);
         assert_eq!(reassemble(&primary, 0), request);

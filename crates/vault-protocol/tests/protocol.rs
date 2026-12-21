@@ -52,46 +52,31 @@ fn receive_all(fragments: impl IntoIterator<Item = String>) -> Message {
 
 #[test]
 fn reject_removed_versions_and_text_frames_for_every_family() {
-    for (kind, new_key) in [
-        (UrMessageType::Account, 7),
-        (UrMessageType::RoundRequest, 11),
-        (UrMessageType::RoundResponse, 11),
-    ] {
-        for (version, expected) in [(2, Error::CborShape), (1, Error::CborShape)] {
-            let body = [0xa2, 1, version, new_key, 0];
-            assert_eq!(
-                Message::decode_for_ur_type(kind.as_str(), &body),
-                Err(expected.clone()),
-                "{kind:?} version {version}",
-            );
-            let legacy = format!("ur:{}/deadbeef", kind.as_str());
-            assert_eq!(
-                UrReassembler::new_for(kind).receive(&legacy, Duration::ZERO),
-                Err(Error::UnsupportedRequest)
-            );
+    for kind in UrMessageType::ALL {
+        for version in [1, 2] {
+            assert!(Message::decode_for_ur_type(kind.as_str(), &[8, version]).is_err());
         }
+        let legacy = format!("ur:{}/deadbeef", kind.as_str());
+        assert_eq!(
+            UrReassembler::new_for(kind).receive(&legacy, Duration::ZERO),
+            Err(Error::UnsupportedRequest)
+        );
     }
 }
 
 #[test]
-fn future_version_does_not_use_v1_child_schemas_but_requires_canonical_bounded_cbor() {
-    // Removed key 1 is refused before any unsupported body interpretation.
-    let future = [0xa3, 1, 2, 9, 0, 11, 0];
-    assert_eq!(
-        vault_protocol::signing_round::SigningRoundRequest::decode(&future),
-        Err(Error::CborShape),
-    );
-    for (body, expected) in [
-        (&[0xa2, 2, 0, 22, 0, 0][..], Error::TrailingCbor),
-        (&[0xb8, 2, 2, 0, 22, 0][..], Error::NonCanonicalCbor),
-        (&[0xa3, 2, 0, 22, 0, 22, 0][..], Error::NonCanonicalCbor),
-        (&[0xa2, 2, 0, 22, 0x9f, 0xff][..], Error::IndefiniteCbor),
-        (&[0xa2, 2, 0, 22, 0x98, 65][..], Error::ResourceLimit),
+fn only_canonical_bounded_protobuf_is_accepted() {
+    let valid = request(1, 16).encode().unwrap();
+    for replacement in [
+        vec![0x92, 0, 32],                // overlong tag
+        vec![18, 160, 0],                 // overlong length
+        vec![18, 255, 255, 255, 255, 15], // impossible length
+        vec![16, 32],                     // wrong wire type
+        vec![8, 2, 18, 32],               // unknown version field
     ] {
-        assert_eq!(
-            Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), body),
-            Err(expected),
-        );
+        let mut body = valid.clone();
+        body.splice(..2, replacement);
+        assert!(Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body).is_err());
     }
 }
 
@@ -495,15 +480,14 @@ fn malformed_frame_checksum_is_rejected() {
 fn closed_protobuf_schema_refuses_unknown_information_and_family_confusion() {
     use vault_protocol::{AccountExport, SeedFingerprint};
     fn with_information(mut body: Vec<u8>, information_key: u8) -> Vec<u8> {
-        assert!(body[0] >= 0xa0 && body[0] < 0xb7);
-        body[0] += 1;
-        let mut information = minicbor::Encoder::new(Vec::new());
-        information
-            .u8(information_key)
-            .unwrap()
-            .str("future non-authority diagnostic")
-            .unwrap();
-        body.extend(information.into_writer());
+        let information = vault_protocol::protobuf::encode(128, |w| {
+            w.bytes(
+                u32::from(information_key),
+                b"future non-authority diagnostic",
+            )
+        })
+        .unwrap();
+        body.extend_from_slice(&information);
         body
     }
     let request = round_messages::round(
@@ -516,9 +500,7 @@ fn closed_protobuf_schema_refuses_unknown_information_and_family_confusion() {
         .unwrap(),
     );
     let original = with_information(request.encode().unwrap(), 22);
-    let decoded = Message::decode_for_ur_type(request.ur_type(), &original).unwrap();
-    assert_eq!(decoded, request);
-    assert_ne!(decoded.encode().unwrap(), original);
+    assert!(Message::decode_for_ur_type(request.ur_type(), &original).is_err());
     assert!(
         UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &original, 128)
             .is_err()

@@ -29,15 +29,13 @@ use zcash_protocol::{consensus::TestNetwork, value::Zatoshis};
 
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 
 const NETWORK: NetworkId = NetworkId::Testnet;
 use vault_protocol::signing_limits::{self, ACCOUNTED_REVIEW_BYTES as REVIEW_BYTES};
 
 fn account() -> SigningAccountContext {
     let bytes = current_account::encoded(include_bytes!(
-        "../../../fixtures/sapling-viewing-account/testnet-account.cbor"
+        "../../../fixtures/sapling-viewing-account/testnet-account.pb"
     ));
     let Message::AccountExport(export) =
         Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap()
@@ -92,14 +90,14 @@ fn round(
     .unwrap()
 }
 
-// Canonical CBOR integer, length and count widths for these bounded samples.
-fn width(n: usize) -> usize {
-    match n {
-        0..=23 => 1,
-        24..=255 => 2,
-        256..=65535 => 3,
-        _ => 5,
-    }
+// These messages have one-byte field tags. The zero scalar is omitted,
+// except inside a packed repeated field where its varint occupies one byte.
+fn varint(n: usize) -> usize {
+    n.max(1).ilog2() as usize / 7 + 1
+}
+
+fn field(len: usize) -> usize {
+    1 + varint(len) + len
 }
 
 fn measure(
@@ -115,23 +113,16 @@ fn measure(
         .iter()
         .map(|c| c.request().pczt().len())
         .collect();
-    let expected = 74
-        + width(sizes.len())
-        + sizes
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| 73 + width(i) + width(p) + p)
-            .sum::<usize>();
-    assert_eq!(body.len(), expected);
     // Protobuf request fields are the operation, network, account and
     // length-delimited children. Ordinal zero is omitted.
-    let field = |len: usize| 1 + len.ilog2() as usize / 7 + 1 + len;
-    let wire = 70
+    let wire = 2 * field(32)
+        + 2
         + sizes
             .iter()
             .enumerate()
             .map(|(i, &p)| field(2 * usize::from(i != 0) + 2 * field(32) + field(p)))
             .sum::<usize>();
+    assert_eq!(body.len(), wire);
     let frames = [420, 882].map(|piece| {
         UrFragmentEncoder::for_signing_round_request(&decoded, piece)
             .unwrap()
@@ -150,7 +141,8 @@ fn measure(
     let mut facts = 0;
     let mut json = Vec::new();
     let mut counts = Vec::new();
-    let mut reply = 144 + width(sizes.len());
+    // Operation, network, account, request digest and aggregate review hash.
+    let mut reply = 4 * field(32) + 2;
     for (_, member) in prepared.members() {
         let spend = member.as_payment().unwrap();
         let f = spend.verified_facts();
@@ -167,14 +159,14 @@ fn measure(
         scopes.extend(member.sapling_scopes().unwrap());
         let coords = member.required_signatures();
         counts.push(coords.len());
-        reply += width(coords.len())
-            + coords
-                .iter()
-                .map(|c| 68 + width(c.action_index as usize))
-                .sum::<usize>();
+        // Packed pools and indices, then one signature per ordinary action.
+        let pools = field(coords.len());
+        let indices = field(coords.iter().map(|c| varint(c.action_index as usize)).sum());
+        reply += field(pools + indices + coords.len() * field(64));
     }
-    if !scopes.is_empty() {
-        reply += 2 + 68 * scopes.len();
+    for scope in &scopes {
+        let scope_bytes = 2 * usize::from(*scope == SaplingProofKeyScope::Internal);
+        reply += field(scope_bytes + field(64));
     }
     let projection = prepared
         .response_projection(signing_limits::RESPONSE_FRAGMENT_BYTES)
@@ -204,8 +196,7 @@ fn measure(
         Err(SigningRoundPrepareError::ResourceLimit)
     ));
     println!(
-        "{name} compact={sizes:?} canonical={} protobuf={wire} frames={frames:?} signatures={counts:?} scopes={} reply={reply} primary={} facts={facts} core_budget={lo} member_json={json:?}",
-        body.len(),
+        "{name} compact={sizes:?} protobuf={wire} frames={frames:?} signatures={counts:?} scopes={} reply={reply} primary={} facts={facts} core_budget={lo} member_json={json:?}",
         scopes.len(),
         projection.fragment_count()
     );

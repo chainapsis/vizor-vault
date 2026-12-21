@@ -24,7 +24,6 @@ pub struct QrTransportProfile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QrTransportShape {
     pub envelope_bytes: usize,
-    pub ur_payload_bytes: usize,
     pub primary_parts: usize,
     pub primary_cycle: Duration,
 }
@@ -93,9 +92,6 @@ impl QrTransportProfile {
         if envelope_bytes == 0 {
             return Err(ResourcePolicyError::EmptyPayload);
         }
-        if self.fragment_data_bytes == 0 {
-            return Err(ResourcePolicyError::EmptyFragment);
-        }
         if self.frame_interval.is_zero() {
             return Err(ResourcePolicyError::InvalidTransportProfile);
         }
@@ -105,9 +101,12 @@ impl QrTransportProfile {
                 maximum: self.max_transport_bytes,
             });
         }
-        // The v1 typed UR carries the canonical body directly.
-        let ur_payload_bytes = envelope_bytes;
-        let primary_parts = ur_payload_bytes.div_ceil(self.fragment_data_bytes);
+        // GF(2^16) shards contain complete two-byte words.
+        let width = self.fragment_data_bytes & !1;
+        if width == 0 {
+            return Err(ResourcePolicyError::EmptyFragment);
+        }
+        let primary_parts = envelope_bytes.div_ceil(width);
         if primary_parts > self.max_source_parts {
             return Err(ResourcePolicyError::SourcePartLimit {
                 required: primary_parts,
@@ -122,7 +121,6 @@ impl QrTransportProfile {
             .ok_or(ResourcePolicyError::DurationOverflow)?;
         Ok(QrTransportShape {
             envelope_bytes,
-            ur_payload_bytes,
             primary_parts,
             primary_cycle,
         })

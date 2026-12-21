@@ -70,9 +70,8 @@ fn old_array_envelopes_are_not_admitted_by_any_current_family() {
     ];
     for bytes in old_envelopes {
         for family in UrMessageType::ALL {
-            assert_eq!(
-                Message::decode_for_ur_type(family.as_str(), &bytes),
-                Err(Error::CborShape),
+            assert!(
+                Message::decode_for_ur_type(family.as_str(), &bytes).is_err(),
                 "{} accepted an old array envelope",
                 family.as_str(),
             );
@@ -103,14 +102,12 @@ fn typed_body_cannot_be_reinterpreted_as_another_family() {
 }
 
 #[test]
-fn each_typed_family_rejects_an_independent_version_change() {
+fn the_request_body_rejects_an_independent_version_field() {
     let mut body = signing_request().encode().unwrap();
-    assert_eq!(body[1], 2);
-    body[0] += 1;
-    body.splice(1..1, [1, 2]);
+    body.splice(..0, [8, 2]);
     assert_eq!(
         Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
-        Err(Error::CborShape),
+        Err(Error::InvalidProtobuf),
     );
 }
 

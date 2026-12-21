@@ -5,8 +5,8 @@ use vault_test_host::signing_round_verification_fixture::{
 
 #[test]
 fn packaged_native_accounts_preserve_canonical_bytes() {
-    let historical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
-    assert!(checksum_inventory(&historical).is_err());
+    let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
+    assert!(checksum_inventory(&canonical).is_ok());
     let source = tempfile::tempdir().unwrap();
     let root = source.path().join("capture");
     generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
@@ -19,11 +19,11 @@ fn packaged_native_accounts_preserve_canonical_bytes() {
         serde_json::from_slice(&fs::read(controls.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["cases"].as_array().unwrap().len(), 4);
     assert_eq!(
-        fs::read(controls.join("signer/valid-current-request/payload.cbor")).unwrap(),
+        fs::read(controls.join("signer/valid-current-request/payload.pb")).unwrap(),
         fs::read(
             output
                 .path()
-                .join("base-ordinary-ironwood/rounds/000-request.cbor")
+                .join("base-ordinary-ironwood/rounds/000-request.pb")
         )
         .unwrap()
     );
@@ -34,7 +34,7 @@ fn packaged_native_accounts_preserve_canonical_bytes() {
         .unwrap()
         .iter()
         .filter_map(|entry| entry["path"].as_str())
-        .filter(|path| path.ends_with("/account-export.cbor"))
+        .filter(|path| path.ends_with("/account-export.pb"))
         .collect::<Vec<_>>();
     assert_eq!(
         account_paths.len(),
@@ -43,13 +43,13 @@ fn packaged_native_accounts_preserve_canonical_bytes() {
     let ordinary_account = fs::read(
         output
             .path()
-            .join("base-ordinary-ironwood/account-export.cbor"),
+            .join("base-ordinary-ironwood/account-export.pb"),
     )
     .unwrap();
     for relative in [
-        "pq16/account-export.cbor",
-        "base-owned-sapling-ironwood/account-export.cbor",
-        "base-external-sapling-ironwood/account-export.cbor",
+        "pq16/account-export.pb",
+        "base-owned-sapling-ironwood/account-export.pb",
+        "base-external-sapling-ironwood/account-export.pb",
     ] {
         assert!(account_paths.contains(&relative));
         assert_eq!(

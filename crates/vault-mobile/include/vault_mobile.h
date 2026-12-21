@@ -1626,7 +1626,7 @@ uint32_t vault_custody_abort(VaultNativeToken token);
  * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 300-second deadline, native network epoch and viewing identity. Finish
- * returns canonical account CBOR (kind 1), or a fresh plain Orchard receive
+ * returns canonical account PROTOBUF (kind 1), or a fresh plain Orchard receive
  * address and the prepared PQ key-0 address, each with its matching local QR
  * matrix (kind 2). Kind 1 requires fresh account credential verification; kind
  * 2 uses viewing data only. This API accepts no seed,
@@ -1637,7 +1637,7 @@ VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
 /* Native QR renderer for the exact protocol-v1 account map; returns bounded
- * metadata and modules without publishing account CBOR through Dart. */
+ * metadata and modules without publishing account PROTOBUF through Dart. */
 VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical

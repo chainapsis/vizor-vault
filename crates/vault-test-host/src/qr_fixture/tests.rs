@@ -56,7 +56,7 @@ fn signing_round_qr_fixture_preserves_the_frozen_request() {
     assert_eq!(
         complete.unwrap().encode().unwrap(),
         include_bytes!(
-            "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
         )
     );
 }
@@ -77,7 +77,7 @@ fn companion_account_vectors_reproduce_both_public_accounts() {
     assert_eq!(cases.len(), 2);
     for (case, original) in cases.iter().zip([
         include_bytes!(
-            "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+            "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.pb"
         )
         .as_slice(),
         ACCOUNT,
@@ -150,11 +150,11 @@ fn native_corpus_request_fixtures_cover_all_eight_exact_inputs_and_reviews() {
         write_native_corpus_request_fixture(&destination, case)
             .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         assert_eq!(
-            fs::read(destination.join("account-export.cbor")).unwrap(),
+            fs::read(destination.join("account-export.pb")).unwrap(),
             case.account_export_bytes()
         );
         assert_eq!(
-            fs::read(destination.join("request.cbor")).unwrap(),
+            fs::read(destination.join("request.pb")).unwrap(),
             case.request_bytes()
         );
         assert_eq!(
@@ -211,7 +211,7 @@ fn native_corpus_response_fixtures_verify_authorization_and_exact_transport() {
         write_native_corpus_response_fixture(&destination, case, case.response_bytes())
             .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         assert_eq!(
-            fs::read(destination.join("response.cbor")).unwrap(),
+            fs::read(destination.join("response.pb")).unwrap(),
             case.response_bytes()
         );
         let frames = destination.join("response-qr/frames.json");
@@ -333,11 +333,11 @@ fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
         write_native_immediate_request_fixture(&destination, case)
             .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         assert_eq!(
-            fs::read(destination.join("request.cbor")).unwrap(),
+            fs::read(destination.join("request.pb")).unwrap(),
             case.request_bytes()
         );
         assert_eq!(
-            fs::read(destination.join("account-export.cbor")).unwrap(),
+            fs::read(destination.join("account-export.pb")).unwrap(),
             case.account_export_bytes().unwrap()
         );
         verify_native_immediate_account_frames(&destination.join("account-qr/frames.json"), case)
@@ -353,16 +353,16 @@ fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
             serde_json::from_slice(&fs::read(destination.join("request-qr/frames.json")).unwrap())
                 .unwrap();
         let expected_primary_frames = match case.input_count() {
-            // Independent framing adds 152 bytes to the pinned single PCZT.
+            // The single-child framing grows by two bytes when both length varints widen.
             3 => 22,
             17 => 105,
             count => panic!("unexpected Immediate input count: {count}"),
         };
         let expected_bytes = match case {
-            NativeImmediateCase::MainnetThree => 4_349,
-            NativeImmediateCase::TestnetThree => 4_348,
-            NativeImmediateCase::MainnetSeventeen => 20_827,
-            NativeImmediateCase::TestnetSeventeen => 20_826,
+            NativeImmediateCase::MainnetThree => 4_341,
+            NativeImmediateCase::TestnetThree => 4_340,
+            NativeImmediateCase::MainnetSeventeen => 20_821,
+            NativeImmediateCase::TestnetSeventeen => 20_820,
         };
         assert_eq!(case.request_bytes().len(), expected_bytes);
         assert_eq!(
@@ -461,7 +461,7 @@ fn native_immediate_response_fixtures_bind_case_signatures_and_transport() {
         write_native_immediate_response_fixture(&destination, case, case.response_bytes())
             .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         assert_eq!(
-            fs::read(destination.join("response.cbor")).unwrap(),
+            fs::read(destination.join("response.pb")).unwrap(),
             case.response_bytes()
         );
         verify_native_immediate_response_frames(
@@ -571,8 +571,7 @@ fn vault_request_frames_require_the_original_vault_account_request() {
 
 #[test]
 fn response_frames_require_exact_canonical_complete_response() {
-    let original =
-        include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/response.cbor");
+    let original = include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/response.pb");
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("frames.json");
     write_response_fixture(directory.path(), original).unwrap();
@@ -581,13 +580,13 @@ fn response_frames_require_exact_canonical_complete_response() {
         verify_response_frames(
             &path,
             include_bytes!(
-                "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/response.cbor"
+                "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/response.pb"
             )
         )
         .is_err()
     );
     assert!(verify_response_frames(&path, include_bytes!(
-        "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor"
+        "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.pb"
     )).is_err());
     assert!(verify_response_frames(&path, ACCOUNT).is_err());
     assert!(write_response_fixture(directory.path(), ACCOUNT).is_err());
@@ -637,7 +636,7 @@ fn account_frames_require_exact_context_and_complete_transport() {
 fn protected_vault_account_fixture_matches_native_primary_cycle() {
     let directory = tempfile::tempdir().unwrap();
     write_vault_account_context_fixture(directory.path()).unwrap();
-    let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
+    let expected = fs::read(directory.path().join("account-export.pb")).unwrap();
     let path = directory.path().join("frames.json");
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let frames = manifest["frames"].as_array().unwrap();
@@ -675,7 +674,7 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("frames.json");
     write_vault_account_context_fixture(directory.path()).unwrap();
-    let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
+    let expected = fs::read(directory.path().join("account-export.pb")).unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(manifest["maxFragmentDataBytes"], expected.len().div_ceil(2));
     assert_eq!(manifest["frames"].as_array().unwrap().len(), 2);
@@ -749,7 +748,7 @@ fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
     let directory = tempfile::tempdir().unwrap();
     write_vault_compiled_account_fixture(directory.path()).unwrap();
     assert_eq!(
-        fs::read(directory.path().join("compiled-account-export.cbor")).unwrap(),
+        fs::read(directory.path().join("compiled-account-export.pb")).unwrap(),
         Message::AccountExport(compiled).encode().unwrap()
     );
 }

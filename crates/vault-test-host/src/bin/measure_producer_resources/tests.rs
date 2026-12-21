@@ -58,12 +58,12 @@ fn retained_direct_fixture_preserves_counts_and_signature_comparison() {
 #[test]
 fn request_mode_measures_a_retained_current_request() {
     let request = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor",
+        "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.pb",
     );
     let bytes = fs::read(request).unwrap();
     let independent = vault_test_host::round_fixture::retained_public_request(&bytes);
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("request.cbor");
+    let path = temp.path().join("request.pb");
     fs::write(&path, independent.encode().unwrap()).unwrap();
     let report = inspect_request_file(&path, vault_protocol::UrMessageType::RoundRequest).unwrap();
     assert_eq!(
@@ -110,7 +110,7 @@ fn unified_rounds_flag_is_explicit_and_exclusive() {
     let error = parse_args_from([
         "--unified-rounds".to_owned(),
         "--request".to_owned(),
-        "request.cbor".to_owned(),
+        "request.pb".to_owned(),
     ])
     .unwrap_err();
     assert!(
@@ -126,7 +126,7 @@ fn unified_rounds_flag_is_explicit_and_exclusive() {
 #[test]
 fn retained_schedule_account_rejects_changed_source_bytes() {
     let mut source = *include_bytes!(
-        "../../../../../fixtures/approved-schedule-producer/direct-canonical/account-export.cbor"
+        "../../../../../fixtures/approved-schedule-producer/direct-canonical/account-export.pb"
     );
     let current = vault_test_host::round_fixture::approved_schedule_account(&source).unwrap();
     assert!(Message::decode_for_ur_type("vv-account", &current).is_ok());

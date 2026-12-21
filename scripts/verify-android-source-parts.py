@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "3665ba080b5c778ac3ece4b86b6391dd396fe1cd0ec4d13de5f4b9c6e2f579b2"
-REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
-REVIEW_ORACLE_SHA256 = "6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a"
-ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+MANIFEST_SHA256 = "adfcc041a80def21e0540ae48a28d0260ccf9234d52fa92c58174cf468e80c02"
+REQUEST_SHA256 = "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
+REVIEW_ORACLE_SHA256 = "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363"
+ACCOUNT_EXPORT_SHA256 = "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
+ACCOUNT_COMMITMENT = "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
 CASES = {
     "at-source-limit": (256, 258, "review", False),
     "over-source-limit": (257, 258, "transport_limit", True),
@@ -96,7 +96,7 @@ def verify_fixture(root):
             digest(read_regular(ACCOUNT_EXPORT, 2048)) != ACCOUNT_EXPORT_SHA256 or \
             manifest["accountCommitment"] != ACCOUNT_COMMITMENT or \
             manifest["memberCount"] != 39 or manifest["requiredSignatures"] != 94 or \
-            manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 66025 or \
+            manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 65963 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
     types = manifest["urTypes"]
@@ -107,7 +107,7 @@ def verify_fixture(root):
         "roundResponse": f"{namespace}-round-response",
     }:
         raise RuntimeError("Source-part QR family changed")
-    request = read_regular(root / "request.cbor", 128 * 1024)
+    request = read_regular(root / "request.pb", 128 * 1024)
     review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
             manifest["requestSha256"] != REQUEST_SHA256 or digest(review) != REVIEW_ORACLE_SHA256 or \
@@ -116,7 +116,7 @@ def verify_fixture(root):
     oracle = json.loads(review)
     if not isinstance(oracle, dict) or oracle.get("schema") != "seal.signing-round-review-oracle.v1" or \
             oracle.get("profile") != "signing_request" or oracle.get("purpose") != "payment" or \
-            oracle.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18" or \
+            oracle.get("reviewBinding") != "8d5260affd9e8234e171e3ca05dc5adbb73e212927f1bd9ebf7145f3e108249e" or \
             oracle.get("accountCommitment") != ACCOUNT_COMMITMENT or oracle.get("memberCount") != 39 or \
             len(oracle.get("members", [])) != 39 or \
             sum(len(item.get("requiredSignatures", [])) for item in oracle.get("members", [])) != 94:
@@ -124,7 +124,7 @@ def verify_fixture(root):
     records = manifest["cases"]
     if not isinstance(records, list) or [item.get("case") for item in records] != list(CASES):
         raise RuntimeError("Source-part fixture cases are missing, duplicated or reordered")
-    files = {"manifest.json": manifest_bytes, "request.cbor": request,
+    files = {"manifest.json": manifest_bytes, "request.pb": request,
              "expected-review-oracle.json": review}
     for item in records:
         name = item["case"]
@@ -253,7 +253,7 @@ def source_identity():
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
         "app/android", "app/lib", "app/assets", "crates",
         str(CAPTURE.relative_to(ROOT)), str(ACCOUNT_EXPORT.relative_to(ROOT)),
-        "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor",
+        "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml",
         "app/pubspec.lock", "scripts/verify-android-source-parts.py",
         "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",

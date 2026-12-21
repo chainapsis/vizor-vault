@@ -64,9 +64,9 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
     let fixture = build_vault_fixture()?;
     let signed = sign_vault_fixture(&fixture)?;
     let artifacts = [
-        ("account-export.cbor", signed.account_wire),
-        ("request.cbor", signed.request_wire),
-        ("response.cbor", signed.response_wire),
+        ("account-export.pb", signed.account_wire),
+        ("request.pb", signed.request_wire),
+        ("response.pb", signed.response_wire),
         ("base.pczt", fixture.base_pczt),
         ("proven.pczt", fixture.proven_pczt),
         (
@@ -120,11 +120,11 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
         crate::receive_fixture::fixture_for_network(network, &signed.account_wire, &review)?;
     let prefix = network_label(network);
     let artifacts = [
-        (format!("{prefix}-account-export.cbor"), signed.account_wire),
-        (format!("{prefix}-request.cbor"), signed.request_wire),
+        (format!("{prefix}-account-export.pb"), signed.account_wire),
+        (format!("{prefix}-request.pb"), signed.request_wire),
         (format!("{prefix}-request-frames.json"), frames),
         (format!("{prefix}-receive-addresses.json"), receive),
-        (format!("{prefix}-response.cbor"), signed.response_wire),
+        (format!("{prefix}-response.pb"), signed.response_wire),
         (format!("{prefix}-base.pczt"), fixture.base_pczt),
         (format!("{prefix}-proven.pczt"), fixture.proven_pczt),
         (format!("{prefix}-review.json"), review),
@@ -163,8 +163,8 @@ pub fn write_historical_testnet_manifest(destination: &Path) -> Result<()> {
     ensure!(!destination.exists(), "destination already exists");
     let root = Path::new("fixtures/native-vault");
     let names = [
-        "account-export.cbor",
-        "request.cbor",
+        "account-export.pb",
+        "request.pb",
         "request-frames.json",
         "receive-addresses.json",
     ];
@@ -209,15 +209,15 @@ mod tests {
     fn checked_in_mainnet_fixture_is_canonical_and_finalizes() {
         let account_bytes = include_bytes!(concat!(
             "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
-            "mainnet-account-export.cbor"
+            "mainnet-account-export.pb"
         ));
         let request_bytes = include_bytes!(concat!(
             "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
-            "mainnet-request.cbor"
+            "mainnet-request.pb"
         ));
         let response_bytes = include_bytes!(concat!(
             "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
-            "mainnet-response.cbor"
+            "mainnet-response.pb"
         ));
         let Message::AccountExport(account) = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
@@ -290,7 +290,7 @@ mod tests {
     fn checked_in_mainnet_transport_and_receive_catalog_reproduce() {
         let request = include_bytes!(concat!(
             "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
-            "mainnet-request.cbor"
+            "mainnet-request.pb"
         ));
         assert_eq!(
             request_frames(request).unwrap(),

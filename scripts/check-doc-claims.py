@@ -12,6 +12,7 @@ ARCH = "docs/ARCHITECTURE.md"
 SECURITY = "docs/SECURITY.md"
 PROTOCOL = "crates/vault-protocol/PROTOCOL.md"
 FIXTURES = "fixtures/README.md"
+BODY = "crates/vault-protocol/src/protobuf/body.rs"
 PQ = "crates/vault-protocol/src/pq_keys.rs"
 UR = "crates/vault-protocol/src/lib.rs"
 FRAME = "crates/vault-protocol/src/frame.rs"
@@ -79,7 +80,7 @@ def transport(root):
                 raise ValueError(f"{path}: incorrect {name}")
     require(read(root, EXPORT), EXPORT, "let end = PqKeyIndex::new(u32::from(ACCOUNT_QR_PQ_KEYS))",
             ".public_keys(PqKeyIndex::ZERO..end)?")
-    require(pq, PQ, "if count > MAX_PQ_KEYS as u64 { return Err(Error::ResourceLimit); }")
+    require(read(root, BODY), BODY, "let entries = r.repeated(4, MAX_PQ_KEYS)?;")
     constant(ur, UR, "DEFAULT_FRAGMENT_DATA_BYTES", "800")
     constant(ur, UR, "MAX_FRAGMENT_DATA_BYTES", "1536")
     require(read(root, PROTOCOL), PROTOCOL,

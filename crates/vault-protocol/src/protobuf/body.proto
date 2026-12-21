@@ -58,3 +58,28 @@ message ProofKey {
   uint32 scope = 1;
   bytes key = 2;
 }
+
+// Semantic hashing inputs. Prefix each canonical encoding with its exact
+// domain bytes from hash_domains.rs, including the terminating NUL.
+message AccountPreimage {
+  uint32 network = 1;
+  uint32 account_index = 2;
+  string canonical_ufvk = 3;
+}
+message RequestPreimage {
+  bytes request_id = 1;
+  uint32 network = 2;
+  bytes account_commitment = 3;
+  bytes pczt = 4;
+}
+message RoundPreimage {
+  bytes operation_id = 1;
+  uint32 network = 2;
+  bytes account_commitment = 3;
+  repeated ChildPreimage children = 4;
+}
+message ChildPreimage {
+  uint32 ordinal = 1;
+  bytes request_id = 2;
+  bytes request_digest = 3;
+}

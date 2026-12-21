@@ -47,8 +47,6 @@ use crate::fixture::{
     SYNTHETIC_VAULT_SEED, effect_hash, signer_view_bytes, synthetic_nu6_3_target_height,
 };
 
-use crate::retained_response_facts;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Sapling,
@@ -84,8 +82,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let prepared = prepare_request(&account, policy, request.clone(), product_limits())
         .map_err(debug_error)?;
     let review = prepared.review();
-    let response =
-        public_case_response(destination, &request, review.binding())?.encode_sensitive()?;
+    let response = Zeroizing::new(load_public_fixture(destination, "public-response.pb")?);
     let verified = verify_public_case_response(destination, &response)?;
     ensure!(
         verified.signature_count == 2 && verified.child_count == 1,
@@ -141,8 +138,8 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment())
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    // A single local-ordinal member has 152 bytes of independent framing.
-    ensure!(bytes.len() == signer.len() + 152, "Sapling request framing");
+    // A single local-ordinal member has two two-byte lengths and 140 bytes of other framing.
+    ensure!(bytes.len() == signer.len() + 144, "Sapling request framing");
     let expected_frames = bytes.len().div_ceil(200);
     ensure!(
         frames.len() == expected_frames,
@@ -176,10 +173,10 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     // Borrow the zeroizing response directly through publication; do not make
     // an ordinary Vec copy containing the scoped public proof keys.
     let entries = [
-        ("account-export.cbor", account_bytes.as_slice()),
+        ("account-export.pb", account_bytes.as_slice()),
         ("case.json", case_bytes.as_slice()),
-        ("rounds/000-request.cbor", bytes.as_slice()),
-        ("rounds/000-response.cbor", response.as_slice()),
+        ("rounds/000-request.pb", bytes.as_slice()),
+        ("rounds/000-response.pb", response.as_slice()),
         ("rounds/000-review.json", review_bytes.as_slice()),
         ("rounds/000-projection.json", projection_bytes.as_slice()),
         ("rounds/000-request-frames.json", frames_bytes.as_slice()),
@@ -768,7 +765,7 @@ fn measure_with_views(
         .map_err(debug_error)?;
     if let Some(root) = capture {
         std::fs::write(
-            root.join("public-response.cbor"),
+            root.join("public-response.pb"),
             completed.canonical_response(),
         )?;
     }
@@ -898,35 +895,10 @@ fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicy> {
 }
 
 fn public_case_request(destination: &str) -> Result<SigningRoundRequest> {
-    // Frozen public bytes are hash-checked before extracting transaction facts.
-    // No former request header is admitted by the product decoder.
-    Ok(crate::round_fixture::retained_public_request(
-        &load_public_fixture(destination, "round-request.cbor")?,
-    ))
-}
-
-fn public_case_response(
-    destination: &str,
-    request: &SigningRoundRequest,
-    binding: vault_core::signing_round_verification::SigningRoundReviewBinding,
-) -> Result<vault_protocol::signing_round::SigningRoundResponse> {
-    let bytes = Zeroizing::new(load_public_fixture(destination, "public-response.cbor")?);
-    let facts = retained_response_facts::structural_response(&bytes, request);
-    let keys = facts
-        .sapling_proof_keys()
-        .iter()
-        .map(|key| vault_protocol::ScopedSaplingProofKey::from_bytes(key.scope(), key.key_bytes()))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    // Retained signatures authenticate unchanged transaction effects. Only the
-    // current verifier supplies approval authority; the old review is discarded.
-    Ok(
-        vault_protocol::signing_round::SigningRoundResponse::new_with_sapling_proof_keys(
-            request,
-            vault_protocol::ReviewHash::new(*binding.as_bytes()),
-            facts.children().to_vec(),
-            keys,
-        )?,
-    )
+    Ok(SigningRoundRequest::decode(&load_public_fixture(
+        destination,
+        "round-request.pb",
+    )?)?)
 }
 
 pub fn verify_public_case_response(
@@ -1757,12 +1729,13 @@ mod tests {
         let original =
             Pczt::parse(&std::fs::read(root.join("orchard/original.pczt")).unwrap()).unwrap();
         assert_eq!(*original.orchard().value_sum(), (1_980_000, true));
-        let bytes = std::fs::read(root.join("orchard/public-response.cbor")).unwrap();
+        let bytes = std::fs::read(root.join("orchard/public-response.pb")).unwrap();
         let request = public_case_request("orchard").unwrap();
-        let response = retained_response_facts::structural_response(&bytes, &request);
+        let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
+        assert_eq!(response.operation_id(), request.operation_id());
         assert_eq!(response.children()[0].signatures().len(), 4);
         assert_eq!(response.sapling_proof_keys().len(), 2);
-        assert!(vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).is_err());
+
         // Pin the historical request's exact policy refusal independently of
         // the response helper, rather than accepting any unrelated error.
         let mut words = [0; 24];
@@ -1814,10 +1787,9 @@ mod tests {
                 product_limits(),
             )
             .unwrap();
-            let bytes = public_case_response(destination, &request, prepared.review().binding())
-                .unwrap()
-                .encode_sensitive()
-                .unwrap();
+            let bytes =
+                Zeroizing::new(load_public_fixture(destination, "public-response.pb").unwrap());
+            prepared.verify_response(&bytes).unwrap();
             let receipt = verify_public_case_response(destination, &bytes).unwrap();
             assert_eq!(receipt.child_count, 1);
             assert!(receipt.signature_count >= 2);
@@ -1846,13 +1818,6 @@ mod tests {
             assert!(
                 verify_public_case_response(destination, &response.encode_sensitive().unwrap())
                     .is_err()
-            );
-            assert!(
-                verify_public_case_response(
-                    destination,
-                    &load_public_fixture(destination, "public-response.cbor").unwrap()
-                )
-                .is_err()
             );
             if destination != "external-ironwood" {
                 assert_no_sapling_pgk(

@@ -841,7 +841,7 @@ fn current_review_budget(
                             .ok_or(SigningRoundPrepareError::Arithmetic)?,
                     )
                     .and_then(|n| {
-                        n.checked_add(m.review().resource_usage.review_cbor_bytes as usize)
+                        n.checked_add(m.review().resource_usage.review_protobuf_bytes as usize)
                     })
                     .ok_or(SigningRoundPrepareError::Arithmetic)?;
                 (count, bytes, m.required_signatures().len())

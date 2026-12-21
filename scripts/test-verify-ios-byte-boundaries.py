@@ -116,7 +116,7 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "4289c9f18640e1d138a9ed6638be2a8985afe457a398bde768d305fd1fbb4060")
+                         "a05d19f47f7943595f78d7b67d049da852f3bca26b6ab466d52a2177885de324")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],

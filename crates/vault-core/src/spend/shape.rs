@@ -939,20 +939,22 @@ mod tests {
             MAX_PCZT_BYTES, MAX_SIGNING_ENVELOPE_BYTES, MAX_SIGNING_TOTAL_PCZT_BYTES,
             signing_round_request_framing,
         };
-        // Two children under the PCZT limit fill the PCZT budget and the
-        // envelope together.
-        let largest = MAX_PCZT_BYTES - 1;
-        let rest = MAX_SIGNING_TOTAL_PCZT_BYTES - largest;
-        assert!(fits(&[bounded(largest), bounded(rest)]));
-        assert!(!fits(&[bounded(largest), bounded(rest + 1)]));
-        // A child at the PCZT limit takes a longer length head: the same total
-        // is within the PCZT budget but not the envelope.
-        let fill = MAX_SIGNING_ENVELOPE_BYTES
-            - MAX_PCZT_BYTES
-            - signing_round_request_framing(&[MAX_PCZT_BYTES, largest]);
-        assert!(fill + MAX_PCZT_BYTES < MAX_SIGNING_TOTAL_PCZT_BYTES);
-        assert!(fits(&[bounded(MAX_PCZT_BYTES), bounded(fill)]));
-        assert!(!fits(&[bounded(MAX_PCZT_BYTES), bounded(fill + 1)]));
+        // For two large children the aggregate PCZT budget binds before
+        // the envelope. A size of 65536 still uses a three-byte varint.
+        let rest = MAX_SIGNING_TOTAL_PCZT_BYTES - MAX_PCZT_BYTES;
+        let framing = signing_round_request_framing(&[MAX_PCZT_BYTES, rest]);
+        assert_eq!(framing, 224);
+        assert!(framing + MAX_SIGNING_TOTAL_PCZT_BYTES < MAX_SIGNING_ENVELOPE_BYTES);
+        assert!(fits(&[bounded(MAX_PCZT_BYTES), bounded(rest)]));
+        assert!(!fits(&[bounded(MAX_PCZT_BYTES), bounded(rest + 1)]));
+        // For three large children, filling the envelope leaves unused PCZT
+        // budget. Crossing it by one byte must still reject the request.
+        let part = MAX_SIGNING_TOTAL_PCZT_BYTES / 3;
+        let fill =
+            MAX_SIGNING_ENVELOPE_BYTES - 2 * part - signing_round_request_framing(&[part; 3]);
+        assert!(fill + 2 * part < MAX_SIGNING_TOTAL_PCZT_BYTES);
+        assert!(fits(&[bounded(part), bounded(part), bounded(fill)]));
+        assert!(!fits(&[bounded(part), bounded(part), bounded(fill + 1)]));
         // Sixty-four children carry framing two children do not.
         let members = vault_protocol::MAX_SIGNING_ROUND_MEMBERS;
         let each = MAX_SIGNING_TOTAL_PCZT_BYTES / members;

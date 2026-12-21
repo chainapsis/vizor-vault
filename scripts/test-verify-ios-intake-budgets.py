@@ -114,7 +114,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "cd7a77de45874811930ca722b4e0850fcc44ace3560a96ab3a4088624f5f46d3")
+                         "8b044e311b492ceee57768b80b1bb36dba0562623e57efb12c027afcdac7829d")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],
@@ -122,7 +122,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
                           "UrFragmentTooLarge(4097)"])
         self.assertEqual(manifest["limits"], {"cumulativeBridgeBytes": 1572864,
             "decodedAsciiBytes": 4096, "ingestAttempts": 1024, "uniqueFragments": 512})
-        request = (self.fixture / "request.cbor").read_bytes()
+        request = (self.fixture / "request.pb").read_bytes()
         self.assertEqual((len(request), hashlib.sha256(request).hexdigest()),
                          (manifest["requestBytes"], manifest["requestSha256"]))
         review = (self.fixture / "expected-review.json").read_bytes()

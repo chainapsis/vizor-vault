@@ -19,27 +19,27 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = '3665ba080b5c778ac3ece4b86b6391dd396fe1cd0ec4d13de5f4b9c6e2f579b2'
-REVIEW_ORACLE_SHA256 = '6de0d67fcaf5d77bcacaab02199ca0c310510d42911cda67d7a670e09c54583a'
+MANIFEST_SHA256 = 'adfcc041a80def21e0540ae48a28d0260ccf9234d52fa92c58174cf468e80c02'
+REVIEW_ORACLE_SHA256 = 'afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363'
 CASES = (('at-source-limit',
   256,
   258,
   148657,
-  'f63b43a5353ad5b24b105e8342c9d76915eef3470d0a409ab2cac3a57f7b78bd',
+  'dade2fb4657ea5d8aabb8a1eae1eeea1988b3ea2bf46c240128d53e460bda75f',
   'review',
   False),
  ('over-source-limit',
   257,
   258,
   149238,
-  'a49f770c1e3c0017717c913fbdf37b43d7a55beea21b5d5b13c1232dcde25e9c',
+  '059205d118220da44aa72e3e05e5750853d531dc0af09bc250419dca6a219fcc',
   'transport_limit',
   True),
  ('recovery-request',
   83,
   800,
   137375,
-  '74b9c09acfcb02e13f0f0ac4d4aed573a09f3ad18c4ddac248be7dfef186b19e',
+  'a49dead460807a4da141d81066920f9432bbc1b780ef565c40d67ea6733e1d87',
   'review',
   False))
 
@@ -83,7 +83,7 @@ def validate_fixture_root(root):
     inventory = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
     expected_inventory = [
         "at-source-limit/frames.json", "expected-review-oracle.json", "manifest.json",
-        "over-source-limit/frames.json", "recovery-request/frames.json", "request.cbor",
+        "over-source-limit/frames.json", "recovery-request/frames.json", "request.pb",
     ]
     if inventory != expected_inventory or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Source-part fixture inventory changed")
@@ -101,15 +101,15 @@ def validate_fixture_root(root):
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 256
-            or manifest.get("requestBytes") != 66025
-            or manifest.get("requestSha256") != "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
+            or manifest.get("requestBytes") != 65963
+            or manifest.get("requestSha256") != "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
             or manifest.get("sourceAccountExportSha256")
-            != "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-            or manifest.get("accountCommitment") != "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+            != "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
+            or manifest.get("accountCommitment") != "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
     if (not isinstance(ur_types, dict)
@@ -153,7 +153,7 @@ def validate_fixture_root(root):
                     or not frame.startswith("VQ:08011004")
                     or not 1 <= len(frame.encode("ascii")) <= 4096):
                 raise RuntimeError(f"Invalid public QR fragment for {name}")
-    request = regular_bytes(root / "request.cbor", 128 * 1024)
+    request = regular_bytes(root / "request.pb", 128 * 1024)
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review-oracle.json", 64 * 1024)
@@ -163,7 +163,7 @@ def validate_fixture_root(root):
     if (not isinstance(review, dict)
             or review.get("schema") != "seal.signing-round-review-oracle.v1"
             or review.get("profile") != "signing_request" or review.get("purpose") != "payment"
-            or review.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18"
+            or review.get("reviewBinding") != "8d5260affd9e8234e171e3ca05dc5adbb73e212927f1bd9ebf7145f3e108249e"
             or not isinstance(review.get("members"), list) or len(review["members"]) != 39
             or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
         raise RuntimeError("Invalid expected source-part review oracle")
@@ -212,8 +212,8 @@ def source_identity():
         ROOT / "scripts/signing-ui-ios.py",
     ]
     extra.extend([
-        ROOT / "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor",
-        ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor",
+        ROOT / "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb",
+        ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb",
         *sorted((ROOT / "fixtures/hash-domains-v1/source-part-boundary").rglob("*")),
     ])
     basic.update(hashes(extra, ROOT))

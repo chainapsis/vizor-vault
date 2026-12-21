@@ -38,7 +38,7 @@ pub(super) fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest
         .join(case);
     let read = |index| {
         vault_test_host::round_fixture::retained_public_request(
-            &std::fs::read(root.join(format!("rounds/{index:03}-request.cbor"))).unwrap(),
+            &std::fs::read(root.join(format!("rounds/{index:03}-request.pb"))).unwrap(),
         )
     };
     if case == "base-owned-transparent-two-round" {

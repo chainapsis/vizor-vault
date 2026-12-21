@@ -1258,26 +1258,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d97bbf43eb4f088f8ca469930cde17fa036207c9a5e02ccc5107c4e8b17c964"
 
 [[package]]
-name = "minicbor"
-version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7005aaf257a59ff4de471a9d5538ec868a21586534fff7f85dd97d4043a6139"
-dependencies = [
- "minicbor-derive",
-]
-
-[[package]]
-name = "minicbor-derive"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1154809406efdb7982841adb6311b3d095b46f78342dd646736122fe6b19e267"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1989,17 +1969,6 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"
-version = "1.0.109"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
-]
-
-[[package]]
-name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
@@ -2369,7 +2338,6 @@ name = "vault-core"
 version = "0.1.0"
 dependencies = [
  "blake2b_simd",
- "minicbor",
  "postcard",
  "secp256k1",
  "secrecy",
@@ -2426,7 +2394,6 @@ name = "vault-protocol"
 version = "0.1.0"
 dependencies = [
  "crc",
- "minicbor",
  "proptest",
  "sha2 0.10.9",
  "zeroize",
@@ -2461,7 +2428,6 @@ dependencies = [
  "bip39",
  "chacha20poly1305",
  "getrandom 0.4.3",
- "minicbor",
  "poly1305",
  "postcard",
  "proptest",
@@ -2502,7 +2468,6 @@ dependencies = [
  "hex",
  "incrementalmerkletree",
  "libc",
- "minicbor",
  "nonempty",
  "postcard",
  "qrcode",

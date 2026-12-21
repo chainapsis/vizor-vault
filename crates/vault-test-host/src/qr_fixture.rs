@@ -9,15 +9,15 @@ use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMes
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
 );
 const ACCOUNT: &[u8] =
-    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor");
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.pb");
 const CURRENT_ACCOUNT: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.pb"
 );
 const VAULT_REQUEST: &[u8] =
-    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor");
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
 const ACCOUNT_PRIMARY_FRAME_COUNT: usize = 2;
 const ACCOUNT_FRAME_INTERVAL_MS: usize = 500;
@@ -42,7 +42,7 @@ pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         include_bytes!(
-            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
         ),
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
         UrMessageType::RoundRequest,
@@ -66,7 +66,7 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
-        destination.join("compiled-account-export.cbor"),
+        destination.join("compiled-account-export.pb"),
         synthetic_vault_compiled_account()?.2,
     )?;
     Ok(())
@@ -95,7 +95,7 @@ pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
         "AccountExport",
         ACCOUNT_FRAME_INTERVAL_MS,
     )?;
-    fs::write(destination.join("account-export.cbor"), bytes)?;
+    fs::write(destination.join("account-export.pb"), bytes)?;
     Ok(())
 }
 
@@ -106,16 +106,16 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
     for (name, relative, frozen) in [
         (
             "ordinary-send",
-            "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor",
+            "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.pb",
             include_bytes!(
-                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.pb"
             )
             .as_slice(),
         ),
         (
             "native-vault",
-            "fixtures/native-vault/account-export.cbor",
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor").as_slice(),
+            "fixtures/native-vault/account-export.pb",
+            include_bytes!("../../../fixtures/native-vault/account-export.pb").as_slice(),
         ),
     ] {
         let bytes = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
@@ -163,7 +163,7 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
 pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
     let staged;
     let request = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.cbor"))?;
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.pb"))?;
         staged.as_slice()
     } else {
         VAULT_REQUEST
@@ -239,8 +239,8 @@ pub fn write_native_corpus_request_fixture(
     let source_manifest = case.source_manifest();
     create_fresh_directory(destination)?;
     fs::write(destination.join("source-manifest.json"), source_manifest)?;
-    fs::write(destination.join("account-export.cbor"), account_export)?;
-    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("account-export.pb"), account_export)?;
+    fs::write(destination.join("request.pb"), request)?;
     fs::write(destination.join("expected-review.json"), &review)?;
     write_message(
         &destination.join("account-qr"),
@@ -284,7 +284,7 @@ pub fn write_native_corpus_response_fixture(
 ) -> Result<()> {
     let signature_count = crate::native_producer_corpus::verify_case_response(case, response)?;
     create_fresh_directory(destination)?;
-    fs::write(destination.join("response.cbor"), response)?;
+    fs::write(destination.join("response.pb"), response)?;
     let qr = destination.join("response-qr");
     write_message(
         &qr,
@@ -361,8 +361,8 @@ pub fn write_native_immediate_request_fixture(
         destination.join("cases.json"),
         crate::native_immediate_corpus::cases_bytes(),
     )?;
-    fs::write(destination.join("account-export.cbor"), &account_export)?;
-    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("account-export.pb"), &account_export)?;
+    fs::write(destination.join("request.pb"), request)?;
     fs::write(destination.join("expected-review.json"), &review)?;
     write_message(
         &destination.join("account-qr"),
@@ -453,7 +453,7 @@ pub fn write_native_immediate_response_fixture(
 ) -> Result<()> {
     let signature_count = crate::native_immediate_corpus::verify_case_response(case, response)?;
     create_fresh_directory(destination)?;
-    fs::write(destination.join("response.cbor"), response)?;
+    fs::write(destination.join("response.pb"), response)?;
     let qr = destination.join("response-qr");
     write_message(
         &qr,
@@ -609,7 +609,7 @@ pub fn verify_vault_account_context_frames(path: &Path, expected: &[u8]) -> Resu
     let known = synthetic_vault_account_context()?;
     ensure!(
         expected == known,
-        "expected account CBOR differs from the public entropy-zero protected-vault context"
+        "expected account PROTOBUF differs from the public entropy-zero protected-vault context"
     );
     verify_account_export_frames(path, &known)
 }
@@ -672,7 +672,7 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
     let staged;
     let canonical = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        staged = fs::read(Path::new(&root).join("fixtures/native-vault/account-export.cbor"))?;
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/account-export.pb"))?;
         staged.as_slice()
     } else {
         CURRENT_ACCOUNT
@@ -887,7 +887,7 @@ fn verify_frames(
     }
     ensure!(complete, "QR did not complete");
     println!(
-        "Verified QR frames against the exact original public CBOR; companion and camera remain unverified."
+        "Verified QR frames against the exact original public PROTOBUF; companion and camera remain unverified."
     );
     Ok(())
 }

@@ -94,7 +94,7 @@ if accountCaptures {
     fatalError("Creation account QR pixels do not match their frame indices")
   }
   // Every sample matched an exact fragment, including its sequence/total.
-  // Supply one ordered cycle to the unchanged canonical-CBOR verifier.
+  // Supply one ordered cycle to the unchanged canonical-PROTOBUF verifier.
   let samples = decoded
   decoded = expectedCaptures.map { fragment in
     samples.first(where: { $0 == fragment })!.lowercased()

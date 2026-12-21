@@ -30,15 +30,11 @@ def measure(call):
 
 
 def ordinary(children):
-    sizes = vectors.ordinary_lengths(children)
-    if sizes != model.ordinary_sizes(children):
-        raise AssertionError("ordinary CBOR")
     wire = vectors.wire_lengths(children)
     if wire != model.wire_sizes(children):
         raise AssertionError("Protobuf body")
     return dict(members=len(children), compactBytes=sum(c.size for c in children),
                 signatures=sum(len(c.actions) for c in children),
-                canonicalRequest=sizes[0], canonicalResponse=sizes[1],
                 request=wire[0], response=wire[1],
                 narrow=model.ordinary_fits(children, True), wide=model.ordinary_fits(children))
 
@@ -59,7 +55,7 @@ def payment(n, linked=False):
     row = ordinary(children)
     request, response = row["request"], row["response"]
     if row["wide"]:
-        s = qr.response_schedule(row["canonicalResponse"])
+        s = qr.response_schedule(response)
         max_frame = s.largest(response)
         row.update(wideParts=qr.request_schedule(request, qr.WIDE).primary,
                    responseParts=s.primary, responseShards=s.k, maxFrameBytes=max_frame,
@@ -125,7 +121,7 @@ def main():
         "operation64": measure(worst_intervals),
         "sweep": qr.sweep(),
         "samples": {size: qr.response_schedule(size).sample()
-                    for size in (882, 883, 56448, 56449, 57570, 125234, 131072)},
+                    for size in (882, 883, 56448, 56449, 57570, 125218, 131072)},
     }
     report["elapsedNs"] = time.perf_counter_ns() - started
     print(json.dumps(report, indent=2, sort_keys=True))

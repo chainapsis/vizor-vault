@@ -4,12 +4,8 @@
 use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
     NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest, UrMessageType,
-    logical_manifest::LogicalOperationId,
-    sensitive::{CountingWriter, SensitiveWriter},
-    signing_limits, validate_action_signatures,
+    logical_manifest::LogicalOperationId, protobuf, signing_limits, validate_action_signatures,
 };
-use minicbor::Encoder;
-use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, time::Duration};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -281,7 +277,7 @@ impl SigningRoundRequest {
             bytes,
         )? {
             crate::Message::SigningRoundRequest(value) => Ok(*value),
-            _ => Err(Error::CborShape),
+            _ => Err(Error::InvalidProtobuf),
         }
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
@@ -289,10 +285,9 @@ impl SigningRoundRequest {
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
-        let len = self.checked_body_len()?;
-        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
-        encode_request_body(&mut e, self)?;
-        e.into_writer().finish().map_err(|_| Error::CborEncode)
+        protobuf::encode(crate::MAX_SIGNING_ENVELOPE_BYTES, |w| {
+            protobuf::request(w, self)
+        })
     }
     pub(super) fn validate_for_encode(&self) -> Result<(), Error> {
         validate_request_shape(self.network, self.account_commitment, &self.children)?;
@@ -308,11 +303,9 @@ impl SigningRoundRequest {
         Ok(())
     }
     // Construction has already validated the children and computed the digest.
-    // Count the actual map without allocating a second copy of every PCZT.
+    // Count the actual message without allocating a second copy of every PCZT.
     fn checked_body_len(&self) -> Result<usize, Error> {
-        let mut counter = Encoder::new(CountingWriter::default());
-        encode_request_body(&mut counter, self)?;
-        let len = counter.into_writer().len();
+        let len = protobuf::encoded_len(|w| protobuf::request(w, self))?;
         if len > UrMessageType::RoundRequest.admission().envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
@@ -434,13 +427,9 @@ impl SigningRoundResponse {
     }
     /// Set has_bonsai only for a locally verified request requiring Bonsai signatures.
     pub fn decode_for_pending(bytes: &[u8], has_bonsai: bool) -> Result<Self, Error> {
-        match crate::map_codec::decode_pending(
-            crate::UrMessageType::RoundResponse,
-            bytes,
-            has_bonsai,
-        )? {
+        match protobuf::decode_pending(crate::UrMessageType::RoundResponse, bytes, has_bonsai)? {
             crate::Message::SigningRoundResponse(value) => Ok(*value),
-            _ => Err(Error::CborShape),
+            _ => Err(Error::InvalidProtobuf),
         }
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
@@ -451,15 +440,10 @@ impl SigningRoundResponse {
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         validate_response_shape(self)?;
-        let len = self.checked_body_len()?;
-        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
-        encode_response_parts(&mut e, self)?;
-        e.into_writer().finish().map_err(|_| Error::CborEncode)
+        protobuf::encode(self.limit().bytes, |w| protobuf::response(w, self))
     }
     fn checked_body_len(&self) -> Result<usize, Error> {
-        let mut count = Encoder::new(CountingWriter::default());
-        encode_response_parts(&mut count, self)?;
-        let len = count.into_writer().len();
+        let len = protobuf::encoded_len(|w| protobuf::response(w, self))?;
         if len > self.limit().bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
@@ -551,68 +535,23 @@ fn compute_request_digest(
     account: AccountCommitment,
     children: &[SigningRoundRequestChild],
 ) -> Result<SigningRoundDigest, Error> {
-    let mut count = Encoder::new(CountingWriter::default());
-    encode_request_preimage(&mut count, operation_id, network, account, children)?;
-    let mut e = Encoder::new(SensitiveWriter::try_with_capacity(
-        count.into_writer().len(),
-    )?);
-    encode_request_preimage(&mut e, operation_id, network, account, children)?;
-    let bytes = e.into_writer().finish().map_err(|_| Error::CborEncode)?;
-    let mut hash = Sha256::new();
-    hash.update(crate::hash_domains::INDEPENDENT_REQUEST);
-    hash.update(&bytes);
-    Ok(SigningRoundDigest::new(hash.finalize().into()))
-}
-
-fn encode_request_preimage<W: minicbor::encode::Write>(
-    e: &mut Encoder<W>,
-    operation_id: LogicalOperationId,
-    network: NetworkId,
-    account: AccountCommitment,
-    children: &[SigningRoundRequestChild],
-) -> Result<(), Error> {
-    e.array(4)
-        .and_then(|e| e.bytes(operation_id.as_bytes()))
-        .and_then(|e| e.u8(network as u8))
-        .and_then(|e| e.bytes(account.as_bytes()))
-        .and_then(|e| e.array(children.len() as u64))
-        .map_err(|_| Error::CborEncode)?;
-    for child in children {
-        e.array(3)
-            .and_then(|e| e.u32(child.ordinal))
-            .and_then(|e| e.bytes(child.request.request_id.as_bytes()))
-            .and_then(|e| e.bytes(child.request.request_digest.as_bytes()))
-            .map_err(|_| Error::CborEncode)?;
-    }
-    Ok(())
-}
-pub(crate) fn encode_request_body<W: minicbor::encode::Write>(
-    e: &mut Encoder<W>,
-    r: &SigningRoundRequest,
-) -> Result<(), Error> {
-    e.map(4)
-        .and_then(|e| e.u8(2))
-        .and_then(|e| e.bytes(r.operation_id.as_bytes()))
-        .and_then(|e| e.u8(3))
-        .and_then(|e| e.u8(r.network as u8))
-        .and_then(|e| e.u8(4))
-        .and_then(|e| e.bytes(r.account_commitment.as_bytes()))
-        .and_then(|e| e.u8(9))
-        .and_then(|e| e.array(r.children.len() as u64))
-        .map_err(|_| Error::CborEncode)?;
-    for child in &r.children {
-        e.map(4)
-            .and_then(|e| e.u8(1))
-            .and_then(|e| e.u32(child.ordinal))
-            .and_then(|e| e.u8(2))
-            .and_then(|e| e.bytes(child.request.request_id.as_bytes()))
-            .and_then(|e| e.u8(3))
-            .and_then(|e| e.bytes(child.request.pczt()))
-            .and_then(|e| e.u8(4))
-            .and_then(|e| e.bytes(child.request.request_digest.as_bytes()))
-            .map_err(|_| Error::CborEncode)?;
-    }
-    Ok(())
+    let bytes = protobuf::encode(crate::MAX_SIGNING_ENVELOPE_BYTES, |w| {
+        w.bytes(1, operation_id.as_bytes())?;
+        w.number(2, network as u32)?;
+        w.bytes(3, account.as_bytes())?;
+        for child in children {
+            w.nested(4, |w| {
+                w.number(1, child.ordinal)?;
+                w.bytes(2, child.request.request_id.as_bytes())?;
+                w.bytes(3, child.request.request_digest.as_bytes())
+            })?;
+        }
+        Ok(())
+    })?;
+    Ok(SigningRoundDigest::new(crate::domain_hash(
+        crate::hash_domains::INDEPENDENT_REQUEST,
+        &bytes,
+    )))
 }
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidSigningRound(reason)
@@ -662,45 +601,6 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
         .any(|pair| pair[0].scope() >= pair[1].scope())
     {
         return Err(invalid("Sapling proof-key order"));
-    }
-    Ok(())
-}
-
-pub(crate) fn encode_response_parts<W: minicbor::encode::Write>(
-    e: &mut Encoder<W>,
-    r: &SigningRoundResponse,
-) -> Result<(), Error> {
-    e.map(if r.sapling_proof_keys.is_empty() {
-        6
-    } else {
-        7
-    })
-    .and_then(|e| e.u8(2))
-    .and_then(|e| e.bytes(r.operation_id.as_bytes()))
-    .and_then(|e| e.u8(3))
-    .and_then(|e| e.u8(r.network as u8))
-    .and_then(|e| e.u8(4))
-    .and_then(|e| e.bytes(r.account_commitment.as_bytes()))
-    .and_then(|e| e.u8(7))
-    .and_then(|e| e.bytes(r.round_digest.as_bytes()))
-    .and_then(|e| e.u8(8))
-    .and_then(|e| e.bytes(r.aggregate_review_hash.as_bytes()))
-    .and_then(|e| e.u8(10))
-    .and_then(|e| e.array(r.children.len() as u64))
-    .map_err(|_| Error::CborEncode)?;
-    for child in &r.children {
-        crate::map_codec::signatures(e, &child.signatures)?;
-    }
-    if !r.sapling_proof_keys.is_empty() {
-        e.u8(11)
-            .and_then(|e| e.array(r.sapling_proof_keys.len() as u64))
-            .map_err(|_| Error::CborEncode)?;
-        for key in &r.sapling_proof_keys {
-            e.array(2)
-                .and_then(|e| e.u8(key.scope() as u8))
-                .and_then(|e| e.bytes(key.key_bytes()))
-                .map_err(|_| Error::CborEncode)?;
-        }
     }
     Ok(())
 }

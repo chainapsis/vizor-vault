@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 #[path = "vault_ur_peer/parity.rs"]
 mod parity;
 const PAY: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
 );
 const N: NetworkId = NetworkId::Testnet;
 const SIZE: usize = RESPONSE_FRAGMENT_BYTES;
@@ -164,7 +164,7 @@ impl Peer {
                         SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
                     )
                     .map_err(|_| REVIEW)?;
-                let expected=SigningRoundResponse::decode(include_bytes!("../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor")).map_err(|_|DENY)?;
+                let expected=SigningRoundResponse::decode(include_bytes!("../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.pb")).map_err(|_|DENY)?;
                 if self.case != "pay-one" {
                     if p.review().total_leaving_zat() != 100_000 + p.review().fee_zat()
                         || p.review().verified_intermediates().len()

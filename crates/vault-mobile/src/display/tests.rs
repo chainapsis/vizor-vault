@@ -7,7 +7,7 @@ use vault_store::{
     native_vault::VaultDraft, native_vault::WORD_COUNT, passphrase::NativePassphrase,
 };
 
-const ACCOUNT: &[u8] = include_bytes!("../../../../fixtures/native-vault/account-export.cbor");
+const ACCOUNT: &[u8] = include_bytes!("../../../../fixtures/native-vault/account-export.pb");
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -312,7 +312,7 @@ fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
         signing_round::{SigningRoundRequest, SigningRoundResponseItem},
     };
     let request = SigningRoundRequest::decode(include_bytes!(
-        "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
+        "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.pb"
     ))
     .unwrap();
     let (pool, length) = if bonsai {
@@ -535,25 +535,27 @@ fn maximum_ordinary_response_plays_through_the_last_repair_slot() {
     let response =
         signing_round_capacity_fixture(SigningRoundCapacityShape::MaximumResponse).response;
     let geometry = signing_round_response_geometry(&response).unwrap();
-    assert_eq!(geometry.canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT.bytes);
-    assert_eq!(geometry.fragment_count, 66);
+    // 64 members and 817 action signatures now fit the coarser cycle too.
+    assert_eq!(geometry.canonical_bytes, 56_280);
+    assert!(geometry.canonical_bytes <= SIGNING_ROUND_RESPONSE_LIMIT.bytes);
+    assert_eq!(geometry.fragment_count, 64);
     assert!(geometry.max_side <= MAX_SIDE);
     let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
-    assert_eq!(schedule.coarser_frame_counts().count(), 0);
-    assert_eq!(schedule.repair_frame_count(), 66);
-    for slot in [0, 65, 66, 131] {
+    assert!(schedule.coarser_frame_counts().eq([128]));
+    assert_eq!(schedule.repair_frame_count(), 64);
+    for slot in [0, 63, 64, 127, 128, 255, 256, 383] {
         let frame = signing_round_response_frame(&response, geometry, slot).unwrap();
         assert!(frame.side <= geometry.max_side);
     }
-    assert!(signing_round_response_frame(&response, geometry, 132).is_err());
+    assert!(signing_round_response_frame(&response, geometry, 384).is_err());
 }
 
 #[test]
 fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
     for (shape, expected_bytes, expected_frames) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 8),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 8),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 9),
+        (SigningRoundCapacityShape::LowIndices, 6_946, 8),
+        (SigningRoundCapacityShape::HighIndices, 7_042, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_330, 9),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -646,7 +648,7 @@ fn export_public_account_qr_artifacts() {
         })
         .unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
-        std::fs::write(output.join(format!("{name}-account.cbor")), &bytes).unwrap();
+        std::fs::write(output.join(format!("{name}-account.pb")), &bytes).unwrap();
         std::fs::write(
             output.join(format!("{name}-account-display.json")),
             &display,
@@ -659,8 +661,8 @@ fn export_public_account_qr_artifacts() {
                 NetworkId::Testnet => "testnet",
             },
             "canonicalUfvk": account.canonical_ufvk.as_str(),
-            "canonicalCborHex": hex::encode(&bytes),
-            "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
+            "canonicalProtobufHex": hex::encode(&bytes),
+            "canonicalProtobufSha256": hex::encode(Sha256::digest(&bytes)),
             "canonicalBytes": bytes.len(),
             "displayBytes": display.len(),
             "frameCounts": ACCOUNT_DENSITY_FRAME_COUNTS,
@@ -742,20 +744,20 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
         let bytes = message.encode().unwrap();
         let source: &[u8] = match network {
             NetworkId::Mainnet => {
-                include_bytes!("../../../../fixtures/sapling-viewing-account/mainnet-account.cbor")
+                include_bytes!("../../../../fixtures/sapling-viewing-account/mainnet-account.pb")
             }
             NetworkId::Testnet => {
-                include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-account.cbor")
+                include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-account.pb")
             }
         };
         assert_eq!(
             hex::encode(Sha256::digest(source)),
             match network {
                 NetworkId::Mainnet => {
-                    "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+                    "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
                 }
                 NetworkId::Testnet => {
-                    "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+                    "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
                 }
             },
             "public Orchard+Sapling+transparent account vector changed",
@@ -776,23 +778,11 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
     }
 }
 
-/// Earlier versions sent a wallet-start height as key 22.
 #[test]
-fn the_account_has_the_id_it_had_with_a_start_height() {
-    let former = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &crate::current_account::encoded(include_bytes!(
-            "../../../../fixtures/sapling-viewing-account/mainnet-wallet-start-419200-account.cbor"
-        )),
-    )
-    .unwrap();
-    let current = public_account_message(NetworkId::Mainnet);
-    assert_eq!(former.encode().unwrap(), current.encode().unwrap());
-    let (Message::AccountExport(former), Message::AccountExport(current)) = (former, current)
-    else {
-        unreachable!()
-    };
-    assert_eq!(former.account_commitment, current.account_commitment);
+fn account_rejects_undeclared_wallet_height() {
+    let mut body = public_account_message(NetworkId::Mainnet).encode().unwrap();
+    body.extend_from_slice(&vault_protocol::protobuf::encode(8, |w| w.number(22, 419200)).unwrap());
+    assert!(Message::decode_for_ur_type(UrMessageType::Account.as_str(), &body).is_err());
 }
 
 #[test]
@@ -840,8 +830,8 @@ fn the_longest_account_fits_all_density_cycles() {
         let artifact = serde_json::json!({
             "network": "mainnet",
             "displayNameBytes": 64,
-            "canonicalCborHex": hex::encode(&bytes),
-            "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
+            "canonicalProtobufHex": hex::encode(&bytes),
+            "canonicalProtobufSha256": hex::encode(Sha256::digest(&bytes)),
             "canonicalBytes": bytes.len(),
             "densities": density_measurements,
             "displayJsonBytes": display.len(),
@@ -1069,8 +1059,10 @@ fn display_checks_wire_account_before_rendering() {
         let display = account_bytes_display_for_network(&bytes, network).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(value["accountIndex"], 0);
-        let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
-        bytes[offset + 1] = 1;
+        // The default index is absent. Insert field 3 with an unsupported
+        // nonzero index between the network and seed fingerprint.
+        assert_eq!(&bytes[..3], &[0x10, network as u8, 0x22]);
+        bytes.splice(2..2, [0x18, 1]);
         assert!(matches!(
             account_bytes_display_for_network(&bytes, network),
             Err(StableError::InvalidAccount)
@@ -1118,7 +1110,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
             .is_err()
         );
     }
-    let request = include_bytes!("../../../../fixtures/native-vault/request.cbor");
+    let request = include_bytes!("../../../../fixtures/native-vault/request.pb");
     assert!(account_display(&hex::encode(request)).is_err());
     let mut trailing = encoded.clone();
     trailing.push(0);

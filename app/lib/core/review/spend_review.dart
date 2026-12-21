@@ -8,7 +8,8 @@ const int _roundMemberSchemaVersion = 1;
 const int _maximumMoney = ResponseLimits.maximumMoney;
 const int _maximumUint32 = 0xffffffff;
 const int _maximumSignerPcztBytes = ResponseLimits.maximumSignerPcztBytes;
-const int _maximumReviewCborBytes = ResponseLimits.maximumReviewCborBytes;
+const int _maximumReviewProtobufBytes =
+    ResponseLimits.maximumReviewProtobufBytes;
 const int _maximumActionsPerPool = ResponseLimits.maximumActionsPerPool;
 const int _maximumTotalActions = ResponseLimits.maximumTotalActions;
 const int _maximumRequiredSignatures = ResponseLimits.maximumRequiredSignatures;
@@ -260,13 +261,13 @@ final class SpendResourceUsage {
     required this.signerPcztBytes,
     required this.totalActions,
     required this.requiredSignatures,
-    required this.reviewCborBytes,
+    required this.reviewProtobufBytes,
   });
 
   final int signerPcztBytes;
   final int totalActions;
   final int requiredSignatures;
-  final int reviewCborBytes;
+  final int reviewProtobufBytes;
 }
 
 /// Immutable presentation adapter for normalized standalone and round member facts.
@@ -844,10 +845,13 @@ SpendResourceUsage _resourceUsage(Object? value) {
     'signer_pczt_bytes',
     'total_actions',
     'required_signatures',
-    'review_cbor_bytes',
+    'review_protobuf_bytes',
   });
   final signerBytes = _uint(map['signer_pczt_bytes'], _maximumSignerPcztBytes);
-  final reviewBytes = _uint(map['review_cbor_bytes'], _maximumReviewCborBytes);
+  final reviewBytes = _uint(
+    map['review_protobuf_bytes'],
+    _maximumReviewProtobufBytes,
+  );
   if (signerBytes == 0 || reviewBytes == 0) throw const FormatException();
   return SpendResourceUsage._(
     signerPcztBytes: signerBytes,
@@ -856,7 +860,7 @@ SpendResourceUsage _resourceUsage(Object? value) {
       map['required_signatures'],
       _maximumRequiredSignatures,
     ),
-    reviewCborBytes: reviewBytes,
+    reviewProtobufBytes: reviewBytes,
   );
 }
 

@@ -137,7 +137,7 @@ fn check_round(name: &str, request: SigningRoundRequest, review: &Value) {
 fn ordinary_producer_geometry() {
     let ordinary = contract("ordinary-send");
     let source = vault_test_host::round_fixture::retained_public_request(include_bytes!(
-        "../../../../fixtures/native-producer-roundtrip/mainnet-ordinary/request.cbor"
+        "../../../../fixtures/native-producer-roundtrip/mainnet-ordinary/request.pb"
     ));
     let first = source.children()[0].request();
     check_round(

@@ -186,14 +186,10 @@ impl UrFragmentEncoder {
             return Err(Error::FragmentDataLimit(piece));
         }
         let limits = kind.codec_limits();
-        if body.len() > limits.envelope_bytes {
-            return Err(Error::EnvelopeTooLarge(body.len()));
-        }
-        if kind == UrMessageType::Account && body.len() > 2048 {
+        if kind == UrMessageType::Account && body.len() > crate::MAX_ACCOUNT_BODY_BYTES {
             return Err(Error::ResourceLimit);
         }
-        let source = protobuf::encode(kind, body)?;
-        let len = source.len();
+        let len = body.len();
         if len == 0 || len > limits.envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
@@ -223,14 +219,14 @@ impl UrFragmentEncoder {
         }
         let meta = Meta {
             len,
-            checksum: CRC.checksum(&source),
+            checksum: CRC.checksum(body),
             k,
         };
         if meta.size() * packing > MAX_FRAGMENT_DATA_BYTES {
             return Err(Error::FragmentDataLimit(meta.size() * packing));
         }
         let mut data = Zeroizing::new(vec![0; k * meta.size()]);
-        data[..len].copy_from_slice(&source);
+        data[..len].copy_from_slice(body);
         Ok(Self {
             kind,
             meta,
@@ -316,7 +312,10 @@ fn parse(
     if fixed(&mut end, 69)? != CRC.checksum(&raw[..raw.len() - 5]) {
         return Err(Error::InvalidUrFraming);
     }
-    if len == 0 || len > limits.envelope_bytes || family == UrMessageType::Account && len > 2048 {
+    if len == 0
+        || len > limits.envelope_bytes
+        || family == UrMessageType::Account && len > crate::MAX_ACCOUNT_BODY_BYTES
+    {
         return Err(Error::ClaimedMessageLength(len as u32));
     }
     if k == 0 || k > limits.source_parts as usize || k > len.div_ceil(2) {
@@ -416,11 +415,7 @@ impl BoundedUrReassembler {
         if CRC.checksum(&source) != meta.checksum {
             return Err(Error::MixedSession);
         }
-        let canonical = protobuf::decode(family, &source)?;
-        if canonical.len() > self.limits.envelope_bytes {
-            return Err(Error::EnvelopeTooLarge(canonical.len()));
-        }
-        let result = decode(&canonical)?;
+        let result = decode(&source)?;
         self.reset();
         Ok(BoundedReceiveStatus::Complete(result))
     }

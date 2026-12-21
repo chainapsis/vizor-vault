@@ -5,7 +5,7 @@ use signing_round::{
 };
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/request.cbor"
+    "../../../../fixtures/hash-domains-v1/native-producer-roundtrip/mainnet-ordinary/request.pb"
 );
 fn encoder() -> UrFragmentEncoder {
     UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, REQUEST, 420).unwrap()

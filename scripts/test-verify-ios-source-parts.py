@@ -281,7 +281,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 "runtime-inputs/request-qr/frames.json": b"frozen request frames",
                 "runtime-inputs/request-qr/receive-qr-decoded.json": b"frozen receive addresses",
                 "runtime-inputs/signing-round-v1/index.json": b"frozen signing index",
-                "runtime-inputs/signing-round-v1/case/rounds/000-request.cbor": b"request",
+                "runtime-inputs/signing-round-v1/case/rounds/000-request.pb": b"request",
             })
             packaged, _, commands = self.run_packaging(
                 root / "build", mode="signing-round-v1", staged_root=staged)
@@ -289,7 +289,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 (packaged / "signing-round-v1/index.json").read_bytes(),
                 b"frozen signing index")
             self.assertEqual(
-                (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
+                (packaged / "signing-round-v1/case/rounds/000-request.pb").read_bytes(),
                 b"request")
             self.assertEqual(commands, [[
                 "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
@@ -436,13 +436,13 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
             self.assertEqual(manifest, expected)
             inventory = sorted(str(path.relative_to(fixture)) for path in fixture.rglob("*") if path.is_file())
             self.assertEqual(inventory, sorted([
-                "manifest.json", "request.cbor", "expected-review-oracle.json",
+                "manifest.json", "request.pb", "expected-review-oracle.json",
                 *(record["frames"] for record in expected["cases"]),
             ]))
-            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor").read_bytes()
+            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb").read_bytes()
             self.assertEqual(hashlib.sha256(current_account).hexdigest(), expected["sourceAccountExportSha256"])
-            request = (fixture / "request.cbor").read_bytes()
-            self.assertEqual(len(request), 66025)
+            request = (fixture / "request.pb").read_bytes()
+            self.assertEqual(len(request), 65963)
             self.assertEqual(hashlib.sha256(request).hexdigest(), expected["requestSha256"])
             for record, count in zip(expected["cases"], (256, 257, 83)):
                 raw = (fixture / record["frames"]).read_bytes()

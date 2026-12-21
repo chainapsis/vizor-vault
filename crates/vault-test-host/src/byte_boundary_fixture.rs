@@ -324,50 +324,23 @@ fn ensure_economic_invariance(source: &SpendReview, boundary: &SpendReview) -> R
 fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
     let round =
         crate::round_fixture::single_request(source.clone()).expect("public source request");
-    let mut encoder = minicbor::Encoder::new(Vec::new());
-    encoder
-        .map(4)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(round.operation_id().as_bytes())
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .u8(round.network() as u8)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .bytes(round.account_commitment().as_bytes())
-        .unwrap()
-        .u8(9)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .map(4)
-        .unwrap()
-        .u8(1)
-        .unwrap()
-        .u32(0)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(source.request_id.as_bytes())
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .bytes(pczt)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .bytes(source.request_digest.as_bytes())
-        .unwrap();
-    encoder.into_writer()
+    vault_protocol::protobuf::encode(pczt.len() + 256, |e| {
+        e.bytes(2, round.operation_id().as_bytes())?;
+        e.number(3, round.network() as u32)?;
+        e.bytes(4, round.account_commitment().as_bytes())?;
+        e.nested(9, |child| {
+            child.bytes(2, source.request_id.as_bytes())?;
+            child.bytes(3, pczt)?;
+            child.bytes(4, source.request_digest.as_bytes())
+        })
+    })
+    .expect("bounded fixture")
+    .to_vec()
 }
 
 fn raw_structural_envelope(length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
-    bytes[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
+    bytes[..2].copy_from_slice(&[18, 1]);
     bytes
 }
 
@@ -389,7 +362,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     }
     let directory = destination.join(carrier.id);
     fs::create_dir(&directory)?;
-    let payload_path = format!("{}/payload.cbor", carrier.id);
+    let payload_path = format!("{}/payload.pb", carrier.id);
     fs::write(destination.join(&payload_path), &carrier.payload)?;
     let frame_bytes = serde_json::to_vec_pretty(&json!({
         "schema": "seal.byte-boundary-carrier.v1",
@@ -470,46 +443,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
 }
 
 fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Result<Vec<String>> {
-    let body = if let Ok(encoder) = vault_protocol::UrFragmentEncoder::from_encoded_message(
-        UrMessageType::RoundRequest,
-        envelope,
-        fragment_data_bytes,
-    ) {
-        crate::binary_qr::body(encoder)?
-    } else if envelope.first() == Some(&0xa4) {
-        // Unchecked single-child fixture. Retain even the deliberately
-        // oversized PCZT so the accepting code must enforce its own limit.
-        use crate::binary_qr::field;
-        let mut input = minicbor::Decoder::new(envelope);
-        ensure!(input.map()? == Some(4) && input.u8()? == 2);
-        let mut proto = Vec::new();
-        field(&mut proto, 18, input.bytes()?);
-        ensure!(input.u8()? == 3);
-        proto.extend_from_slice(&[24, input.u8()?]);
-        ensure!(input.u8()? == 4);
-        field(&mut proto, 34, input.bytes()?);
-        ensure!(
-            input.u8()? == 9
-                && input.array()? == Some(1)
-                && input.map()? == Some(4)
-                && input.u8()? == 1
-                && input.u32()? == 0
-        );
-        let mut child = Vec::new();
-        for key in 2..=4 {
-            ensure!(input.u8()? == key);
-            field(&mut child, key * 8 + 2, input.bytes()?);
-        }
-        ensure!(input.position() == envelope.len());
-        field(&mut proto, 74, &child);
-        proto
-    } else {
-        // The length-only cases must carry malformed Protobuf even at the exact cap.
-        let mut proto = vec![0; envelope.len()];
-        proto[..2].copy_from_slice(&[18, 1]);
-        proto
-    };
-    crate::binary_qr::originals(4, &body, body.len().div_ceil(fragment_data_bytes), 1)
+    crate::binary_qr::originals(4, envelope, envelope.len().div_ceil(fragment_data_bytes), 1)
 }
 
 fn reassemble(frames: &[String]) -> Result<Message, Error> {

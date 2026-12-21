@@ -19,9 +19,9 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-INTAKE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-INTAKE_REVIEW_SHA256 = "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
-MANIFEST_SHA256 = "cd7a77de45874811930ca722b4e0850fcc44ace3560a96ab3a4088624f5f46d3"
+INTAKE_REQUEST_SHA256 = "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
+INTAKE_REVIEW_SHA256 = "2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe"
+MANIFEST_SHA256 = "8b044e311b492ceee57768b80b1bb36dba0562623e57efb12c027afcdac7829d"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 
@@ -36,7 +36,7 @@ def verify_fixture(root):
         raise RuntimeError("Intake case order changed")
     files = {"manifest.json": manifest_bytes}
     for name, expected in [
-        ("request.cbor", INTAKE_REQUEST_SHA256),
+        ("request.pb", INTAKE_REQUEST_SHA256),
         ("expected-review.json", INTAKE_REVIEW_SHA256),
     ]:
         files[name] = read_regular(root / name, 32 * 1024)

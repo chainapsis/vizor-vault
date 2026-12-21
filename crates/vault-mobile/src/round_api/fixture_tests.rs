@@ -377,7 +377,7 @@ fn retained_transparent_single(
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.pb")),
     )
     .unwrap() else {
         panic!("{label} account shape")
@@ -385,7 +385,7 @@ fn retained_transparent_single(
     let request = vault_test_host::round_fixture::retained_public_request(&read_bound(
         &root,
         &manifest,
-        "request.cbor",
+        "request.pb",
     ));
     assert_eq!(request.network(), crate::selected_network());
     assert_eq!(request.account_commitment(), account.account_commitment);
@@ -508,7 +508,7 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.pb")),
     )
     .unwrap() else {
         panic!("{label} account shape")
@@ -516,7 +516,7 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
     let request = vault_test_host::round_fixture::retained_public_request(&read_bound(
         &root,
         &manifest,
-        "request.cbor",
+        "request.pb",
     ));
     let request = vault_test_host::round_fixture::linked_parent::declare_parent(request);
     assert_eq!(request.children().len(), 2);

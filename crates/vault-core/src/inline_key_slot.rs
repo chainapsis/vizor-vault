@@ -150,7 +150,7 @@ pub(crate) mod tests {
             vault_protocol::Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::Account.as_str(),
                 &crate::current_account::encoded(include_bytes!(
-                    "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"
+                    "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.pb"
                 )),
             )
             .unwrap()

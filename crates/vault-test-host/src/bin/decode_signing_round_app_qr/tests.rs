@@ -24,9 +24,9 @@ fn case_fixture(case: &str, name: &str) -> Vec<u8> {
     });
     let projected = &cases[NAMES.iter().position(|&name| name == case).unwrap()];
     match name {
-        "account-export.cbor" => projected.account_export.clone(),
-        "rounds/000-request.cbor" => projected.rounds[0].request.clone(),
-        "rounds/000-response.cbor" => projected.rounds[0].response.clone(),
+        "account-export.pb" => projected.account_export.clone(),
+        "rounds/000-request.pb" => projected.rounds[0].request.clone(),
+        "rounds/000-response.pb" => projected.rounds[0].response.clone(),
         _ => panic!("unsupported public decoder fixture"),
     }
 }
@@ -38,7 +38,7 @@ fn fixture(name: &str) -> Vec<u8> {
 fn account_frames(case: &str) -> Vec<String> {
     let message = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
-        &case_fixture(case, "account-export.cbor"),
+        &case_fixture(case, "account-export.pb"),
     )
     .unwrap();
     let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
@@ -48,7 +48,7 @@ fn account_frames(case: &str) -> Vec<String> {
 }
 
 fn request_frames() -> Vec<String> {
-    let request = SigningRoundRequest::decode(&fixture("000-request.cbor")).unwrap();
+    let request = SigningRoundRequest::decode(&fixture("000-request.pb")).unwrap();
     let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
     (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
@@ -56,7 +56,7 @@ fn request_frames() -> Vec<String> {
 }
 
 fn response_frames() -> Vec<String> {
-    let response = SigningRoundResponse::decode(&fixture("000-response.cbor")).unwrap();
+    let response = SigningRoundResponse::decode(&fixture("000-response.pb")).unwrap();
     let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 200).unwrap();
     (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
@@ -70,14 +70,14 @@ fn actual_accepted_account_request_and_response_round_trip_to_fresh_canonical_ou
         (
             Kind::Request,
             request_frames(),
-            "000-request.cbor",
-            "request.cbor",
+            "000-request.pb",
+            "request.pb",
         ),
         (
             Kind::Response,
             response_frames(),
-            "000-response.cbor",
-            "response.cbor",
+            "000-response.pb",
+            "response.pb",
         ),
     ] {
         let canonical = decode_primary_cycle(kind, &frames).unwrap();
@@ -92,12 +92,12 @@ fn actual_accepted_account_request_and_response_round_trip_to_fresh_canonical_ou
         "nfkd-hidden-owned-transparent-two-round",
     ] {
         let frames = account_frames(case);
-        let expected = case_fixture(case, "account-export.cbor");
+        let expected = case_fixture(case, "account-export.pb");
         assert_eq!(
             decode_primary_cycle(Kind::Account, &frames).unwrap(),
             expected
         );
-        let output = directory.path().join(format!("{case}-account.cbor"));
+        let output = directory.path().join(format!("{case}-account.pb"));
         decode_to_path(Kind::Account, &frames, &output).unwrap();
         assert_eq!(fs::read(output).unwrap(), expected);
     }
@@ -126,12 +126,12 @@ fn invalid_cycles_never_publish_and_existing_outputs_are_not_overwritten() {
     ];
     let directory = tempfile::tempdir().unwrap();
     for (index, (kind, frames)) in cases.into_iter().enumerate() {
-        let output = directory.path().join(format!("invalid-{index}.cbor"));
+        let output = directory.path().join(format!("invalid-{index}.pb"));
         assert!(decode_to_path(kind, &frames, &output).is_err());
         assert!(!output.exists());
     }
 
-    let output = directory.path().join("existing.cbor");
+    let output = directory.path().join("existing.pb");
     fs::write(&output, b"sentinel").unwrap();
     let canonical = decode_primary_cycle(Kind::Request, &valid_request).unwrap();
     assert!(write_new(&output, &canonical).is_err());

@@ -34,45 +34,37 @@ def response_slots(metadata):
     return [count] * (count + repair) + [cycle for cycle in coarser for _ in range(2 * cycle)]
 
 
-def canonical_cbor_head(data, offset, major):
-    if offset >= len(data):
-        raise AssertionError("truncated CBOR")
-    initial = data[offset]
-    if initial >> 5 != major:
-        raise AssertionError("unexpected CBOR major type")
-    additional = initial & 31
-    if additional < 24:
-        return additional, offset + 1
-    widths = {24: 1, 25: 2, 26: 4, 27: 8}
-    width = widths.get(additional)
-    if width is None or offset + 1 + width > len(data):
-        raise AssertionError("unsupported or truncated CBOR head")
-    value = int.from_bytes(data[offset + 1:offset + 1 + width], "big")
-    minimum = {1: 24, 2: 256, 4: 65536, 8: 4294967296}[width]
-    if value < minimum:
-        raise AssertionError("noncanonical CBOR integer")
-    return value, offset + 1 + width
+def protobuf_uint32(data, offset):
+    value = 0
+    for shift in range(0, 35, 7):
+        assert offset < len(data), "truncated varint"
+        byte = data[offset]
+        offset += 1
+        assert shift != 28 or byte < 16, "varint overflow"
+        assert not shift or byte, "noncanonical varint"
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("invalid varint")
 
 
 def decode_account_export(data):
-    length, offset = canonical_cbor_head(data, 0, 5)
-    assert 5 <= length <= 6
-    fields = {}
+    fields = {3: 0}  # The only permitted account index is the omitted default.
     offsets = []
-    previous = 0
-    for _ in range(length):
-        key, offset = canonical_cbor_head(data, offset, 0)
-        assert key > previous and key in (2, 3, 4, 5, 6, 21)
+    offset = previous = 0
+    while offset < len(data):
+        tag, offset = protobuf_uint32(data, offset)
+        key, wire = divmod(tag, 8)
+        assert key > previous and key in (2, 4, 5, 6, 21)
+        assert wire == (0 if key == 2 else 2)
         previous = key
         start = offset
-        major = {2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 21: 3}[key]
-        value, offset = canonical_cbor_head(data, offset, major)
-        if major in (2, 3):
+        value, offset = protobuf_uint32(data, offset)
+        if wire == 2:
             end = offset + value
-            if end > len(data):
-                raise AssertionError("truncated AccountExport field")
+            assert end <= len(data), "truncated AccountExport field"
             raw = data[offset:end]
-            value = raw.decode("utf-8") if major == 3 else raw
+            value = raw.decode("utf-8") if key in (5, 21) else raw
             offset = end
         fields[key] = value
         offsets.append((start, offset))
@@ -1280,7 +1272,7 @@ def main():
     args = parser.parse_args()
     if args.library is not None and args.target_dir is not None:
         parser.error("use either --library or --target-dir")
-    for name in ("mobile-abi.json", "mobile-response.cbor", "mobile-response-display.json"):
+    for name in ("mobile-abi.json", "mobile-response.pb", "mobile-response-display.json"):
         (ROOT / "artifacts" / name).unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     target_dir = args.target_dir
@@ -1567,8 +1559,8 @@ def main():
             library.vault_mobile_free(response)
 
     fixture = ROOT / "fixtures/hash-domains-v1/native-vault"
-    command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
-               "request": (fixture / "request.cbor").read_bytes().hex()}
+    command = {"op": "open", "account": (fixture / "account-export.pb").read_bytes().hex(),
+               "request": (fixture / "request.pb").read_bytes().hex()}
     assert call({"op": "reset"}) == {"ok": True}
     initial_network = library.vault_network_state()
     assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
@@ -1689,24 +1681,18 @@ def main():
         refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (14, b"")
-    fixture_export = (fixture / "account-export.cbor").read_bytes()
+    fixture_export = (fixture / "account-export.pb").read_bytes()
     # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
-        "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+        "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     )
     expected_mobile_export = (
-        args.round_fixtures / "base-ordinary-ironwood/account-export.cbor"
+        args.round_fixtures / "base-ordinary-ironwood/account-export.pb"
     ).read_bytes()
     assert fixture_export == expected_mobile_export
-    # The public viewing-account source retains its original commitment.
-    retained = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
-    assert hashlib.sha256(retained).hexdigest() == (
-        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
-    )
-    retained_fields, _ = decode_account_export(retained)
-    current_fields, _ = decode_account_export(expected_mobile_export)
-    assert retained_fields[6] != current_fields[6]
-    assert {**retained_fields, 6: current_fields[6]} == current_fields
+    viewing_account = (ROOT / "fixtures/sapling-viewing-account/testnet-account.pb").read_bytes()
+    assert viewing_account == expected_mobile_export
+    decode_account_export(viewing_account)
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(2, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):
@@ -1908,9 +1894,8 @@ def main():
     selected_name = presentation["extra"][2:2 + name_length]
     selected_name.decode("utf-8")
     assert presentation["extra"][2 + name_length:130] == bytes(128 - name_length)
-    assert expected_mobile_export[0] == 0xa5
-    text_head = bytes([0x60 + name_length]) if name_length < 24 else bytes([0x78, name_length])
-    expected_named_export = b"\xa6" + expected_mobile_export[1:] + b"\x15" + text_head + selected_name
+    # Field 21 is length-delimited. The name bound guarantees a one-byte length.
+    expected_named_export = expected_mobile_export + bytes([0xaa, 0x01, name_length]) + selected_name
 
     display_session = wallet_call(15)["extra"]
     display_context = library.vault_passphrase_context_status()
@@ -1918,7 +1903,7 @@ def main():
     display_generation = display_context.generation.to_bytes(8, "little")
     projection = wallet_call(27, token=display_session, kind=display_generation)
     display_account, _ = decode_account_export(expected_mobile_export)
-    # AccountExport CBOR field 6 is the account commitment; field 4 is the seed fingerprint.
+    # AccountExport Protobuf field 6 is the account commitment; field 4 is the seed fingerprint.
     display_digest = hashlib.sha256(
         b"vizor-vault/display-identity/v1\x00" + display_account[6]
     ).digest()

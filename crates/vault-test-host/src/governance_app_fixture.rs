@@ -54,7 +54,7 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
         };
         let root = root.join(name);
         let manifest = leak_string(fs::read_to_string(root.join("manifest.json"))?);
-        let pairing = leak_bytes(fs::read(root.join("account-export.cbor"))?);
+        let pairing = leak_bytes(fs::read(root.join("account-export.pb"))?);
         let member_count = if *index == 6 { 2 } else { 1 };
         let mut pczts = Vec::with_capacity(member_count);
         let mut signatures = Vec::with_capacity(member_count);
@@ -251,10 +251,10 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         fs::create_dir(&target)?;
         fs::create_dir(target.join("rounds"))?;
         for (name, bytes) in [
-            ("account-export.cbor", current_pairing_bytes(f)?),
-            ("rounds/000-request.cbor", request_bytes),
+            ("account-export.pb", current_pairing_bytes(f)?),
+            ("rounds/000-request.pb", request_bytes),
             (
-                "rounds/000-response.cbor",
+                "rounds/000-response.pb",
                 completed.canonical_response().to_vec(),
             ),
             (

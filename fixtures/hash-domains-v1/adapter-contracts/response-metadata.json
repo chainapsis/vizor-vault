@@ -6,7 +6,7 @@
       "id": "valid",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           16
         ],
@@ -18,7 +18,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": 8,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -27,7 +27,7 @@
       "id": "zero_frames",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           16
         ],
@@ -39,7 +39,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": 8,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -48,7 +48,7 @@
       "id": "too_many_frames",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           16
         ],
@@ -60,7 +60,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": 8,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -69,7 +69,7 @@
       "id": "repeated_cycle",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           8
         ],
@@ -81,7 +81,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": 8,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -90,7 +90,7 @@
       "id": "negative_repair",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           16
         ],
@@ -102,7 +102,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": -1,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -111,7 +111,7 @@
       "id": "too_many_slots",
       "metadata": {
         "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
-        "canonicalBytes": 6810,
+        "canonicalBytes": 6946,
         "coarserFrameCounts": [
           16
         ],
@@ -123,7 +123,7 @@
         "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
         "protocolVersion": 1,
         "repairFrameCount": 513,
-        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+        "requestDigest": "466db3b7847a400c4adf77013105958c6e90849db4d93cb89f5586b9692e1a11"
       }
     },
     {
@@ -132,7 +132,7 @@
       "id": "valid",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           20
         ],
@@ -144,7 +144,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": 10,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     },
     {
@@ -153,7 +153,7 @@
       "id": "zero_frames",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           20
         ],
@@ -165,7 +165,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": 10,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     },
     {
@@ -174,7 +174,7 @@
       "id": "too_many_frames",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           20
         ],
@@ -186,7 +186,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": 10,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     },
     {
@@ -195,7 +195,7 @@
       "id": "repeated_cycle",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           10
         ],
@@ -207,7 +207,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": 10,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     },
     {
@@ -216,7 +216,7 @@
       "id": "negative_repair",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           20
         ],
@@ -228,7 +228,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": -1,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     },
     {
@@ -237,7 +237,7 @@
       "id": "too_many_slots",
       "metadata": {
         "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
-        "canonicalBytes": 7964,
+        "canonicalBytes": 7962,
         "coarserFrameCounts": [
           20
         ],
@@ -249,7 +249,7 @@
         "operationId": "8383838383838383838383838383838383838383838383838383838383838383",
         "protocolVersion": 1,
         "repairFrameCount": 513,
-        "requestDigest": "84a50a73cad18dc9f98ff8a9b3c9230f67d2fdf92a0c8caf22d320eecbc9758b"
+        "requestDigest": "9d85dd5dc89a77ddddc488d733b62916e14098f68df6d582dfd060ad6b4c9516"
       }
     }
   ],

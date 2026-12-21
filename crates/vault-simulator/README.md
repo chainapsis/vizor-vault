@@ -44,9 +44,11 @@ selects a zero-based index within that cycle.
 
 ## Signing rounds
 
-Feed one UR string at a time in the ur field of op feed. To test fountain loss,
-omit a primary, reorder or duplicate others and continue with repair frames.
-The progress event reports unique and expected fragment counts. Use cancel to
+Send one frame per `feed` command. The JSON field `ur` contains `VQ:` followed
+by the lowercase hexadecimal encoding of the binary Protobuf frame. The QR
+itself carries the original bytes. To test Reed-Solomon recovery, omit a
+primary frame, reorder or duplicate others and continue with repair frames.
+The progress event reports unique and expected shard counts. Use cancel to
 end a partial scan. The reviewed event includes the original review_json string
 (parse it as JSON), purpose (payment or voting_delegation) and binding.
 Use review to read it again, reject to return to idle, or approve with the

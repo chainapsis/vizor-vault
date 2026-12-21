@@ -20,7 +20,7 @@ pub(super) fn observe_writer(limit: usize) {
 #[test]
 fn checking_round_capacity_does_not_materialize_a_discarded_body() {
     FULL_WRITERS.set(0);
-    let request = Message::SigningRoundRequest(Box::new(ordinary(&[65535, 65308]).unwrap()));
+    let request = Message::SigningRoundRequest(Box::new(ordinary(&[65536, 65237, 1]).unwrap()));
     let reply = Message::SigningRoundResponse(Box::new(widest_response().unwrap()));
     assert_eq!(FULL_WRITERS.get(), 0);
     for (message, limit) in [
@@ -36,10 +36,9 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
         assert_eq!(FULL_WRITERS.get(), 1);
     }
 
-    // The first length header grows from three to five bytes. The sum
-    // remains below the compact guard but the complete map no longer fits.
+    // A third member consumes enough framing to hit the exact envelope bound.
     assert!(matches!(
-        ordinary(&[65536, 65306]),
+        ordinary(&[65536, 65238, 1]),
         Err(Error::EnvelopeTooLarge(131073))
     ));
     let mut altered = ordinary(&[1]).unwrap();
@@ -77,10 +76,10 @@ fn ordinary(sizes: &[usize]) -> Result<SigningRoundRequest, Error> {
 #[test]
 fn independent_request_structural_boundaries() {
     for (sizes, bytes, piece, count) in [
-        (vec![1; 64], 4980, 882, 6),
-        (vec![1; 64], 4980, 420, 12),
-        (vec![65535, 65308], 131072, 882, 149),
-        (vec![53648, 53648], 107525, 420, 256),
+        (vec![1; 64], 4868, 882, 6),
+        (vec![1; 64], 4868, 420, 12),
+        (vec![65535, 65308], 131067, 882, 149),
+        (vec![53648, 53648], 107520, 420, 256),
     ] {
         let request = ordinary(&sizes).unwrap();
         let body = request.encode_sensitive().unwrap();
@@ -123,34 +122,28 @@ fn response(signatures: usize, high: usize) -> Result<SigningRoundResponse, Erro
     SigningRoundResponse::new(&request, ReviewHash::new([1; 32]), items)
 }
 
-/// Every signature takes a two-byte action index below 64 and every member a
-/// Sapling signature. `wide` members carry a two-byte signature count.
+// Give each member enough signatures to require the two-byte nested length.
 fn widest_response_items(
     members: usize,
     signatures: usize,
     wide: usize,
 ) -> Vec<SigningRoundResponseItem> {
-    let mut counts = vec![1; members];
-    counts[..wide].fill(24);
-    let mut rest = signatures - counts.iter().sum::<usize>();
-    for (i, count) in counts.iter_mut().enumerate().rev() {
-        let room = if i < wide { 64 } else { 23 } - *count;
-        let add = rest.min(room);
-        *count += add;
-        rest -= add;
-    }
-    assert_eq!(rest, 0);
-    counts
-        .into_iter()
-        .map(|count| {
-            let actions = (0..count)
-                .map(|j| ActionSignature {
-                    pool: [PoolId::Sapling, PoolId::Orchard][j / 40],
-                    action_index: (24 + j % 40) as u32,
-                    signature: [0; 64].into(),
+    let mut n = 0;
+    (0..members)
+        .map(|member| {
+            let count = signatures / members + usize::from(member < signatures % members);
+            let signatures = (0..count)
+                .map(|i| {
+                    let index = i + if n >= signatures - wide { 16384 } else { 0 };
+                    n += 1;
+                    ActionSignature {
+                        pool: PoolId::Sapling,
+                        action_index: index as u32,
+                        signature: [0; 64].into(),
+                    }
                 })
                 .collect();
-            SigningRoundResponseItem::new(actions)
+            SigningRoundResponseItem::new(signatures)
         })
         .collect()
 }
@@ -174,15 +167,11 @@ fn keyed_response(
     )
 }
 
-/// The widest response the caps admit: 64 members, 817 signatures and the
-/// most two-byte signature counts those totals allow.
+/// Structural limit only. Values above 63 cannot map to a reviewed action.
 fn widest_response() -> Result<SigningRoundResponse, Error> {
     let (members, signatures) = (signing_limits::MEMBERS, signing_limits::SIGNATURES);
     let request = ordinary(&vec![1; members])?;
-    keyed_response(
-        &request,
-        widest_response_items(members, signatures, (signatures - members) / 23),
-    )
+    keyed_response(&request, widest_response_items(members, signatures, 645))
 }
 
 #[test]
@@ -192,8 +181,7 @@ fn product_caps_equal_the_measured_device_shapes() {
     assert_eq!(signing_limits::MEMBERS, 64);
     assert_eq!(signing_limits::SIGNATURES, 817);
     assert_eq!(signing_limits::MAX_PLAN_ORIGINALS, 64);
-    // Derived, not measured: the widest response those counts admit also
-    // takes 66 primary frames.
+    // The hard byte limit is unchanged.
     assert_eq!(
         signing_limits::ORDINARY_RESPONSE,
         ResponseLimit {
@@ -211,7 +199,7 @@ fn product_caps_equal_the_measured_device_shapes() {
         )
         .unwrap()
         .fragment_count(),
-        65
+        64
     );
 }
 
@@ -231,15 +219,20 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
         signing_limits::ORDINARY_RESPONSE.frames
     );
 
-    // Fewer two-byte signature counts only narrow the response. A 33rd would
-    // need 33 * 24 + 31 = 823 signatures.
     let request = ordinary(&[1; 64]).unwrap();
-    for wide in 0..32 {
-        let value = keyed_response(&request, widest_response_items(64, 817, wide)).unwrap();
-        let len = value.encode_sensitive().unwrap().len();
-        assert_eq!(len, signing_limits::ORDINARY_RESPONSE.bytes - (32 - wide));
-    }
-    const _: () = assert!(33 * 24 + 31 > signing_limits::SIGNATURES);
+    let realistic = keyed_response(&request, widest_response_items(64, 817, 0)).unwrap();
+    // 138 fixed header, two scoped proof keys, 7 bytes of member framing,
+    // and 68 bytes for each signature plus its packed coordinates.
+    assert_eq!(
+        realistic.encode_sensitive().unwrap().len(),
+        138 + 138 + 64 * 7 + 817 * 68
+    );
+    let mut over = widest_response_items(64, 817, 645);
+    over[0].signatures.last_mut().unwrap().action_index = 128;
+    assert!(matches!(
+        keyed_response(&request, over),
+        Err(Error::EnvelopeTooLarge(57571))
+    ));
 
     // One more member, one more signature or one more byte is refused.
     let mut items = widest_response_items(64, 817, 32);
@@ -253,7 +246,6 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
         Err(Error::ActionSignatureCount(818))
     ));
     let mut padded = body.to_vec();
-    padded[0] += 1;
     padded.extend_from_slice(&[21, 0x40]);
     assert!(matches!(
         SigningRoundResponse::decode(&padded),
@@ -318,40 +310,27 @@ fn typed_round_receivers_complete_at_directional_limits() {
 }
 
 #[test]
-fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
-    let request = ordinary(&[65535, 65306]).unwrap();
-    let mut body = request.encode_sensitive().unwrap();
-    assert_eq!(body.len(), 131070);
-    assert_eq!(body[0], 0xa4);
-    body[0] = 0xa5;
-    body.extend_from_slice(&[21, 0x40]);
-    assert!(SigningRoundRequest::decode(&body).unwrap() == request);
-    body[131071] = 0x41;
+fn message_bound_rejects_unknown_fields_and_malformed_claims() {
+    let mut body = ordinary(&[65536, 65237, 1])
+        .unwrap()
+        .encode_sensitive()
+        .unwrap();
+    assert_eq!(body.len(), 131072);
     body.push(0);
     assert!(matches!(
         SigningRoundRequest::decode(&body),
         Err(Error::EnvelopeTooLarge(131073))
     ));
-    for key in [9, 10] {
-        let truncated = [0xa1, key, 0x99, 0x06, 0x93];
-        let kind = if key == 9 {
-            UrMessageType::RoundRequest
-        } else {
-            UrMessageType::RoundResponse
-        };
-        assert!(matches!(
-            Message::decode_for_ur_type(kind.as_str(), &truncated),
-            Err(Error::ResourceLimit)
-        ));
+    for kind in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
+        assert!(Message::decode_for_ur_type(kind.as_str(), &[18, 255, 255, 255, 255, 15]).is_err());
     }
     let mut body = ordinary(&[1]).unwrap().encode_sensitive().unwrap();
-    body[0] = 0xa5;
-    body.extend_from_slice(&[21, 0x98, 65]);
+    body.extend_from_slice(&[0xaa, 1, 65]);
     body.extend_from_slice(&[0; 65]);
-    assert!(matches!(
+    assert_eq!(
         SigningRoundRequest::decode(&body),
-        Err(Error::ResourceLimit)
-    ));
+        Err(Error::InvalidProtobuf)
+    );
 }
 
 #[test]
@@ -415,10 +394,10 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
     let r = build(vec![item(pq, 16, size), item(PoolId::Transparent, 1, 64)]).unwrap();
     assert_eq!(r.limit(), signing_limits::PQ_RESPONSE);
     let encoded = r.encode_sensitive().unwrap();
-    assert_eq!(encoded.len(), 125304);
+    assert_eq!(encoded.len(), 125292);
     assert!(matches!(
         SigningRoundResponse::decode(&encoded),
-        Err(Error::EnvelopeTooLarge(125304))
+        Err(Error::EnvelopeTooLarge(125292))
     ));
     assert_eq!(
         SigningRoundResponse::decode_for_pending(&encoded, true).unwrap(),

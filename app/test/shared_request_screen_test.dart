@@ -162,7 +162,7 @@ IndependentNativeReviewFixture _boundedSaplingCapture() {
   expect(review.network.name, 'testnet');
   expect(review.memberCount, 1);
   expect(review.members.single.ordinal, 0);
-  expect(review.projectedResponseBytes, 422);
+  expect(review.projectedResponseBytes, 419);
   expect(review.projectedResponseFragments, 1);
   expect(review.pools.map((pool) => pool.pool.name), [
     'transparent',
@@ -2252,7 +2252,7 @@ void main() {
         expect(ready.review.network.name, capture.network);
         expect(ready.review.memberCount, 1);
         expect(ready.review.members.single.ordinal, 0);
-        expect(ready.review.projectedResponseBytes, 422);
+        expect(ready.review.projectedResponseBytes, 419);
         expect(ready.review.projectedResponseFragments, 1);
         expect(controller.presentationPending, isTrue);
         expect(controller.canApprove, isFalse);

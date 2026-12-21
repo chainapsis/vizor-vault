@@ -83,7 +83,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     let request = carriers.request.encode()?;
     let account_export = vault_protocol::Message::AccountExport(source.pairing).encode()?;
     fs::create_dir(destination).context("boundary fixture destination must be fresh")?;
-    fs::write(destination.join("request.cbor"), &request)?;
+    fs::write(destination.join("request.pb"), &request)?;
     fs::write(destination.join("expected-review-oracle.json"), &review)?;
     let mut records = Vec::new();
     for (name, frames, data_bytes, admission) in [

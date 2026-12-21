@@ -141,7 +141,7 @@ class AccountAuthorizationContractTests(unittest.TestCase):
 
 class AccountExportContractTests(unittest.TestCase):
     def setUp(self):
-        self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+        self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.pb").read_bytes()
 
     def test_native_metadata_preserves_every_current_identity_field(self):
         fields, _ = QR.mobile_abi.decode_account_export(self.current)
@@ -152,17 +152,9 @@ class AccountExportContractTests(unittest.TestCase):
         self.assertNotIn(1, fields)
         self.assertNotIn(20, fields)
 
-    def test_arrays_cannot_enter_the_current_account_contract(self):
+    def test_required_identity_and_canonical_protobuf_fail_closed(self):
         _, offsets = QR.mobile_abi.decode_account_export(self.current)
-        old_array = b"\x85" + b"".join(
-            self.current[start:end] for start, end in offsets
-        )
-        self.assertEqual(old_array[0], 0x85)
-        with self.assertRaises(AssertionError):
-            QR.mobile_abi.decode_account_export(old_array)
 
-    def test_required_identity_and_canonical_map_fail_closed(self):
-        _, offsets = QR.mobile_abi.decode_account_export(self.current)
         def byte_at(position, replacement):
             value = self.current[:position] + bytes([replacement]) + self.current[position + 1:]
             self.assertNotEqual(value, self.current)
@@ -170,14 +162,17 @@ class AccountExportContractTests(unittest.TestCase):
         for value in (
             self.current[:-1],
             self.current + b"\x00",
-            b"\xb8\x05" + self.current[1:],
-            byte_at(1, 1),
+            b"\x90\x00" + self.current[1:],  # overlong tag
+            b"\x10\x82\x00" + self.current[2:],  # overlong enum
+            b"\x10\xff\xff\xff\xff\x10" + self.current[2:],  # uint32 overflow
+            self.current[:2] * 2 + self.current[2:],  # duplicate network
+            self.current[:2] + b"\x18\x00" + self.current[2:],  # explicit default
             byte_at(offsets[0][0], 3),
             byte_at(offsets[1][0], 1),
             byte_at(offsets[2][0], 0),
-            byte_at(offsets[1][0] - 1, 2),
-            byte_at(offsets[4][0] - 1, 20),
-            b"\xa4" + self.current[offsets[0][1]:],
+            byte_at(offsets[1][0] - 1, 32),
+            byte_at(offsets[3][0] - 1, 58),
+            self.current[offsets[0][1]:],
         ):
             with self.subTest(value=value[:8].hex()), self.assertRaises(AssertionError):
                 QR.mobile_abi.decode_account_export(value)

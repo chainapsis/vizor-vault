@@ -121,7 +121,7 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
         native.join("receive-addresses.json"),
         vault_test_host::receive_fixture::fixture_for_network(
             vault_protocol::NetworkId::Testnet,
-            &fs::read(native.join("account-export.cbor"))?,
+            &fs::read(native.join("account-export.pb"))?,
             &fs::read(native.join("review.json"))?,
         )?,
     )?;
@@ -173,7 +173,7 @@ fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
         "manifest.json",
         "over-source-limit/frames.json",
         "recovery-request/frames.json",
-        "request.cbor",
+        "request.pb",
     ] {
         let relative = format!("fixtures/source-part-boundary/{name}");
         let target = stage.join(&relative);
@@ -192,7 +192,7 @@ fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
         fs::read(&receive)?
             == vault_test_host::receive_fixture::fixture_for_network(
                 vault_protocol::NetworkId::Testnet,
-                &fs::read(native.join("account-export.cbor"))?,
+                &fs::read(native.join("account-export.pb"))?,
                 &fs::read(native.join("review.json"))?
             )?,
         "staged receive addresses differ from staged account and review"
@@ -209,7 +209,7 @@ fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
             "syntheticOnly":true,"newPcztProofOrSignatureProduced":false,
             "sourcePartProducer":"runtime-inputs/source-part-boundary",
             "nativeRequestQrProducer":"runtime-inputs/request-qr/frames.json",
-            "retiredNativeDtoFiles":["native-review.json","response-display.cbor","response-display.json"],
+            "retiredNativeDtoFiles":["native-review.json","response-display.pb","response-display.json"],
             "files":files,
         }))?,
     )?;
@@ -263,7 +263,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
 fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
     let output_directory = stage.join(ONE_TIME_DIRECTORY);
     fs::create_dir_all(&output_directory)?;
-    let output = output_directory.join(format!("{ONE_TIME_STEM}.cbor"));
+    let output = output_directory.join(format!("{ONE_TIME_STEM}.pb"));
     let status = Command::new("cargo")
         .current_dir(source_root)
         .env("VAULT_OTIVK_REQUEST_EXPORT_PATH", &output)
@@ -285,7 +285,7 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
 
     let mut files = Vec::new();
     for suffix in ["", ".receive", ".refund"] {
-        let name = format!("{ONE_TIME_STEM}{suffix}.cbor");
+        let name = format!("{ONE_TIME_STEM}{suffix}.pb");
         let bytes = fs::read(output_directory.join(&name))
             .with_context(|| format!("missing generated {name}"))?;
         files.push(json!({

@@ -337,11 +337,14 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
     if let Ok(message) =
         Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes)
     {
-        ensure!(message.encode()? == bytes, "account CBOR is not canonical");
+        ensure!(
+            message.encode()? == bytes,
+            "account PROTOBUF is not canonical"
+        );
         return Ok(message);
     }
     let text = std::str::from_utf8(bytes)
-        .context("account input is neither canonical CBOR nor UTF-8 QR text")?
+        .context("account input is neither canonical PROTOBUF nor UTF-8 QR text")?
         .trim();
     if !text.starts_with('[') && !text.starts_with("VQ:") && !text.contains('\n') {
         let params = network_params(expected_network);
@@ -861,7 +864,7 @@ pub fn write_measurement(measurement: &GeneratedMeasurement, destination: &Path)
     create_private_directory(destination)?;
     let result = (|| {
         write_private(
-            destination.join("account-export.cbor"),
+            destination.join("account-export.pb"),
             &Message::AccountExport(measurement.pairing.clone()).encode()?,
         )?;
         write_shape(destination, &measurement.target)?;
@@ -892,7 +895,7 @@ fn write_shape(root: &Path, shape: &GeneratedShape) -> Result<()> {
     create_private_directory(&directory)?;
     let originals = directory.join("originals");
     create_private_directory(&originals)?;
-    write_private(directory.join("request.cbor"), &shape.request.encode()?)?;
+    write_private(directory.join("request.pb"), &shape.request.encode()?)?;
     write_private(
         directory.join("request-frames.json"),
         &serde_json::to_vec_pretty(&shape.frames)?,
@@ -927,7 +930,7 @@ pub fn verify_response_capture(
     );
     let pairing = read_pairing(root)?;
     let shape_root = root.join(shape_name);
-    let request_bytes = read_bounded(&shape_root.join("request.cbor"), MAX_SIGNING_ENVELOPE_BYTES)?;
+    let request_bytes = read_bounded(&shape_root.join("request.pb"), MAX_SIGNING_ENVELOPE_BYTES)?;
     let request = SigningRoundRequest::decode(&request_bytes)?;
     let originals_metadata: Vec<OriginalMetadata> = serde_json::from_slice(&read_bounded(
         &shape_root.join("originals.json"),
@@ -1169,7 +1172,7 @@ fn build_signed_test_response(
 }
 
 fn read_pairing(root: &Path) -> Result<AccountExport> {
-    let bytes = read_bounded(&root.join("account-export.cbor"), 16 * 1024)?;
+    let bytes = read_bounded(&root.join("account-export.pb"), 16 * 1024)?;
     let Message::AccountExport(pairing) =
         Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?
     else {
