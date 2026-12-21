@@ -2523,8 +2523,13 @@ dependencies = [
  "rqrr",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "vault-core",
  "vault-mobile",
  "vault-protocol",
+ "zakura-address",
+ "zakura-pczt",
+ "zakura-protocol",
  "zeroize",
 ]
 
