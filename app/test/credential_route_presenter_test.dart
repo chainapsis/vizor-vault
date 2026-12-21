@@ -389,6 +389,14 @@ void main() {
           expect(tester.getSize(control), const Size(48, 48));
           await tester.tap(control);
           await _paint(tester);
+          if (back) {
+            expect(native.revokes, 0);
+            expect(find.byType(CredentialRouteForm), findsOneWidget);
+            await tester.tap(
+              find.bySemanticsIdentifier(VaultSemanticIds.actionCancel),
+            );
+            await _paint(tester);
+          }
           expect(native.revokes, 1);
           expect(find.byType(CredentialRouteForm), findsNothing);
           expect(native.submissions, isEmpty);

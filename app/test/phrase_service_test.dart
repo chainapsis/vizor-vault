@@ -16,6 +16,28 @@ void main() {
       throwsA(isA<NativeFailure>().having((value) => value.code, 'code', code));
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
+  test('an exact cancelled purpose result stays a cancellation', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {
+        'version': 1,
+        'operation': (call.arguments as Map)['operation'],
+        'next': 'done',
+        'result': {
+          'outcome': 'cancelled',
+          'selectionSession': null,
+          'biometricEnrollmentRetired': false,
+          'value': {'version': 1, 'id': id, 'status': 'cancelled'},
+        },
+      },
+    );
+    expect(
+      await PlatformPhraseViewClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).launch(id),
+      PhraseOutcome.cancelled,
+    );
+  });
   test(
     'phrase authentication returns only exact word-free read authorization',
     () async {

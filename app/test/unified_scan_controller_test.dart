@@ -1835,6 +1835,12 @@ void main() {
             support: 'camera_inactive',
             message: UnifiedScanController.invalidCameraResultMessage,
           ),
+          for (final code in ['camera_timeout', 'camera_stale'])
+            (
+              source: code,
+              support: code,
+              message: UnifiedScanController.invalidCameraResultMessage,
+            ),
           (
             source: 'camera_invalid_frame',
             support: 'camera_invalid_frame',

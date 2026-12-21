@@ -234,7 +234,12 @@ final class CredentialRouteController extends ChangeNotifier
           CredentialFlow.unlock,
           CredentialFlow.change,
         }.contains(run.context.flow) &&
-        result.selectionSession == null) {
+        result.selectionSession == null &&
+        !(run.context.flow == CredentialFlow.unlock &&
+            result.value?['status'] == 'observed' &&
+            result.value?['version'] == 2 &&
+            result.value?['inventory'] is Map &&
+            result.value?.length == 3)) {
       _fail(run, CredentialFailureCode.invalidRequest);
       return;
     }
@@ -367,6 +372,22 @@ final class CredentialRouteController extends ChangeNotifier
   Future<void> perform(CredentialAction action) async {
     final run = _current;
     if (run == null || !canPerform(action)) return;
+    if (action == CredentialAction.back &&
+        run.context.flow == CredentialFlow.change &&
+        _frame?.purpose == CredentialPurpose.confirm) {
+      if (!_clearInput()) {
+        await _revoke(run);
+        return;
+      }
+      run.challenge?.token.dispose();
+      run.challenge = null;
+      run.localMethod = null;
+      _phase = CredentialRoutePhase.checking;
+      _frame = null;
+      _changed();
+      await _observe(run, client.changeBack(run.operation));
+      return;
+    }
     if (action == CredentialAction.back || action == CredentialAction.cancel) {
       await _revoke(
         run,

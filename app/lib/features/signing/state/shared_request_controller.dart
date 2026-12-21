@@ -239,6 +239,8 @@ final class SharedRequestController extends ChangeNotifier {
     'camera_invalid_frame',
     'camera_invalid_handle',
     'camera_native',
+    'camera_timeout',
+    'camera_stale',
     'camera_permission',
     'camera_resource_limit',
     'camera_unavailable',
