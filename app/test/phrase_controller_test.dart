@@ -55,6 +55,23 @@ void main() {
     app.openPhraseView();
   }
 
+  for (final (code, message) in [
+    ('vault_unavailable', AppMessage.phraseIncompleteActive),
+    ('vault_context_changed', AppMessage.phraseIncompleteActive),
+    (
+      'vault_biometric_policy_changed_face_id',
+      AppMessage.biometricPolicyChangedFaceId,
+    ),
+  ]) {
+    test('phrase refusal preserves guidance: $code', () async {
+      await open();
+      phrase.onLaunch = () => Future.error(NativeFailure(code));
+      app.acknowledgePhrase(true);
+      await app.launchPhraseView();
+      expect(app.phraseMessage, message);
+    });
+  }
+
   test('deliberate native keypad cancellation returns to Settings without a problem', () async {
     await app.refreshInventory();
     app.selectSection(AppSection.settings);

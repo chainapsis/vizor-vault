@@ -131,6 +131,8 @@ abstract final class ModelCopy {
       ScreenCopy.screenshotTaken,
     VaultProblemKind.unavailable when problem.isPasscodeInactiveRefusal =>
       ScreenCopy.enterWalletPasscode,
+    VaultProblemKind.unavailable when problem.isEntryExpired =>
+      'Unlock timed out',
     VaultProblemKind.unavailable when problem.isEntryCancelled =>
       ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
@@ -154,6 +156,8 @@ abstract final class ModelCopy {
       passcodeScreenCaptureActive,
     VaultProblemKind.unavailable when problem.isPasscodeScreenshotRefusal =>
       passcodeScreenshotTaken,
+    VaultProblemKind.unavailable when problem.isEntryExpired =>
+      'Enter your PIN or password again to unlock this vault.',
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable when problem.isEntryCancelled =>

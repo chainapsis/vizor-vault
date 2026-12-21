@@ -363,7 +363,8 @@ extension IOSVaultCoordinator {
     let operation = Operation(ticket: ticket, intent: .exportAccount(owner),
       custody: custody, completion: completion)
     requests.start(operation)
-    let dispatchExport: () -> Void = {
+    let dispatchExport: () -> Void = { [weak self, weak operation] in
+      guard let self, let operation else { return }
       self.requests.worker.async {
         let result: Result<IOSVaultReadResult, IOSVaultFailure> = {
           guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
@@ -463,7 +464,9 @@ extension IOSVaultCoordinator {
           if let failure = relay.authorizeReveal(ticket: slotTicket) {
             self.requests.retire(operation, failure: failure); return
           }
-          dispatchExport()
+          guard self.requests.operation === operation else { return }
+          operation.pendingAccountExport = (slotTicket, dispatchExport)
+          self.resumeAccountExport(operation)
         case .failure(let failure):
           let failed: Result<IOSVaultReadResult, IOSVaultFailure> = .failure(failure.custodyReadFailure)
           operation.ready = failed

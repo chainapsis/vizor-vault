@@ -124,6 +124,7 @@ extension IOSVaultCoordinator {
       invalidateViewing: Bool = false
     ) {
       guard self.operationState.operation === operation else { return }
+      operation.pendingAccountExport = nil
       if let cancel = operation.cancelPhraseRead {
         operation.phraseRead = nil
         operation.cancelPhraseRead = nil

@@ -27,6 +27,19 @@ Future<void> choose(RetirementRig rig, RecoveryMode mode) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final code in ['vault_busy', 'vault_expired', 'vault_cancelled']) {
+    test('capacity refusal keeps Welcome available: $code', () async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      rig.app.continueAdditionIntroduction();
+      rig.vault.onCapacityReached = () async => throw NativeFailure(code);
+      await rig.app.begin();
+      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.vault.walletAdditions, 0);
+    });
+  }
   for (final mode in RecoveryMode.values) {
     test(
       'Back during the $mode capacity read preserves the open wallet for retry',

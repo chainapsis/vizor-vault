@@ -9,6 +9,15 @@ import XCTest
 /// End-to-end iOS unlock tests against the REAL Rust `vault_credential_*` owner.
 /// Only OS effects (Keychain, window/messenger) are faked; no Rust answers are faked.
 final class RustCredentialUnlockTests: XCTestCase {
+  func testFinalAuthenticationAttemptDistinguishesLockoutFromCancellation() {
+    let code = LAError.biometryLockout.rawValue
+    XCTAssertEqual(IOSVaultBiometrics.authenticationFailure(NSError(domain: LAError.errorDomain, code: code)),
+                   VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT)
+    XCTAssertEqual(IOSVaultBiometrics.authenticationFailure(nil), VAULT_CREDENTIAL_BIOMETRIC_CANCELLED)
+    XCTAssertEqual(IOSVaultBiometrics.authenticationFailure(NSError(domain: "test", code: code)),
+                   VAULT_CREDENTIAL_BIOMETRIC_CANCELLED)
+  }
+
   private final class FakeRootKeychain: IOSVaultKeychain {
     private let lock = NSLock()
     private var record: Data?

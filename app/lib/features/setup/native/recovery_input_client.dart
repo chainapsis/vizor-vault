@@ -71,6 +71,7 @@ final class PlatformRecoveryInputClient implements RecoveryInputClient {
           !const {
             'vault_busy',
             'vault_inactive',
+            'vault_invalid_input',
             'vault_cancelled',
             'vault_expired',
             'vault_denied',

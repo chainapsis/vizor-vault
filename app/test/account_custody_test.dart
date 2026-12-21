@@ -64,6 +64,20 @@ void main() {
     app.acknowledgeAccount(true);
   }
 
+  for (final code in [
+    'vault_unavailable',
+    'vault_context_changed',
+    'vault_screen_capture_active',
+  ]) {
+    test('transient account refusal stays retryable: $code', () async {
+      account.onReveal = () => Future.error(NativeFailure(code));
+      await open();
+      await app.revealAccount();
+      expect(app.accountMessage, AppMessage.accountRevealActive);
+      expect(app.accountDisplay, isNull);
+    });
+  }
+
   for (final code in ['vault_cancelled', 'vault_denied']) {
     for (final diagnosed in [false, true]) {
       test(
@@ -86,7 +100,7 @@ void main() {
           expect(app.accountBusy, isFalse);
           expect(
             app.accountMessage,
-            diagnosed ? AppMessage.accountRevealStorage : null,
+            diagnosed ? AppMessage.accountRevealActive : null,
           );
           expect(app.hasViewingContext, isTrue);
         },

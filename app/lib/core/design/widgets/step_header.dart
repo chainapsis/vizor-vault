@@ -125,11 +125,13 @@ class BackChevron extends StatelessWidget {
           : null,
       builder: (context, pressed) => VaultCircularButton(
         decoration: _roundButton(c, pressed: pressed),
-        child: Icon(
-          apple ? VaultIcons.back : VaultIcons.backAndroid,
-          size: VaultIcons.backSize,
-          color: c.ink,
-        ),
+        child: apple
+            ? VaultIcon.headerBack(size: VaultIcons.backSize, color: c.ink)
+            : VaultIcon(
+                VaultGlyph.back,
+                size: VaultIcons.backSize,
+                color: c.ink,
+              ),
       ),
     );
   }

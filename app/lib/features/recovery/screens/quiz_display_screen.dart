@@ -321,11 +321,7 @@ class _QuizOptionState extends State<_QuizOption> {
         : correct
         ? colors.ok
         : colors.ink;
-    final label = words == null
-        ? null
-        : Theme.of(context).platform == TargetPlatform.iOS
-        ? words.word(position)
-        : 'Option ${position + 1}';
+    final label = words == null ? null : 'Option ${position + 1}';
     return Semantics(
       identifier: words == null
           ? null

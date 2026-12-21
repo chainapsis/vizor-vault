@@ -298,6 +298,7 @@ extension NativeBridge {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
     session.privacyCover.require(republish: true)
+    resolveAccountActivation()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
       unifiedScans.restoreSelectedRequestKeepAwake {
@@ -394,6 +395,7 @@ extension NativeBridge {
     session.accountCleanup.reserve(id)
     vault.cancel { cleanup in
       if case .failure = cleanup { root?.block(); self.session.recoveryAdmission.latchFault() }
+      self.resolveAccountActivation(cancel: true)
       self.session.accountCleanup.finish(id, cleanup)
       self.notifyPrivacyCoverMayBeRemovedIfSafe()
     }

@@ -11,8 +11,8 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultSurface, VaultPage;
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -139,16 +139,12 @@ void main() {
                 expect(find.byType(Tooltip), findsNothing);
                 await pointer.cancel();
               }
-              expect(
-                tester
-                    .widget<VaultPage>(find.byType(VaultPage))
-                    .horizontalInset,
-                16,
+              final step = tester.widget<StepScaffold>(
+                find.byType(StepScaffold),
               );
-              expect(
-                tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
-                68,
-              );
+              expect(step.navigationTitle, ScreenCopy.recovery);
+              expect(step.onBack, isNotNull);
+              expect(find.byType(GroupCard), findsWidgets);
             } else {
               final result = tester.widget<ResultScaffold>(
                 find.byType(ResultScaffold),
@@ -275,7 +271,7 @@ void main() {
               await tester.pumpAndSettle();
               expect(find.text('Danger'), findsOneWidget);
               expect(
-                find.ancestor(of: remove, matching: find.byType(VaultSurface)),
+                find.ancestor(of: remove, matching: find.byType(GroupCard)),
                 findsOneWidget,
               );
             }

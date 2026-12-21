@@ -38,7 +38,7 @@ abstract final class AppCopy {
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.passphraseExpired =>
-      'Opening expired. Enter the passphrase again to start over.',
+      'Opening timed out. Enter the extra word again to start over.',
     AppMessage.closeHiddenVaultFirst =>
       "This option can't be used in the current vault.",
     AppMessage.passphraseUnavailable =>
@@ -49,6 +49,14 @@ abstract final class AppCopy {
     AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
     AppMessage.vaultCredentialChangeFailed =>
       'Couldn’t change the vault PIN or password. Try again.',
+    AppMessage.vaultSigningPolicyChangeFailed =>
+      'Couldn’t change signing confirmation. Try again.',
+    AppMessage.securityChangeExpired => 'This change timed out. Try again.',
+    AppMessage.securityChangeCapture =>
+      'Turn off screen recording or mirroring and try again.',
+    AppMessage.securityChangeScreenshot =>
+      'A screenshot interrupted this change. Try again in private.',
+    AppMessage.securityChangeInvalid => 'Check your input and try again.',
     AppMessage.vaultBiometricsChangeFailed =>
       "Couldn't change biometrics. Try again.",
     AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",

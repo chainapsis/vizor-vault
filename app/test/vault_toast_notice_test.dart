@@ -18,6 +18,11 @@ void main() {
   };
   const errors = <Enum>{
     AppMessage.vaultCredentialChangeFailed,
+    AppMessage.vaultSigningPolicyChangeFailed,
+    AppMessage.securityChangeExpired,
+    AppMessage.securityChangeCapture,
+    AppMessage.securityChangeScreenshot,
+    AppMessage.securityChangeInvalid,
     AppMessage.vaultBiometricsChangeFailed,
     AppMessage.vaultFaceIdChangeFailed,
     AppMessage.vaultTouchIdChangeFailed,

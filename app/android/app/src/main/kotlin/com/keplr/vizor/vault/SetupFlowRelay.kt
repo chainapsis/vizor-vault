@@ -7,6 +7,11 @@ import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
+// ADVANCE_WORDS and erase advance Rust while Flutter still owns the last displayed revision.
+internal fun SetupFlowRequest.matchesBackupRevision(current: Long, released: Long?, flags: Int) =
+    revision == current || (action == "beginQuiz" && released != null &&
+        revision == released && flags and SetupFlag.WORDS_RELEASED != 0)
+
 internal class SetupFlowRelay( private val activity: MainActivity, private val host: AndroidSetupSession.Host, val id: String, val generation: Long, val mode: RecoveryMode, val profile: AndroidVaultProfile, val scope: NativeScope, val work: PrivateWorkRegistration, private val backend: SetupOwnerBackend = RustSetupOwnerBackend { it }, private val credentialBackend: CredentialChildBackend = RustCredentialChildBackend { it }, ) { val ticket: Long get() = work.ticket
     private val main = Handler(Looper.getMainLooper())
     private val dictionary: List<String> = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
@@ -48,6 +53,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var terminalMap: Map<String, Any>? = null
     private var acceptedSave = false
     private var restoreInputOperation: String? = null
+    private var releasedWordsRevision: Long? = null
     private var suspendedRevision: Long? = null
     private var suspendedRustRevision: Int? = null
     private val terminationWaiters = mutableListOf<(Map<String, Any>) -> Unit>()
@@ -205,7 +211,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         "save" -> "save" to SetupCommand.SAVE else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT) }
     private fun requirePublicRequest(request: SetupFlowRequest): NativeSetupSnapshot { if (!matches(request)) throw VaultFailure(VaultFailureCode.CANCELLED)
         val snap = refresh()
-        if (request.revision != snap.publicRevision.toLong()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (!request.matchesBackupRevision(snap.publicRevision.toLong(), releasedWordsRevision, snap.flags)) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (isTerminalPhase(snap.phase) || publicPhase == "nativeFlow") throw VaultFailure(VaultFailureCode.CANCELLED)
         return snap }
     private fun requireInteractive() { if (!host.isForeground || host.credentialFlutterEngine == null || !scope.owner.isCurrent || activity.isDestroyed || activity.isFinishing) throw VaultFailure(VaultFailureCode.INACTIVE)
@@ -241,11 +247,15 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val result = apply(backend.action(ticket, action.second, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
         if (result.reply != SetupOutcome.NONE) throw VaultFailure(replyFailure(result.reply))
+        releasedWordsRevision = null
         if (action.first == "save") acceptedSave = mode == RecoveryMode.CREATE
         if (action.first == "revealWords" || action.first == "showWordsAgain" || action.first == "beginQuiz") { resetDisplayForNewFrame() }
-        refresh()
+        val admitted = refresh()
+        // SAVE_PREPARE may advance the owner again during the drain.
+        val saving = if (action.first == "save") publicMap(admitted) else null
         processSnapshot()
-        admission.success(publicMap(snapshot ?: refresh())) }
+        admission.success(terminalMap ?: saving ?: publicMap(snapshot ?: refresh()))
+    }
     private var rewindPending = false
     private fun continueCredential(request: SetupFlowRequest, admission: CredentialOperationAdmission) { if (request.revision != publicRevision) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (!host.isForeground || host.credentialFlutterEngine == null || !scope.owner.isCurrent || activity.isDestroyed || activity.isFinishing) throw VaultFailure(VaultFailureCode.INACTIVE)
@@ -604,8 +614,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             ensureDisplayFrame(request)
             pendingAdvance = reply; pendingAdvanceKind = 1
             pendingAdvanceRequest = request.copy(slot = null)
+            releasedWordsRevision = request.revision
             val result = apply(backend.action(ticket, SetupCommand.ADVANCE_WORDS, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
             if (result.reply != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
+                releasedWordsRevision = null
                 reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST)); return }
             processSnapshot()
             return }

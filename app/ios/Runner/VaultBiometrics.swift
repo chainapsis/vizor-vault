@@ -424,6 +424,14 @@ final class IOSVaultBiometrics {
     }
   }
 
+  static func authenticationFailure(_ error: NSError?) -> UInt32 {
+    guard error?.domain == LAError.errorDomain,
+          error?.code == LAError.biometryLockout.rawValue else {
+      return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+    }
+    return VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT
+  }
+
   /// Rust S6a biometric evaluation: never retires an invalidated record inside
   /// the prompt callback. Rust decides whether to issue `RETIRE_BIOMETRIC`.
   func evaluateForRust(
@@ -492,7 +500,13 @@ final class IOSVaultBiometrics {
         ? VAULT_CREDENTIAL_BIOMETRIC_SUCCESS : VAULT_CREDENTIAL_BIOMETRIC_STORAGE
     case errSecItemNotFound:
       return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
-    case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+    case errSecAuthFailed:
+      // A final failed attempt can lock the sensor after the initial policy check.
+      var failure: NSError?
+      _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &failure)
+      guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+      return Self.authenticationFailure(failure)
+    case errSecUserCanceled, errSecInteractionNotAllowed:
       return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
     default:
       return VAULT_CREDENTIAL_BIOMETRIC_STORAGE

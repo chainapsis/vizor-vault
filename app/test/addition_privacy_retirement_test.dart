@@ -99,10 +99,7 @@ void main() {
               expect(rig.app.recoveryPresentationCovered, isFalse);
               expect(rig.vault.walletLocks, 1);
               if (outcome == 'failure') {
-                expect(
-                  rig.app.recoveryMessage,
-                  AppMessage.custodyCleanupUncertain,
-                );
+                expect(rig.app.recoveryMessage, AppMessage.walletChangeBusy);
               }
             }
           },

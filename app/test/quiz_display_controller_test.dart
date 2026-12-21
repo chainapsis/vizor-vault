@@ -389,6 +389,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 260));
     }
     expect(native.answers, 24);
+    expect(terminal?.revision, 58);
     expect(native.advances, 25);
     expect(terminal?.phase, SetupFlowPhase.backupConfirmed);
     quiz.dispose();
@@ -425,7 +426,7 @@ void main() {
       expect(owner.disposed, isTrue);
       expect(quiz.selected, isNull);
       expect(quiz.answer, isNull);
-      expect(quiz.frame.revision, 11);
+      expect(quiz.frame.revision, 12);
       expect(quiz.frame.round, feedback == QuizFeedback.correct ? 2 : 1);
       expect(quiz.frame.triesLeft, feedback == QuizFeedback.correct ? 3 : 2);
       expect(failures, isEmpty);

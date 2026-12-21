@@ -137,7 +137,11 @@ class StepScaffold extends StatelessWidget {
 
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
-      progress == null && hero == null && body == null && title != null;
+      navigationTitle == null &&
+      progress == null &&
+      hero == null &&
+      body == null &&
+      title != null;
 
   @override
   Widget build(BuildContext context) {
@@ -371,4 +375,28 @@ class StepScaffold extends StatelessWidget {
       child: VaultIosEdgeBack(enabled: !backFenced, onBack: back, child: page),
     );
   }
+}
+
+/// Reveal the whole field after focus moves or the IME resizes the step body.
+class StepFieldReveal extends StatelessWidget {
+  const StepFieldReveal({super.key, required this.focus, required this.child});
+  final FocusNode focus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: focus,
+    child: child,
+    builder: (context, child) {
+      MediaQuery.viewInsetsOf(context);
+      if (focus.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && focus.hasFocus) {
+            Scrollable.ensureVisible(context, alignment: .5);
+          }
+        });
+      }
+      return child!;
+    },
+  );
 }

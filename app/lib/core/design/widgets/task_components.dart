@@ -2,10 +2,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'vault_text_link.dart';
+import 'review_parts.dart' show DetailsLink;
 
 import '../theme/theme.dart';
-import '../theme/vault_icons.dart';
+
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../theme/tokens.dart' show VaultColors, VaultRadius, VaultSpace;

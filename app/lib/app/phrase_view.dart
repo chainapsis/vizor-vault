@@ -177,10 +177,14 @@ final class _PhraseView {
         if (_app._disposed || epoch != _phraseEpoch) return;
         if (uncertain) _app._setupCleanupFault = true;
       }
+      final policyChange = BiometricPolicyChange.fromCode(failure.code);
+      if (policyChange != null) _app._walletSettings.advanceSecurityRevision();
       phraseMessage = failure.code == 'vault_recovery_screenshot_exposure'
           ? AppMessage.phraseScreenshotExposure
           : _app._setupCleanupFault
           ? AppMessage.custodyCleanupUncertain
+          : policyChange != null
+          ? biometricPolicyChangeAppMessage(policyChange)
           : switch (NativeFailureInfo(failure).kind) {
               // Deliberate native Cancel returns PhraseOutcome.cancelled.
               // An error with this code still retains its failure diagnostic.
@@ -194,7 +198,6 @@ final class _PhraseView {
                 'vault_screenshot_taken' => AppMessage.phraseScreenshotTaken,
                 'vault_recovery_screenshot_exposure' =>
                   AppMessage.phraseScreenshotExposure,
-                'vault_unavailable' ||
                 'phrase_not_supported' => AppMessage.phraseUnavailable,
                 _ => AppMessage.phraseIncompleteActive,
               },

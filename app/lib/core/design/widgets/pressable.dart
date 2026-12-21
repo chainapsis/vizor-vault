@@ -18,6 +18,7 @@ class Pressable extends StatefulWidget {
     this.scale = 0.97,
     this.identifier,
     this.semanticLabel,
+    this.expanded,
     this.selected,
     this.checked,
     this.focusNode,
@@ -30,6 +31,7 @@ class Pressable extends StatefulWidget {
   final double scale;
   final String? identifier;
   final String? semanticLabel;
+  final bool? expanded;
   final bool? selected;
   final bool? checked;
   final FocusNode? focusNode;
@@ -63,6 +65,7 @@ class _PressableState extends State<Pressable> {
       button: widget.checked == null,
       enabled: _enabled,
       selected: widget.selected,
+      expanded: widget.expanded,
       checked: widget.checked,
       label: widget.semanticLabel,
       excludeSemantics: widget.semanticLabel != null,

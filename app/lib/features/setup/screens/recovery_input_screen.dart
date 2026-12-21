@@ -590,172 +590,183 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         handlesSystemBack: false,
         animateContent: false,
         dockHorizontalPadding: 0,
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-              child: Column(
-                children: [
-                  Semantics(
-                    header: true,
-                    child: BalancedText(
-                      'Enter your secret passphrase',
-                      textAlign: TextAlign.center,
-                      style: context.type.title.copyWith(
-                        color: context.colors.ink,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  BalancedText(
-                    'Enter your 24 words in order.',
-                    textAlign: TextAlign.center,
-                    style: context.type.body.copyWith(
-                      color: context.colors.inkSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, box) => EdgeFade.whenScrollable(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      _headingClearance(box.maxHeight),
-                      24,
-                      0,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: math.max(
-                          0,
-                          box.maxHeight - _headingClearance(box.maxHeight),
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          // Keep the same public geometry after retirement. No
-                          // outgoing editor or last-word paint survives submit.
-                          if (live)
-                            Visibility(
-                              visible: !_viewEntered && !_concealed,
-                              maintainSize: true,
-                              maintainState: true,
-                              maintainAnimation: true,
-                              child: Shaker(
-                                trigger: _shake,
-                                child: Semantics(
-                                  container: true,
-                                  explicitChildNodes: true,
-                                  label:
-                                      'Word ${complete ? 24 : count + 1} of 24',
-                                  child: RecoveryWordStack(
-                                    key: ObjectKey(_draft),
-                                    position: complete ? 24 : count + 1,
-                                    focus: _focus,
-                                    error: _draft.invalidPrefix,
-                                    child: complete
-                                        ? _CompletedWordCard(draft: _draft)
-                                        : VaultSecretTextField(
-                                            key: ObjectKey(_draft.prefix),
-                                            label: 'Word ${count + 1}',
-                                            recoveryPosition: count + 1,
-                                            showPasswordSuggestions: false,
-                                            showKeyboardDismissAction: false,
-                                            identifier:
-                                                'vault.recovery.input.word',
-                                            semanticLabel:
-                                                'Recovery word input',
-                                            controller: _draft.prefix,
-                                            focusNode: _focus,
-                                            enabled:
-                                                _editable && !_invalidWords,
-                                            error: _draft.invalidPrefix,
-                                            textInputAction:
-                                                TextInputAction.next,
-                                            onSubmitted: _acceptWord,
-                                            onEmptyBackspace:
-                                                enabled && count > 0
-                                                ? _draft.previous
-                                                : null,
-                                          ),
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            const SizedBox(height: 98),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            key: const ValueKey('vault.recovery.input.status'),
-                            height: 24,
-                            child: Center(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: _invalidWords
-                                    ? null
-                                    : live && _draft.invalidPrefix
-                                    ? Text(
-                                        'Choose a matching word or keep typing.',
-                                        style: context.type.body.copyWith(
-                                          color: context.colors.danger,
-                                        ),
-                                      )
-                                    : complete
-                                    ? Text(
-                                        'All 24 words entered.',
-                                        style: context.type.body.copyWith(
-                                          color: context.colors.ok,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      )
-                                    : null,
-                              ),
+        body: LayoutBuilder(
+          builder: (context, viewport) {
+            final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+            final compact = viewport.maxHeight < 160 + 142 * scale;
+            return Column(
+              children: [
+                if (viewport.maxHeight >= 150 + 64 * scale)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                    child: Column(
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: BalancedText(
+                            'Enter your secret passphrase',
+                            textAlign: TextAlign.center,
+                            style: context.type.title.copyWith(
+                              color: context.colors.ink,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          SizedBox(
-                            key: const ValueKey(
-                              'vault.recovery.input.reviewRow',
-                            ),
-                            height: 44,
-                            child: Center(
-                              child: live && count > 0
-                                  ? Pressable(
-                                      identifier:
-                                          'vault.recovery.input.viewEntered',
-                                      semanticLabel: 'View entered words',
-                                      onPressed: enabled
-                                          ? () => unawaited(_showEntered())
-                                          : null,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 10,
-                                        ),
-                                        child: Text(
-                                          'View entered',
-                                          style: context.type.body.copyWith(
-                                            color: context.colors.ink,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  : null,
+                        ),
+                        if (!compact) ...[
+                          const SizedBox(height: 10),
+                          BalancedText(
+                            'Enter your 24 words in order.',
+                            textAlign: TextAlign.center,
+                            style: context.type.body.copyWith(
+                              color: context.colors.inkSecondary,
                             ),
                           ),
                         ],
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => EdgeFade.whenScrollable(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          24,
+                          _headingClearance(box.maxHeight),
+                          24,
+                          0,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: math.max(
+                              0,
+                              box.maxHeight - _headingClearance(box.maxHeight),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              // Keep the same public geometry after retirement. No
+                              // outgoing editor or last-word paint survives submit.
+                              if (live)
+                                Visibility(
+                                  visible: !_viewEntered && !_concealed,
+                                  maintainSize: true,
+                                  maintainState: true,
+                                  maintainAnimation: true,
+                                  child: Shaker(
+                                    trigger: _shake,
+                                    child: Semantics(
+                                      container: true,
+                                      explicitChildNodes: true,
+                                      label:
+                                          'Word ${complete ? 24 : count + 1} of 24',
+                                      child: RecoveryWordStack(
+                                        key: ObjectKey(_draft),
+                                        position: complete ? 24 : count + 1,
+                                        focus: _focus,
+                                        error: _draft.invalidPrefix,
+                                        child: complete
+                                            ? _CompletedWordCard(draft: _draft)
+                                            : VaultSecretTextField(
+                                                key: ObjectKey(_draft.prefix),
+                                                label: 'Word ${count + 1}',
+                                                recoveryPosition: count + 1,
+                                                showPasswordSuggestions: false,
+                                                showKeyboardDismissAction:
+                                                    false,
+                                                identifier:
+                                                    'vault.recovery.input.word',
+                                                semanticLabel:
+                                                    'Recovery word input',
+                                                controller: _draft.prefix,
+                                                focusNode: _focus,
+                                                enabled:
+                                                    _editable && !_invalidWords,
+                                                error: _draft.invalidPrefix,
+                                                textInputAction:
+                                                    TextInputAction.next,
+                                                onSubmitted: _acceptWord,
+                                                onEmptyBackspace:
+                                                    enabled && count > 0
+                                                    ? _draft.previous
+                                                    : null,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                const SizedBox(height: 98),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                key: const ValueKey(
+                                  'vault.recovery.input.status',
+                                ),
+                                height: 24,
+                                child: Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: _invalidWords
+                                        ? null
+                                        : live && _draft.invalidPrefix
+                                        ? Text(
+                                            'Choose a matching word or keep typing.',
+                                            style: context.type.body.copyWith(
+                                              color: context.colors.danger,
+                                            ),
+                                          )
+                                        : complete
+                                        ? Text(
+                                            'All 24 words entered.',
+                                            style: context.type.body.copyWith(
+                                              color: context.colors.ok,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              SizedBox(
+                                key: const ValueKey(
+                                  'vault.recovery.input.reviewRow',
+                                ),
+                                height: 44,
+                                child: Center(
+                                  child: live && count > 0
+                                      ? Pressable(
+                                          identifier: 'vault.recovery.input.viewEntered',
+                                          semanticLabel: 'View entered words',
+                                          onPressed: enabled
+                                              ? () => unawaited(_showEntered())
+                                              : null,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 10,
+                                            ),
+                                            child: Text(
+                                              'View entered',
+                                              style: context.type.body.copyWith(
+                                                color: context.colors.ink,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
         actions: [
           SizedBox(

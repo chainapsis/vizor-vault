@@ -162,7 +162,7 @@ class _CaptureState extends State<_Capture> {
         held.complete(
           publicQuizChoices(
             quizFrame(
-              revision: current.revision! + 1,
+              revision: current.revision! + 2,
               round:
                   current.round! +
                   (answer.feedback == QuizFeedback.correct ? 1 : 0),

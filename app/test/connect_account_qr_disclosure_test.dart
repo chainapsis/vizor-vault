@@ -76,7 +76,7 @@ void main() {
             final title = find.text('Connect Vizor Wallet');
             final dock = find.byType(Dock);
             final notice = find.text(
-              'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
+              'The account could not be revealed. Try again while this app is active.',
             );
             expect(notice, findsOneWidget);
             expect(

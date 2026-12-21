@@ -173,9 +173,9 @@ final class _WalletAddition {
       }
       _app.requests.acceptVerifiedWalletLock();
       return !_additionCancelRequested;
-    } catch (_) {
+    } catch (failure) {
       if (current()) {
-        await _revokeFailedSetupAddition();
+        await _revokeFailedSetupAddition(failure);
       }
       return false;
     } finally {
@@ -188,12 +188,28 @@ final class _WalletAddition {
     }
   }
 
-  Future<void> _revokeFailedSetupAddition() async {
+  bool _retryable(Object failure) =>
+      failure is NativeFailure &&
+      const {
+        NativeFailureKind.busy,
+        NativeFailureKind.inactive,
+        NativeFailureKind.cancelled,
+        NativeFailureKind.expired,
+        NativeFailureKind.denied,
+        NativeFailureKind.unavailable,
+      }.contains(NativeFailureInfo(failure).kind);
+
+  Future<void> _revokeFailedSetupAddition(Object failure) async {
     // The transfer may have succeeded before its result became unavailable.
     // Revoke the native one-use authority now, under the existing operation,
     // rather than relying on a later Flutter lifecycle or retry to issue Lock.
+    var confirmed = false;
     try {
       await _app._vault.lockWallet();
+      confirmed =
+          _app._session?.selection == SessionSelection.locked &&
+          !_app._privacyUnavailable &&
+          !_app._sessionLockFailed;
     } catch (_) {
       // The snapshot retains the actual fence/fault; show the uncertain reply.
     }
@@ -201,6 +217,16 @@ final class _WalletAddition {
     _app._retireWalletPresentation();
     // An unconfirmed addition cleanup has the same retry owner as failed Lock.
     _app.sessionProjection.requireAuthentication();
+    if (confirmed && _retryable(failure)) {
+      // Inactive controllers defer the presentation reset to cold entry.
+      if (_app.requests.canAcceptVerifiedRetirement) {
+        _app.requests.acceptVerifiedWalletLock();
+      }
+      _app.recoveryMessage = AppMessage.walletChangeBusy;
+      _app._dispatch(AppEvent.walletEntryClosed);
+      _app._inventoryReads.queueColdEntry();
+      return;
+    }
     _app.recoveryMessage = AppMessage.custodyCleanupUncertain;
     _app._dispatch(AppEvent.storageFault);
     if (!_app._active) {
@@ -298,12 +324,12 @@ final class _WalletAddition {
         final lease = _app._beginOperation(PrivateOperationKind.walletLock);
         if (lease == null) return false;
         try {
-          await _revokeFailedSetupAddition();
+          await _revokeFailedSetupAddition(failure);
         } finally {
           _app._settleOperation(lease, PrivateCloseOutcome.released);
         }
-      } else if (failure is NativeFailure &&
-          NativeFailureInfo(failure).deferred) {
+      } else if (_retryable(failure)) {
+        _app.recoveryMessage = AppMessage.walletChangeBusy;
         // No transfer happened: temporary non-admission leaves the same open
         // selection on Welcome, so a deliberate button press may retry.
         return false;

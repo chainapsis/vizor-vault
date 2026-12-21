@@ -971,7 +971,7 @@ void main() {
             find.descendant(
               of: toast,
               matching: find.text(
-                AppCopy.message(AppMessage.vaultBiometricsChangeFailed),
+                AppCopy.message(AppMessage.vaultSigningPolicyChangeFailed),
               ),
             ),
             findsOneWidget,

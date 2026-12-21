@@ -42,10 +42,42 @@ extension IOSVaultCoordinator {
     return true
   }
 
+  // AUTHORIZED can succeed while Face ID still covers the scene. Rust assigns
+  // the render worker only on ACTIVE, before the coordinator is resumed.
+  func resumeAccountExport(_ operation: Operation) {
+    precondition(Thread.isMainThread)
+    guard operationState.operation === operation, let pending = operation.pendingAccountExport else { return }
+    if let failure = resources.lifetime.currentFailure(operation.ticket) {
+      delivery.retire(operation, failure: failure)
+      return
+    }
+    guard operation.custody.isCurrent, operation.custody.owner.privateWork?.ticket == pending.slot else {
+      delivery.retire(operation, failure: .cancelled)
+      return
+    }
+    let snapshot = vault_protected_reveal_snapshot(pending.slot)
+    guard snapshot.ticket == pending.slot, snapshot.phase == VAULT_REVEAL_PHASE_RENDERING,
+          snapshot.outcome == VAULT_PROTECTED_OUTCOME_NONE else {
+      let failure: IOSVaultFailure = snapshot.outcome == VAULT_PROTECTED_OUTCOME_EXPIRED
+        ? .expired : IOSRustProtectedRelay.revealFailure(status: 0, outcome: snapshot.outcome)
+      delivery.retire(operation, failure: failure)
+      return
+    }
+    guard snapshot.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING != 0,
+          resources.lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
+    operation.pendingAccountExport = nil
+    pending.dispatch()
+  }
+
+  #if DEBUG
+  var testAccountExportParked: Bool { operationState.operation?.pendingAccountExport != nil }
+  #endif
+
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     resources.lifetime.didBecomeActive()
     resumeNetworkActivation(active: true)
+    if let operation = operationState.operation { resumeAccountExport(operation) }
     if let operation = operationState.operation, let result = operation.ready {
       delivery.deliver(operation, result)
     }

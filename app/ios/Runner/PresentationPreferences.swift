@@ -551,8 +551,13 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
     observe(.began(boostBrightness: boostBrightness))
     return snapshot
   }
+  static func shouldRestoreBrightness(current: CGFloat, applied: CGFloat) -> Bool {
+    abs(current - applied) < 0.01
+  }
+
   func end(_ snapshot: IOSSceneQrPresentationSnapshot) {
-    if let applied = snapshot.appliedBrightness, snapshot.screen.brightness == applied {
+    if let applied = snapshot.appliedBrightness,
+       Self.shouldRestoreBrightness(current: snapshot.screen.brightness, applied: applied) {
       snapshot.screen.brightness = snapshot.priorBrightness
     }
     _ = idle.end(owner: snapshot.idleOwner)

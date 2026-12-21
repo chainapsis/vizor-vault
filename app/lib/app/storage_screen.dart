@@ -26,6 +26,7 @@ class StorageScreen extends StatelessWidget {
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeScreenshotRefusal ||
         problem.isPasscodeInactiveRefusal ||
+        problem.isEntryExpired ||
         problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&

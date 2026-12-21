@@ -3,22 +3,18 @@ import '../../../core/design/widgets/vault_button.dart';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/widgets/vault_circular_button.dart';
-
 import '../../../app/app_controller.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/design_tokens.dart';
-import '../../../core/design/widgets/scroll_affordance.dart';
-import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/widgets/step_scaffold.dart' show Dock;
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/review_parts.dart' show DetailsLink;
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../app/storage/vault_problem.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
@@ -64,175 +60,127 @@ class RecoveryGuide extends StatelessWidget {
     final page = Semantics(
       identifier: VaultSemanticIds.screenRecovery,
       container: true,
-      child: Scaffold(
-        appBar: vaultAppBar(
-          context,
-          leadingWidth: 68,
-          leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
-          leading: VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.actionBack,
-            child: VaultCircularButton.action(
-              onPressed: controller.closeRecoveryGuide,
-              child: const VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
-            ),
+      child: StepScaffold(
+        navigationTitle: ScreenCopy.recovery,
+        onBack: controller.closeRecoveryGuide,
+        handlesSystemBack: false,
+        title:
+            controller.guideProblem?.title ??
+            (exposure
+                ? ScreenCopy.recoveryWordsMayBeExposed
+                : ScreenCopy.reviewPhoneProblem),
+        subtitle: exposure
+            ? ScreenCopy.restoredWordsRemainExposed
+            : ScreenCopy.keepUntilRestoredVerified,
+        content: [
+          if (controller.guideProblem?.kind ==
+              VaultProblemKind.cleanupUncertain)
+            const Note.caution(ScreenCopy.reopenBeforeProtectedAction),
+          GroupCard(
+            children: [
+              for (final (index, step) in steps.indexed)
+                _RecoveryStep(number: index + 1, title: step.$1),
+            ],
           ),
-          title: const Text(ScreenCopy.recovery),
-        ),
-        body: SafeArea(
-          child: VaultPage(
-            horizontalInset: 16,
-            verticalInset: 0,
-            child: ScrollAffordance(
-              builder: (scroll) => ListView(
-                controller: scroll,
-                padding: EdgeInsets.only(
-                  top: 20,
-                  bottom: controller.guideFromStorage
-                      ? VaultSpace.lg
-                      : VaultSpace.md,
-                ),
-                children: [
-                  if (controller.guideProblem case final problem?) ...[
-                    Text(problem.title),
-                    if (problem.kind == VaultProblemKind.cleanupUncertain)
-                      const Text(ScreenCopy.reopenBeforeProtectedAction),
-                    const SizedBox(height: 12),
-                  ],
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          exposure
-                              ? ScreenCopy.restoredWordsRemainExposed
-                              : ScreenCopy.keepUntilRestoredVerified,
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(color: context.colors.inkSecondary),
+          const SizedBox(height: VaultSpace.md),
+          const Note.caution(ScreenCopy.keepRecoveryWordsOffline),
+          const SizedBox(height: VaultSpace.md),
+          DetailsLink(
+            label: ScreenCopy.fullRecoverySteps,
+            identifier: VaultSemanticIds.recoveryDetails,
+            onPressed: () => showVaultDetailsSheet<void>(
+              context,
+              title: ScreenCopy.fullRecoverySteps,
+              child: Builder(
+                builder: (context) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final step in steps) ...[
+                      Text(
+                        step.$1,
+                        style: context.type.headline.copyWith(
+                          color: context.colors.ink,
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: VaultSpace.md),
-                  VaultSurface(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: VaultSpace.md,
-                    ),
-                    child: Column(
-                      children: [
-                        for (final (index, step) in steps.indexed) ...[
-                          if (index > 0) const Divider(height: 1),
-                          _RecoveryStep(number: index + 1, title: step.$1),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: VaultSpace.md),
-                  const Note.caution(ScreenCopy.keepRecoveryWordsOffline),
-                  const SizedBox(height: VaultSpace.md),
-                  VaultSurface(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: VaultSpace.md,
-                    ),
-                    child: Column(
-                      children: [
-                        VaultDetailsRow(
-                          label: ScreenCopy.fullRecoverySteps,
-                          semanticsIdentifier: VaultSemanticIds.recoveryDetails,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final step in steps) ...[
-                                Text(
-                                  step.$1,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(step.$2),
-                                const SizedBox(height: 16),
-                              ],
-                              const Text(ScreenCopy.recoveryGuideDetail),
-                            ],
-                          ),
+                      ),
+                      const SizedBox(height: VaultSpace.xs),
+                      Text(
+                        step.$2,
+                        style: context.type.body.copyWith(
+                          color: context.colors.inkSecondary,
                         ),
-                        const Divider(height: 1),
-                        VaultListRow(
-                          label: exposure
-                              ? ScreenCopy.reviewPhoneProblem
-                              : ScreenCopy.recoveryWordsMayBeExposed,
-                          onTap: controller.canOpenRecoveryGuide
-                              ? () => controller.openRecoveryGuide(
-                                  topic: exposure
-                                      ? RecoveryTopic.deviceFault
-                                      : RecoveryTopic.phraseExposure,
-                                )
-                              : null,
-                          semanticsIdentifier: exposure
-                              ? VaultSemanticIds.recoverySteps
-                              : VaultSemanticIds.recoveryExposure,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (controller.canOpenRetirement) ...[
-                    const SizedBox(height: 24),
+                      ),
+                      const SizedBox(height: VaultSpace.md),
+                    ],
                     Text(
-                      ScreenCopy.danger,
-                      style: Theme.of(context).textTheme.bodyLarge
-                          ?.copyWith(color: context.colors.inkSecondary),
-                    ),
-                    const SizedBox(height: 4),
-                    VaultSurface(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: VaultSpace.md,
-                      ),
-                      child: VaultListRow(
-                        label: ScreenCopy.removeWalletFromPhone,
-                        destructive: true,
-                        semanticsIdentifier: VaultSemanticIds.retirementEntry,
-                        onTap: controller.openRetirement,
+                      ScreenCopy.recoveryGuideDetail,
+                      style: context.type.body.copyWith(
+                        color: context.colors.ink,
                       ),
                     ),
                   ],
-                  if (!controller.guideFromStorage)
-                    if (controller.guideProblem case final problem?)
-                      VaultProblemDetails(problem: problem),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-        bottomNavigationBar: controller.guideFromStorage
-            ? Dock(
-                children: [
-                  VaultSupportActions(
-                    details: support,
-                    actions: [
-                      VaultButton(
-                        label: ScreenCopy.backToWalletCheck,
-                        onPressed: controller.closeRecoveryGuide,
-                        identifier: VaultSemanticIds.setupBackToCheck,
-                      ),
-                    ],
-                  ),
-                ],
-              )
-            : null,
+          if (support != null) VaultSupportDetails(details: support),
+          const SizedBox(height: VaultSpace.md),
+          GroupCard(
+            children: [
+              VaultListRow(
+                label: exposure
+                    ? ScreenCopy.reviewPhoneProblem
+                    : ScreenCopy.recoveryWordsMayBeExposed,
+                onTap: controller.canOpenRecoveryGuide
+                    ? () => controller.openRecoveryGuide(
+                        topic: exposure
+                            ? RecoveryTopic.deviceFault
+                            : RecoveryTopic.phraseExposure,
+                      )
+                    : null,
+                semanticsIdentifier: exposure
+                    ? VaultSemanticIds.recoverySteps
+                    : VaultSemanticIds.recoveryExposure,
+              ),
+            ],
+          ),
+          if (controller.canOpenRetirement) ...[
+            const SizedBox(height: VaultSpace.md),
+            const SectionLabel(ScreenCopy.danger),
+            GroupCard(
+              children: [
+                VaultListRow(
+                  label: ScreenCopy.removeWalletFromPhone,
+                  destructive: true,
+                  semanticsIdentifier: VaultSemanticIds.retirementEntry,
+                  onTap: controller.openRetirement,
+                ),
+              ],
+            ),
+          ],
+          if (!controller.guideFromStorage)
+            if (controller.guideProblem case final problem?)
+              VaultProblemDetails(problem: problem),
+        ],
+        actions: [
+          if (controller.guideFromStorage)
+            VaultButton(
+              label: ScreenCopy.backToWalletCheck,
+              onPressed: controller.closeRecoveryGuide,
+              identifier: VaultSemanticIds.setupBackToCheck,
+            ),
+        ],
       ),
     );
     return VaultTaskFrame(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: context.colors.canvas,
       // Reserve the header, storage actions when present and one step.
       minimum: VaultTaskMinimum.withContent(
         context,
         54,
         fixedHeight:
             VaultTaskMinimum.bar +
-            (controller.guideFromStorage ? VaultTaskMinimum.dock : 0) +
-            (support == null ? 0 : 64),
+            (controller.guideFromStorage ? VaultTaskMinimum.dock : 0),
       ),
       child: page,
     );
@@ -247,7 +195,9 @@ class _RecoveryStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badgeSize = MediaQuery.textScalerOf(context).scale(26);
+    final badgeSize = MediaQuery.textScalerOf(context)
+        .scale(26)
+        .clamp(26.0, 36.0);
     return Semantics(
       container: true,
       label: ScreenCopy.numberedStep(number, title),
@@ -255,7 +205,10 @@ class _RecoveryStep extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: VaultSpace.sm),
+          padding: const EdgeInsets.symmetric(
+            horizontal: VaultSpace.md,
+            vertical: VaultSpace.sm,
+          ),
           child: Row(
             children: [
               Container(
@@ -263,17 +216,16 @@ class _RecoveryStep extends StatelessWidget {
                 height: badgeSize,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: Theme.of(context).scaffoldBackgroundColor,
+                  color: context.colors.canvas,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Theme.of(context).dividerColor),
+                  border: Border.all(color: context.colors.hairline),
                 ),
-                child: Text(
-                  '$number',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontSize: 13,
-                    height: 1,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurface,
+                child: FittedBox(
+                  child: Text(
+                    '$number',
+                    style: context.type.footnote.copyWith(
+                      color: context.colors.ink,
+                    ),
                   ),
                 ),
               ),
@@ -281,9 +233,7 @@ class _RecoveryStep extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
+                  style: context.type.body.copyWith(color: context.colors.ink),
                 ),
               ),
             ],

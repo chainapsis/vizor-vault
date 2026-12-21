@@ -330,12 +330,11 @@ void main() {
         vault.onInspect = () async => throw NativeFailure(failure);
         await app.refreshInventory();
         expect(app.stage, AppStage.storageBlocked);
-        expect(
-          app.storageProblem.title,
-          failure == 'vault_cancelled'
-              ? 'Enter this vault’s PIN or password'
-              : 'Storage could not be checked',
-        );
+        expect(app.storageProblem.title, switch (failure) {
+          'vault_cancelled' => 'Enter this vault’s PIN or password',
+          'vault_expired' => 'Unlock timed out',
+          _ => 'Storage could not be checked',
+        });
         expect(vault.authenticatedInspections, 1);
 
         app.onLifecycle(AppLifecycleState.inactive);

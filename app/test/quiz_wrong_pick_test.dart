@@ -26,7 +26,7 @@ List<String> displayedWords(QuizDisplayController quiz) => [
 ];
 
 QuizChoices reorderedChoices(SetupFlowSnapshot frame) {
-  final shift = (frame.revision! - 10) % 5;
+  final shift = ((frame.revision! - 10) ~/ 2) % 5;
   final words = [...quizCanaries.skip(shift), ...quizCanaries.take(shift)];
   return QuizDisplayReply.parse(
     {
@@ -71,7 +71,7 @@ class QuizRig {
     quiz.dispose();
     final held = native.heldAdvance;
     if (held != null && !held.isCompleted) {
-      held.complete(reorderedChoices(quizFrame(revision: 11, tries: 2)));
+      held.complete(reorderedChoices(quizFrame(revision: 12, tries: 2)));
       await tester.pump();
     }
     await native.dispose();
@@ -331,7 +331,7 @@ void main() {
       }
       expect(rig.native.advances, 2, reason: 'the pending retry was exercised');
       rig.native.heldAdvance!.complete(
-        reorderedChoices(quizFrame(revision: 11, tries: 2)),
+        reorderedChoices(quizFrame(revision: 12, tries: 2)),
       );
       await tester.pump();
       for (final word in quizCanaries) {
@@ -421,12 +421,7 @@ void main() {
             reason: 'the reshuffled word is present',
           );
           final unavailable = tester.getSemantics(option(5)).getSemanticsData();
-          expect(
-            unavailable.label,
-            platform == TargetPlatform.iOS
-                ? 'fixture, unavailable'
-                : 'Option 5, unavailable',
-          );
+          expect(unavailable.label, 'Option 5, unavailable');
           expect(unavailable.flagsCollection.isEnabled, Tristate.isFalse);
           expect(unavailable.flagsCollection.isButton, isFalse);
           expect(unavailable.flagsCollection.isFocused, Tristate.none);

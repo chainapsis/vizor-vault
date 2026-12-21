@@ -46,6 +46,11 @@ private struct PresentationPreferencesEmptyKeychain: IOSVaultKeychain {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testBrightnessRoundingAllowsRestorationButManualChangeWins() {
+    XCTAssertTrue(IOSSceneQrPresentationEffects.shouldRestoreBrightness(current: 0.999, applied: 1))
+    XCTAssertFalse(IOSSceneQrPresentationEffects.shouldRestoreBrightness(current: 0.95, applied: 1))
+  }
+
   func testDisplayProjectionRequiresExactSessionAndCanonicalViewingGeneration() {
     let source: [String: Any] = ["version": 2, "session": "0100000000000000", "viewingGeneration": "18446744073709551615"]
     XCTAssertEqual(IOSPresentationRequest.selectedDisplayIdentity(source)?.1, UInt64.max)

@@ -66,51 +66,13 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
   @override
   Widget build(BuildContext context) {
     final inline = VaultSheetScope.contains(context);
-    final link = VaultIdentifiedSemantics(
+    final link = DetailsLink(
+      label: ScreenCopy.detailsForSupport,
       identifier: VaultSemanticIds.reviewSupportDetails,
-      child: MergeSemantics(
-        child: Semantics(
-          expanded: inline ? _expanded : null,
-          child: VaultTextLink(
-            onPressed: inline
-                ? () => setState(() => _expanded = !_expanded)
-                : () => _open(context),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              foregroundColor: context.colors.ink,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    ScreenCopy.detailsForSupport,
-                    textAlign: TextAlign.center,
-                    style: context.type.textLink,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                // In a sheet the details open in place: down when closed,
-                // up when open. From a page it opens another sheet: right.
-                // Optical alignment: the centered glyph sits on the cap
-                // middle; move it down to the lowercase middle of the label.
-                Transform.translate(
-                  offset: const Offset(0, 1.5),
-                  child: AnimatedRotation(
-                    turns: !inline ? 0 : (_expanded ? 0.75 : 0.25),
-                    duration: VaultMotion.reduced(context)
-                        ? Duration.zero
-                        : VaultMotion.base,
-                    curve: VaultMotion.easeOut,
-                    child: const Icon(VaultIcons.chevronRight, size: 18),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      onPressed: inline
+          ? () => setState(() => _expanded = !_expanded)
+          : () => _open(context),
+      expanded: inline ? _expanded : null,
     );
     if (!inline) return link;
     return Column(
