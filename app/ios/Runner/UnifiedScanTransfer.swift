@@ -337,18 +337,39 @@ extension IOSUnifiedScanCoordinator {
                      "generation": current.generation, "status": "adopted"])
   }
 
-  func acknowledgePresentation(_ command: IOSScanPresentationCommand) -> Bool {
+  func acknowledgePresentation(
+    _ command: IOSScanPresentationCommand, onReleased: @escaping () -> Void
+  ) -> Bool {
     precondition(Thread.isMainThread)
     guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
           let info = selectedPresentation, info.id == command.id,
           info.selection == selection, info.handle == command.handle else { return false }
+    // Flutter has now hidden the exact selected preview. A cancellation before
+    // selection ACK still owns the unified flow. Finish it before releasing
+    // the camera, whose last storage use can end the shared Rust ticket.
+    let current = operation.flatMap { $0.ticket == info.ticket && $0.id == info.id ? $0 : nil }
+    let phase = current.map { snapshot($0.ticket).phase }
+    let cancelling = phase == VAULT_UNIFIED_PHASE_CLOSING || phase == VAULT_UNIFIED_PHASE_DRAINED
+    if let current, cancelling {
+      current.hidden = true
+      guard sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, current).status == 0 else {
+        markCleanupFault(current)
+        return false
+      }
+      // finalizeClosed owns mailbox retirement and storage release, including
+      // when the selected owner reports its last effect after this receipt.
+    } else {
+      if selection == .request { _ = retireSelectedMailbox(command.id) }
+      if let current, operation === current { operation = nil }
+    }
     reportCameraHidden(info.ticket)
-    if selection == .request { _ = retireSelectedMailbox(command.id) }
     selectedPresentation = nil
     retainedPresentationCleanup = false
-    if let active = operation, active.id == command.id, active.ticket == info.ticket {
-      operation = nil
-    }
+    if let current, cancelling, operation === current, !hasCleanupFault {
+      current.cleanupWaiters.append { result in
+        if case .success = result { onReleased() }
+      }
+    } else if !hasCleanupFault { onReleased() }
     return !hasCleanupFault
   }
 
@@ -378,23 +399,16 @@ extension IOSUnifiedScanCoordinator {
     return false
   }
 
-  @discardableResult
-  func selectedCleanupCompleted(_ selection: IOSUnifiedScanCommand.Selection, id: String) -> Bool {
-    precondition(Thread.isMainThread)
-    var completed = false
-    if selection == .request, selectedRequest?.id == id { completed = retireSelectedMailbox(id) }
-    if let current = operation, current.id == id, current.selection == selection {
-      operation = nil
-    }
-    return completed
-  }
-
   func beginSelectedCleanup(_ selection: IOSUnifiedScanCommand.Selection, id: String) {
     precondition(Thread.isMainThread)
     if let current = operation, current.id == id, current.selection == selection {
       let phase = snapshot(current.ticket).phase
       if phase == VAULT_UNIFIED_PHASE_HANDOFF || phase == VAULT_UNIFIED_PHASE_PASSIVE {
-        _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCEL, current)
+        guard sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCEL, current,
+                        deliberate: foreground() && !hasCleanupFault && !storageGate.hasCleanupFault).status == 0 else {
+          markCleanupFault(current)
+          return
+        }
       }
     }
   }

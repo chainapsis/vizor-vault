@@ -7087,14 +7087,14 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
   }
 
-  private struct PrivacyWindowContext {
+  struct PrivacyWindowContext {
     let window: UIWindow
     let root: UIViewController
     let previous: UIWindow?
     func close() { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  private func privacyWindow(_ bridge: NativeBridge, _ peer: NativeBridgeTestMessenger) throws -> PrivacyWindowContext {
+  func privacyWindow(_ bridge: NativeBridge, _ peer: NativeBridgeTestMessenger) throws -> PrivacyWindowContext {
     var context: PrivacyWindowContext!
     try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

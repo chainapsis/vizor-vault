@@ -97,11 +97,13 @@ final class IOSQrPreviewView: UIView {
     }
     guard previewLayer.session === session,
           previewLayer.superlayer === layer,
-          !isHidden, isOpaque, alpha == 1,
-          bounds.contains(previewLayer.frame) else { return false }
+          !isHidden, isOpaque, alpha == 1 else { return false }
     stopObservingFirstVideoFrame()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // Recognition can finish between a bounds change and layoutSubviews.
+    // Pin and conceal in the same transaction, even at fractional pixel scales.
+    previewLayer.frame = bounds
     previewLayer.isHidden = true
     CATransaction.commit()
     return previewLayer.isHidden
