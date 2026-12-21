@@ -186,8 +186,9 @@ def dispatch_bodies(text, owner):
         selector = r"switch\s+self"
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
     end = 0
+    spans = list(direct_spans(text))
     for start in re.finditer(r"\b(?:" + selector + r")\s*\{", text):
-        if start.start() < end:
+        if start.start() < end or not any(a <= start.start() < b for a, b in spans):
             continue  # A nested dispatch is conditional on the outer route.
         depth = 1
         cursor = start.end()
@@ -223,11 +224,32 @@ def dispatcher_scopes(text):
                 break
 
 
+def direct_spans(scope):
+    """Keep dispatch labels, but ignore guards inside nested branches or closures."""
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    depth = cursor = 0
+    for token in tokens.finditer(scope):
+        if token[0] == "{":
+            if not depth:
+                yield cursor, token.start()
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            if not depth:
+                cursor = token.end()
+    yield cursor, len(scope)
+
+
 def handlers(text, owner):
     original = text
     text = "\n".join(dispatcher_scopes(text))
-    names = set(re.findall(r'\bcall\.method\s*[!=]=\s*"(\w+)"', text))
-    for group in re.findall(r'\bcall\.method\s+!?in\s+setOf\(([^)]*)\)', text):
+    direct = "\n".join(text[a:b] for a, b in direct_spans(text))
+    if owner in {"AppAppearanceChannel.kt", "AppThemePreferences.swift"}:
+        # Both platforms delegate keyboard preferences under the appearance exclusion.
+        for group in re.finditer(r'(?:if|guard)\s+[^{}]*"appAppearanceRead"[^{}]*"appAppearanceWrite"[^{}]*\{([^{}]+)', text):
+            direct += "\n" + group[1]
+    names = set(re.findall(r'\bcall\.method\s*[!=]=\s*"(\w+)"', direct))
+    for group in re.findall(r'\bcall\.method\s+!?in\s+setOf\(([^)]*)\)', direct):
         names.update(LITERAL.findall(group))
     for body in dispatch_bodies(text, owner):
         pattern = r'(?m)^\s*("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*->' if owner.endswith(".kt") else (

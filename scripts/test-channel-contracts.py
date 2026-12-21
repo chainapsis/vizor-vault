@@ -34,6 +34,12 @@ class ChannelContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 contract["check"](*files)
 
+    def test_nested_condition_cannot_supply_a_top_level_dispatch(self):
+        for label in ('switch call.method {\ncase "unused": break\n}',
+                      'if call.method == "unused" { return }'):
+            source = 'func handle(_ call: FlutterMethodCall) { if false { ' + label + ' } }'
+            self.assertNotIn("unused", contract["handlers"](source, "NativeBridge.swift"))
+
     def test_channel_registration_swap(self):
         files = [group.copy() for group in self.sources]
         files[1]["MainActivity.kt"] = files[1]["MainActivity.kt"].replace(
