@@ -283,6 +283,50 @@ class NativeSettingsAndPresentationTest {
         assertTrue(backend.actionsAcked.contains(4))
     }
 
+    @Test fun disableFallsBackToPinAfterUnfocusedBiometricLockout() {
+        val effects = FakeEffects()
+        val backend = FakeSettingsBackend()
+        var focused = true
+        var finishPrompt: ((Int) -> Unit)? = null
+        val steps = mutableListOf<CredentialOperationStep>()
+        val settings = object : NativeSettingsEffects {
+            override fun writePolicy(identity: ByteArray, target: Int) = true
+            override fun bindBiometric(identity: ByteArray) = SettingsWorkResult.OK
+            override fun retireBiometric(identity: ByteArray) = true
+            override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit): AutoCloseable {
+                finishPrompt = completed
+                return AutoCloseable {}
+            }
+        }
+        fun snap(action: Int, revision: Int, outcome: Int = SettingsOutcome.NONE) =
+            NativeSettingsSnapshot(17, SettingsOperation.DISABLE, action, 0, revision, outcome, 0, 0L)
+        backend.enqueue(snap(SettingsAction.BIOMETRIC_PROMPT, 1), snap(SettingsAction.CREDENTIAL_PROMPT, 2))
+        val op = NativeSettingsOperation(
+            workEffects = fakeWork(17), operationId = opId(17), initialReply = { steps.add(it) },
+            current = { true }, safe = { focused }, protect = {}, revoked = { _, _ -> },
+            cancelParent = {}, settled = {}, effects = effects, settingsEffects = settings,
+            backend = backend, onTerminal = { assertEquals(SettingsOutcome.COMPLETED, it) },
+        )
+        op.start(SettingsOperation.DISABLE, 0, ByteArray(8) { 2 })
+        effects.drain()
+        focused = false
+        checkNotNull(finishPrompt)(SettingsBiometric.LOCKOUT)
+        effects.drain()
+        assertEquals(SettingsBiometric.LOCKOUT, backend.lastBiometricOutcome)
+        assertTrue(steps.isEmpty() && backend.cancelReasons.isEmpty() && backend.actionsAcked.isEmpty())
+        focused = true
+        op.resume()
+        effects.drain()
+        val need = steps.single() as CredentialOperationStep.Need
+        assertEquals(listOf(2), backend.actionsAcked)
+        backend.enqueue(snap(SettingsAction.PROBE, 3), snap(0, 4, SettingsOutcome.COMPLETED))
+        op.submit(CredentialOperationCommand.Submit(opId(17), need.fields()["token"] as ByteArray,
+            WalletCredentialMethod.PIN, ByteArray(6) { 49 }, null, false)) { steps.add(it) }
+        effects.drain()
+        assertEquals(listOf(6), backend.probeLengths)
+        assertEquals("completed", (steps.last() as CredentialOperationStep.Done).outcome)
+    }
+
     @Test
     fun settingsDisableMapsTimeoutAndUnableToProcessToNonFallbackCancelled() {
         assertEquals(

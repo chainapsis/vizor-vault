@@ -136,6 +136,9 @@ class AndroidCameraPermissionBridgeTest {
         assertEquals("camera_timeout", failed.getString("error"))
         assertEquals(false, failed.getBoolean("ok"))
         val gate = AndroidVaultStorageGate()
+        val adapter = AndroidVaultStorageGate()
+        assertEquals(false, cameraStatusOK(VaultStatusCode.INTERNAL, adapter))
+        assertTrue(adapter.hasCleanupFault)
         cameraDeliveryStatus(VaultStatusCode.INVALID_INPUT, gate)
         assertEquals(true, gate.hasCleanupFault)
     }
