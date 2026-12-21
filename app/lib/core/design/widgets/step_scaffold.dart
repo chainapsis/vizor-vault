@@ -389,6 +389,7 @@ class StepFieldReveal extends StatelessWidget {
     child: child,
     builder: (context, child) {
       MediaQuery.viewInsetsOf(context);
+      MediaQuery.sizeOf(context);
       if (focus.hasFocus) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (context.mounted && focus.hasFocus) {

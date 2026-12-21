@@ -1082,5 +1082,59 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'VaultKeyboardLayout preserves OS IME viewInsets when Vault keyboard is closed so StepFieldReveal reacts on short viewports',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(375, 667);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': false},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final client = _RecordingPassphraseClient();
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        unawaited(route.run('op-ime-insets', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsNothing);
+        await tester.tap(vaultControl('vault.passphraseAccount.confirmation'));
+        await tester.pump();
+
+        // Simulate OS IME opening after focus on a short viewport.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+
+        final confirmBox = tester.getRect(
+          vaultControl('vault.passphraseAccount.confirmation'),
+        );
+        expect(confirmBox.bottom, lessThanOrEqualTo(667 - 300));
+      },
+    );
   });
 }
