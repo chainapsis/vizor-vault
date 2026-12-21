@@ -59,7 +59,7 @@ abstract final class ShellCopy {
   static const couldnTLoadTapToRetry = 'Couldn’t load. Tap to retry.';
   static const protection = 'Protection';
   static const checkSettingAgain = 'Check setting again';
-  static const closePassphraseWallet = 'Open with extra word';
+  static const closePassphraseWallet = 'Unlock passphrase account';
   static const unavailable = 'Unavailable';
   static String supportCode(String code) => 'Code: $code';
   static String diagnostic(String phase, String reason) =>

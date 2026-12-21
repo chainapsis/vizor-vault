@@ -192,7 +192,7 @@ void main() {
   }
 
   testWidgets(
-    'extra word stays in one pane while the keyboard resizes the form',
+    'passphrase stays in one pane while the keyboard resizes the form',
     (tester) async {
       tester.view
         ..devicePixelRatio = 1
@@ -217,11 +217,11 @@ void main() {
       await tester.pumpAndSettle();
       final fields = find.byType(VaultSecretTextField);
       final open = find.byWidgetPredicate(
-        (widget) => widget is VaultButton && widget.label == 'Open',
+        (widget) => widget is VaultButton && widget.label == 'Unlock',
       );
       void checkPane(double bottom) {
         for (final target in [
-          find.text('Open with extra word'),
+          find.text('Unlock passphrase account'),
           fields.first,
           fields.last,
           open,
@@ -235,14 +235,14 @@ void main() {
 
       checkPane(800);
       expect(tester.widget<VaultButton>(open).onPressed, isNull);
-      await tester.tap(find.bySemanticsLabel('Extra word'));
+      await tester.tap(find.bySemanticsLabel('Passphrase'));
       tester.testTextInput.enterText('Public fixture');
       tester.view.viewInsets = const FakeViewPadding(bottom: 460);
       await tester.pumpAndSettle();
       checkPane(340);
       await tester.ensureVisible(fields.last);
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+      await tester.tap(find.bySemanticsLabel('Confirm passphrase'));
       tester.testTextInput.enterText('Public fixture');
       await tester.pumpAndSettle();
       expect(
@@ -266,7 +266,7 @@ void main() {
   );
 
   for (final checking in [false, true]) {
-    testWidgets('shell system Back fences extra word checking=$checking', (
+    testWidgets('shell system Back fences passphrase checking=$checking', (
       tester,
     ) async {
       await tester.runAsync(app.openPassphraseWallet);
@@ -280,15 +280,15 @@ void main() {
       await host(tester);
       expect(find.byType(ExtraWordScreen), findsOneWidget);
       if (checking) {
-        await tester.tap(find.bySemanticsLabel('Extra word'));
+        await tester.tap(find.bySemanticsLabel('Passphrase'));
         tester.testTextInput.enterText('Public fixture');
         await tester.pump();
-        await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+        await tester.tap(find.bySemanticsLabel('Confirm passphrase'));
         tester.testTextInput.enterText('Public fixture');
         await tester.pump();
         await tester.tap(
           find.byWidgetPredicate(
-            (widget) => widget is VaultButton && widget.label == 'Open',
+            (widget) => widget is VaultButton && widget.label == 'Unlock',
           ),
         );
         await tester.pump();
@@ -359,7 +359,7 @@ void main() {
     expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
     expect(find.text('Hidden vault'), findsNothing);
-    expect(find.text('Open with extra word'), findsOneWidget);
+    expect(find.text('Unlock passphrase account'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
     expect(find.text('Daily spending'), findsNothing);
     expect(find.text('Vault'), findsWidgets);

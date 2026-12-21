@@ -977,18 +977,17 @@ fn one_wake_serves_the_grace_period_and_the_close_inside_it() {
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
     let away = background_event(0, FRONT, 30);
-    assert_eq!(away.wake_ms, 50, "the close it began holds the process");
-    // A user who asked just before joins that close.
+    assert_eq!(away.wake_ms, 15_000);
     let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
     assert!(close.wake_ms <= BUDGET);
     let answer = settle_at(5, close.ticket);
     assert_eq!(answer.reply, LIFECYCLE_REPLY_CLOSED);
-    assert_eq!(answer.wake_ms, 29_995, "the one timer returns to grace");
-    let expired = wake_at(30_000, 0);
+    assert_eq!(answer.wake_ms, 14_995, "the one timer returns to grace");
+    let expired = wake_at(15_000, 0);
     assert_eq!(expired.effects, LOCK_EFFECTS | LIFECYCLE_EFFECT_HOLD);
     assert!(drains(&expired));
     assert_eq!(
-        settle_at(30_000, 0).effects,
+        settle_at(15_000, 0).effects,
         REFRESHED | LIFECYCLE_EFFECT_RELEASE
     );
 }

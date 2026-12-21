@@ -499,7 +499,7 @@
   },
   {
    "id": "background_delay_zero_locks_and_closes_hidden",
-   "title": "Background with Auto-lock delay 0 and a hidden vault open: one ordered result, locked, no hidden, no fault",
+   "title": "Background delay 0 with a passphrase account locks at the independent 15-second deadline",
    "status": "passes_today",
    "design": "Background; removes R1 entirely",
    "start": {
@@ -511,6 +511,10 @@
      "event": "background",
      "now_ms": 1000,
      "delay_ms": 0
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 16000
     }
    ],
    "end": {
@@ -521,8 +525,8 @@
    }
   },
   {
-   "id": "background_with_grace_closes_hidden_keeps_base",
-   "title": "Background with a 30 s delay: hidden closes now, base stays open, deadline armed",
+   "id": "background_with_grace_uses_hidden_deadline",
+   "title": "A hidden account keeps its own 15-second deadline despite a 30-second preference",
    "status": "passes_today",
    "design": "Background",
    "start": {
@@ -539,14 +543,14 @@
    "end": {
     "selection": "open",
     "viewing": "available",
-    "hidden": "none",
+    "hidden": "open",
     "fault": "none",
-    "deadline_ms": 31000
+    "deadline_ms": 16000
    }
   },
   {
    "id": "foreground_within_grace_stays_open",
-   "title": "Return before the deadline: still open, hidden stays closed",
+   "title": "Return just before the hidden deadline preserves the passphrase account",
    "status": "passes_today",
    "design": "Foreground return",
    "start": {
@@ -561,13 +565,13 @@
     },
     {
      "event": "foreground",
-     "now_ms": 21000
+     "now_ms": 15999
     }
    ],
    "end": {
     "selection": "open",
     "viewing": "available",
-    "hidden": "none",
+    "hidden": "open",
     "deadline_ms": null
    }
   },
@@ -688,7 +692,7 @@
    "design": "Background; AutoLockPreference { unreadable }",
    "start": {
     "viewing": "base",
-    "hidden": "open"
+    "hidden": "none"
    },
    "events": [
     {
@@ -757,12 +761,12 @@
   },
   {
    "id": "brief_pause_never_arms_a_deadline",
-   "title": "Inactive arms no deadline: a timer firing during a long pause does nothing",
+   "title": "Inactive with a base account arms no deadline",
    "status": "passes_today",
    "design": "Brief pause: 'no deadline'",
    "start": {
     "viewing": "base",
-    "hidden": "open"
+    "hidden": "none"
    },
    "events": [
     {
@@ -776,7 +780,7 @@
    ],
    "end": {
     "selection": "open",
-    "hidden": "open"
+    "hidden": "none"
    }
   },
   {
@@ -829,7 +833,7 @@
   },
   {
    "id": "background_delay_zero_with_hidden_is_one_transition",
-   "title": "Delay-0 background with hidden open advances the generation once and the selection epoch once",
+   "title": "Hidden expiry with a zero base delay advances generation and selection epoch exactly once",
    "status": "passes_today",
    "design": "Managed Lock invariant: 'at most one generation bump per transition'",
    "start": {
@@ -841,6 +845,10 @@
      "event": "background",
      "now_ms": 1000,
      "delay_ms": 0
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 16000
     }
    ],
    "end": {

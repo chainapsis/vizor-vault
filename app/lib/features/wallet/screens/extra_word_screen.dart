@@ -1,4 +1,12 @@
 import 'dart:async';
+
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/badge_note.dart';
+import '../../../core/copy/shell_copy.dart';
+
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +51,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     with WidgetsBindingObserver {
   PrivacyCoverController? _privacy;
   _ExtraWordInputs? _inputs;
+  bool _firstEntry = true;
   int _submittedLength = 0, _submittedConfirmationLength = 0;
 
   @override
@@ -134,12 +143,25 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         inputs.revision,
         inputs.retire,
       );
+      final initial = _firstEntry;
+      _firstEntry = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            identical(inputs, _inputs) &&
-            !inputs.retired &&
-            controller.inputEnabled) {
-          inputs.firstFocus.requestFocus();
+        if (!mounted || inputs.retired) return;
+        void focus() {
+          if (mounted &&
+              !inputs.confirmationFocus.hasFocus &&
+              _privacy?.covered != true &&
+              identical(inputs, _inputs) &&
+              !inputs.retired &&
+              controller.inputEnabled) {
+            inputs.firstFocus.requestFocus();
+          }
+        }
+
+        if (initial && !MediaQuery.disableAnimationsOf(context)) {
+          inputs.pendingFocus = Timer(VaultMotion.settle, focus);
+        } else {
+          focus();
         }
       });
     }
@@ -205,7 +227,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
             focus: inputs.firstFocus,
             child: VaultSecretTextField(
               key: ValueKey((inputs.revision, 'primary')),
-              label: 'Extra word',
+              label: 'Passphrase',
               identifier: 'vault.extraWord.primary',
               showPasswordSuggestions: false,
               controller: inputs.first,
@@ -217,7 +239,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           )
         else
           VaultRetiredSecretField(
-            label: 'Extra word',
+            label: 'Passphrase',
             obscuredLength: _submittedLength,
           ),
         const SizedBox(height: 10),
@@ -226,7 +248,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
             focus: inputs.confirmationFocus,
             child: VaultSecretTextField(
               key: ValueKey((inputs.revision, 'confirmation')),
-              label: 'Confirm extra word',
+              label: 'Confirm passphrase',
               identifier: 'vault.extraWord.confirmation',
               showPasswordSuggestions: false,
               controller: inputs.confirmation,
@@ -237,7 +259,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           )
         else
           VaultRetiredSecretField(
-            label: 'Confirm extra word',
+            label: 'Confirm passphrase',
             obscuredLength: _submittedConfirmationLength,
           ),
       ],
@@ -266,15 +288,15 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   }) {
     final checking = controller.phase == ExtraWordPhase.checking;
     final message = tooLong
-        ? 'This extra word is too long. Enter a shorter one.'
+        ? 'This passphrase is too long. Enter a shorter one.'
         : switch (controller.feedback) {
             ExtraWordFeedback.none => null,
             ExtraWordFeedback.mismatch =>
-              'The entries do not match. Enter the extra word again.',
+              'The entries do not match. Enter the passphrase again.',
             ExtraWordFeedback.invalid =>
-              'This extra word cannot be used. Enter it again.',
+              'This passphrase cannot be used. Enter it again.',
             ExtraWordFeedback.limit =>
-              'This extra word is too long. Enter a shorter one.',
+              'This passphrase is too long. Enter a shorter one.',
           };
     return Semantics(
       identifier: 'vault.screen.extra_word',
@@ -282,12 +304,12 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       explicitChildNodes: true,
       child: StepScaffold(
         handlesSystemBack: false,
-        navigationTitle: 'Open with extra word',
+        navigationTitle: ShellCopy.closePassphraseWallet,
         onBack: () => unawaited(controller.cancel()),
         backFenced: checking,
         content: [
           Text(
-            "Your 24 words and an extra word open another vault. The extra word isn't saved, and a typo opens an empty vault. It closes when you leave the app.",
+            'Not saved on this phone. Spaces and letter case matter—a typo opens a different empty account.',
             style: context.type.body.copyWith(
               color: context.colors.inkSecondary,
             ),
@@ -295,10 +317,15 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           ),
           const SizedBox(height: 28),
           ...fields,
+          const SizedBox(height: VaultSpace.lg),
+          const BadgeNote(
+            icon: VaultIcons.timer,
+            text: 'Locks and returns to your main account 15 seconds after leaving the app or opening system controls.',
+          ),
           if (warning) ...[
             const SizedBox(height: 12),
             Text(
-              'The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.',
+              'The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.',
               style: context.type.callout,
             ),
           ],
@@ -325,7 +352,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         actions: [
           VaultButton(
             identifier: 'vault.extraWord.submit',
-            label: checking ? 'Opening…' : 'Open',
+            label: checking ? 'Unlocking…' : 'Unlock',
             onPressed: submit,
           ),
         ],
@@ -346,6 +373,7 @@ class _ExtraWordInputs {
   final confirmation = VaultPasswordController.extraWord();
   final firstFocus = FocusNode(), confirmationFocus = FocusNode();
   VoidCallback? unregister;
+  Timer? pendingFocus;
   bool retired = false;
   bool get canSubmit =>
       !retired &&
@@ -359,6 +387,7 @@ class _ExtraWordInputs {
   void retire() {
     if (retired) return;
     retired = true;
+    pendingFocus?.cancel();
     first.retire();
     confirmation.retire();
     firstFocus.unfocus();

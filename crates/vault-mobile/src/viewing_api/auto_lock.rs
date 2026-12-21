@@ -105,7 +105,7 @@ impl AutoLock {
                 lock
             }
             AutoLockEvent::Inactive => {
-                // Temporary inactivity never starts or cancels grace. The screen
+                // Only a hidden session arms grace on inactivity. The screen
                 // turning off also arrives as inactivity, and it locks.
                 if self.presence == Presence::Foreground {
                     self.presence = Presence::Inactive;
@@ -115,7 +115,7 @@ impl AutoLock {
             AutoLockEvent::Background => {
                 if self.is_background() {
                     // Duplicate callbacks share the first captured epoch.
-                    !device_safe || self.expired(now_ms)
+                    self.hidden_deadline.is_some() && (!device_safe || self.expired(now_ms))
                 } else if self.requested {
                     // Nothing was admitted after the requested Lock, so this
                     // background has no session to keep through a grace period.
