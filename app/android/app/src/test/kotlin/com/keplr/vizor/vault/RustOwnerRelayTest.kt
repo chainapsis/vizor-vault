@@ -43,4 +43,47 @@ internal class RustOwnerRelayTest {
             assertEquals(1, faults)
         }
     }
+
+    @Test fun failedStatusPrecedesAbsentAndCancelledAcrossBeginFamilies() {
+        for (storage in listOf(SettingsOutcome.STORAGE, PresentationWriteOutcome.STORAGE,
+                SetupOutcome.STORAGE, AdditionOutcome.STORAGE, ExtraWordOutcome.STORAGE)) {
+            assertEquals(storage, LifecycleResult.lost.ownerReply(storage))
+            val result = LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = 3)
+            assertEquals(storage, result.ownerReply(storage))
+            assertEquals(3, LifecycleResult(reply = 3).ownerReply(storage))
+        }
+    }
+
+    @Test fun failedAckOverridesSuccessEvenWhenTheReceiptIsLost() {
+        for (throws in listOf(false, true)) {
+            var faults = 0
+            val relay = RustOwnerRelay<Int>(11, 12, { faults++ }, {})
+            relay.acknowledge(4) {
+                if (throws) error("lost ack")
+                LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = 3)
+            }
+            relay.observe(1)
+            assertEquals(11, relay.terminal(1))
+            assertEquals(1, faults)
+        }
+    }
+
+    @Test fun staleOrLostSetupSnapshotGrantsNoDisplay() {
+        val snap = NativeSetupSnapshot(1, SetupPhase.WORDS_READY, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        assertNull(readSetupSnapshot(1) { error("lost") })
+        assertNull(readSetupSnapshot(1) { snap.copy(ticket = 0, outcome = SetupOutcome.STORAGE) })
+        assertNull(readSetupSnapshot(1) { snap.copy(ticket = 2) })
+        assertSame(snap, readSetupSnapshot(1) { snap })
+    }
+
+    @Test fun focusLossCoversExactlyOnceEvenIfAlreadyInactive() {
+        val window = WindowActivity()
+        var covers = 0
+        window.resume {}
+        window.focus(true, {}, {})
+        repeat(2) { n ->
+            window.focus(false, {}, { covers++ }, { covers++ })
+            assertEquals(n + 1, covers)
+        }
+    }
 }

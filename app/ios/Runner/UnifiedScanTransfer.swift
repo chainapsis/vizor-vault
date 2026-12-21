@@ -327,10 +327,8 @@ extension IOSUnifiedScanCoordinator {
       return .failure(.storage)
     }
     openCameraIngress(current.ticket)
-    let state = snapshot(current.ticket)
-    if command.selection == .address || state.flags & VAULT_FLOW_FLAG_MAILBOX_READY != 0 {
-      keepAwake(current.id, false)
-    }
+    // The selected request owns its own wake grant, even while scanning.
+    keepAwake(current.id, false)
     selectedPresentation = SelectedPresentationInfo(
       id: current.id, handle: selectedHandle, selection: selection, ticket: current.ticket)
     current.selectedHandle = nil

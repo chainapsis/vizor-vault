@@ -2027,6 +2027,12 @@ fn ending_the_work_ticket_finishes_a_taken_bind_wait() {
         canceled.reply, VAULT_SETTINGS_OUTCOME_NONE,
         "cancellation waits for the accepted bind result"
     );
+    // Repeated delivery must park until the OS result or explicit work end.
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1).reply,
+        VAULT_SETTINGS_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, 0);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     let ended = snapshot(ticket);
     assert_eq!(ended.action, 0);
@@ -3215,5 +3221,67 @@ fn settings_sent_commit_release_is_not_final_until_uncertain_answer_arrives() {
         if !end_ticket {
             let _ = crate::vault_work_end(ticket);
         }
+    }
+}
+
+#[test]
+fn bind_receipt_observing_deadline_or_changed_binding_retires_before_terminal() {
+    for expired in [true, false] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        assert_eq!(
+            begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW).reply,
+            0
+        );
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        let (work, revision, _) = work_bytes(ticket);
+        assert_eq!(revision, bind.revision);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+        if !expired {
+            assert!(crate::viewing_api::bump_wallet_session_for_test());
+        }
+        let now = if expired { DEADLINE } else { NOW + 1 };
+        assert_eq!(
+            work_done(
+                ticket,
+                work,
+                VAULT_SETTINGS_WORK_RESULT_OK,
+                revision,
+                &[],
+                now
+            )
+            .reply,
+            0
+        );
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT
+        );
+        let (work, revision, _) = work_bytes(ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE);
+        let expected = if expired {
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        } else {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        };
+        assert_eq!(
+            work_done(
+                ticket,
+                work,
+                VAULT_SETTINGS_WORK_RESULT_OK,
+                revision,
+                &[],
+                now + 1
+            )
+            .reply,
+            expected
+        );
+        assert_eq!(
+            cancel(ticket, VAULT_SETTINGS_REASON_USER, now + 2).reply,
+            expected
+        );
+        assert_eq!(snapshot(ticket).action, 0);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     }
 }

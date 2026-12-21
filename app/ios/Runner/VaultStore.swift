@@ -281,7 +281,8 @@ final class IOSVaultCoordinator {
           }
         }
         guard begun.status == 0, begun.ticket == work.ticket, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-          let fault = begun.reply == VAULT_PROTECTED_OUTCOME_STORAGE || begun.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+          let fault = RustOwnerRelay.Outcomes.protected.failed(begun.ownerReply(storage: VAULT_PROTECTED_OUTCOME_STORAGE))
+          if fault { root.block() }
           if !work.end(confirmed: !fault) { root.block() }
           finish(.failure(fault ? .storage : .busy)); return
         }

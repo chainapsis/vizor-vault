@@ -667,6 +667,9 @@ final class UnifiedScanTests: XCTestCase {
       ]) as? [String: Any])
       XCTAssertEqual(selection["status"] as? String, "adopted")
       XCTAssertFalse(bridge.unifiedScans.hasOwner)
+      if !singlePart {
+        onMain { XCTAssertFalse(bridge.idlePreferences.end(owner: "scan:\(id)")) }
+      }
     } else {
       XCTAssertTrue(singlePart, "Only a ready request finishes without an acknowledged selection")
       XCTAssertTrue(bridge.unifiedScans.hasOwner)

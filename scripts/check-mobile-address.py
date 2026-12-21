@@ -238,7 +238,8 @@ def main():
         assert started.status == 0
         flow.start_camera()
         uri = b"zcash:" + address
-        assert flow.scan(uri) == 1 << 27
+        guidance = flow.scan_receipt(uri)
+        assert (guidance.status, guidance.effects, guidance.dirty_owners) == (0, 0, 1 << 12)  # VAULT_DIRTY_UNIFIED_FLOW
         assert flow.state() == (1, 0)
         assert flow.scan(address) == flow.CAMERA_CLOSE
         flow.close_camera()

@@ -82,10 +82,32 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         relay.apply(result)
         return result
     }
-    private fun refresh(): NativeSetupSnapshot { val next = try { backend.snapshot(ticket) } catch (_: Exception) { null }
-        if (next != null && next.ticket == ticket) snapshot = next
+    private fun refresh(): NativeSetupSnapshot {
+        if (snapshotLost) return requireNotNull(snapshot)
+        val next = readSetupSnapshot(ticket) { backend.snapshot(ticket) }
+        if (next == null) {
+            // Local failure receipt only. No action, revision or display permission is invented.
+            val failure = NativeSetupSnapshot(ticket, SetupPhase.FAILED, 0, 0, SetupOutcome.STORAGE,
+                modeValue(), 0, 0, 0, 0, 0, 2, SetupRefusal.STORAGE, 0, 0, 0,
+                publicRevision = snapshot?.publicRevision ?: 0)
+            terminalMap = failedSetupReceipt(id, generation, failure, snapshot ?: failure)
+            snapshot = failure
+            snapshotLost = true
+            relay.observe(SetupOutcome.STORAGE)
+            if (!retireInFlight && !retired) {
+                retireInFlight = true
+                prepareNativeRetire()
+                runCatching { host.setupLifecycleEvent(LifecycleEvent.SETUP_FLOW_END, ticket,
+                    host.setupFacts() or AdmissionFact.CLEANUP_FAULT) }
+                host.finishScope(scope, false) { finalizeRetire(false, failure) }
+            }
+            return failure
+        }
+        snapshot = next
         observeSnapshot()
-        return snapshot ?: NativeSetupSnapshot(ticket, 4, 0, 0, 0, modeValue(), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+        return next
+    }
+    private var snapshotLost = false
     private fun modeValue() = if (mode == RecoveryMode.CREATE) SetupMode.CREATE else SetupMode.RESTORE
     private fun observeSnapshot() { val snap = snapshot ?: return
         if (snap.publicPhase == SetupPhase.SAVING && mode == RecoveryMode.CREATE) acceptedSave = true }
@@ -151,7 +173,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val started = try { backend.begin(ticket, if (mode == RecoveryMode.CREATE) SetupMode.CREATE else SetupMode.RESTORE, SystemClock.elapsedRealtime(), host.setupFacts())
         } catch (_: Exception) { LifecycleResult.lost }
         apply(started)
-        if (started.status != VaultStatusCode.OK || started.reply != SetupOutcome.NONE) { val code = when (started.reply) { SetupOutcome.STORAGE -> VaultFailureCode.STORAGE
+        if (started.status != VaultStatusCode.OK || started.reply != SetupOutcome.NONE) { val code = when (started.ownerReply(SetupOutcome.STORAGE)) { SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> VaultFailureCode.STORAGE
                 SetupOutcome.INACTIVE -> VaultFailureCode.INACTIVE
                 SetupOutcome.UNAVAILABLE -> VaultFailureCode.UNAVAILABLE
                 SetupOutcome.BUSY -> VaultFailureCode.BUSY
@@ -327,7 +349,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     fun onNativeChanged() = processSnapshot()
     private fun processSnapshot() {
         relay.drain(
-            active = { !retired && !eraseFailed },
+            active = { !retired && !eraseFailed && !snapshotLost },
             snapshot = ::refresh,
             deferDirty = { main.post { processSnapshot() } },
         ) { first ->
@@ -785,3 +807,6 @@ internal fun failedSetupReceipt(
         else -> "vault_storage"
     })
 }
+
+internal fun readSetupSnapshot(ticket: Long, read: () -> NativeSetupSnapshot): NativeSetupSnapshot? =
+    try { read().takeIf { it.ticket == ticket } } catch (_: Exception) { null }

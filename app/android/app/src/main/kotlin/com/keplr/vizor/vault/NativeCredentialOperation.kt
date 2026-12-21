@@ -419,12 +419,15 @@ internal class NativeCredentialOperation(
             intent.fill(0)
             session.fill(0)
         }
-        if (result.status != VaultStatusCode.OK && result.reply == CredentialOutcome.NONE) {
+        if (result.status != VaultStatusCode.OK) {
+            started = false
+            relay.apply(result)
             deliverTerminal(value, CredentialOutcome.STORAGE, null)
             return
         }
         if (result.reply != CredentialOutcome.NONE) {
-            deliverTerminal(value, result.reply, null)
+            relay.observe(result.reply)
+            deliverTerminal(value, relay.terminal(result.reply), null)
             return
         }
         applyAndDispatch(result)

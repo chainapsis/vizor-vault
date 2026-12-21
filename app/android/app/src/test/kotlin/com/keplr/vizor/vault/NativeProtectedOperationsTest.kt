@@ -10,6 +10,7 @@ import org.junit.Test
 
 class NativeProtectedOperationsTest {
     private class FakeRevealBackend : RevealBackend {
+        var loseSnapshot = false
         val snaps = ArrayDeque<ProtectedSnapshot>()
         var lastSnap = ProtectedSnapshot(0, 0, 0, 0, 0, 0, 0, 0, 0)
         var stored: ByteArray? = null
@@ -21,6 +22,7 @@ class NativeProtectedOperationsTest {
 
         override fun begin(ticket: Long, intent: Int, nowMs: Long, facts: Int) = LifecycleResult(status = VaultStatusCode.OK)
         override fun snapshot(ticket: Long): ProtectedSnapshot {
+            if (loseSnapshot) { loseSnapshot = false; error("snapshot") }
             if (snaps.isNotEmpty()) lastSnap = snaps.removeFirst()
             return lastSnap
         }
@@ -180,6 +182,7 @@ class NativeProtectedOperationsTest {
         val engine = Any()
         val backend = FakeRevealBackend()
         val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true }, backend = backend)
+        backend.lastSnap = backend.lastSnap.copy(ticket = 11, phase = RevealPhase.READY)
         relay.store(byteArrayOf(1))
         assertArrayEquals(byteArrayOf(1), relay.readRaw(engine))
         assertEquals(1, backend.ackCalls)
@@ -223,6 +226,7 @@ class NativeProtectedOperationsTest {
         assertEquals(VaultFailureCode.DENIED, fresh().admitBound(2, 0, 21L))
         backend.admission = LifecycleResult(ticket = 22L)
         assertEquals(VaultFailureCode.CANCELLED, fresh().admitBound(2, 0, 21L))
+        backend.lastSnap = backend.lastSnap.copy(ticket = 21, phase = SwitchPhase.AUTHORIZING)
         backend.admission = LifecycleResult(ticket = 21L)
         assertEquals(null, fresh().admitBound(2, 0, 21L))
     }
@@ -368,5 +372,21 @@ class NativeProtectedOperationsTest {
         relay.begin(2, 0)
         assertEquals(listOf(17L), wakes)
         assertEquals(ProtectedOutcome.CLEANUP_UNCERTAIN, terminal)
+    }
+
+    @Test fun failedSnapshotFencesReadAndStillDrainsCancelRetire() {
+        val backend = FakeRevealBackend()
+        val engine = Any()
+        val relay = NativeRevealRelay("01".repeat(32), 11, engine, { 1 }, {}, { true }, backend = backend)
+        backend.lastSnap = ProtectedSnapshot(11, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.READY,
+            RevealAction.SHOW, 7, 0, RevealFlag.READY, 0, 0)
+        var failure: VaultFailureCode? = null
+        relay.onFailure = { _, code -> failure = code }
+        backend.loseSnapshot = true
+        relay.nativeChanged()
+        assertEquals(VaultFailureCode.STORAGE, failure)
+        assertEquals(listOf(8), backend.acknowledged)
+        assertTrue(runCatching { relay.read(engine) }.isFailure)
+        assertEquals(0, backend.readCount)
     }
 }

@@ -934,9 +934,8 @@ open class MainActivity : FlutterActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
-            windowActivity.focus(false, ::resumeIfAdmitted, ::deactivateWindow)
+            windowActivity.focus(false, ::resumeIfAdmitted, ::deactivateWindow, ::protectTransientOsCover)
             (RustCameraAdapter.activeHost as? QrCameraView)?.pauseTorchForFocus()
-            protectTransientOsCover()
         } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {

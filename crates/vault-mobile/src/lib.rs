@@ -1,4 +1,14 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
+//!
+//! A fresh process starts on Mainnet. Network and binding refusals have
+//! distinct wire codes so adapters can preserve the reason for a refusal.
+//!
+//! ```
+//! use vault_mobile::{vault_signer_network, VaultNativeStatus};
+//! assert_eq!(vault_signer_network(), 1);
+//! assert_eq!(VaultNativeStatus::NetworkMismatch as u32, 11);
+//! assert_eq!(VaultNativeStatus::BindingMismatch as u32, 3);
+//! ```
 
 #[cfg(all(
     feature = "native-test-isolation",

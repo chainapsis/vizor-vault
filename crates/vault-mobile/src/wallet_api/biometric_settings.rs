@@ -495,7 +495,9 @@ impl SettingsFlow {
         if self.commit_in_flight || self.ack_in_flight {
             return;
         }
-        if self.phase == Phase::Cancel && self.action == VAULT_SETTINGS_ACTION_CANCEL {
+        if self.phase == Phase::Cancel
+            && (self.action == VAULT_SETTINGS_ACTION_CANCEL || self.bind_action_revision.is_some())
+        {
             return;
         }
         self.phase = Phase::Cancel;
@@ -1436,6 +1438,22 @@ fn work_done_inner(
             );
         };
         flow.now_ms = now_ms;
+        // An OS bind can complete on the very call that first observes
+        // revocation. Move the owner out of Bind before consuming that result
+        // so a new or uncertain enrollment is retired, never silently dropped.
+        if work == VAULT_SETTINGS_WORK_BIOMETRIC_BIND
+            && flow.bind_action_revision == Some(revision)
+            && flow.phase == Phase::BiometricBind
+            && flow.revision == revision
+        {
+            if !live {
+                flow.revoke(VAULT_SETTINGS_REASON_LOCK);
+            } else if flow.expired(now_ms) {
+                flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
+            } else if !binding_current {
+                flow.revoke(VAULT_SETTINGS_REASON_SELECTION_REPLACED);
+            }
+        }
         let normal_bind = flow.phase == Phase::BiometricBind
             && flow.revision == revision
             && flow.active()
@@ -2675,8 +2693,14 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         if flow.bind_action_revision.is_some() {
-            flow.phase = Phase::Cancel;
-            flow.action = VAULT_SETTINGS_ACTION_CANCEL;
+            // Remember the in-flight revision for work_done_late_bind. A
+            // second cancellation must not dispatch another CANCEL worker.
+            if flow.phase == Phase::Cancel {
+                flow.action = 0;
+                flow.unacked = false;
+            } else {
+                flow.revoke(stored_reason);
+            }
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         if flow.release.token().is_none() {

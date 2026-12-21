@@ -51,7 +51,7 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
         deferred { val result = try { backend.begin(ticket, SystemClock.elapsedRealtime(), host.setupFacts())
             } catch (_: Exception) { LifecycleResult.lost }
             apply(result)
-            if (result.status != VaultStatusCode.OK || result.reply != ExtraWordOutcome.NONE) { val outcome = result.reply.takeIf { it != ExtraWordOutcome.NONE } ?: ExtraWordOutcome.STORAGE
+            if (result.status != VaultStatusCode.OK || result.reply != ExtraWordOutcome.NONE) { val outcome = result.ownerReply(ExtraWordOutcome.STORAGE)
                 val waiter = pendingBegin
                 pendingBegin = null
                 refuseBegin(outcome, waiter) } }

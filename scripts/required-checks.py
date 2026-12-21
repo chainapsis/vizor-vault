@@ -559,7 +559,7 @@ def parse_rust(raw):
                 gaps.append("outcome_without_binary:" + binary)
             name, result = match.groups()
             if binary.startswith("Doc-tests "):
-                if not re.fullmatch(r".+\.rs(?: - .+)? \(line [1-9]\d*\)(?: - (?:compile(?: fail)?|should panic))?", name):
+                if not re.fullmatch(r".+\.rs(?: -(?: .+)?)? \(line [1-9]\d*\)(?: - (?:compile(?: fail)?|should panic))?", name):
                     gaps.append("invalid_doctest_identity:" + name)
                 if name in doc_ids:
                     gaps.append("duplicate_doctest_identity:" + name)
@@ -702,7 +702,13 @@ def collect_step(directory, check_id, specification, receipt):
             raise ValueError("missing xcresult inventory")
         return parse_xcresult(*(json.loads((directory / name).read_text()) for name in names))
     if kind == "rust":
-        return parse_rust(raw)
+        parsed = parse_rust(raw)
+        if check_id == "host.doc-vault-mobile" and not any(
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_mobile::")
+                and "src/lib.rs" in row["id"] for row in parsed["outcomes"]):
+            parsed["complete"] = False
+            parsed["gaps"].append("missing_mobile_doc_example")
+        return parsed
     if kind == "labels":
         labels = re.findall(r"^ok: (.+)$", raw, re.MULTILINE)
         complete = sorted(labels) == sorted(specification["expectedLabels"])

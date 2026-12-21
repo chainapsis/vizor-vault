@@ -148,7 +148,7 @@ internal class NativeSettingsOperation(
             backend.begin(ticket, operation, target, session, effects.now(), effects.facts(), effects.clock())
         } catch (_: Exception) { LifecycleResult.lost }
         finally { session.fill(0) }
-        handleBegin(res, SettingsOutcome.INVALID_REQUEST, SettingsOutcome.CANCELLED..SettingsOutcome.DENIED)
+        handleBegin(res, SettingsOutcome.CANCELLED..SettingsOutcome.DENIED)
     }
 
     override fun retire(reason: String) {

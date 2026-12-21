@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Reject brittle source line references and broken relative links in tracked Markdown."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 from pathlib import Path
 import re
 import subprocess
@@ -8,7 +11,8 @@ import sys
 import tempfile
 import unittest
 
-LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+LINK_RE = re.compile(r"""\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
+REFERENCE_RE = re.compile(r"(?m)^ {0,3}\[[^\]\n]+\]:\s*(<[^>]+>|\S+)")
 
 
 def check(root):
@@ -32,8 +36,8 @@ def check(root):
         if not page.is_file():
             continue
         text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.S)
-        for match in LINK_RE.finditer(text):
-            target = match.group(1).strip()
+        for raw in LINK_RE.findall(text) + REFERENCE_RE.findall(text):
+            target = raw.strip("<>")
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             file_part = target.split("#", 1)[0]
@@ -60,6 +64,9 @@ class DocLinks(unittest.TestCase):
             self.assertEqual(check(root), "")
             page.write_text("[symbol](src.rs#L9)\n[range]: src.rs#L12-L34\n")
             self.assertEqual(len(check(root).splitlines()), 2)
+            page.write_text("[ref][key]\n[key]: <missing.md> 'reference'\n[bad](oops.md 'title')\n")
+            self.assertIn("missing.md", check(root))
+            self.assertIn("oops.md", check(root))
             page.write_text("[missing](does-not-exist.md)\n")
             self.assertIn("broken relative link target does-not-exist.md", check(root))
 

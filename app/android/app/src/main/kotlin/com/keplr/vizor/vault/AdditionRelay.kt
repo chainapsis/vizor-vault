@@ -38,7 +38,7 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
         deferred { val result = try { backend.begin(ticket, if (painted) 1 else 0, SystemClock.elapsedRealtime(), host.setupFacts())
             } catch (_: Exception) { LifecycleResult.lost }
             apply(result)
-            if (result.status != VaultStatusCode.OK || result.reply != AdditionOutcome.NONE) { val outcome = result.reply.takeIf { it != AdditionOutcome.NONE } ?: AdditionOutcome.STORAGE
+            if (result.status != VaultStatusCode.OK || result.reply != AdditionOutcome.NONE) { val outcome = result.ownerReply(AdditionOutcome.STORAGE)
                 failure = outcome to outcomeCode(outcome)
                 finishRefused(reply, outcome)
                 return@deferred }

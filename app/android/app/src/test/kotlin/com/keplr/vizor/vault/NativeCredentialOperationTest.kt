@@ -1480,4 +1480,14 @@ class NativeCredentialOperationTest {
         assertEquals(VaultFailureCode.CUSTODY_CORRUPT, credentialFailure(CredentialOutcome.CUSTODY_CORRUPT).code)
         assertEquals(VaultFailureCode.STORAGE, credentialFailure(CredentialOutcome.NONE).code)
     }
+
+    @Test fun failedBeginCannotCompleteRetiredUnlock() {
+        for (status in listOf(VaultStatusCode.INTERNAL, VaultStatusCode.INVALID_INPUT)) {
+            val f = Fixture()
+            f.backend.beginBehavior = { _, _, _, _ -> LifecycleResult(status = status, reply = 3) }
+            f.start(f.owner())
+            assertEquals(listOf(CredentialOutcome.STORAGE), f.terminals)
+            assertEquals(status, f.effects.applied.single().status)
+        }
+    }
 }

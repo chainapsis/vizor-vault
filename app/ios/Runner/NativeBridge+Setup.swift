@@ -422,7 +422,7 @@ extension NativeBridge {
         if begun.status != 0 || begun.reply != 0 {
           controller.close()
           let code: String
-          switch begun.reply {
+          switch begun.ownerReply(storage: VAULT_SETUP_OUTCOME_STORAGE) {
           case VAULT_SETUP_OUTCOME_BUSY: code = "vault_busy"
           case VAULT_SETUP_OUTCOME_INACTIVE: code = "vault_inactive"
           case VAULT_SETUP_OUTCOME_UNAVAILABLE: code = "vault_unavailable"
@@ -850,17 +850,18 @@ extension NativeBridge {
     flowContext.additionRoot = root
     flowContext.additionUse = use
     let begun = vault_addition_begin(ticket, painted ? 1 : 0, IOSMonotonicClock.milliseconds(), facts)
+    let outcome = begun.ownerReply(storage: VAULT_ADDITION_OUTCOME_STORAGE)
+    if outcome == VAULT_ADDITION_OUTCOME_STORAGE || outcome == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN {
+      root.block()
+    }
     vault.lifecycleDriver.apply(begun)
-    if begun.reply != 0 {
-      if begun.reply == VAULT_ADDITION_OUTCOME_STORAGE || begun.reply == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN {
-        root.block()
-      }
+    if outcome != 0 {
       flowContext.activeAdditionTicket = 0
       flowContext.additionReply = nil
       flowContext.additionUse = nil
       flowContext.additionRoot = nil
       use.close(); root.close()
-      deliverAdditionOutcome(begun.reply, to: result)
+      deliverAdditionOutcome(outcome, to: result)
       return
     }
     drainAdditionSnapshot()
