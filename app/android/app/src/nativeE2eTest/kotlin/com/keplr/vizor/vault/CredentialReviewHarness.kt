@@ -211,23 +211,10 @@ internal class CredentialReviewHarness(
                     awaitHome()
                 }
             }
-            // Phrase view twice in a row.
             awaitHome()
             clickId("vault.settings.entry")
             await(15_000, "settings screen") { node("vault.screen.settings") != null }
-            repeat(2) { index ->
-                stepRecord("phrase-view", index + 1) {
-                    clickId("vault.phrase.entry", scroll = true)
-                    await(15_000, "phrase credential") { ui.isVisible() }
-                    ui.enterPin(pin)
-                    val words = WordDisplayUi(actor)
-                    words.awaitVisible()
-                    check(words.assertPositionsOnly() == 24)
-                    words.hide()
-                    await(15_000, "phrase hidden settings") { node("vault.screen.settings") != null &&
-                        !a.nativeVault.isBusy }
-                }
-            }
+            check(node("vault.phrase.entry") == null)
             actor.uiAutomation.performGlobalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
             )

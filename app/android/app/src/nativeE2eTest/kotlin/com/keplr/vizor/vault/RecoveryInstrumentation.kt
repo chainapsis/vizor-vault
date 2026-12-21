@@ -3089,17 +3089,6 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter("Vault removed")
         }
 
-        private fun showPhrase(): WordDisplayUi {
-            clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            ui.awaitPrompt("Enter your PIN")
-            ui.enterPin()
-            return WordDisplayUi(this@RecoveryInstrumentation).also {
-                it.awaitVisible()
-                check(it.assertPositionsOnly() == 24)
-                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
-            }
-        }
-
         private fun background(delay: Int) {
             check(AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to delay))
             check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
@@ -3146,14 +3135,10 @@ class RecoveryInstrumentation : Instrumentation() {
             settings()
             selectAutoLock("thirtySeconds", 30)
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
-            // Settings retains the Auto-lock row's scroll offset. The phrase
-            // entry is above it, out of reach of the forward-only click helper.
-            scrollFlutterToTop()
-            showPhrase()
             background(30)
         }
 
-        private fun quizBackground() {
+        private fun backupInterruption(exposure: Boolean) {
             launch(false, empty = true)
             launchFlutterCreation(activity)
             val backup = SetupBackupUi(this@RecoveryInstrumentation)
@@ -3161,6 +3146,14 @@ class RecoveryInstrumentation : Instrumentation() {
             val words = WordDisplayUi(this@RecoveryInstrumentation)
             words.awaitVisible()
             check(words.assertPositionsOnly() == 24)
+            if (exposure) {
+                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                val owner = mainNowResult { checkNotNull(EntryWaitingCapture.field(activity, "wordDisplay") as? WordDisplayOwner) }
+                mainNow { owner.close(WordDisplayEnd.EXPOSURE) }
+                await { owner.isTerminal && !words.isVisible() }
+                check(!owner.cleanupUncertain)
+                return
+            }
             words.continueBackup()
             await { backup.quizReady() }
             check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
@@ -3169,18 +3162,10 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!words.isVisible() && !backup.quizVisible())
         }
 
-        private fun disclosures() {
+        private fun biometricPolicyCycle() {
             toggle(true)
             signing(true)
-            val before = device.prompts
-            clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            ui.awaitPrompt("Enter your PIN")
-            ui.enterPin()
-            val words = WordDisplayUi(this@RecoveryInstrumentation)
-            words.awaitVisible()
-            check(words.assertPositionsOnly() == 24 && device.prompts == before + 1)
-            words.hide()
-            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            check(flutterNode(FlutterControlId.PHRASE_ENTRY) == null)
             toggle(false)
             check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
         }
@@ -3276,7 +3261,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!activity.nativeVault.hasCleanupFault)
                 return
             }
-            if (name == "quiz-background") return quizBackground()
+            if (name == "quiz-background" || name == "setup-words-exposure") return backupInterruption(name == "setup-words-exposure")
             launch(name != "multi-wallet-reopen")
             ui.enterPin()
             home()
@@ -3304,19 +3289,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     toggle(false)
                     check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
                 }
-                "phrase-biometric-and-pq-reveal" -> disclosures()
+                "biometric-policy-cycle" -> biometricPolicyCycle()
                 "pq-reveal" -> pq(1)
                 "pq-reveal-testnet" -> pq(2)
                 "lifecycle-interruption" -> lifecycle()
-                "phrase-exposure" -> {
-                    val words = showPhrase()
-                    // Android blocks screenshots with FLAG_SECURE. Inject only the
-                    // exposure event at the live owner, never capture word pixels.
-                    val owner = mainNowResult { checkNotNull(EntryWaitingCapture.field(activity, "wordDisplay") as? WordDisplayOwner) }
-                    mainNow { owner.close(WordDisplayEnd.EXPOSURE) }
-                    await { owner.isTerminal && !words.isVisible() }
-                    check(!owner.cleanupUncertain)
-                }
                 "protected-reveal-switch" -> protectedFlows()
                 "multi-wallet-lifecycle" -> multiWallet()
                 "multi-wallet-reopen" -> inventory(1)
@@ -4828,14 +4804,14 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "protected action requires a fresh password"
         openFlutterSettings()
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
+        clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+        awaitFlutterActions(FlutterControlId.RETIREMENT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
         await { CredentialUi(this).isPassword() }
-        check(CredentialUi(this).hasLabel("Enter your password"))
+        check(CredentialUi(this).hasLabel("Enter this vault’s password"))
         capture("reauthorize")
-        enterPassword(password)
-        WordDisplayUi(this).awaitVisible()
-        check(WordDisplayUi(this).assertPositionsOnly() == 24)
-        WordDisplayUi(this).hide()
+        CredentialUi(this).cancel()
+        clickFlutter(FlutterControlId.RETIREMENT_KEEP)
         report.putString("stream", "Public synthetic password restore, setup progress, cold unlock and fresh authorization passed.\n")
     }
 
@@ -6690,15 +6666,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
         await { flutterNode(FlutterControlId.PASSPHRASE_ENTRY, action = true) != null }
         if (settingsCapture) {
-            clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            await { CredentialUi(this).isPin() }
-            enterPublicTestWalletPasscode(activity, setPasscode = false)
-            val words = WordDisplayUi(this)
-            words.awaitVisible()
-            check(words.assertPositionsOnly() == 24)
-            words.hide()
-            awaitFlutterScreen(FlutterScreenId.SETTINGS)
-            await { !activity.nativeVault.isBusy && !words.isVisible() }
+            check(flutterNode(FlutterControlId.PHRASE_ENTRY) == null)
             report.putInt("wordFramesCaptured", 0)
             report.putBoolean("publicPhraseReshowRetired", true)
         }
@@ -9204,13 +9172,16 @@ class RecoveryInstrumentation : Instrumentation() {
             waitFor("go")
             check(mainNowResult { WalletPresentation.read().session == session })
             signal("credential-entry-start")
-            clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            CredentialUi(this).awaitPrompt(if (method == "pin") "Enter your PIN" else "Enter your password")
+            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+            awaitFlutterActions(FlutterControlId.RETIREMENT_APPROVE)
+            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
+            await { CredentialUi(this).isVisible() }
             check(if (method == "pin") CredentialUi(this).isPin() else CredentialUi(this).isPassword())
             signal("credential-ready")
             waitFor("captured-credential")
             signal("credential-cancel-start")
             CredentialUi(this).cancel()
+            clickFlutter(FlutterControlId.RETIREMENT_KEEP)
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             check(!CredentialUi(this).isVisible() && !WordDisplayUi(this).isVisible())
             check(mainNowResult { WalletPresentation.read().session == session })
@@ -9362,7 +9333,6 @@ class RecoveryInstrumentation : Instrumentation() {
         val expected = when (id) {
             FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add Quantum-Safe keys later.")
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex.fromLiteral("Show QR")
-            FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view secret passphrase$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(
                 "^Slide to (send|protect|move|delegate) [0-9]+(?:\\.[0-9]{1,8})? ${fixtureAmountUnit()}$",
