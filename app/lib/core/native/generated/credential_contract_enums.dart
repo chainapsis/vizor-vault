@@ -109,6 +109,8 @@ enum CredentialFailureCode {
 }
 
 enum CredentialRevocationReason {
+  /// Native value 1.
+  user,
   /// Native value 2.
   background,
   /// Native value 7.

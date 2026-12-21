@@ -579,30 +579,17 @@ class PlatformVaultClient implements VaultClient {
     try {
       Map<String, dynamic>? result;
       if (method == 'launchVaultPasscodeChange') {
-        while (true) {
-          final receipt = await runCredentialOperation(
-            credentialOperations,
-            CredentialFlow.change,
-            method,
-            {'version': 1, 'id': id},
-          );
-          if (receipt.outcome == CredentialOutcome.cancelled &&
-              receipt.value == null) {
-            return PasscodeChangeOutcome.cancelled;
-          }
-          result = credentialPurposeValue(receipt);
-          if (result != null && result['status'] == 'rewound') {
-            if (receipt.outcome != CredentialOutcome.cancelled ||
-                result.length != 3 ||
-                result['version'] is! int ||
-                result['version'] != 1 ||
-                result['id'] != id) {
-              throw const NativeFailure('invalid_passcode_change_result');
-            }
-            continue;
-          }
-          break;
+        final receipt = await runCredentialOperation(
+          credentialOperations,
+          CredentialFlow.change,
+          method,
+          {'version': 1, 'id': id},
+        );
+        if (receipt.outcome == CredentialOutcome.cancelled &&
+            receipt.value == null) {
+          return PasscodeChangeOutcome.cancelled;
         }
+        result = credentialPurposeValue(receipt);
       } else {
         result = await _channel.invokeMapMethod<String, dynamic>(method, {
           'version': 1,

@@ -4,6 +4,13 @@ import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+
+internal fun MethodChannel.Result.retirementLaunchFailure(id: String, code: VaultFailureCode) {
+    if (code == VaultFailureCode.RETIREMENT_REFUSED)
+        success(mapOf("version" to 1, "id" to id, "status" to "refused"))
+    else error(androidVaultChannelCode(code), "Wallet removal did not complete.", null)
+}
+
 /** Wallet actions use the Activity's current session, scopes and presenters across callbacks. */
 internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWalletSession(activity) {
     protected abstract var walletFlowId: String?
@@ -41,14 +48,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     },
                     { failure ->
                         val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-                        val raw = if (code == VaultFailureCode.STORAGE) CredentialOutcome.CLEANUP_UNCERTAIN
-                            else CredentialOutcome.ABSENT
-                        val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
-                        if (code == VaultFailureCode.RETIREMENT_REFUSED)
-                            result.success(mapOf("version" to 1, "id" to id, "status" to "refused"))
-                        else if (retirementOutcomeIsError(mapped))
-                            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null)
-                        else result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
+                        result.retirementLaunchFailure(id, code)
                     },
                 ) }
             }
@@ -178,16 +178,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             return
         }
         scope.credential = owner
-        flow = NativeWalletAction(
-            activity, kind, owner,
-            rewindId = if (kind == 3) id else null,
-            onRewound = if (kind == 3) {
-                {
-                    if (walletFlow === flow) { walletFlow = null; walletFlowId = null; walletFlowKind = null }
-                    finishScope(scope, true) {}
-                }
-            } else null,
-        ) { finish(it) }
+        flow = NativeWalletAction(activity, kind, owner) { finish(it) }
         walletFlow = flow; walletFlowId = id; walletFlowKind = kind
         scope.committed = true
         scope.relayedCleanup = true

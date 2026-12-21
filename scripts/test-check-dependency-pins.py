@@ -14,6 +14,24 @@ class DependencyPins(unittest.TestCase):
     def setUpClass(cls):
         cls.packages, cls.manifest, cls.lock = pins["inputs"]()
 
+    def test_lock_source_checksum_and_local_config(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            lock = (pins["ROOT"] / "Cargo.lock").read_text()
+            for needle in (pins["LOCKED"]["secp256k1"][1], "crates.io-index"):
+                (root / "Cargo.lock").write_text(lock.replace(needle, "other"))
+                with self.assertRaises(ValueError):
+                    pins["check_resolution"](root)
+            (root / "Cargo.lock").write_text(lock)
+            (root / ".cargo").mkdir()
+            for name in ("config", "config.toml"):
+                config = root / ".cargo" / name
+                config.write_text('[source.crates-io]\nreplace-with = "other"')
+                with self.assertRaises(ValueError):
+                    pins["check_resolution"](root)
+                config.unlink()
+
     def test_current_pins(self):
         check(self.packages, self.manifest, self.lock)
 

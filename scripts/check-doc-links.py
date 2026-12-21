@@ -11,8 +11,8 @@ import sys
 import tempfile
 import unittest
 
-LINK_RE = re.compile(r"""\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
-REFERENCE_RE = re.compile(r"(?m)^ {0,3}\[[^\]\n]+\]:\s*(<[^>]+>|\S+)")
+LINK_RE = re.compile(r"""\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+REFERENCE_RE = re.compile(r"(?m)^(?: {0,3}>[ \t]?)* {0,3}\[[^\]\n]+\]:\s*(<[^>]+>|\S+)")
 
 
 def check(root):
@@ -44,7 +44,7 @@ def check(root):
             if not file_part:
                 continue
             resolved = (page.parent / file_part).resolve()
-            if not resolved.exists():
+            if not resolved.is_relative_to(root.resolve()) or not resolved.exists():
                 errors.append(f"{rel}: broken relative link target {target}")
     return "\n".join(errors)
 
@@ -67,6 +67,10 @@ class DocLinks(unittest.TestCase):
             page.write_text("[ref][key]\n[key]: <missing.md> 'reference'\n[bad](oops.md 'title')\n")
             self.assertIn("missing.md", check(root))
             self.assertIn("oops.md", check(root))
+            for text in ("[a [nested]](lost.md)", "[a](lost.md (title))",
+                         "> [key]: lost.md", "[bad](../../)"):
+                page.write_text(text)
+                self.assertIn("broken relative link", check(root))
             page.write_text("[missing](does-not-exist.md)\n")
             self.assertIn("broken relative link target does-not-exist.md", check(root))
 

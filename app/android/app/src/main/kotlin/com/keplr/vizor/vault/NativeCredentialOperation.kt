@@ -369,6 +369,7 @@ internal class NativeCredentialOperation(
     internal var removalRefused: Boolean = false
         private set
     private var biometricPrompt: AutoCloseable? = null
+    private var heldSuccess: Int? = null
     private var biometricRevision: Int? = null
     private var nativeBiometricRetired = false
     private var cleanupFailed = false
@@ -419,6 +420,11 @@ internal class NativeCredentialOperation(
             intent.fill(0)
             session.fill(0)
         }
+        if (result.status == VaultStatusCode.INVALID_INPUT && result.reply == CredentialOutcome.INVALID_REQUEST) {
+            effects.apply(result)
+            deliverTerminal(value, CredentialOutcome.INVALID_REQUEST, null)
+            return
+        }
         if (result.status != VaultStatusCode.OK) {
             started = false
             relay.apply(result)
@@ -463,7 +469,7 @@ internal class NativeCredentialOperation(
             }
             try {
                 when {
-                    (active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
+                    active.kind == CredentialKind.SETUP &&
                         command.method == WalletCredentialMethod.PIN &&
                         purpose == CredentialPurpose.SET -> {
                         candidate.put(command.primary)
@@ -506,6 +512,18 @@ internal class NativeCredentialOperation(
             } catch (_: Exception) {
                 LifecycleResult.lost
             }
+            if (result.status == VaultStatusCode.INVALID_INPUT && result.reply == CredentialOutcome.INVALID_REQUEST) {
+                credential.clear(); candidate.clear()
+                pending = null
+                effects.apply(result)
+                reply(failed(CredentialOperationFailure.INVALID_REQUEST))
+                return
+            }
+            if (result.status != VaultStatusCode.OK) {
+                relay.apply(result)
+                failFlow()
+                return
+            }
             val snap = try { backend.snapshot(ticket) } catch (_: Exception) { null }
             if (snap == null || snap.ticket != ticket) {
                 failFlow()
@@ -543,6 +561,21 @@ internal class NativeCredentialOperation(
     private fun failed(code: CredentialOperationFailure) =
         CredentialOperationStep.Failed(operation, code)
 
+    fun changeBack(reply: (CredentialOperationStep) -> Unit) {
+        if (disposed || retiring || terminalDelivered || pending != null || relay.workerBusy ||
+            request?.kind != CredentialKind.CHANGE || !current() || !safe() ||
+            runCatching { backend.prompt(ticket).purpose }.getOrNull() != CredentialPurpose.CONFIRM) {
+            reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
+        }
+        pending = reply
+        credential.clear(); candidate.clear()
+        issuedToken?.fill(0); issuedToken = null
+        val result = try { backend.promptDone(ticket, CredentialPromptDone.BACK, effects.now()) }
+            catch (_: Exception) { LifecycleResult.lost }
+        relay.apply(result)
+        if (result.ownerReply(CredentialOutcome.STORAGE) != CredentialOutcome.NONE) failFlow() else dispatch()
+    }
+
     override fun revoke(reply: (CredentialOperationStep) -> Unit) {
         terminal?.let { reply(it); return }
         if (disposed) { reply(failed(CredentialOperationFailure.STALE_OPERATION)); return }
@@ -553,7 +586,7 @@ internal class NativeCredentialOperation(
         if (active == null) {
             finish(failed(CredentialOperationFailure.STALE_OPERATION)); return
         }
-        if ((active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
+        if (active.kind == CredentialKind.SETUP &&
             active.onRewind != null &&
             runCatching { backend.prompt(ticket).purpose }.getOrNull() == CredentialPurpose.CONFIRM) {
             rewindSetupChild(active); return
@@ -648,6 +681,7 @@ internal class NativeCredentialOperation(
     private fun startCancel(reason: Int) {
         if (cancelInFlight || disposed) return
         cancelInFlight = true
+        heldSuccess = null
         cancelHint = reason
         if (!submitWorker {
             val result = try {
@@ -753,6 +787,13 @@ internal class NativeCredentialOperation(
 
     private fun presentBiometric(revision: Int) {
         if (!safe() || !current()) return
+        // A system prompt can complete before the window regains focus.
+        // Resume only the same live Rust action, never an old grant or payload.
+        if (heldSuccess == revision) {
+            heldSuccess = null
+            biometricCompleted(revision, CredentialBiometric.SUCCESS)
+            return
+        }
         if (biometricPrompt != null || biometricRevision == revision) return
         biometricRevision = revision
         val prompt = try {
@@ -768,7 +809,15 @@ internal class NativeCredentialOperation(
 
     private fun biometricCompleted(revision: Int, outcome: Int) {
         if (disposed || terminalDelivered) return
-        if (biometricRevision != revision) return
+        if (biometricRevision != revision || heldSuccess == revision) return
+        if (outcome == CredentialBiometric.SUCCESS && !safe() &&
+            !retiring && cancelHint == null && request?.kind in setOf(
+                CredentialKind.ACCOUNT_REVEAL, CredentialKind.NETWORK_SWITCH, CredentialKind.UNLOCK,
+            )) {
+            heldSuccess = revision
+            biometricPrompt = null
+            return
+        }
         biometricRevision = null
         biometricPrompt = null
         if (!submitWorker {

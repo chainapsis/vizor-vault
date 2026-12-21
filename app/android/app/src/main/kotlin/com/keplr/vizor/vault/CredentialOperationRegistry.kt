@@ -158,6 +158,9 @@ internal class CredentialOperationRegistry(
                 val child = setup?.takeIf { it.operation == command.operation }
                 when {
                     detached -> completed(stale(command.operation))
+                    command.changeBack -> if (modern is NativeCredentialOperation) {
+                        modern.changeBack { completed(CredentialOperationReply.Step(it)) }
+                    } else completed(stale(command.operation))
                     modern != null -> modern.revoke { completed(CredentialOperationReply.Step(it)) }
                     extra != null -> extra.revoke { completed(CredentialOperationReply.Step(it)) }
                     child != null -> child.revoke { completed(CredentialOperationReply.Step(it)) }

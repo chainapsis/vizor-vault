@@ -305,6 +305,7 @@ pub(super) fn credential_contract(root: &std::path::Path) {
         (
             "CredentialRevocationReason",
             &[
+                ("user", Some(VAULT_CREDENTIAL_REASON_USER)),
                 ("background", Some(VAULT_CREDENTIAL_REASON_BACKGROUND)),
                 ("capture", Some(VAULT_CREDENTIAL_REASON_CAPTURE)),
                 ("screenshot", None),

@@ -1,7 +1,32 @@
 package com.keplr.vizor.vault
 
-import java.util.Locale
 import org.json.JSONObject
+
+internal fun cameraStatusOK(status: Int, gate: AndroidVaultStorageGate = AndroidVaultStorageGate.process): Boolean {
+    if (status == VaultStatusCode.INTERNAL) gate.block()
+    return status == VaultStatusCode.OK
+}
+
+internal fun cameraPermissionReply(result: LifecycleResult) =
+    if (cameraStatusOK(result.status)) result.reply else LifecycleReply.PERMISSION_UNAVAILABLE
+
+internal fun cameraDeliveryStatus(status: Int, gate: AndroidVaultStorageGate = AndroidVaultStorageGate.process) {
+    if (status != VaultStatusCode.OK) gate.block()
+}
+
+internal fun addressInvalidFrame(handle: String) = CameraFrameReply(
+    JSONObject().put("ok", true).put("handle", handle).put("status", "addressInvalid")
+        .toString().encodeToByteArray(), false,
+)
+
+internal fun reviewCameraError(code: VaultFailureCode?) = CameraFrameReply(
+    JSONObject().put("ok", false).put("error", when (code) {
+        VaultFailureCode.RESOURCE_LIMIT -> "camera_resource_limit"
+        VaultFailureCode.EXPIRED -> "camera_timeout"
+        VaultFailureCode.INVALID_INPUT -> "camera_invalid_frame"
+        else -> "camera_native"
+    }).toString().encodeToByteArray(), false,
+)
 
 internal data class CameraFrameReply(val payload: ByteArray, val terminal: Boolean)
 
@@ -28,15 +53,18 @@ internal fun MainActivity.submitCameraFrame(cameraId: Long, epoch: Long, raw: By
     rustAdmission.transition { CameraFrameResult.decode(NativeBridge.cameraFrame(cameraId, epoch, raw)) }
 
 internal fun MainActivity.finishCameraFrame(cameraId: Long, claim: Long, delivered: Boolean) {
-    if (claim != 0L) NativeBridge.cameraFrameDelivered(
+    if (claim != 0L) cameraDeliveryStatus(NativeBridge.cameraFrameDelivered(
         cameraId, claim, if (delivered) CameraFrameDelivery.DELIVERED else CameraFrameDelivery.FAILED,
-    )
+    ))
 }
 
 /** Applies the Rust lifecycle fields and updates the Kotlin owner on main. */
 internal fun MainActivity.completeCameraFrame(admission: CameraAdmission, result: CameraFrameResult): CameraFrameReply? {
+    if (!cameraStatusOK(result.lifecycle.status)) return null
     lifecycleDriver.applyNativeResult(result.lifecycle)
     return when (CameraPurpose.fromRust(result.purpose)) {
+        CameraPurpose.RECEIVE_ADDRESS -> if (result.outcome in setOf(CameraFrame.PROGRESS, CameraFrame.ERROR))
+            addressInvalidFrame(admission.handle) else null
         CameraPurpose.UNIFIED -> { unifiedScans.cameraFrame(admission); null }
         CameraPurpose.REQUEST_REVIEW -> requestReviewCameraReply(admission, result)
         else -> null
@@ -54,11 +82,7 @@ private fun MainActivity.requestReviewCameraReply(admission: CameraAdmission, re
             .put("expectedFragments", value.expectedFragments)
             .toString().encodeToByteArray(), value.complete) },
         { error -> if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE) return null
-            CameraFrameReply(JSONObject()
-                .put("ok", false)
-                .put("handle", admission.handle)
-                .put("error", ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(Locale.ROOT))
-                .toString().encodeToByteArray(), false) },
+            reviewCameraError((error as? VaultFailure)?.code) },
     )
 }
 
@@ -71,9 +95,11 @@ private fun MainActivity.deliverCameraFrame(
 ): Boolean {
     val epoch = RustCameraAdapter.leaseFor(admission.token)?.consumerEpoch ?: admission.generation
     val result = submitCameraFrame(admission.token, epoch, raw) ?: return false
+    var delivered = false
     return try {
-        if (result.claim != 0L) { apply(result); result.outcome == CameraFrame.TERMINAL } else false
-    } finally { finishCameraFrame(admission.token, result.claim, true) }
+        if (!cameraStatusOK(result.lifecycle.status)) return false
+        if (result.claim != 0L) { apply(result); delivered = true; result.outcome == CameraFrame.TERMINAL } else false
+    } finally { finishCameraFrame(admission.token, result.claim, delivered) }
 }
 
 private fun MainActivity.acceptCameraBytes(admission: CameraAdmission, bytes: ByteArray): Boolean = try {

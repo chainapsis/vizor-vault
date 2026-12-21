@@ -16,6 +16,20 @@ SPEC.loader.exec_module(QR)
 
 
 class ExportContractTests(unittest.TestCase):
+    def test_qr_review_requires_current_bound_member_and_ordinal(self):
+        member = {"ordinal": 0, "review": {"review_hash": QR.APP_MEMBER_HASH}}
+        value = {"review_binding": QR.APP_BINDING, "content": {"members": [member]}}
+        QR.check_app_binding(value, QR.APP_BINDING)
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, "00" * 32)
+        member["ordinal"] = 1
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, QR.APP_BINDING)
+        member["ordinal"] = 0
+        member["review"]["review_hash"] = "00" * 32
+        with self.assertRaises(AssertionError):
+            QR.check_app_binding(value, QR.APP_BINDING)
+
     def test_unguarded_c_and_jni_bodies_cannot_borrow_a_neighboring_guard(self):
         for abi in ("C", "system"):
             source = f'pub extern "{abi}" fn example() {{\n    // catch_unwind()\n}}\n'

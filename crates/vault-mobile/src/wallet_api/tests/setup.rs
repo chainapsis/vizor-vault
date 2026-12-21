@@ -2116,6 +2116,7 @@ fn restore_input_capability_is_one_use_and_checksum_failure_spends_it() {
     // A valid checksum-valid public phrase starts the save order at once.
     let mut valid = [0u8; 48];
     valid[46] = 0;
+    let input_revision = snapshot(ticket).public_revision;
     valid[47] = 102;
     crate::vault_lifecycle_event(
         crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
@@ -2132,6 +2133,7 @@ fn restore_input_capability_is_one_use_and_checksum_failure_spends_it() {
         FOREGROUND,
         ticket,
     );
+    assert_eq!(snapshot(ticket).public_revision, input_revision);
     let accepted = unsafe {
         crate::vault_setup_submit(ticket, next.as_ptr(), 32, valid.as_ptr(), 48, NOW + 1)
     };
@@ -2754,6 +2756,55 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
         assert_eq!(seen[0].1.as_slice(), &AUTH);
     }
+}
+
+#[test]
+fn interrupted_ack_backoff_keeps_durable_completion() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let words = words_for_create(ticket, NOW);
+    let packet = release_words(ticket, NOW);
+    answer_all_quiz(ticket, &words, packet, NOW);
+    start_save(ticket, NOW, false);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[0x11u8; 32],
+        NOW,
+    );
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[1],
+        NOW,
+    );
+    let pending = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        VAULT_SETUP_WORK_RESULT_PENDING,
+        &[],
+        NOW,
+    );
+    assert_eq!(pending.wake_ms, 10);
+    crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 11, 0, 0);
+    let done = snapshot(ticket);
+    assert_eq!(done.phase, VAULT_SETUP_PHASE_COMPLETED);
+    assert_eq!(done.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(done.cleanup, 0);
+    let _ = crate::vault_work_end(child);
 }
 
 #[test]

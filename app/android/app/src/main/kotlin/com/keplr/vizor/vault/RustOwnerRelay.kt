@@ -4,6 +4,10 @@ package com.keplr.vizor.vault
 internal fun LifecycleResult.ownerReply(storage: Int) =
     if (status == VaultStatusCode.OK) reply else storage
 
+internal fun LifecycleResult.credentialOutcomeOrStorage() =
+    if (status == VaultStatusCode.INVALID_INPUT && reply == CredentialOutcome.INVALID_REQUEST) reply
+    else ownerReply(CredentialOutcome.STORAGE)
+
 /** Main-thread pump. A dirty notification requests a fresh Rust snapshot, never a replay
  * of the last action. Each instance belongs to one ticket and one outcome namespace. */
 internal class RustOwnerRelay<S>(
@@ -31,6 +35,13 @@ internal class RustOwnerRelay<S>(
             storageFault = true
             latch()
         }
+    }
+
+    // Only a documented ABSENT receipt may omit the ticket on a clean close.
+    fun observeReceipt(ticket: Long, received: Long?, outcome: Int?, absent: Int) {
+        if (outcome == null || (received != ticket && !(received == 0L && outcome == absent)))
+            observe(storage)
+        else observe(outcome)
     }
 
     fun apply(result: LifecycleResult) {

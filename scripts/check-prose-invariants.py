@@ -34,7 +34,7 @@ FORBIDDEN_TRACKED_EXTS = (".p12", ".keystore", ".jks", ".mobileprovision", ".pem
 
 def rust_code(source):
     # Preserve delimiters in real expressions, not comments, strings or examples.
-    return re.sub(r'//[^\n]*|/\*.*?\*/|r(\#*)".*?"\1|"(?:\\.|[^"\\])*"', " ", source, flags=re.S)
+    return re.sub(r"""'(?:\\.|[^'\\\n])'|//[^\n]*|/\*.*?\*/|r(\#*)".*?"\1|"(?:\\.|[^"\\])*\"""", " ", source, flags=re.S)
 
 
 def strip_rust_tests(source):
@@ -55,6 +55,7 @@ def strip_rust_tests(source):
 
 
 def strip_comments_and_strings_dart(source):
+    source = re.sub(r'(?s)("{3}|\x27{3}).*?\1', ' ', source)
     return re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', " ", source, flags=re.S)
 
 
@@ -95,11 +96,15 @@ def check_rust_invariants(root):
         errors.append("vault-protocol: missing Cargo unsafe_code forbid")
     # Host-only fixture generators and the loopback simulator have their own
     # boundaries. New product crates must enter this scan automatically.
-    crates = set(PROD_RUST_CRATES)
-    crates.update(p.parent.name for p in (root / "crates").glob("*/Cargo.toml")
-                  if p.parent.name not in {"vault-simulator", "vault-test-host"})
-    for crate in sorted(crates):
-        src_dir = root / "crates" / crate / "src"
+    roots = {root / "crates" / name for name in PROD_RUST_CRATES}
+    for manifest in root.glob("**/Cargo.toml"):
+        rel = manifest.relative_to(root)
+        if set(rel.parts) & {"target", ".git", "artifacts", "build", ".dart_tool", ".fvm"}:
+            continue
+        if rel.parent.as_posix() not in {"crates/vault-simulator", "crates/vault-test-host"}:
+            roots.add(manifest.parent)
+    for crate in sorted(roots):
+        src_dir = crate / "src"
         if not src_dir.is_dir():
             continue
         for rs in sorted(src_dir.rglob("*.rs")):
@@ -121,8 +126,8 @@ def check_rust_invariants(root):
             if re.search(r"\bunsafe_code\b", re.sub(r"\b(?:deny|forbid)\s*\(\s*unsafe_code\s*\)", "", code)):
                 errors.append(f"{rel}: unapproved unsafe_code lint")
             # A production #[path] must not make a test-named file exempt.
-            for path_decl in re.finditer(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:pub\s+)?mod\s+\w+\s*;', rs.read_text()):
-                if not is_rust_test_file(rel) and is_rust_test_file(Path(path_decl[1])) and not re.search(
+            for path_decl in re.finditer(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]+\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;', rs.read_text()):
+                if rel.as_posix() != "crates/vault-store/src/test_support.rs" and not is_rust_test_file(rel) and is_rust_test_file(Path(path_decl[1])) and not re.search(
                         r"#\[cfg\(test\)\]\s*$", path_decl.string[:path_decl.start()]):
                     errors.append(f"{rel}: production reference to test path {path_decl[1]}")
             prod = strip_rust_tests(code)

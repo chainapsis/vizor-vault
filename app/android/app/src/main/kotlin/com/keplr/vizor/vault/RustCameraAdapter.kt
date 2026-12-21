@@ -140,6 +140,7 @@ internal object RustCameraAdapter {
         if (lease != null) return null
         val now = SystemVaultScheduler().now()
         val result = LifecycleResult.decode(NativeBridge.cameraReserve(ticket, viewId.toLong(), now, facts))
+        cameraStatusOK(result.status)
         applyResult(result)
         if (result.status != VaultStatusCode.OK || result.reply != 0 || result.ticket == 0L) return null
         val current = CameraSnapshot.decode(NativeBridge.cameraSnapshot(result.ticket))
@@ -358,6 +359,7 @@ internal object RustCameraAdapter {
     fun reportEvent(event: Int, cameraId: Long, facts: Int, arg: Long = cameraId): LifecycleResult {
         val now = SystemVaultScheduler().now()
         val result = LifecycleResult.decode(NativeBridge.lifecycleEvent(event, now, facts, arg))
+        cameraStatusOK(result.status)
         applyResult(result)
         return result
     }

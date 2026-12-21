@@ -36,6 +36,12 @@ Only verdict 1 means owned receive. Preserve 2 change, 3 mixed ownership,
 bounded. Only the prepared PQ receive address gets the PQ ownership mask.
 Malformed inputs can produce a terminal refusal.
 
+Request account QR frames with `{"v":2,"seq":2,"op":"account_qr","density":0}`
+after opening the account. The simulator replies with `account_ready`.
+Use the next sequence number for each command. For `next`, optional `density`
+selects the primary cycle (0) or a coarser cycle, and optional `slot`
+selects a zero-based index within that cycle.
+
 ## Signing rounds
 
 Feed one UR string at a time in the ur field of op feed. To test fountain loss,

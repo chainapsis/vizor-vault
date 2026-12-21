@@ -126,6 +126,23 @@ class AndroidCameraPermissionBridgeTest {
             activity.scanSession.handlePermission(MethodCall("permission", null), reply)
     }
 
+    @Test fun cameraWireShapesAndFailedDeliveryAreExplicit() {
+        val invalid = org.json.JSONObject(addressInvalidFrame("scan").payload.decodeToString())
+        assertEquals(3, invalid.length())
+        assertEquals("addressInvalid", invalid.getString("status"))
+        assertEquals("scan", invalid.getString("handle"))
+        val failed = org.json.JSONObject(reviewCameraError(VaultFailureCode.EXPIRED).payload.decodeToString())
+        assertEquals(2, failed.length())
+        assertEquals("camera_timeout", failed.getString("error"))
+        assertEquals(false, failed.getBoolean("ok"))
+        val gate = AndroidVaultStorageGate()
+        val adapter = AndroidVaultStorageGate()
+        assertEquals(false, cameraStatusOK(VaultStatusCode.INTERNAL, adapter))
+        assertTrue(adapter.hasCleanupFault)
+        cameraDeliveryStatus(VaultStatusCode.INVALID_INPUT, gate)
+        assertEquals(true, gate.hasCleanupFault)
+    }
+
     @Test fun permissionArmsPromptsAndReturnsGrantedThroughActivityCallbacks() {
         val f = Fixture()
         val result = CaptureResult()

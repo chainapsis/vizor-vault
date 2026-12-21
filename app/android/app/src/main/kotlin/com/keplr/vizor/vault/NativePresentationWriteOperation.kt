@@ -100,7 +100,7 @@ internal class NativePresentationWriteOperation(
             backend.begin(ticket, session, name, avatar, effects.now(), effects.facts(), effects.clock())
         } catch (_: Exception) { LifecycleResult.lost }
         finally { session.fill(0); name.fill(0) }
-        handleBegin(res, PresentationWriteOutcome.CANCELLED..PresentationWriteOutcome.CLEANUP_UNCERTAIN)
+        handleBegin(res, PresentationWriteOutcome.CANCELLED..PresentationWriteOutcome.CLEANUP_UNCERTAIN, PresentationWriteOutcome.INVALID_REQUEST)
     }
 
     fun cancel(reason: Int) = startCancel(reason)

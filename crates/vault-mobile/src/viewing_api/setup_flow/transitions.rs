@@ -486,8 +486,7 @@ pub(in crate::viewing_api) fn event_locked(
                         flow.suspended_revision = Some(flow.revision);
                         flow.suspended_phase = Some(phase);
                     }
-                    // A transient cover denies submission but keeps the one-use input.
-                    flow.bump();
+                    // A transient cover denies submission without replacing the input capability or its revision.
                 }
                 Phase::WordsReady | Phase::QuizReady => {
                     if flow.suspended_revision.is_none() {
@@ -537,7 +536,6 @@ pub(in crate::viewing_api) fn event_locked(
                 if flow.suspended_phase == Some(Phase::RestoreInput) {
                     flow.suspended_revision = None;
                     flow.suspended_phase = None;
-                    flow.bump();
                 } else if was_covered && flow.phase != Phase::Saving {
                     // Keep the suspended display revision range until the
                     // revisioned RESUME_DISPLAY refresh, but announce that the

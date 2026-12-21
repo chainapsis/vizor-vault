@@ -29,6 +29,7 @@ abstract interface class CredentialOperationClient {
     SecretPayload payload, {
     required bool commit,
   });
+  Future<CredentialStep> changeBack(String operation);
   Future<CredentialStep> revoke(String operation);
 }
 
@@ -112,6 +113,17 @@ final class PlatformCredentialOperationClient
       capability?.fillRange(0, capability.length, 0);
     }
     return _step(_send(packet), operation);
+  }
+
+  @override
+  Future<CredentialStep> changeBack(String operation) {
+    if (!credentialOperationId(operation)) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    return _step(
+      _call('changeBack', {'version': 1, 'operation': operation}),
+      operation,
+    );
   }
 
   @override

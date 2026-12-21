@@ -6,7 +6,7 @@ Shared design tokens, components and motion live in code and tests; this file re
 
 - **Colors, typography, spacing, radii & themes**: `app/lib/core/design/theme/tokens.dart` (`VaultColors`, derived Material `ColorScheme`), `app/ios/Runner/NativeSecretPresentation.swift`, `app/android/app/src/main/kotlin/com/keplr/vizor/vault/NativeVizorPresentation.kt`
 - **Components & motion**: `app/lib/core/design/widgets/`, `app/lib/core/design/motion/`, `app/lib/core/design/haptics.dart`
-- **Copy & routes**: `app/lib/app/product_shell.dart`, `app/lib/core/copy/`, `app/ios/Runner/Localizable.xcstrings`, `app/android/app/src/main/res/values/strings.xml`
+- **Copy & routes**: `app/lib/app/product_shell.dart`, `app/lib/app/app_navigation.dart`, `app/lib/app/scan_routes.dart`, `app/lib/app/setup_shell.dart`, `app/lib/core/copy/`, `app/ios/Runner/Localizable.xcstrings`, `app/android/app/src/main/res/values/strings.xml`
 - **Icons**: [design/icons/README.md](design/icons/README.md) (verified by `scripts/generate-vault-icons.py --check`)
 
 ## Design invariants

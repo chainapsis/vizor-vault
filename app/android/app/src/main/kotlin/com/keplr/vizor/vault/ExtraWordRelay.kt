@@ -7,7 +7,6 @@ import java.nio.ByteBuffer
 internal class ExtraWordRelay( private val activity: MainActivity, private val host: AndroidSetupSession.Host, val id: String, private val scope: NativeScope, private val backend: ExtraWordOwnerBackend = RustExtraWordOwnerBackend { it }, ) { val ticket: Long = checkNotNull(scope.owner.privateWork?.ticket?.takeIf { it != 0L }) { "extra-word work registration" }
     val hasWork: Boolean get() = !retired
     private val main = Handler(Looper.getMainLooper())
-    private var snapshot: NativeExtraWordSnapshot? = null
     private var pendingBegin: ((Map<String, Any?>) -> Unit)? = null
     private var pendingSubmit: ((Map<String, Any?>) -> Unit)? = null
     private var openWaiter: ((Map<String, Any?>) -> Unit)? = null
@@ -28,15 +27,22 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
     private var terminalOutcome = 0
     private var terminalCleanup = 0
     private var store: AndroidMultiWalletStore? = null
-    private fun apply(result: LifecycleResult): LifecycleResult = host.applyNativeResult(result)
+    private val faults = RustOwnerRelay<Unit>(
+        ExtraWordOutcome.STORAGE, ExtraWordOutcome.CLEANUP_UNCERTAIN, { host.custodyMarkFault() }, {},
+    )
+    private val failedBridge get() = faults.storageFault
+    private fun apply(result: LifecycleResult): LifecycleResult {
+        faults.observe(result.reply, result.status)
+        return host.applyNativeResult(result)
+    }
     private fun <T> deferred(block: () -> T): T { mutating++
         try { return block()
         } finally { mutating--
             if (mutating == 0 && pendingProcess) { pendingProcess = false
                 process() } } }
     private fun refresh(): NativeExtraWordSnapshot? { val next = try { backend.snapshot(ticket) } catch (_: Exception) { null }
-        if (next != null) snapshot = next
-        return snapshot }
+        faults.observeReceipt(ticket, next?.ticket, next?.outcome, ExtraWordOutcome.ABSENT)
+        return next }
     private fun failureMap(outcome: Int): Map<String, Any?> = mapOf( "version" to 1, "id" to id, "status" to "failed", "code" to extraWordFailureCode(outcome), )
     private fun extraWordFailureCode(outcome: Int): String = when (outcome) { ExtraWordOutcome.BUSY -> "vault_busy"
         ExtraWordOutcome.INACTIVE -> "vault_inactive"
@@ -59,7 +65,7 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
     private fun refuseBegin(outcome: Int, reply: ((Map<String, Any?>) -> Unit)?) { retired = true
         pendingProcess = false
         if (host.extraWordInput === this) host.extraWordInput = null
-        val clean = outcome != ExtraWordOutcome.STORAGE
+        val clean = !failedBridge && outcome != ExtraWordOutcome.STORAGE && outcome != ExtraWordOutcome.CLEANUP_UNCERTAIN
         host.finishScope(scope, clean) { reply?.invoke(failureMap(outcome)) } }
     fun onNativeChanged() { if (mutating > 0) pendingProcess = true else process() }
     fun submit(fields: Map<*, *>, reply: (Map<String, Any?>) -> Unit) { val token = fields["token"] as? ByteArray
@@ -78,12 +84,10 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
                 } catch (_: Exception) { LifecycleResult.lost }
                 apply(result)
                 val snap = refresh()
-                if (result.reply != ExtraWordOutcome.NONE) { failedOutcome = result.reply
+                val outcome = if (failedBridge) ExtraWordOutcome.STORAGE else result.ownerReply(ExtraWordOutcome.STORAGE)
+                if (outcome != ExtraWordOutcome.NONE) { failedOutcome = outcome
                     pendingSubmit = null
-                    reply(failureMap(result.reply))
-                } else if (result.status != VaultStatusCode.OK) { failedOutcome = ExtraWordOutcome.STORAGE
-                    pendingSubmit = null
-                    reply(failureMap(ExtraWordOutcome.STORAGE))
+                    reply(failureMap(outcome))
                 } else if (snap?.phase == ExtraWordPhase.PREPARING) { pendingSubmit = null
                     reply(mapOf("version" to 1, "id" to id, "status" to "accepted"))
                 } else if (snap != null && snap.phase == ExtraWordPhase.RETRY_CLEANUP) { } else if (snap != null && isTerminalPhase(snap.phase)) { pendingSubmit = null
@@ -149,8 +153,8 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
         if (dispatching) { dirty = true; return }
         dispatching = true
         try { var rounds = 0
-            while (rounds++ < 64) { val snap = refresh() ?: break
-                if (snap.ticket != ticket) { if (!retireInFlight) { retireInFlight = true; handleAbsent() }
+            while (rounds++ < 64) { val snap = refresh()
+                if (snap == null || snap.ticket != ticket || (failedBridge && !isTerminalPhase(snap.phase))) { if (!retireInFlight) { retireInFlight = true; handleAbsent() }
                     break }
                 when (snap.action) { ExtraWordAction.INPUT -> { if (snap.revision != lastInputHandled) deliverInput(snap)
                         break }
@@ -171,22 +175,29 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
                     } else -> { if (isTerminalPhase(snap.phase) && !retireInFlight) { retireInFlight = true; handleRetire(snap) }
                         break } } }
         } finally { dispatching = false
-            if (dirty && !retired) { dirty = false; mainPost { if (!retired) process() } } } }
+            if (dirty && !retired && !retireInFlight) { dirty = false; mainPost { if (!retired) process() } } } }
     private fun isTerminalPhase(phase: Int) = phase in setOf( ExtraWordPhase.OPENED, ExtraWordPhase.CANCELLED, ExtraWordPhase.CLOSED, ExtraWordPhase.FAILED)
     private fun deliverInput(snap: NativeExtraWordSnapshot) { lastInputHandled = snap.revision
-        val token = try { backend.token(ticket) } catch (_: Exception) { failPending(ExtraWordOutcome.STORAGE); return }
-        if (token.first == VaultStatusCode.PENDING) { return }
+        val token = try { backend.token(ticket) } catch (_: Exception) { faults.observe(ExtraWordOutcome.STORAGE); dirty = true; return }
+        if (token.first == VaultStatusCode.PENDING) { token.second.fill(0); return }
+        if (token.first == VaultStatusCode.INTERNAL) {
+            token.second.fill(0); faults.observe(ExtraWordOutcome.STORAGE); dirty = true; return
+        }
         if (token.first != VaultStatusCode.OK || token.second.size != 32) { token.second.fill(0); failPending(ExtraWordOutcome.UNAVAILABLE); return }
         val feedback = when (snap.feedback) { ExtraWordFeedback.NONE -> "none"
             ExtraWordFeedback.MISMATCH -> "mismatch"
             ExtraWordFeedback.INVALID -> "invalid"
             ExtraWordFeedback.LIMIT -> "limit" else -> "none" }
-        val encoded = token.second.copyOf()
-        val reply = pendingSubmit ?: pendingBegin
-        pendingBegin = null; pendingSubmit = null
-        try { reply?.invoke(mapOf("version" to 1, "id" to id, "status" to "input", "token" to encoded, "feedback" to feedback))
+        try {
+            apply(runCatching { backend.ack(ticket, snap.revision, SystemClock.elapsedRealtime()) }
+                .getOrDefault(LifecycleResult.lost))
+            if (failedBridge) { dirty = true; return }
+            val reply = pendingSubmit ?: pendingBegin
+            pendingBegin = null; pendingSubmit = null
+            reply?.invoke(mapOf("version" to 1, "id" to id, "status" to "input",
+                "token" to token.second.copyOf(), "feedback" to feedback))
         } finally { token.second.fill(0) }
-        apply(backend.ack(ticket, snap.revision, SystemClock.elapsedRealtime())) }
+    }
     private fun launchPrepare(snap: NativeExtraWordSnapshot) { workerBusy = true
         val revision = snap.revision
         AndroidSetupWork.execute { var result: LifecycleResult? = null
@@ -227,17 +238,17 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
         val done = try { backend.effectsDone(ticket, snap.revision, facts, SystemClock.elapsedRealtime())
         } catch (_: Exception) { LifecycleResult.lost }
         apply(done)
-        val verified = clean && done.status == VaultStatusCode.OK && done.reply != ExtraWordOutcome.CLEANUP_UNCERTAIN && done.reply != ExtraWordOutcome.STORAGE && done.reply != ExtraWordOutcome.STALE
         val captured = refresh() ?: snap
+        val verified = clean && !failedBridge && done.status == VaultStatusCode.OK && done.reply != ExtraWordOutcome.CLEANUP_UNCERTAIN && done.reply != ExtraWordOutcome.STORAGE && done.reply != ExtraWordOutcome.STALE
         host.finishScope(scope, verified) { finalizeRetire(verified, captured) } }
     private fun handleAbsent() { terminalPhase = ExtraWordPhase.FAILED
         terminalOutcome = ExtraWordOutcome.ABSENT
         terminalCleanup = 1
-        host.finishScope(scope, true) { finalizeRetire(true, NativeExtraWordSnapshot(ticket, terminalPhase, 0, 0, terminalOutcome, ExtraWordFeedback.NONE, 0, 0, 0)) } }
+        host.finishScope(scope, !failedBridge) { finalizeRetire(!failedBridge, NativeExtraWordSnapshot(ticket, terminalPhase, 0, 0, terminalOutcome, ExtraWordFeedback.NONE, 0, 0, 0)) } }
     private fun NativeExtraWordSnapshot.cleanup(): Int = if ((flags and ExtraWordFlag.CLEANUP_UNCERTAIN) != 0) 2 else 1
     private fun finalizeRetire(clean: Boolean, snap: NativeExtraWordSnapshot) { if (retired) return
         retired = true
-        if (!clean) { terminalPhase = ExtraWordPhase.FAILED; terminalCleanup = 2 }
+        if (!clean) { terminalPhase = ExtraWordPhase.FAILED; terminalCleanup = 2; terminalOutcome = ExtraWordOutcome.CLEANUP_UNCERTAIN }
         if (terminalPhase == 0) terminalPhase = snap.phase
         if (terminalOutcome == ExtraWordOutcome.NONE && !clean) terminalOutcome = ExtraWordOutcome.CLEANUP_UNCERTAIN
         if (terminalCleanup == 0) terminalCleanup = snap.cleanup()

@@ -563,6 +563,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   var startReply: ((Any?) -> Void)?
   var outboundReply: ((FlutterMethodCall, @escaping (Any?) -> Void) -> Void)?
   var automaticPrivacyReady = true
+  private(set) var coverPublications = 0
   private(set) var privacyTuple: [String: Any]?
   private(set) var sessionState: [String: Any]?
   var hasCredentialHandler: Bool { handlers[IOSCredentialChannel.name] != nil }
@@ -714,6 +715,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       if call.method == "sessionState", let fields = call.arguments as? [String: Any] {
         sessionState = fields
       } else if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
+        coverPublications += 1
         privacyTuple = tuple
         if automaticPrivacyReady {
           DispatchQueue.main.async { [weak self] in
@@ -1968,6 +1970,10 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     let id = String(repeating: "c", count: 64)
+    let absent = try XCTUnwrap(bridgeCall(messenger, "cancelSigningScan",
+      ["version": 1, "id": id]) as? [String: Any])
+    XCTAssertEqual(absent["status"] as? String, "absent")
+    XCTAssertEqual(absent["retained"] as? Bool, false)
     let started = try XCTUnwrap(bridgeCall(messenger, "startSigningScan",
       ["version": 1, "id": id]) as? [String: Any])
     XCTAssertEqual(started["id"] as? String, id)
@@ -2230,6 +2236,25 @@ final class VaultTests: XCTestCase {
       prior.quiz_end = VAULT_SETUP_CAUSE_EXPOSURE
       XCTAssertEqual(IOSSetupFlowOwner.failedReceipt(["phase": phase], prior: prior)["code"] as? String,
                      "vault_recovery_screenshot_exposure")
+    }
+  }
+
+  func testSetupLostSnapshotRetiresPendingCallerAsStorage() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var closed = false
+      let owner = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: String(repeating: "b", count: 64),
+        generation: 1, mode: .restore, capability: IOSVaultBiometrics.setupCapability(),
+        start: { _, _, _ in }, continueBackup: { _ in }, cancel: { closed = true })
+      owner.blockStorage = gate.block
+      // The local test registration has no corresponding Rust setup ticket.
+      var replies: [String] = []
+      owner.cancel { replies.append($0["code"] as? String ?? "missing") }
+      XCTAssertTrue(gate.hasCleanupFault)
+      XCTAssertTrue(closed)
+      owner.settle(.failure(.storage))
+      owner.drain()
+      XCTAssertEqual(replies, ["vault_storage"])
     }
   }
 
@@ -7083,6 +7108,32 @@ final class VaultTests: XCTestCase {
     return context
   }
 
+  func testRebindingWindowDuringActivationPublishesCoverOnce() throws {
+    let (store, _, directory) = try seededMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: IOSVaultCoordinator(admission: admission, testMultiWallet: store),
+      admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let peer = NativeBridgeTestMessenger()
+    peer.automaticPrivacyReady = false
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    awaitPrivacyTuple(peer)
+    onMain {
+      bridge.willResignActive()
+      let replacement = UIWindow(windowScene: context.window.windowScene!)
+      let root = context.window.rootViewController
+      context.window.rootViewController = nil
+      replacement.rootViewController = root
+      replacement.makeKeyAndVisible()
+      defer { replacement.isHidden = true; context.window.rootViewController = root }
+      let prior = peer.coverPublications
+      bridge.didBecomeActive()
+      XCTAssertEqual(peer.coverPublications - prior, 1)
+    }
+  }
+
   private func awaitPrivacyTuple(_ peer: NativeBridgeTestMessenger) {
     waitForVaultCondition(timeout: 3) { self.onMainValue { peer.privacyTuple != nil } }
   }
@@ -10023,6 +10074,28 @@ extension VaultTests {
       XCTAssertEqual(IOSVaultFailure.keychain(status), expected)
     }
     XCTAssertEqual(IOSVaultFailure.keychain(errSecDecode), .corrupt)
+  }
+
+  func testRejectedDeliveryAckCannotBeMistakenForAStaleFrame() {
+    let gate = IOSVaultStorageGate()
+    let bridge = VaultTests.signingBridgeFixture(admission: IOSRustAdmission(), storageGate: gate)
+    onMain {
+      bridge.checkCameraStatus(UInt32(VAULT_STATUS_INVALID_INPUT))
+      XCTAssertFalse(gate.hasCleanupFault)
+      bridge.checkCameraStatus(UInt32(VAULT_STATUS_INVALID_INPUT), delivery: true)
+      XCTAssertTrue(gate.hasCleanupFault)
+    }
+  }
+
+  func testCameraTransportErrorLatchesCustodyBeforeDelivery() {
+    let gate = IOSVaultStorageGate()
+    let bridge = VaultTests.signingBridgeFixture(admission: IOSRustAdmission(), storageGate: gate)
+    onMain {
+      bridge.checkCameraStatus(0)
+      XCTAssertFalse(gate.hasCleanupFault)
+      bridge.checkCameraStatus(UInt32(VAULT_STATUS_INTERNAL))
+      XCTAssertTrue(gate.hasCleanupFault)
+    }
   }
 
   func testInactiveCameraPermissionQueryIsNotReportedAsPermissionDenial() {

@@ -1962,6 +1962,20 @@ void main() {
     },
   );
 
+  for (final code in ['camera_timeout', 'camera_stale']) {
+    test('selected camera preserves $code through cleanup', () async {
+      final value = rig();
+      await value.controller.start();
+      value.controller.acceptSelectedCameraResult(
+        value.controller.operationId!,
+        value.controller.scanHandle!,
+        {'ok': false, 'error': code},
+      );
+      await value.waitForClosed();
+      expect(value.controller.responseFailureCode, code);
+    });
+  }
+
   test('current camera failure closes while inactive and stale or closed results stay ignored', () async {
     final value = rig();
     await value.controller.start();

@@ -97,10 +97,15 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
                 val result = try { backend.cancel(ticket, CredentialReason.LOCK, effects.now()) } catch (_: Exception) { LifecycleResult.lost }
                 apply(result); clearSecrets(); return }
             val result = try { backend.submit(ticket, command.token, effects.now()) } catch (_: Exception) { LifecycleResult.lost }
-            if (result.reply != CredentialOutcome.NONE || result.status != VaultStatusCode.OK) { reply(failed(credentialOperationFailure(result.reply)))
-                clearSecrets(); apply(result)
-                if (result.reply != CredentialOutcome.STALE_OPERATION && result.reply != CredentialOutcome.INVALID_REQUEST) startCancel(CredentialReason.USER)
-                return }
+            val outcome = result.credentialOutcomeOrStorage()
+            if (outcome != CredentialOutcome.NONE) {
+                clearSecrets()
+                apply(result)
+                reply(failed(credentialOperationFailure(outcome)))
+                if (outcome != CredentialOutcome.STALE_OPERATION && outcome != CredentialOutcome.INVALID_REQUEST)
+                    startCancel(CredentialReason.USER)
+                return
+            }
             try { when { requestMethod == WalletCredentialMethod.PIN && purpose == CredentialPurpose.SET -> { if (command.confirmation != null) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
                         candidate.put(command.primary); credential.clear() }
                     requestMethod == WalletCredentialMethod.PIN && purpose == CredentialPurpose.CONFIRM -> { if (command.confirmation != null) throw VaultFailure(VaultFailureCode.INVALID_INPUT)

@@ -136,7 +136,12 @@ final class SetupFlowSnapshot {
     final keys = <String>{'version', 'id', 'generation', 'phase'};
     if (phase != SetupFlowPhase.absent) {
       keys.add('revision');
-      if (!_positiveInteger(value['revision'])) invalid();
+      if (!_positiveInteger(value['revision']) &&
+          !(phase == SetupFlowPhase.failed &&
+              value['revision'] is int &&
+              value['revision'] == 0)) {
+        invalid();
+      }
     }
     SetupCredentialMethod? method;
     SetupBiometricAvailability? availability;

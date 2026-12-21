@@ -87,9 +87,14 @@ internal abstract class NativeSlotOperation(
 
     protected open fun onSnapshot(snap: SlotSnapshot) = Unit
 
-    protected fun handleBegin(result: LifecycleResult, refusals: IntRange) {
+    protected fun handleBegin(result: LifecycleResult, refusals: IntRange, invalidRequest: Int) {
         // A refused begin has no snapshot for this ticket. Keep reentrant effects
         // from reading another owner's slot.
+        if (result.status == VaultStatusCode.INVALID_INPUT && result.reply == invalidRequest) {
+            effects.apply(result)
+            finish(invalidRequest)
+            return
+        }
         relay.apply(result)
         when {
             result.status != VaultStatusCode.OK -> finish(outcomeStorage)

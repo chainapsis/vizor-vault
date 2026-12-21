@@ -16,6 +16,44 @@ import org.junit.Test
  * appearance apply==1/0, and retirement result mapping.
  */
 class NativeSettingsAndPresentationTest {
+    @Test fun recoveryOwnerFaultsSurviveMissingTicketsAndLateCleanReceipts() {
+        for ((storage, uncertain, absent) in listOf(
+            Triple(ExtraWordOutcome.STORAGE, ExtraWordOutcome.CLEANUP_UNCERTAIN, ExtraWordOutcome.ABSENT),
+            Triple(AdditionOutcome.STORAGE, AdditionOutcome.CLEANUP_UNCERTAIN, AdditionOutcome.ABSENT),
+        )) {
+            var latched = 0
+            fun owner() = RustOwnerRelay<Unit>(storage, uncertain, { latched++ }, {})
+            val ack = owner()
+            ack.apply(LifecycleResult.lost)
+            ack.observeReceipt(1, 0, absent, absent)
+            assertEquals(storage, ack.terminal(absent))
+            assertEquals(1, latched)
+            for (outcome in listOf(storage, uncertain, null, 0)) {
+                val snapshot = owner()
+                snapshot.observeReceipt(1, 0, outcome, absent)
+                assertTrue(snapshot.storageFault)
+            }
+            val clean = owner()
+            clean.observeReceipt(1, 0, absent, absent)
+            assertFalse(clean.storageFault)
+        }
+    }
+
+    @Test fun retirementLaunchNeverEncodesAnAbsentSuccess() {
+        var status: Any? = null
+        var failure: String? = null
+        val result = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { status = (result as Map<*, *>)["status"] }
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) { failure = errorCode }
+            override fun notImplemented() = error("unexpected")
+        }
+        result.retirementLaunchFailure("id", VaultFailureCode.BUSY)
+        assertEquals("vault_busy", failure)
+        assertEquals(null, status)
+        result.retirementLaunchFailure("id", VaultFailureCode.RETIREMENT_REFUSED)
+        assertEquals("refused", status)
+    }
+
     private class FakeEffects : NativeCredentialEffects {
         var clockMs = 1_000_000L
         var currentFacts = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
@@ -245,6 +283,50 @@ class NativeSettingsAndPresentationTest {
         assertTrue(backend.actionsAcked.contains(4))
     }
 
+    @Test fun disableFallsBackToPinAfterUnfocusedBiometricLockout() {
+        val effects = FakeEffects()
+        val backend = FakeSettingsBackend()
+        var focused = true
+        var finishPrompt: ((Int) -> Unit)? = null
+        val steps = mutableListOf<CredentialOperationStep>()
+        val settings = object : NativeSettingsEffects {
+            override fun writePolicy(identity: ByteArray, target: Int) = true
+            override fun bindBiometric(identity: ByteArray) = SettingsWorkResult.OK
+            override fun retireBiometric(identity: ByteArray) = true
+            override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit): AutoCloseable {
+                finishPrompt = completed
+                return AutoCloseable {}
+            }
+        }
+        fun snap(action: Int, revision: Int, outcome: Int = SettingsOutcome.NONE) =
+            NativeSettingsSnapshot(17, SettingsOperation.DISABLE, action, 0, revision, outcome, 0, 0L)
+        backend.enqueue(snap(SettingsAction.BIOMETRIC_PROMPT, 1), snap(SettingsAction.CREDENTIAL_PROMPT, 2))
+        val op = NativeSettingsOperation(
+            workEffects = fakeWork(17), operationId = opId(17), initialReply = { steps.add(it) },
+            current = { true }, safe = { focused }, protect = {}, revoked = { _, _ -> },
+            cancelParent = {}, settled = {}, effects = effects, settingsEffects = settings,
+            backend = backend, onTerminal = { assertEquals(SettingsOutcome.COMPLETED, it) },
+        )
+        op.start(SettingsOperation.DISABLE, 0, ByteArray(8) { 2 })
+        effects.drain()
+        focused = false
+        checkNotNull(finishPrompt)(SettingsBiometric.LOCKOUT)
+        effects.drain()
+        assertEquals(SettingsBiometric.LOCKOUT, backend.lastBiometricOutcome)
+        assertTrue(steps.isEmpty() && backend.cancelReasons.isEmpty() && backend.actionsAcked.isEmpty())
+        focused = true
+        op.resume()
+        effects.drain()
+        val need = steps.single() as CredentialOperationStep.Need
+        assertEquals(listOf(2), backend.actionsAcked)
+        backend.enqueue(snap(SettingsAction.PROBE, 3), snap(0, 4, SettingsOutcome.COMPLETED))
+        op.submit(CredentialOperationCommand.Submit(opId(17), need.fields()["token"] as ByteArray,
+            WalletCredentialMethod.PIN, ByteArray(6) { 49 }, null, false)) { steps.add(it) }
+        effects.drain()
+        assertEquals(listOf(6), backend.probeLengths)
+        assertEquals("completed", (steps.last() as CredentialOperationStep.Done).outcome)
+    }
+
     @Test
     fun settingsDisableMapsTimeoutAndUnableToProcessToNonFallbackCancelled() {
         assertEquals(
@@ -429,6 +511,7 @@ class NativeSettingsAndPresentationTest {
         ))
         backend.enqueue(
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.CREDENTIAL_PROMPT, SettingsPolicy.THEN_BIOMETRICS, 1, SettingsOutcome.NONE, 0, 0L),
+            NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.CREDENTIAL_PROMPT, SettingsPolicy.THEN_BIOMETRICS, 1, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.ROOT_READ, SettingsPolicy.THEN_BIOMETRICS, 2, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.PROBE, SettingsPolicy.THEN_BIOMETRICS, 3, SettingsOutcome.NONE, 0, 0L),
             // Repeated PROBE (same action, next rev) keeps credential buffer alive.
@@ -437,12 +520,13 @@ class NativeSettingsAndPresentationTest {
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.CREDENTIAL_PROMPT, SettingsPolicy.THEN_BIOMETRICS, 5, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, 0, SettingsPolicy.THEN_BIOMETRICS, 6, SettingsOutcome.CANCELLED, 0, 0L),
         )
+        var focused = false
         val op = NativeSettingsOperation(
             workEffects = fakeWork(13),
             operationId = opId(4),
             initialReply = { steps.add(it) },
             current = { true },
-            safe = { true },
+            safe = { focused },
             protect = {},
             revoked = { _, _ -> },
             cancelParent = {},
@@ -453,6 +537,11 @@ class NativeSettingsAndPresentationTest {
             onTerminal = { terminal = it },
         )
         op.start(SettingsOperation.POLICY, SettingsPolicy.THEN_BIOMETRICS, ByteArray(8) { 2 })
+        effects.drain()
+        assertTrue(steps.isEmpty())
+        assertTrue(backend.cancelReasons.isEmpty())
+        focused = true
+        op.resume()
         effects.drain()
         assertEquals(1, steps.size)
         val need = steps.removeAt(0) as CredentialOperationStep.Need
@@ -469,6 +558,7 @@ class NativeSettingsAndPresentationTest {
         op.revoke { steps.add(it) }
         effects.drain()
         assertEquals(SettingsOutcome.CANCELLED, terminal)
+        assertEquals("cancelled", (steps.last() as CredentialOperationStep.Done).outcome)
     }
 
     @Test
@@ -598,6 +688,16 @@ class NativeSettingsAndPresentationTest {
         effects.drain()
         assertEquals(2, snapshotReads)
         assertEquals(PresentationWriteOutcome.CLEANUP_UNCERTAIN, terminal)
+    }
+
+    @Test fun genuineInvalidPresentationRequestIsNotStorage() {
+        val backend = FakePresentationBackend()
+        backend.beginResult = LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = PresentationWriteOutcome.INVALID_REQUEST)
+        var terminal: Int? = null
+        val op = NativePresentationWriteOperation(workEffects = fakeWork(15), effects = FakeEffects(),
+            backend = backend, onTerminal = { terminal = it })
+        op.start(ByteArray(8), ByteArray(0), 0)
+        assertEquals(PresentationWriteOutcome.INVALID_REQUEST, terminal)
     }
 
     @Test fun refusedBeginDoesNotReadAnotherTicketOrReportStorage() {

@@ -285,7 +285,7 @@ fn abandoned_temporaries_of_fixed_wallet_names_are_removed_without_following_lin
 
 #[test]
 fn installing_nested_storage_requires_every_parent_sync() {
-    for skip in 0..3 {
+    for skip in 0..4 {
         let f = Fixture::new();
         let nested = f.directory.join("new").join("area");
         arm_fault_after(FaultStage::BeforeParentSync, skip, || {
@@ -294,5 +294,12 @@ fn installing_nested_storage_requires_every_parent_sync() {
         let result = Directory::open_or_create(nested.as_os_str().as_bytes(), None);
         clear_fault();
         assert_eq!(result.err().unwrap().to_string(), "parent sync failed");
+        arm_fault_after(FaultStage::BeforeParentSync, 0, || {
+            Err(io::Error::other("retry sync failed"))
+        });
+        let retry = Directory::open_or_create(nested.as_os_str().as_bytes(), None);
+        clear_fault();
+        assert_eq!(retry.err().unwrap().to_string(), "retry sync failed");
+        Directory::open_or_create(nested.as_os_str().as_bytes(), None).unwrap();
     }
 }

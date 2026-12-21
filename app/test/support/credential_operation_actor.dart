@@ -87,6 +87,10 @@ class CredentialOperationActor implements CredentialOperationClient {
   }
 
   @override
+  Future<CredentialStep> changeBack(String operation) async =>
+      need(operation, purpose: CredentialPurpose.set);
+
+  @override
   Future<CredentialStep> revoke(String operation) async {
     revokes++;
     return onRevoke == null

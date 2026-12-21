@@ -61,8 +61,8 @@ CALL = re.compile(r"\s*(?:<[^()]*>)?\s*\(")
 ARG_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[(),\[\]{}]""")
 
 
-def arguments(text):
-    for invocation in INVOKE.finditer(text):
+def arguments(text, pattern=INVOKE):
+    for invocation in pattern.finditer(text):
         call = CALL.match(text, invocation.end())
         if not call:
             raise ValueError("Unclassified channel invocation syntax")
@@ -82,10 +82,18 @@ def arguments(text):
 LITERAL = re.compile(r"""['"](\w+)['"]""")
 
 
+def strip_comments(text, suffix):
+    string = r'(?s:"{3}.*?"{3}|"(?:\\.|[^"\\])*")'
+    if suffix != "swift":
+        string += r"|(?s:'{3}.*?'{3}|'(?:\\.|[^'\\])*')"
+    tokens = re.compile(string + r"|//[^\n]*|(?s:/\*.*?\*/)")
+    return tokens.sub(lambda m: " " if m[0].startswith("/") else m[0], text)
+
+
 def sources(folder, suffix):
     files = {}
     for path in folder.rglob("*." + suffix):
-        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(), flags=re.S)
+        text = strip_comments(path.read_text(), suffix)
         if path.name in files and (path.name in FORWARDERS or path.name in INDIRECT or INVOKE.search(text)):
             raise ValueError(f"Ambiguous source owner {path.name}")
         files[path.name] = files.get(path.name, "") + "\n" + text
@@ -128,7 +136,22 @@ def methods(dart):
         if Counter(dynamic) != Counter(DYNAMIC.get(name, [])):
             raise ValueError(f"Unclassified channel invocation in {name}")
         for wrapper in FORWARDERS.get(name, "").split():
-            calls = re.findall(r"\b" + wrapper + r"""\s*\(\s*['"](\w+)['"]""", text)
+            calls = []
+            forwarded = []
+            expected = {
+                ("address_check_client.dart", "_call"): ["method"],
+                ("unified_scan_client.dart", "_invoke"): ["method"],
+                ("recovery_client.dart", "_invoke"): ["command"],
+                ("signing_round_client.dart", "_invoke"): ["method"],
+            }
+            for arg in arguments(text, re.compile(r"\b" + wrapper + r"\b(?=\s*\()")):
+                literal = LITERAL.fullmatch(arg)
+                if literal:
+                    calls.append(literal[1])
+                elif arg not in ("String method", "String command", "String pattern"):
+                    forwarded.append(arg)
+            if forwarded != expected.get((name, wrapper), []):
+                raise ValueError(f"Unclassified forwarder {name} {wrapper}")
             if not calls:
                 raise ValueError(f"Missing calls to {name} {wrapper}")
             names.update(calls)
@@ -163,8 +186,9 @@ def dispatch_bodies(text, owner):
         selector = r"switch\s+self"
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
     end = 0
+    spans = list(direct_spans(text))
     for start in re.finditer(r"\b(?:" + selector + r")\s*\{", text):
-        if start.start() < end:
+        if start.start() < end or not any(a <= start.start() < b for a, b in spans):
             continue  # A nested dispatch is conditional on the outer route.
         depth = 1
         cursor = start.end()
@@ -187,9 +211,45 @@ def dispatch_bodies(text, owner):
             raise ValueError(f"Unclosed channel dispatcher in {owner}")
 
 
+def dispatcher_scopes(text):
+    # Only named dispatch functions and registered method closures count.
+    starts = re.compile(r"\b(?:fun|func)\s+(?:handle(?:NetworkChannelCall|ExperimentalSettingCall|RoundCall|AddressCloseCall|ScanPresentationCall|UnifiedCall|WalletAction|Selection|Avatar|Permission|Purpose|SetupFlow|Scan|MethodCall)?|onMethodCall|read|route|passwordKeyboard|pinShuffle|keyboardPreference)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|\.setMethodCallHandler\s*\{")
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    for start in starts.finditer(text):
+        depth = 1
+        for token in tokens.finditer(text, start.end()):
+            depth += (token[0] == "{") - (token[0] == "}")
+            if not depth:
+                yield text[start.end():token.start()]
+                break
+
+
+def direct_spans(scope):
+    """Keep dispatch labels, but ignore guards inside nested branches or closures."""
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    depth = cursor = 0
+    for token in tokens.finditer(scope):
+        if token[0] == "{":
+            if not depth:
+                yield cursor, token.start()
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            if not depth:
+                cursor = token.end()
+    yield cursor, len(scope)
+
+
 def handlers(text, owner):
-    names = set(re.findall(r'\bcall\.method\s*[!=]=\s*"(\w+)"', text))
-    for group in re.findall(r'\bcall\.method\s+!?in\s+setOf\(([^)]*)\)', text):
+    original = text
+    text = "\n".join(dispatcher_scopes(text))
+    direct = "\n".join(text[a:b] for a, b in direct_spans(text))
+    if owner in {"AppAppearanceChannel.kt", "AppThemePreferences.swift"}:
+        # Both platforms delegate keyboard preferences under the appearance exclusion.
+        for group in re.finditer(r'(?:if|guard)\s+[^{}]*"appAppearanceRead"[^{}]*"appAppearanceWrite"[^{}]*\{([^{}]+)', text):
+            direct += "\n" + group[1]
+    names = set(re.findall(r'\bcall\.method\s*[!=]=\s*"(\w+)"', direct))
+    for group in re.findall(r'\bcall\.method\s+!?in\s+setOf\(([^)]*)\)', direct):
         names.update(LITERAL.findall(group))
     for body in dispatch_bodies(text, owner):
         pattern = r'(?m)^\s*("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*->' if owner.endswith(".kt") else (
@@ -200,7 +260,7 @@ def handlers(text, owner):
         if owner == "WalletPresentationChannel.swift":
             for group in re.findall(r'\bcase\s+(\.\w+(?:\s*,\s*\.\w+)*)\s*:', body):
                 names.update(re.findall(r'\.(\w+)', group))
-        for key, value in re.findall(r'const val (\w+) = "(\w+)"', text):
+        for key, value in re.findall(r'const val (\w+) = "(\w+)"', original):
             if re.search(r'\b' + key + r'\s*->', body):
                 names.add(value)
     return names
@@ -233,6 +293,14 @@ def check(dart, kotlin, swift):
             values = re.findall(r'\b(?:val|let)\s+' + symbol + r'\s*=\s*"([^"]+)"', files[owner])
             if values != [PREFIX + channel]:
                 raise ValueError(f"Wrong binding for {symbol} in {owner}")
+    main = re.sub(r"\s+", "", kotlin["MainActivity.kt"])
+    for registration in (
+        "MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger,registry::transportFailed),CHANNEL_NAME).also{accountChannel=it}.setMethodCallHandler",
+        "MethodChannel(flutterEngine.dartExecutor.binaryMessenger,CAMERA_CHANNEL_NAME).setMethodCallHandler(scanSession::handlePermission)",
+        "registerViewFactory(CAMERA_VIEW_TYPE,createQrCameraViewFactory(",
+    ):
+        if main.count(registration) != 1:
+            raise ValueError("Wrong Android dispatcher registration")
     for files in (dart, kotlin, swift):
         declared = set(re.findall(re.escape(PREFIX) + r"([\w-]+)", "\n".join(files.values())))
         unexpected = declared - CHANNELS.keys() - {"fixture-network"}

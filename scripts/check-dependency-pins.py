@@ -87,7 +87,30 @@ def check(packages, manifest, lock):
             raise ValueError(f"{name} pinned to {expected}, locked at {actual}")
 
 
+# Pin the registry artifact too. Cargo metadata --no-deps only describes requirements.
+LOCKED = {
+    "secp256k1": ("0.33.1", "d7f404a8dab7a7a5a631e741d8699aa9c8e1d689fc26ccf897c7187565490b69"),
+    "unicode-segmentation": ("1.12.0", "f6ccf251212114b54433ec949fd6a7841275f9ada20dddd2f29e9ceea4501493"),
+}
+
+
+def check_resolution(root):
+    # This workspace has no approved Cargo config, including extensionless config.
+    for name in ("config", "config.toml"):
+        path = root / ".cargo" / name
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"unapproved workspace Cargo config: {path}")
+    blocks = (root / "Cargo.lock").read_text().split("[[package]]")
+    for name, (version, checksum) in LOCKED.items():
+        block = only([b for b in blocks if b.strip().startswith(f'name = "{name}"')], name)
+        for field, value in (("version", version), ("checksum", checksum),
+                             ("source", "registry+https://github.com/rust-lang/crates.io-index")):
+            if re.findall(rf'(?m)^{field} = "([^"]*)"$', block) != [value]:
+                raise ValueError(f"{name}: unexpected locked {field}")
+
+
 def inputs():
+    check_resolution(ROOT)
     if (ROOT / "app/pubspec_overrides.yaml").exists():
         raise ValueError("pubspec_overrides.yaml is not approved")
     for manifest in [ROOT / "Cargo.toml", *ROOT.glob("crates/*/Cargo.toml")]:

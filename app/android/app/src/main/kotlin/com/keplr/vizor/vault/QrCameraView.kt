@@ -538,6 +538,11 @@ internal class QrCameraView(
                 catch (_: Throwable) { null }
                 finally { raw.fill(0) }
             if (result == null) { postFatal("camera_decode"); return }
+            if (!cameraStatusOK(result.lifecycle.status)) {
+                activity.finishCameraFrame(current.cameraId, result.claim, false)
+                postFatal("camera_native")
+                return
+            }
             if (result.claim == 0L) { if (result.outcome == CameraFrame.FATAL) postFatal(frameError(result.error)); return }
             if (BuildConfig.DEBUG) lastAcceptedFrameTimestamp = image.imageInfo.timestamp
             analyzing.set(true)

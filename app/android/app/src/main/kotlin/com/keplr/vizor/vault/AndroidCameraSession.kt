@@ -44,14 +44,15 @@ internal sealed class AndroidCameraSession(
             status.toLong(),
             activity.admissionFacts(),
         )
-        when {
-            outcome.reply != 0 -> if (pending) deliverPermissionCode(outcome.reply, result)
-                else completePermissionReply(outcome.reply)
-            pending -> if (outcome.status != VaultStatusCode.OK)
-                deliverPermissionCode(LifecycleReply.PERMISSION_UNAVAILABLE, result)
-            outcome.status != VaultStatusCode.OK ->
-                completePermissionReply(LifecycleReply.PERMISSION_UNAVAILABLE)
+        val code = cameraPermissionReply(outcome)
+        if (code != 0) {
+            if (pending) deliverPermissionCode(code, result) else completePermissionReply(code)
         }
+    }
+
+    private fun sendPermission(event: Int, ticket: Long) {
+        val result = activity.lifecycleDriver.permissionEvent(event, ticket)
+        if (!cameraStatusOK(result.status)) completePermissionReply(LifecycleReply.PERMISSION_UNAVAILABLE)
     }
 
     fun completePermission(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -61,7 +62,7 @@ internal sealed class AndroidCameraSession(
         val granted =
             cameraIndex >= 0 &&
                 grantResults.getOrNull(cameraIndex) == PackageManager.PERMISSION_GRANTED
-        activity.lifecycleDriver.permissionEvent(
+        sendPermission(
             if (granted) LifecycleEvent.PERMISSION_GRANTED else LifecycleEvent.PERMISSION_DENIED,
             snapshot.ticket,
         )
@@ -79,11 +80,11 @@ internal sealed class AndroidCameraSession(
         // High-bit marker plus phase in bits 60..62: Rust verifies this ack.
         val ack = snapshot.ticket or (1L shl 63) or
             ((snapshot.phase.toLong() and 0x7L) shl 60)
-        activity.lifecycleDriver.permissionEvent(LifecycleEvent.EFFECTS_DONE, ack)
+        sendPermission(LifecycleEvent.EFFECTS_DONE, ack)
     }
 
     private fun sendPermissionArmed(ticket: Long) {
-        val fail = { activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket) }
+        val fail = { sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket) }
         val channel = host.accountChannel
         if (channel == null) { fail(); return }
         try {
@@ -94,7 +95,7 @@ internal sealed class AndroidCameraSession(
                         val ok = accepted?.keys == setOf("version", "accepted") &&
                             accepted["version"] is Int && accepted["version"] == 1 &&
                             accepted["accepted"] == true
-                        activity.lifecycleDriver.permissionEvent(
+                        sendPermission(
                             if (ok) LifecycleEvent.PERMISSION_ARMED else LifecycleEvent.PERMISSION_FAILED,
                             ticket,
                         )
@@ -108,13 +109,13 @@ internal sealed class AndroidCameraSession(
 
     private fun launchPermission(ticket: Long, requestCode: Int) {
         if (requestCode !in 0x5e00..0xffff) {
-            activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket)
+            sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket)
             return
         }
         try {
             activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCode)
         } catch (_: Exception) {
-            activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket)
+            sendPermission(LifecycleEvent.PERMISSION_FAILED, ticket)
         }
     }
 

@@ -213,7 +213,14 @@ fn create_parent_directories(path: &CStr) -> io::Result<()> {
     let mut missing = Vec::new();
     for ancestor in item.ancestors().skip(1) {
         match std::fs::metadata(ancestor) {
-            Ok(meta) if meta.is_dir() => break,
+            Ok(meta) if meta.is_dir() => {
+                // A previous attempt may have created this level but failed to
+                // sync its parent. Deeper levels are only created after sync.
+                if ancestor.parent().is_some() {
+                    sync_parent(ancestor)?;
+                }
+                break;
+            }
             Ok(_) => return Err(invalid()),
             Err(err) if err.kind() == ErrorKind::NotFound => missing.push(ancestor),
             Err(err) => return Err(err),
@@ -256,7 +263,11 @@ impl Directory {
         }
         let path = CString::new(path).map_err(|_| invalid())?;
         let fd = match open_descriptor(&path) {
-            Ok(fd) => fd,
+            Ok(fd) => {
+                // A prior mkdir may have succeeded just before fsync failed.
+                sync_parent(Path::new(std::ffi::OsStr::from_bytes(path.as_bytes())))?;
+                fd
+            }
             Err(failure) if failure.raw_os_error() == Some(libc::ENOENT) => {
                 create_parent_directories(&path)?;
                 // SAFETY: `path` is a live NUL terminated absolute path whose

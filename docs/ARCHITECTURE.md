@@ -28,6 +28,7 @@ Every sensitive action opens a native operation-scoped credential ticket. Flutte
 
 ### Exact operation wire
 
+`packet_schema.rs` generates fixed JNI framing for Rust and `VaultNativePackets.kt`, with C header layout checks and cross-language vectors in `packet-sentinels.json`. Run `python3 scripts/check-dependency-pins.py` to verify dependency pins.
 Native admission and refusal codes are owned by Rust (`vault_native_status.dart` generated from Rust, checked by `scripts/check-native-status-table.py` and `scripts/check-native-refusal-names.py`):
 
 | Group | Codes |
