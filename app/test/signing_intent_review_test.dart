@@ -11,7 +11,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 
@@ -357,7 +356,7 @@ void main() {
       );
       expect(inCard(find.text(ScreenCopy.memo)), findsOneWidget);
     }
-    expect(find.byType(VaultCautionCard), findsOneWidget);
+    expect(find.byKey(const ValueKey('vault-caution-card')), findsOneWidget);
     expect(find.text(ScreenCopy.signingWith), findsNothing);
     expect(
       detailRow(tester, ScreenCopy.networkLabel).value,
@@ -650,7 +649,7 @@ void main() {
       );
       expect(
         find.descendant(
-          of: find.byType(VaultCautionCard),
+          of: find.byKey(const ValueKey('vault-caution-card')),
           matching: find.textContaining(
             'Transparent addresses and amounts for this vault and 1 recipient',
           ),

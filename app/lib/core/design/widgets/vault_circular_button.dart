@@ -13,6 +13,36 @@ class VaultCircularButton extends StatelessWidget {
     this.visualKey,
   }) : assert(targetSize >= VaultSizing.circularButton);
 
+  /// Keep the action on the Material node so focus, tooltips and touch
+  /// semantics cover the whole target, including the inset around the face.
+  static Widget action({
+    Key? key,
+    required VoidCallback? onPressed,
+    required Widget child,
+    Color? foreground,
+    Decoration? decoration,
+    double targetSize = VaultSizing.iconTarget,
+    Key? visualKey,
+  }) => IconButton(
+    key: key,
+    onPressed: onPressed,
+    style: IconButton.styleFrom(
+      foregroundColor: foreground,
+      backgroundColor: Colors.transparent,
+      shape: const StadiumBorder(),
+      minimumSize: Size.square(targetSize),
+      maximumSize: Size.square(targetSize),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    icon: VaultCircularButton(
+      targetSize: targetSize,
+      visualKey: visualKey,
+      decoration: decoration,
+      child: child,
+    ),
+  );
+
   final Widget child;
   final Decoration? decoration;
   final double targetSize;

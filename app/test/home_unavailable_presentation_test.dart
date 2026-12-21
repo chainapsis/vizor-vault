@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
@@ -17,7 +19,6 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -165,7 +166,14 @@ void main() {
       );
       expect(find.text('Check wallet…'), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<Pressable>(
+              find.descendant(
+                of: find.byType(VaultButton),
+                matching: find.byType(Pressable),
+              ),
+            )
+            .onPressed,
         isNull,
       );
       context.selected = WalletContextKind.base;
@@ -206,22 +214,15 @@ void main() {
   testWidgets(
     'loading action keeps its caption geometry and resolved foreground',
     (tester) async {
-      final theme = buildAppTheme(Brightness.light).copyWith(
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            disabledBackgroundColor: const Color(0xff151b1d),
-            disabledForegroundColor: const Color(0xfff8f7f3),
-          ),
-        ),
-      );
+      final theme = buildAppTheme(Brightness.light);
       Widget subject(bool loading) => MaterialApp(
         theme: theme,
         home: Scaffold(
           body: SizedBox(
             width: 320,
             child: VaultButton(
-              label: 'Check wallet',
-              loading: loading,
+              label: loading ? 'Check wallet…' : 'Check wallet',
+              busy: loading,
               onPressed: () {},
             ),
           ),
@@ -234,15 +235,20 @@ void main() {
       expect(tester.getRect(find.byType(VaultButton)), before);
       expect(find.text('Check wallet…'), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<Pressable>(
+              find.descendant(
+                of: find.byType(VaultButton),
+                matching: find.byType(Pressable),
+              ),
+            )
+            .onPressed,
         isNull,
       );
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(
-        DefaultTextStyle.of(tester.element(find.text('Check wallet…')))
-            .style
-            .color,
-        const Color(0xfff8f7f3),
+        tester.widget<Text>(find.text('Check wallet…')).style!.color,
+        tester.element(find.text('Check wallet…')).colors.onPrimary,
       );
       expect(tester.takeException(), isNull);
     },

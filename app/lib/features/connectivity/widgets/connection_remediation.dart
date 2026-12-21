@@ -4,13 +4,11 @@ class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
     required this.onIgnore,
-    required this.maxHeight,
     required this.onCurrentUiChanged,
   });
 
   final ConnectionStateController connections;
   final bool Function() onIgnore;
-  final double maxHeight;
   final ValueChanged<bool> onCurrentUiChanged;
 
   @override
@@ -96,115 +94,105 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     BuildContext context, {
     required bool online,
     required Widget notice,
-  }) => PopScope(
-    child: VaultIosEdgeBack(
-      enabled: true,
-      onBack: _close,
-      child: VaultFloatingSheet(
-        maxHeight: widget.maxHeight,
-        child: VaultSheetContents(
-          title: _heading,
-          showTitle: false,
-          onClose: _close,
-          constrainBody: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _labelSignal(
-                child: LayoutBuilder(
-                  builder: (context, bounds) {
-                    final panel = ConnectionSignalPanel(
-                      signal: ConnectionSignal.active,
-                      height: 144,
-                      surface: context.colors.canvas,
-                    );
-                    if (widget.connections.observation.support !=
-                            ConnectionSupport.observed ||
-                        MediaQuery.textScalerOf(context).scale(16) <= 24) {
-                      return panel;
-                    }
-                    return SizedBox(
-                      height: 64,
-                      child: FittedBox(
-                        fit: BoxFit.contain,
-                        child: SizedBox(
-                          width: bounds.maxWidth,
-                          height: 144,
-                          child: panel,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              Flexible(
-                key: const ValueKey('connection-remediation-body'),
-                child: EdgeFade.whenScrollable(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(
-                      top: EdgeFade.topHeight,
-                      bottom: VaultSpace.sm,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _currentContents(context),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: VaultMotion.reduced(context)
-                              ? notice
-                              : AnimatedSize(
-                                  duration: VaultMotion.base,
-                                  curve: VaultMotion.easeOut,
-                                  alignment: Alignment.topCenter,
-                                  child: notice,
-                                ),
-                        ),
-                      ],
-                    ),
+  }) => VaultSheetContents(
+    title: _heading,
+    showTitle: false,
+    onClose: _close,
+    constrainBody: true,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _labelSignal(
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final panel = ConnectionSignalPanel(
+                signal: ConnectionSignal.active,
+                height: 144,
+                surface: context.colors.canvas,
+              );
+              if (widget.connections.observation.support !=
+                      ConnectionSupport.observed ||
+                  MediaQuery.textScalerOf(context).scale(16) <= 24) {
+                return panel;
+              }
+              return SizedBox(
+                height: 64,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: SizedBox(
+                    width: bounds.maxWidth,
+                    height: 144,
+                    child: panel,
                   ),
                 ),
+              );
+            },
+          ),
+        ),
+        Flexible(
+          key: const ValueKey('connection-remediation-body'),
+          child: EdgeFade.whenScrollable(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(
+                top: EdgeFade.topHeight,
+                bottom: VaultSpace.sm,
               ),
-              Dock(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      foundation.VaultButton(
-                        key: ValueKey(_checking),
-                        label: _checking
-                            ? ScreenCopy.homeCheckingConnection
-                            : ScreenCopy.checkAgain,
-                        onPressed: _checking ? null : _check,
-                      ),
-                      if (online) ...[
-                        const SizedBox(height: Dock.gap),
-                        VaultTextAction(
-                          identifier:
-                              VaultSemanticIds.homeIgnoreConnectionWarning,
-                          label: ScreenCopy.ignoreAndProceed,
-                          onPressed: () {
-                            Haptics.warning();
-                            if (widget.onIgnore() &&
-                                ModalRoute.of(context)?.isCurrent == true) {
-                              Navigator.of(context).pop();
-                            }
-                          },
-                        ),
-                      ],
-                    ],
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _currentContents(context),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: VaultMotion.reduced(context)
+                        ? notice
+                        : AnimatedSize(
+                            duration: VaultMotion.base,
+                            curve: VaultMotion.easeOut,
+                            alignment: Alignment.topCenter,
+                            child: notice,
+                          ),
                   ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
+        Dock(
+          children: [
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                foundation.VaultButton(
+                  key: ValueKey(_checking),
+                  label: _checking
+                      ? ScreenCopy.homeCheckingConnection
+                      : ScreenCopy.checkAgain,
+                  onPressed: _checking ? null : _check,
+                ),
+                if (online) ...[
+                  const SizedBox(height: Dock.gap),
+                  VaultTextAction(
+                    identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
+                    label: ScreenCopy.ignoreAndProceed,
+                    onPressed: () {
+                      Haptics.warning();
+                      if (widget.onIgnore() &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ],
     ),
   );
 

@@ -114,7 +114,7 @@ class SharedScanViewport extends StatelessWidget {
         ? MediaQuery.viewPaddingOf(context)
         : EdgeInsets.zero;
     final warningStyle = context.type.callout.copyWith(
-      color: Colors.white,
+      color: VaultColors.cameraInk,
       fontWeight: FontWeight.w500,
     );
     final warning = connectionStatus;
@@ -127,7 +127,7 @@ class SharedScanViewport extends StatelessWidget {
     final headingWidth = width - 2 * headingInset;
     var heading = balancedTitleLayout(
       title: title,
-      style: context.type.title2.copyWith(color: Colors.white),
+      style: context.type.title2.copyWith(color: VaultColors.cameraInk),
       scaler: scaler,
       direction: Directionality.of(context),
       maxWidth: headingWidth,
@@ -143,14 +143,7 @@ class SharedScanViewport extends StatelessWidget {
       }
     }
     final titleHeight = _height(context, title, heading, headingWidth);
-    const status = TextStyle(
-      fontFamily: 'Geist',
-      fontSize: 16,
-      fontWeight: FontWeight.w600,
-      height: 22 / 16,
-      letterSpacing: 0,
-      color: Colors.white,
-    );
+    final status = VaultType.scanStatus.copyWith(color: VaultColors.cameraInk);
     final statusBudget = math.min(
       height * .29,
       math.max(88.0, scaler.scale(22) * 3),
@@ -243,8 +236,8 @@ class SharedScanViewport extends StatelessWidget {
       math.max(_ScanTorchHint.glyphSize, hintLabel.height),
     );
     final hintLabelFits =
-        _ScanTorchHint.glyphSize + VaultSpacing.xs + hintLabel.width <=
-            window.width - 2 * VaultSpacing.lg &&
+        _ScanTorchHint.glyphSize + VaultSpace.xs + hintLabel.width <=
+            window.width - 2 * VaultSpace.lg &&
         window.bottom - _ScanTorchHint.bottomInset - hintRowHeight >=
             window.center.dy + titleHeight / 2;
     final hintCompact =
@@ -346,7 +339,7 @@ class SharedScanViewport extends StatelessWidget {
                                 completionVisual == null &&
                                 (mutedCorners || verifying)
                             ? VaultColors.light.inkTertiary
-                            : Colors.white,
+                            : VaultColors.cameraInk,
                       ),
                     ),
                   ),
@@ -489,15 +482,11 @@ class SharedScanViewport extends StatelessWidget {
                           ],
                           if (showCameraGuidance && !fullScreen) ...[
                             const SizedBox(height: 12),
-                            const Text(
+                            Text(
                               ScreenCopy.scanKeepCameraGuidance,
                               textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: 'Geist',
-                                fontSize: 16,
-                                height: 22 / 16,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.white,
+                              style: VaultType.scanGuidance.copyWith(
+                                color: VaultColors.cameraInk,
                               ),
                             ),
                           ],
@@ -526,12 +515,12 @@ class SharedScanViewport extends StatelessWidget {
                 child: motion.footer(
                   Center(
                     child: IconTheme(
-                      data: const IconThemeData(color: Colors.white),
+                      data: const IconThemeData(color: VaultColors.cameraInk),
                       child: Theme(
                         data: Theme.of(context).copyWith(
                           iconButtonTheme: IconButtonThemeData(
                             style: IconButton.styleFrom(
-                              foregroundColor: Colors.white,
+                              foregroundColor: VaultColors.cameraInk,
                             ),
                           ),
                         ),

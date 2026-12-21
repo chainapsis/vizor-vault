@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -16,9 +15,9 @@ class TestnetBadge extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 24),
       padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
       decoration: BoxDecoration(
-        color: context.groupedSurface,
+        color: context.colors.surface,
         border: Border.all(color: Theme.of(context).dividerColor),
-        borderRadius: BorderRadius.circular(VaultRadii.pill),
+        borderRadius: BorderRadius.circular(VaultRadius.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -26,16 +25,14 @@ class TestnetBadge extends StatelessWidget {
           ExcludeSemantics(
             child: Icon(VaultIcons.experimental, size: 13, color: ink),
           ),
-          const SizedBox(width: VaultSpacing.xxs),
+          const SizedBox(width: VaultSpace.xxs),
           Text(
             'Testnet',
             maxLines: 1,
             softWrap: false,
-            style: TextStyle(
+            style: VaultType.badge.copyWith(
               fontFamily: VaultType.uiFamily,
-              fontSize: 12,
               height: 16 / 12,
-              fontWeight: FontWeight.w500,
               color: ink,
             ),
           ),

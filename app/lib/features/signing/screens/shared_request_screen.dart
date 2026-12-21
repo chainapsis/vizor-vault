@@ -15,8 +15,6 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/design/widgets/action_dock.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -27,7 +25,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
-import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_button.dart';
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
 import '../../../core/design/widgets/vault_components.dart';
@@ -118,7 +116,7 @@ class ResponseExitSurface extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(VaultSpacing.lg),
+            padding: const EdgeInsets.all(VaultSpace.lg),
             child: Semantics(
               liveRegion: true,
               child: Text(
@@ -140,8 +138,8 @@ class ResponseExitSurface extends StatelessWidget {
         children: [
           Scaffold(
             appBar: vaultAppBar(context, title: const SizedBox.shrink()),
-            bottomNavigationBar: const VaultActionDock(
-              child: VaultButton(label: ScreenCopy.done, onPressed: null),
+            bottomNavigationBar: const Dock(
+              children: [VaultButton(label: ScreenCopy.done, onPressed: null)],
             ),
           ),
           if (plateBounds case final bounds?)
@@ -553,16 +551,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         body: SafeArea(
           child: VaultPage(
             horizontalInset: 16,
-            child: VaultStatusPanel(
+            child: VaultResult.embedded(
               icon: status.icon,
               title: status.title,
               message: _requestStatusMessage(controller),
-              centerContent: true,
-              primary: const SizedBox.shrink(),
               supportDetails: _supportDetails(controller),
               supplement: experimentalFeatureOff
                   ? const VaultSurface(
-                      child: VaultRequestFactRow(
+                      child: VaultFactRow.request(
                         label: ScreenCopy.verificationSetting,
                         value: ScreenCopy.settingOff,
                       ),
@@ -571,45 +567,38 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         ),
-        bottomNavigationBar: VaultActionDock(
-          child: Column(
-            spacing: VaultSpacing.xs,
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
-                VaultButton(
-                  label: ScreenCopy.openVaultSettings,
-                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                  onPressed: widget.onOpenVaultSettings,
-                ),
-              if (controller.canStart && !_needsNewPreparation(controller))
-                VaultButton(
-                  label:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? ScreenCopy.scanNewRequest
-                      : ScreenCopy.tryAgain,
-                  onPressed: controller.start,
-                  semanticsIdentifier:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? VaultSemanticIds.actionScanNewRequest
-                      : VaultSemanticIds.actionRetry,
-                ),
+        bottomNavigationBar: Dock(
+          children: [
+            if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
               VaultButton(
-                label: ScreenCopy.closeRequest,
-                semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
-                kind:
-                    _needsNewPreparation(controller) &&
-                        !(experimentalFeatureOff &&
-                            widget.onOpenVaultSettings != null)
-                    ? VaultButtonKind.primary
-                    : VaultButtonKind.secondary,
-                onPressed: widget.onExit,
+                label: ScreenCopy.openVaultSettings,
+                identifier: VaultSemanticIds.settingsEntry,
+                onPressed: widget.onOpenVaultSettings,
               ),
-            ],
-          ),
+            if (controller.canStart && !_needsNewPreparation(controller))
+              VaultButton(
+                label:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? ScreenCopy.scanNewRequest
+                    : ScreenCopy.tryAgain,
+                onPressed: controller.start,
+                identifier:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? VaultSemanticIds.actionScanNewRequest
+                    : VaultSemanticIds.actionRetry,
+              ),
+            VaultButton(
+              label: ScreenCopy.closeRequest,
+              identifier: VaultSemanticIds.actionCloseRequest,
+              kind:
+                  _needsNewPreparation(controller) &&
+                      !(experimentalFeatureOff &&
+                          widget.onOpenVaultSettings != null)
+                  ? VaultButtonKind.primary
+                  : VaultButtonKind.secondary,
+              onPressed: widget.onExit,
+            ),
+          ],
         ),
       ),
     );
@@ -777,7 +766,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ? ScreenCopy.saplingResponseWarning
             : ScreenCopy.responseInstruction,
         textAlign: TextAlign.center,
-        style: context.type.body.copyWith(color: context.secondaryText),
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
       );
 
       Widget transition(Widget Function(bool) contentBuilder) =>
@@ -874,11 +863,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   child: SafeArea(
                     child: LayoutBuilder(
                       builder: (context, bounds) {
-                        final inset = showingResponse
-                            ? 24.0
-                            : VaultSpacing.pageInset(
-                                MediaQuery.sizeOf(context).width,
-                              );
+                        const inset = VaultSpace.page;
                         final contentPadding = EdgeInsets.fromLTRB(
                           inset,
                           showingResponse ? 8 : 16,
@@ -1147,7 +1132,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             bottomNavigationBar: showingResponse
                 ? Dock(
                     children: [
-                      foundation.VaultButton(
+                      VaultButton(
                         label: ScreenCopy.done,
                         identifier: VaultSemanticIds.responseDone,
                         onPressed: widget.onResponseDone ?? widget.onExit,
@@ -1200,7 +1185,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   context,
                   54,
                   fixedHeight:
-                      kToolbarHeight + VaultSizing.slider + VaultSpacing.md,
+                      kToolbarHeight + VaultSizing.slider + VaultSpace.md,
                 ),
           child: page,
         );

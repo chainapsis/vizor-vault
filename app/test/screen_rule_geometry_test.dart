@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
@@ -11,7 +12,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel, VaultSupportDetails;
+    show VaultSupportDetails;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultStatusBlock;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
@@ -80,12 +81,12 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
-            home: const Scaffold(
-              body: VaultStatusPanel(
+            home: Scaffold(
+              body: VaultResult.embedded(
                 icon: VaultGlyph.warning,
                 title: 'Public status',
                 message: 'Public explanation',
-                primary: Text('Public action'),
+                actions: const [Text('Public action')],
                 supportDetails: Text('Sanitized public detail'),
               ),
             ),

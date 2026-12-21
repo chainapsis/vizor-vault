@@ -7,7 +7,6 @@ import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart' as task;
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
@@ -58,15 +57,18 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              task.VaultButton(label: 'Operational', onPressed: () {}),
+              foundation.VaultButton.secondary(
+                label: 'Secondary',
+                onPressed: () {},
+              ),
               foundation.VaultButton(label: 'Foundation', onPressed: () {}),
             ],
           ),
         ),
       ),
     );
-    for (final type in [task.VaultButton, foundation.VaultButton]) {
-      final control = find.byType(type);
+    for (final type in ['Secondary', 'Foundation']) {
+      final control = find.widgetWithText(foundation.VaultButton, type);
       expect(t.getSize(control).height, 54);
       final text = find.descendant(of: control, matching: find.byType(Text));
       final widget = t.widget<Text>(text);
@@ -254,13 +256,13 @@ void main() {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  task.VaultButton(
-                    label: 'Operational action',
+                  foundation.VaultButton.secondary(
+                    label: 'Secondary action',
                     onPressed: () {},
                   ),
                   const SizedBox(height: 12),
                   foundation.VaultButton(
-                    label: 'Foundation action',
+                    label: 'Primary action',
                     onPressed: () {},
                   ),
                 ],
@@ -317,7 +319,7 @@ void main() {
       await t.pumpAndSettle();
       // The sheet title already states the connection; no path line repeats it.
       expect(find.textContaining('connection detected'), findsNothing);
-      expect(find.byType(VaultCautionCard), findsNothing);
+      expect(find.byKey(const ValueKey('vault-caution-card')), findsNothing);
       await capture('connection');
     });
   }

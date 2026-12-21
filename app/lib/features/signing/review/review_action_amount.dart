@@ -169,7 +169,7 @@ class ReviewActionAmount extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(action, style: actionStyle),
-              const SizedBox(height: VaultSpacing.xxs),
+              const SizedBox(height: VaultSpace.xxs),
               KeyedSubtree(
                 key: const ValueKey('review-headline-number'),
                 child: amount,

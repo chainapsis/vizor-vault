@@ -160,9 +160,23 @@ class VaultColors {
 
   /// Existing verifying-camera mask. Keep its exact alpha; this operational
   /// scrim is distinct from the prototype's normal camera dimming.
+  // Fixed artwork and overlay colors, independent of the page brightness.
+  static const lockShackle = Color(0xFF929596);
+  static const lockBody = Color(0xFF202222);
+  static const lockEdge = Color(0xFF414444);
+  static const focusOutline = VizorNeutral.p500;
+  static const iosKeyboardAction = Color(0xff0088ff);
+  static const scanBackdrop = Color(0x33141818);
+  static const viewfinderShadow = Color(0x8C000000);
+  static const viewfinderShade = Color(0x59000000);
+  static const cameraTrack = Color(0x66FFFFFF);
+  static const cameraInk = Colors.white;
   static const cameraVerifyingScrim = Color(0xB3000000);
 
   bool get isDark => brightness == Brightness.dark;
+
+  static VaultColors forBrightness(Brightness brightness) =>
+      brightness == Brightness.dark ? dark : light;
 
   static const light = VaultColors(
     brightness: Brightness.light,
@@ -280,4 +294,7 @@ abstract final class VaultRadius {
   static const double card = 24;
   static const double row = 16;
   static const double chip = 10;
+  static const double cameraQr = card;
+  static const double pill = 999;
+  static const double approval = 28;
 }

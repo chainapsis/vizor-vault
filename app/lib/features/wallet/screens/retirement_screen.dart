@@ -8,7 +8,6 @@ import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/result_badge.dart';
@@ -199,7 +198,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   VaultIcon(
                     VaultGlyph.document,
                     size: 18,
-                    color: context.secondaryText,
+                    color: context.colors.inkSecondary,
                   ),
                   const SizedBox(width: 12),
                   const Expanded(

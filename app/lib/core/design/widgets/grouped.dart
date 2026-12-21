@@ -363,46 +363,36 @@ class ConfirmRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
-            VaultCheckbox(checked: checked),
+            AnimatedContainer(
+              key: const ValueKey('confirm-checkbox'),
+              duration: VaultMotion.quick,
+              curve: VaultMotion.easeOut,
+              width: 26,
+              height: 26,
+              decoration: ShapeDecoration(
+                color: checked ? c.ink : c.surface,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(
+                    color: checked ? c.ink : c.inkTertiary,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: checked ? 1 : 0),
+                duration: VaultMotion.base,
+                curve: VaultMotion.easeOut,
+                builder: (context, progress, _) => CustomPaint(
+                  painter: _TickPainter(progress: progress, color: c.canvas),
+                ),
+              ),
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Rounded-square checkbox whose tick draws itself in.
-class VaultCheckbox extends StatelessWidget {
-  const VaultCheckbox({super.key, required this.checked, this.size = 26});
-
-  final bool checked;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return AnimatedContainer(
-      duration: VaultMotion.quick,
-      curve: VaultMotion.easeOut,
-      width: size,
-      height: size,
-      decoration: ShapeDecoration(
-        color: checked ? c.ink : c.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: checked ? c.ink : c.inkTertiary, width: 1.5),
-        ),
-      ),
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: checked ? 1 : 0),
-        duration: VaultMotion.base,
-        curve: VaultMotion.easeOut,
-        builder: (context, progress, _) => CustomPaint(
-          painter: _TickPainter(progress: progress, color: c.canvas),
         ),
       ),
     );

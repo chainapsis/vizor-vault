@@ -1,3 +1,8 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show CloseButtonRound, Dock;
@@ -106,13 +112,13 @@ void main() {
     final primary = tester.getRect(
       find.ancestor(
         of: find.text('Try again'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
     final secondary = tester.getRect(
       find.ancestor(
         of: find.text('Close request'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
     expect(primary.height, 54);
@@ -387,8 +393,8 @@ void main() {
           home: const Scaffold(
             body: Column(
               children: [
-                VaultCautionCard(text: 'Keep this offline.'),
-                VaultRequestFactRow(label: 'Account', value: 'Account 0'),
+                Note.caution('Keep this offline.'),
+                VaultFactRow.request(label: 'Account', value: 'Account 0'),
               ],
             ),
           ),
@@ -513,7 +519,7 @@ void main() {
       final label = find.text('Remove vault from this phone');
       expect(t.widget<Text>(label).style!.color, expected);
       final context = t.element(label);
-      expect(context.plumForeground, expected);
+      expect(context.colors.dangerInk, expected);
       final theme = Theme.of(context);
       for (final background in [
         theme.scaffoldBackgroundColor,
@@ -679,21 +685,23 @@ void main() {
               ),
             ],
           ),
-          'status' => VaultStatusPanel(
+          'status' => VaultResult.embedded(
             icon: VaultGlyph.lock,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
-            primary: VaultButton(
-              label: 'Unlock wallet',
-              semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-              onPressed: () => approved++,
-            ),
-            secondary: VaultButton(
-              label: 'Trouble unlocking?',
-              kind: VaultButtonKind.secondary,
-              semanticsIdentifier: VaultSemanticIds.recoverySteps,
-              onPressed: () => cancelled++,
-            ),
+            actions: [
+              VaultButton(
+                label: 'Unlock wallet',
+                identifier: VaultSemanticIds.settingsRecheck,
+                onPressed: () => approved++,
+              ),
+              VaultButton(
+                label: 'Trouble unlocking?',
+                kind: VaultButtonKind.secondary,
+                identifier: VaultSemanticIds.recoverySteps,
+                onPressed: () => cancelled++,
+              ),
+            ],
             supportDetails: const Text('Fixed public test diagnostic'),
           ),
           'qr' => Column(
@@ -765,7 +773,7 @@ void main() {
         expect(cancelled, 0);
         if (scene == 'status') {
           final heading = tester.getRect(find.byType(VaultStatusBlock));
-          final panel = tester.getRect(find.byType(VaultStatusPanel));
+          final panel = tester.getRect(find.byType(VaultShortStatusLayout));
           expect(heading.width, closeTo(panel.width.clamp(0, 310), 1));
           expect(heading.center.dx, closeTo(panel.center.dx, 1));
           expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
@@ -834,7 +842,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     const primary = VaultButton(
       label: 'Unlock wallet',
-      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+      identifier: VaultSemanticIds.settingsRecheck,
       onPressed: null,
     );
     await tester.pumpWidget(
@@ -842,11 +850,11 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: VaultPage(
-            child: VaultStatusPanel(
+            child: VaultResult.embedded(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
               message: 'Enter this vault’s PIN or password',
-              primary: primary,
+              actions: [primary],
             ),
           ),
         ),
@@ -860,7 +868,14 @@ void main() {
     expect(tester.getRect(find.byType(VaultButton)).bottom, lessThan(560));
     expect(tester.widget<VaultButton>(find.byType(VaultButton)), same(primary));
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<Pressable>(
+            find.descendant(
+              of: find.byType(VaultButton),
+              matching: find.byType(Pressable),
+            ),
+          )
+          .onPressed,
       isNull,
     );
     expect(vaultControl(VaultSemanticIds.settingsRecheck), findsOneWidget);

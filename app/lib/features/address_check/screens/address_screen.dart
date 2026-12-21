@@ -8,7 +8,6 @@ import '../../../core/native/widgets/scan_presentation_commit.dart';
 import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/widgets/pool_badge.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
@@ -163,7 +162,7 @@ class AddressScreen extends StatelessWidget {
         // Keep outcomes and their controls in the same pane.
         minimum: const Size(
           VaultTaskMinimum.width,
-          kToolbarHeight + 72 + VaultSizing.primaryAction + 2 * VaultSpacing.lg,
+          kToolbarHeight + 72 + VaultSizing.primaryAction + 2 * VaultSpace.lg,
         ),
         child: page,
       );

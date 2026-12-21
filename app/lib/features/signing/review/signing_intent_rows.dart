@@ -14,7 +14,7 @@ class ReviewMessageRow extends StatelessWidget {
     text: value,
     label: label,
     summaryRow: true,
-    disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+    disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpace.md),
     style: context.type.body,
     shortContent: DetailRow(
       label: label,
@@ -60,7 +60,7 @@ Widget reviewMemoDisclosure({
     if (!long) return shortContent;
     final title = Text(
       label,
-      style: style.copyWith(color: context.secondaryText),
+      style: style.copyWith(color: context.colors.inkSecondary),
     );
     // Indexed batch labels can fill the disclosure width by themselves.
     // Stack only the disclosure so the two-line memo threshold is unchanged.

@@ -6,7 +6,6 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -183,9 +182,7 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
     expect(finder, findsWidgets, reason: label);
     final dock = find.ancestor(
       of: finder.first,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is VaultActionDock || widget is foundation.Dock,
-      ),
+      matching: find.byType(foundation.Dock),
     );
     expect(
       isInScrollableFlow(tester, finder.first),

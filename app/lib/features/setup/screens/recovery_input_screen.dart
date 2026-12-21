@@ -395,23 +395,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     if (!_interactive || _viewEntered || _draft.count == 0) return;
     _focus.unfocus();
     setState(() => _viewEntered = true);
-    final position = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.canvas,
-      shape: const RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(VaultSheetTokens.radius),
-        ),
-      ),
-      showDragHandle: false,
+    final position = await showVaultSheetRoute<int>(
+      context,
+      privateSurface: context.colors.canvas,
       enableDrag: false,
-      sheetAnimationStyle: VaultMotion.reduced(context)
-          ? AnimationStyle.noAnimation
-          : const AnimationStyle(
-              duration: VaultSheetTokens.enter,
-              reverseDuration: Duration.zero,
-            ),
       builder: (sheetContext) {
         _enteredRoute = ModalRoute.of<int>(sheetContext);
         return ListenableBuilder(
@@ -421,12 +408,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
               _dismissEntered();
               return const SizedBox.shrink();
             }
-            return VaultSheetExitRetirement(
-              child: RecoveryEnteredWordsSheet(
-                draft: _draft,
-                onClose: () => Navigator.of(sheetContext).pop(),
-                onEdit: (position) => Navigator.of(sheetContext).pop(position),
-              ),
+            return RecoveryEnteredWordsSheet(
+              draft: _draft,
+              onClose: () => Navigator.of(sheetContext).pop(),
+              onEdit: (position) => Navigator.of(sheetContext).pop(position),
             );
           },
         );

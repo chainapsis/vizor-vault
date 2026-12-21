@@ -46,7 +46,7 @@ class ReviewApprovalDock extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primary,
-              borderRadius: BorderRadius.circular(VaultRadii.approval),
+              borderRadius: BorderRadius.circular(VaultRadius.approval),
             ),
             child: Semantics(
               liveRegion: true,
@@ -72,7 +72,7 @@ class ReviewApprovalDock extends StatelessWidget {
       children: [
         if (summary case final summary?) ...[
           summary,
-          const SizedBox(height: VaultSpacing.sm),
+          const SizedBox(height: VaultSpace.sm),
         ],
         VaultBodyReveal(identity: progressLabel != null, child: approval),
         if (progressLabel != null && progressDescription != null) ...[

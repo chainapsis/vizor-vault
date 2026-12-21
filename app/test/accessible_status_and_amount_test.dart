@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,10 +75,12 @@ void main() {
       try {
         await t.pumpWidget(
           host(
-            VaultStatusPanel(
+            VaultResult.embedded(
               icon: VaultGlyph.info,
               title: 'Viewing stopped',
-              primary: TextButton(onPressed: () {}, child: const Text('Close')),
+              actions: [
+                TextButton(onPressed: () {}, child: const Text('Close')),
+              ],
               supportDetails: const Text('Code: IOS-K03'),
             ),
           ),

@@ -7,7 +7,6 @@ import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/typography.dart' as typography;
-import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'grouped.dart';
 import 'balanced_text.dart';
@@ -317,15 +316,7 @@ class AddressBlock extends StatelessWidget {
       softWrap: true,
       overflow: TextOverflow.visible,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
-      style: TextStyle(
-        color: context.colors.ink,
-        fontFamily: 'Menlo',
-        fontFamilyFallback: const ['Courier', 'monospace'],
-        fontSize: 17,
-        height: 24 / 17,
-        fontWeight: FontWeight.w700,
-        letterSpacing: .2,
-      ),
+      style: VaultType.reviewCode.copyWith(color: context.colors.ink),
     ),
   );
 }

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/app_theme.dart';
+import '../theme/theme.dart';
 import '../theme/design_tokens.dart';
 import 'vault_sheet.dart' show VaultRowPress;
 import 'vault_icon.dart';
@@ -185,7 +185,7 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
                     for (final child in widget.children)
                       DefaultTextStyle.merge(
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: context.secondaryText,
+                          color: context.colors.inkSecondary,
                           fontSize: 16,
                           height: 22 / 16,
                           fontWeight: FontWeight.w400,

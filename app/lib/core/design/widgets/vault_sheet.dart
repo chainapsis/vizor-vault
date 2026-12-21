@@ -16,6 +16,44 @@ import '../theme/tokens.dart';
 part 'vault_row_press.dart';
 part 'vault_sheet_contents.dart';
 
+/// One route policy for floating sheets and the edge-attached private sheet.
+/// Private content cannot be dragged or remain painted during dismissal.
+Future<T?> showVaultSheetRoute<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  required bool enableDrag,
+  Color? privateSurface,
+}) {
+  final sensitive = privateSurface != null;
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: !sensitive,
+    enableDrag: !sensitive && enableDrag,
+    showDragHandle: false,
+    backgroundColor: privateSurface ?? Colors.transparent,
+    shape: sensitive
+        ? const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(VaultSheetTokens.radius),
+            ),
+          )
+        : null,
+    elevation: 0,
+    barrierColor: VaultSheetTokens.scrim,
+    sheetAnimationStyle: VaultMotion.reduced(context)
+        ? AnimationStyle.noAnimation
+        : AnimationStyle(
+            duration: VaultSheetTokens.enter,
+            reverseDuration: sensitive ? Duration.zero : VaultSheetTokens.exit,
+          ),
+    constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
+    builder: sensitive
+        ? (context) => VaultSheetExitRetirement(child: builder(context))
+        : builder,
+  );
+}
+
 /// Details retain their content and warnings without nesting another card.
 class VaultSheetScope extends InheritedWidget {
   const VaultSheetScope({super.key, required super.child});

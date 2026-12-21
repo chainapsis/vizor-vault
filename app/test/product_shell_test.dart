@@ -9,8 +9,8 @@ import 'support/setup_test_steps.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel;
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultStatusBlock;
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -233,7 +233,7 @@ void main() {
           findsNothing,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.byType(VaultStatusPanel), findsNothing);
+        expect(find.byType(VaultStatusBlock), findsNothing);
         expect(find.byType(VaultButton), findsNothing);
         expect(vault.authenticatedInspections, 0);
         expect(tester.takeException(), isNull);
