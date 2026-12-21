@@ -76,14 +76,21 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   bool? _builtIn;
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
+  bool _routeCurrent = true;
   bool _focusedConfirmation = false;
 
+  bool get _awaitingPreference =>
+      _keyboard != null && _keyboardPref != null && _builtIn == null;
   bool get _editing =>
-      widget.controller.inputEnabled && _inputs != null && !_inputs!.retired;
+      widget.controller.inputEnabled &&
+      !_awaitingPreference &&
+      _inputs != null &&
+      !_inputs!.retired;
   bool get _wantsVaultKeyboard =>
       _keyboard != null &&
       _builtIn == true &&
       !_leavingVaultKeyboard &&
+      _routeCurrent &&
       _editing &&
       !_covered;
 
@@ -104,7 +111,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         move: !_reduced,
       );
     } else {
-      keyboard.hide(_keyboardOwner, move: !_reduced && !_covered);
+      keyboard.hide(
+        _keyboardOwner,
+        move: !_reduced && !_covered && _routeCurrent,
+      );
     }
   }
 
@@ -138,7 +148,9 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     keyboard.position.addListener(_vaultKeyboardMoved);
     setState(() => _leavingVaultKeyboard = true);
     keyboard.hide(_keyboardOwner, move: !_reduced);
-    if (keyboard.position.value == 0) _vaultKeyboardMoved();
+    if (_leavingVaultKeyboard && keyboard.position.value == 0) {
+      _vaultKeyboardMoved();
+    }
   }
 
   void _vaultKeyboardMoved() {
@@ -195,6 +207,13 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     _keyboardPref =
         widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
     _reduced = VaultMotion.reduced(context);
+    final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (routeCurrent != _routeCurrent) {
+      _routeCurrent = routeCurrent;
+      if (!_routeCurrent) {
+        _keyboard?.hide(_keyboardOwner, move: false);
+      }
+    }
     final privacy = AppPrivacyScope.maybeOf(context);
     if (!identical(privacy, _privacy)) {
       _privacy?.removeListener(_privacyChanged);
@@ -317,6 +336,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           if (mounted &&
               !inputs.confirmationFocus.hasFocus &&
               !_covered &&
+              !_awaitingPreference &&
               identical(inputs, _inputs) &&
               !inputs.retired &&
               controller.inputEnabled) {
@@ -396,7 +416,24 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
       return ListenableBuilder(
         listenable: pref,
         builder: (context, _) {
+          final wasAwaiting = _awaitingPreference;
           if (!pref.busy) _builtIn ??= pref.useVaultKeyboard;
+          if (wasAwaiting && !_awaitingPreference) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final inputs = _inputs;
+              if (mounted &&
+                  !_covered &&
+                  !_awaitingPreference &&
+                  inputs != null &&
+                  !inputs.retired &&
+                  inputs.pendingFocus?.isActive != true &&
+                  !inputs.firstFocus.hasFocus &&
+                  !inputs.confirmationFocus.hasFocus &&
+                  widget.controller.inputEnabled) {
+                inputs.firstFocus.requestFocus();
+              }
+            });
+          }
           return _buildContent(context, useVaultKeyboard: _builtIn == true);
         },
       );

@@ -9,6 +9,9 @@ import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show showVaultDetailsSheet;
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
@@ -555,6 +558,247 @@ void main() {
         native.covers.add(const PrivacyCover(2, 1, PrivacyState.locked));
         await tester.pump();
         expect(find.byType(VaultKeyboard), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'modal bottom sheet over RecoveryInputScreen hides hoisted VaultKeyboard, allows tapping sheet buttons, and restores keyboard on dismiss',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        final inputClient = _StubRecoveryInputClient();
+        bool? sheetResult;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            // Mirror production app.dart: VaultKeyboardHost wraps the Navigator.
+            builder: (context, child) =>
+                VaultKeyboardHost(preference: pref, child: child!),
+            home: Builder(
+              builder: (pageContext) => RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () async {
+                  sheetResult = await showVaultDetailsSheet<bool>(
+                    pageContext,
+                    title: 'Discard what you entered?',
+                    closeLabel: 'Keep going',
+                    child: Builder(
+                      builder: (promptContext) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          VaultButton(
+                            label: 'Keep going',
+                            identifier: 'vault.setup.discard.keep',
+                            onPressed: () =>
+                                Navigator.of(promptContext).pop(false),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                client: inputClient,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        await tester.tap(_kbKey('key.97')); // 'a'
+        await tester.pump();
+
+        // Tap Back to open the modal bottom sheet above RecoveryInputScreen.
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+
+        // Hoisted VaultKeyboardPanel is hidden so it never overlays or intercepts
+        // the bottom sheet's controls.
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(find.text('Discard what you entered?'), findsOneWidget);
+
+        // Tap 'Keep going' on the modal sheet -> sheet dismisses cleanly.
+        await tester.tap(vaultControl('vault.setup.discard.keep'));
+        await tester.pumpAndSettle();
+
+        expect(sheetResult, isFalse);
+        expect(find.text('Discard what you entered?'), findsNothing);
+        // VaultKeyboard restores cleanly and continues typing into the draft.
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        await tester.tap(_kbKey('key.98')); // 'b' -> 'ab' -> 'abandon'
+        await tester.pump();
+        expect(find.text('abandon'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'BIP-39 docked suggestion chips and compact System pill scale cleanly at 2.0x Dynamic Type without clipping',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(375, 812);
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(375, 812),
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  width: 375,
+                  height: VaultKeyboard.height(
+                    375,
+                    2.0,
+                    mode: VaultKeyboardMode.bip39Word,
+                  ),
+                  child: VaultKeyboard(
+                    mode: VaultKeyboardMode.bip39Word,
+                    suggestions: const [0, 1, 2],
+                    onKey: (_) {},
+                    onDelete: () {},
+                    onSystemKeyboard: () {},
+                    onSuggestion: (_, _) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('abandon'), findsOneWidget);
+        expect(find.text('System'), findsOneWidget);
+
+        // Empty suggestions at narrow width & high scale also lay out cleanly.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(260, 812),
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  width: 260,
+                  height: VaultKeyboard.height(
+                    260,
+                    2.0,
+                    mode: VaultKeyboardMode.bip39Word,
+                  ),
+                  child: VaultKeyboard(
+                    mode: VaultKeyboardMode.bip39Word,
+                    suggestions: const [],
+                    onKey: (_) {},
+                    onDelete: () {},
+                    onSystemKeyboard: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'RecoveryInputScreen waits while VaultKeyboardPreference is busy so OS IME never opens prematurely',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final readCompleter = Completer<Map<String, Object?>>();
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) => readCompleter.future,
+        );
+        final pref = VaultKeyboardPreference();
+        unawaited(pref.load());
+        expect(pref.busy, isTrue);
+
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        final inputClient = _StubRecoveryInputClient();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!readCompleter.isCompleted) {
+            readCompleter.complete({'version': 1, 'enabled': true});
+          }
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () {},
+                client: inputClient,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // While preference read is still in flight, OS IME must not open.
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.byType(VaultKeyboard), findsNothing);
+
+        // Once preference resolves to true, VaultKeyboard opens cleanly and OS
+        // IME still never opens.
+        readCompleter.complete({'version': 1, 'enabled': true});
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
       },
     );
   });

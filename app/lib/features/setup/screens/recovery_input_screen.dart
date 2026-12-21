@@ -191,21 +191,26 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   bool? _builtIn;
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
+  bool _routeCurrent = true;
 
   // The fixed stack/status/review group needs 186pt. Only its heading
   // clearance shrinks on short viewports; prefix/count changes never move it.
   static double _headingClearance(double height) =>
       (height - 186).clamp(0.0, 40.0);
 
+  bool get _awaitingPreference =>
+      _keyboard != null && _keyboardPref != null && _builtIn == null;
   bool get _current =>
       mounted && !_retired && widget.flow.ownsRestoreInput(widget.frame);
-  bool get _editable => _current && !_submitted && _token != null;
+  bool get _editable =>
+      _current && !_submitted && _token != null && !_awaitingPreference;
   bool get _concealed => _inactive || _privacy?.covered == true;
   bool get _interactive => _editable && !_concealed;
   bool get _wantsVaultKeyboard =>
       _keyboard != null &&
       _builtIn == true &&
       !_leavingVaultKeyboard &&
+      _routeCurrent &&
       _interactive &&
       !_viewEntered &&
       !_draft.complete &&
@@ -234,7 +239,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     } else {
       keyboard.hide(
         _keyboardOwner,
-        move: !_reduced && !_concealed && !_retired,
+        move: !_reduced && !_concealed && !_retired && _routeCurrent,
       );
     }
   }
@@ -275,7 +280,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     keyboard.position.addListener(_vaultKeyboardMoved);
     setState(() => _leavingVaultKeyboard = true);
     keyboard.hide(_keyboardOwner, move: !_reduced);
-    if (keyboard.position.value == 0) _vaultKeyboardMoved();
+    if (_leavingVaultKeyboard && keyboard.position.value == 0) {
+      _vaultKeyboardMoved();
+    }
   }
 
   void _vaultKeyboardMoved() {
@@ -321,6 +328,13 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _keyboardPref =
         widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
     _reduced = VaultMotion.reduced(context);
+    final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (routeCurrent != _routeCurrent) {
+      _routeCurrent = routeCurrent;
+      if (!_routeCurrent) {
+        _keyboard?.hide(_keyboardOwner, move: false);
+      }
+    }
     final privacy = AppPrivacyScope.maybeOf(context);
     if (privacy != _privacy) {
       _privacy?.removeListener(_privacyChanged);
@@ -647,7 +661,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       return ListenableBuilder(
         listenable: pref,
         builder: (context, _) {
+          final wasAwaiting = _awaitingPreference;
           if (!pref.busy) _builtIn ??= pref.useVaultKeyboard;
+          if (wasAwaiting && !_awaitingPreference) {
+            _restoreFocus();
+          }
           return _buildRecovery(context, useVaultKeyboard: _builtIn == true);
         },
       );

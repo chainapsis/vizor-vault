@@ -149,8 +149,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   late VaultKeyboardPresence _keyboard;
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
+  bool _routeCurrent = true;
   bool get _wantsVaultKeyboard =>
-      _builtIn == true && !_leavingVaultKeyboard && _enabled;
+      _builtIn == true && !_leavingVaultKeyboard && _routeCurrent && _enabled;
 
   void _syncKeyboard() {
     if (!mounted) return;
@@ -166,7 +167,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         move: !_reduced,
       );
     } else {
-      _keyboard.hide(frame.identity, move: !_reduced);
+      _keyboard.hide(frame.identity, move: !_reduced && _routeCurrent);
     }
   }
 
@@ -202,7 +203,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     _keyboard.position.addListener(_vaultKeyboardMoved);
     setState(() => _leavingVaultKeyboard = true);
     _keyboard.hide(frame.identity, move: !_reduced);
-    if (_keyboard.position.value == 0) _vaultKeyboardMoved();
+    if (_leavingVaultKeyboard && _keyboard.position.value == 0) {
+      _vaultKeyboardMoved();
+    }
   }
 
   void _vaultKeyboardMoved() {
@@ -255,6 +258,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     super.didChangeDependencies();
     _keyboard = VaultKeyboardScope.of(context);
     _reduced = VaultMotion.reduced(context);
+    final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (routeCurrent != _routeCurrent) {
+      _routeCurrent = routeCurrent;
+      if (!_routeCurrent) {
+        _keyboard.hide(frame.identity, move: false);
+      }
+    }
   }
 
   void _scheduleDelayTick() {
@@ -1968,7 +1978,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   @override
   void dispose() {
     _keyboard.position.removeListener(_vaultKeyboardMoved);
-    _keyboard.hide(frame.identity, move: !_reduced);
+    _keyboard.hide(
+      frame.identity,
+      move: !_reduced && !widget.controller.showsCheckingCover,
+    );
     _unregisterShape?.call();
     _primaryFocus.removeListener(_passwordFocusChanged);
     _confirmationFocus.removeListener(_passwordFocusChanged);

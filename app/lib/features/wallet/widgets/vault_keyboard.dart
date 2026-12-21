@@ -54,6 +54,9 @@ class VaultKeyboard extends StatefulWidget {
 
   static double _toolbarHeight(double scale) => math.max(44, 16 * scale + 12);
 
+  static double _chipHeight(double scale) =>
+      math.max(36, math.min(_toolbarHeight(scale) - 4, 20 * scale + 8));
+
   static double height(
     double width,
     double scale, {
@@ -182,23 +185,27 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       scale: 1,
       child: compact
           ? Container(
-              height: 36,
+              height: VaultKeyboard._chipHeight(scale),
+              alignment: Alignment.center,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: ShapeDecoration(
                 color: c.hairline,
                 shape: const StadiumBorder(),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(VaultIcons.keyboard, size: 16, color: c.ink),
-                  const SizedBox(width: 4),
-                  Text(
-                    'System',
-                    maxLines: 1,
-                    style: style.copyWith(color: c.ink),
-                  ),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(VaultIcons.keyboard, size: 16, color: c.ink),
+                    const SizedBox(width: 4),
+                    Text(
+                      'System',
+                      maxLines: 1,
+                      style: style.copyWith(color: c.ink),
+                    ),
+                  ],
+                ),
               ),
             )
           : FittedBox(
@@ -259,10 +266,10 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     );
   }
 
-  Widget _bip39Toolbar(double scale) {
+  Widget _bip39Toolbar(double width, double scale) {
     final suggestions = widget.suggestions;
     if (suggestions.isEmpty) {
-      return _toolbar(7, scale);
+      return _toolbar(VaultKeyboard.columns(width, scale), scale);
     }
     final c = context.colors;
     return SizedBox(
@@ -290,7 +297,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                           onPressed: () =>
                               widget.onSuggestion?.call(slot, index),
                           builder: (context, pressed) => Container(
-                            height: 36,
+                            height: VaultKeyboard._chipHeight(scale),
                             alignment: Alignment.center,
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             decoration: ShapeDecoration(
@@ -304,16 +311,20 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                               shape: const StadiumBorder(),
                               shadows: VaultShadows.raised(c),
                             ),
-                            child: Text(
-                              recoveryDictionary[index],
-                              style: context.type.word.copyWith(
-                                fontSize: 16,
-                                height: 20 / 16,
-                                color: suggestions.length == 1
-                                    ? pressed
-                                          ? c.onPrimaryPressed
-                                          : c.onPrimary
-                                    : c.ink,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                recoveryDictionary[index],
+                                maxLines: 1,
+                                style: context.type.word.copyWith(
+                                  fontSize: 16,
+                                  height: 20 / 16,
+                                  color: suggestions.length == 1
+                                      ? pressed
+                                            ? c.onPrimaryPressed
+                                            : c.onPrimary
+                                      : c.ink,
+                                ),
                               ),
                             ),
                           ),
@@ -481,7 +492,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       padding: const EdgeInsets.only(top: 6, bottom: 10),
       child: Column(
         children: [
-          _bip39Toolbar(scale),
+          _bip39Toolbar(box.maxWidth, scale),
           Expanded(
             child: SingleChildScrollView(
               controller: _scroll,
