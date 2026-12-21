@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:wasm": "cd wasm && AR_wasm32_unknown_unknown=\"$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host:/ {print $2}')/bin/llvm-ar\" CARGO_BUILD_JOBS=2 RUSTFLAGS='--cfg getrandom_backend=\"wasm_js\"' wasm-pack build --target web --out-dir ../src/wasm/pkg --release && rm -f ../src/wasm/pkg/.gitignore",
     "preview": "vite preview",
     "test": "vitest run"
   },

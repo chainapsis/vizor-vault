@@ -22,6 +22,13 @@ import {
 import { UrEncoder, UrReassembler } from './protocol/ur';
 import { renderQrToSvg } from './qr/render';
 import { WebcamQrScanner } from './qr/scanner';
+import {
+  buildLiveOrchardRequest,
+  buildLiveQuantumRequest,
+  initWasmEngine,
+  isWasmReady,
+  verifyLiveRoundResponse,
+} from './wasm/engine';
 
 type Density = 'low' | 'med' | 'high';
 
@@ -90,6 +97,7 @@ let connectedAccount: AccountExport | null = null;
 let currentScenario: DemoScenario = 'shielded';
 let currentDensity: Density = 'med';
 let activeRequest: SigningRoundRequest | null = null;
+let activePqPubKey: Uint8Array | undefined;
 let activeEncoder: UrEncoder | null = null;
 let fountainTimer: number | null = null;
 let currentFrameSeq = 1;
@@ -161,7 +169,9 @@ const verifyScanner = new WebcamQrScanner(verifyVideo, {
       const progress = responseReassembler.receive(raw);
       if (progress.status === 'complete' && progress.payload) {
         const response = decodeSigningRoundResponseCbor(progress.payload);
-        const result = verifySigningRoundResponse(activeRequest, response);
+        const result = isWasmReady()
+          ? verifyLiveRoundResponse(activeRequest, response, activePqPubKey)
+          : verifySigningRoundResponse(activeRequest, response);
         verifyProgress.hidden = true;
         showVerificationResult(result);
       } else {
@@ -257,12 +267,49 @@ function rebuildRequestStage(): void {
     scenarioNote.textContent = '';
   }
 
-  activeRequest = buildDemoSigningRequest({
-    account: connectedAccount,
-    scenario: currentScenario,
-    amountZec: amountInput.value,
-    memo: memoInput.value,
-  });
+  activePqPubKey = undefined;
+  if (isWasmReady() && connectedAccount.rawCbor) {
+    try {
+      if (currentScenario === 'quantum' && connectedAccount.pqKeys?.publicKeys[0]) {
+        const built = buildLiveQuantumRequest({
+          account: connectedAccount,
+          amountZec: amountInput.value,
+          memo: memoInput.value,
+        });
+        activeRequest = built.request;
+        activePqPubKey = connectedAccount.pqKeys.publicKeys[0];
+      } else if (currentScenario === 'shielded' || currentScenario === 'wrong-net') {
+        const built = buildLiveOrchardRequest({
+          account: connectedAccount,
+          amountZec: amountInput.value,
+          memo: memoInput.value,
+          wrongNetwork: currentScenario === 'wrong-net',
+        });
+        activeRequest = built.request;
+      } else {
+        activeRequest = buildDemoSigningRequest({
+          account: connectedAccount,
+          scenario: currentScenario,
+          amountZec: amountInput.value,
+          memo: memoInput.value,
+        });
+      }
+    } catch {
+      activeRequest = buildDemoSigningRequest({
+        account: connectedAccount,
+        scenario: currentScenario,
+        amountZec: amountInput.value,
+        memo: memoInput.value,
+      });
+    }
+  } else {
+    activeRequest = buildDemoSigningRequest({
+      account: connectedAccount,
+      scenario: currentScenario,
+      amountZec: amountInput.value,
+      memo: memoInput.value,
+    });
+  }
 
   activeEncoder = createRequestUrEncoder(activeRequest, DENSITY_BYTES[currentDensity]);
   currentFrameSeq = 1;
@@ -443,6 +490,13 @@ simulateVerifyBtn.addEventListener('click', () => {
 tryAnotherBtn.addEventListener('click', () => {
   lastVerification = null;
   setStep(2);
+});
+
+// Initialize WASM engine asynchronously (re-renders Step 2 with live PCZT once ready)
+void initWasmEngine().then((ready) => {
+  if (ready && currentStep === 2) {
+    rebuildRequestStage();
+  }
 });
 
 // Initialize from URL query parameters (?step=1|2|3&demo=verified)

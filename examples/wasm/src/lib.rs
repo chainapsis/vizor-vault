@@ -1,0 +1,1054 @@
+//! Standalone WASM engine for the Vizor Vault companion demo (Phase 2).
+//!
+//! Builds real synthetic Testnet Orchard/Ironwood and Quantum-Safe (Bonsai v7)
+//! PCZT signing requests bound to ANY arbitrary scanned Vault `vv-account` QR,
+//! and performs real cryptographic RedPallas & Bonsai signature verification
+//! on signed `vv-round-response` QRs returned by Vizor Vault.
+
+use std::convert::Infallible;
+
+use incrementalmerkletree::Retention;
+use orchard::{
+    keys::{FullViewingKey, Scope, SpendingKey},
+    tree::MerkleHashOrchard,
+};
+use pczt::roles::{
+    creator::Creator,
+    io_finalizer::IoFinalizer,
+    signer::{Signer, SpendAuthSignature},
+    updater::Updater,
+};
+use rand::{SeedableRng, rngs::StdRng};
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+use shardtree::{ShardTree, store::memory::MemoryShardStore};
+use transparent::{
+    bundle::OutPoint,
+    pq::{ParameterSet, single_key},
+};
+use vault_protocol::{
+    AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
+    logical_manifest::LogicalOperationId,
+    pq_keys::PQ_PUBLIC_KEY_BYTES,
+    signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
+};
+use wasm_bindgen::prelude::*;
+use zakura_pq_keys::{PqKeyPolicy, PqKeyScope};
+use zcash_keys::keys::UnifiedFullViewingKey;
+use zcash_primitives::transaction::{
+    builder::{BuildConfig, Builder, BundlePadding},
+    fees::zip317::FeeRule,
+    pq::pczt::KeyOrigin,
+    v7::PqTxOut,
+};
+use zcash_protocol::{
+    consensus::{
+        BlockHeight, MainNetwork, NetworkConstants, NetworkType, NetworkUpgrade, Parameters,
+        TestNetwork,
+    },
+    memo::MemoBytes,
+    value::Zatoshis,
+};
+
+const TARGET_HEIGHT: u32 = 5_000_000;
+const EXPIRY_HEIGHT: u32 = TARGET_HEIGHT + 100;
+const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x61; 32];
+const SYNTHETIC_PQ_RECIPIENT_KEY: [u8; 40] = [0x73; 40];
+
+#[derive(Clone, Copy, Debug)]
+struct SyntheticSchedule(NetworkType);
+
+impl Parameters for SyntheticSchedule {
+    fn network_type(&self) -> NetworkType {
+        self.0
+    }
+
+    fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
+        match (upgrade, self.0) {
+            (NetworkUpgrade::Nu8, _) => Some(TARGET_HEIGHT.into()),
+            (_, NetworkType::Main) => MainNetwork.activation_height(upgrade),
+            _ => TestNetwork.activation_height(upgrade),
+        }
+    }
+}
+
+fn schedule(network: NetworkId) -> SyntheticSchedule {
+    SyntheticSchedule(match network {
+        NetworkId::Mainnet => NetworkType::Main,
+        NetworkId::Testnet => NetworkType::Test,
+    })
+}
+
+fn decode_account(input: &[u8]) -> Result<AccountExport, String> {
+    let cbor = if let Ok(text) = std::str::from_utf8(input) {
+        let trimmed = text.trim();
+        if trimmed.to_ascii_lowercase().starts_with("ur:") {
+            let mut rx = vault_protocol::UrReassembler::new_untimed();
+            match rx.receive(trimmed, std::time::Duration::ZERO) {
+                Ok(vault_protocol::ReceiveStatus::Complete(Message::AccountExport(acct))) => {
+                    return Ok(acct);
+                }
+                Ok(_) => return Err("Expected single-part vv-account UR".into()),
+                Err(e) => return Err(format!("Invalid vv-account UR: {e:?}")),
+            }
+        }
+        input
+    } else {
+        input
+    };
+    match Message::decode_for_ur_type(UrMessageType::Account.as_str(), cbor) {
+        Ok(Message::AccountExport(acct)) => Ok(acct),
+        Ok(_) => Err("Decoded message is not vv-account".into()),
+        Err(e) => Err(format!("Invalid vv-account CBOR: {e:?}")),
+    }
+}
+
+fn decode_fvk(account: &AccountExport, params: SyntheticSchedule) -> Result<FullViewingKey, String> {
+    let ufvk = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk)
+        .map_err(|e| format!("Failed to decode UFVK: {e}"))?;
+    ufvk.orchard()
+        .cloned()
+        .ok_or_else(|| "Account UFVK does not contain an Orchard/Ironwood viewing key".into())
+}
+
+fn synthetic_funding_note(
+    fvk: &FullViewingKey,
+    note_zat: u64,
+    seed_tag: &[u8],
+) -> Result<(orchard::Anchor, orchard::Note, orchard::tree::MerklePath), String> {
+    let mut tree =
+        ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
+    let address = fvk.address_at(0u32, Scope::External);
+    let value = orchard::value::NoteValue::from_raw(note_zat);
+
+    // Derive a valid canonical Rho (Pallas base field element) deterministically from seed_tag.
+    let mut counter = 0u32;
+    let rho = loop {
+        let mut h = Sha256::new();
+        h.update(seed_tag);
+        h.update(counter.to_le_bytes());
+        let candidate: [u8; 32] = h.finalize().into();
+        if let Some(rho) = Option::<orchard::note::Rho>::from(orchard::note::Rho::from_bytes(&candidate)) {
+            break rho;
+        }
+        counter = counter.wrapping_add(1);
+    };
+    let rseed_bytes: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-rseed:");
+        h.update(seed_tag);
+        h.finalize().into()
+    };
+    let rseed = orchard::note::RandomSeed::from_bytes(rseed_bytes, &rho)
+        .into_option()
+        .ok_or_else(|| "failed to derive synthetic RandomSeed".to_string())?;
+    let note = orchard::Note::from_parts(address, value, rho, rseed, orchard::note::NoteVersion::V3)
+        .into_option()
+        .ok_or_else(|| "failed to construct synthetic Ironwood note".to_string())?;
+
+    let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+    tree.append(MerkleHashOrchard::from_cmx(&cmx), Retention::Marked)
+        .map_err(|e| format!("tree append: {e:?}"))?;
+    tree.checkpoint(TARGET_HEIGHT - 1)
+        .map_err(|e| format!("tree checkpoint: {e:?}"))?;
+    let path = tree
+        .witness_at_checkpoint_depth(0u64.into(), 0)
+        .map_err(|e| format!("tree witness: {e:?}"))?
+        .ok_or_else(|| "missing witness".to_string())?;
+    let anchor: orchard::Anchor = path.root(MerkleHashOrchard::from_cmx(&cmx)).into();
+    Ok((anchor, note, path.into()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltRequestOutput {
+    pub request_cbor_hex: String,
+    pub round_digest_hex: String,
+    pub pczt_hex: String,
+    pub recipient_address: String,
+    pub fee_zat: u64,
+    pub input_zat: u64,
+    pub change_zat: u64,
+    pub pool: &'static str,
+    pub pq_public_key_hex: Option<String>,
+}
+
+/// Core Rust builder for a real synthetic Ironwood/Orchard signing request bound to ANY UFVK.
+pub fn build_orchard_request(
+    account_input: &[u8],
+    amount_zat: u64,
+    memo_text: &str,
+    wrong_network: bool,
+) -> Result<BuiltRequestOutput, String> {
+    if amount_zat == 0 {
+        return Err("Amount must be greater than 0 zatoshis".into());
+    }
+    let account = decode_account(account_input)?;
+    let target_network = if wrong_network {
+        match account.network {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        }
+    } else {
+        account.network
+    };
+    let account_params = schedule(account.network);
+    let target_params = schedule(target_network);
+    let fvk = decode_fvk(&account, account_params)?;
+
+    let recipient_fvk = FullViewingKey::from(
+        &SpendingKey::from_zip32_seed(
+            &SYNTHETIC_RECIPIENT_SEED,
+            target_params.network_type().coin_type(),
+            zip32::AccountId::ZERO,
+        )
+        .map_err(|_| "failed to derive synthetic recipient FVK".to_string())?,
+    );
+    let recipient_addr = recipient_fvk.address_at(1000u32, Scope::External);
+    let recipient_ua = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(recipient_addr),
+        None,
+        None,
+        None,
+    )
+    .ok_or_else(|| "failed to encode recipient UA".to_string())?
+    .encode(&target_params);
+
+    let memo_bytes = if memo_text.trim().is_empty() {
+        MemoBytes::empty()
+    } else {
+        MemoBytes::from_bytes(memo_text.trim().as_bytes())
+            .map_err(|e| format!("Invalid memo (max 512 bytes): {e:?}"))?
+    };
+
+    // Fund a synthetic note with generous headroom over payment + ZIP-317 fee.
+    let input_zat = amount_zat.saturating_add(500_000);
+    let mut seed_tag = b"vizor-demo-wasm-note:".to_vec();
+    seed_tag.extend_from_slice(account.account_commitment.as_bytes());
+    seed_tag.extend_from_slice(&amount_zat.to_le_bytes());
+    let (anchor, note, path) = synthetic_funding_note(&fvk, input_zat, &seed_tag)?;
+
+    let make_builder = |change_val: u64| -> Result<Builder<SyntheticSchedule, ()>, String> {
+        let mut builder = Builder::new(
+            target_params,
+            TARGET_HEIGHT.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .add_ironwood_spend::<Infallible>(fvk.clone(), note, path.clone())
+            .map_err(|e| format!("add Ironwood spend: {e:?}"))?;
+        builder
+            .add_ironwood_output::<Infallible>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient_addr,
+                Zatoshis::from_u64(amount_zat).map_err(|e| format!("amount: {e:?}"))?,
+                memo_bytes.clone(),
+            )
+            .map_err(|e| format!("add Ironwood output: {e:?}"))?;
+        builder
+            .add_ironwood_output::<Infallible>(
+                Some(fvk.to_ovk(Scope::Internal)),
+                fvk.address_at(0u32, Scope::Internal),
+                Zatoshis::from_u64(change_val).map_err(|e| format!("change: {e:?}"))?,
+                MemoBytes::empty(),
+            )
+            .map_err(|e| format!("add Ironwood change: {e:?}"))?;
+        Ok(builder)
+    };
+
+    let rule = FeeRule::standard();
+    let fee_zat = make_builder(0)?
+        .get_fee(&rule)
+        .map_err(|e| format!("fee calculation: {e:?}"))?
+        .into_u64();
+    let change_zat = input_zat
+        .checked_sub(amount_zat.saturating_add(fee_zat))
+        .ok_or_else(|| "synthetic input insufficient for amount + fee".to_string())?;
+
+    let rng_seed: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-pczt:");
+        h.update(account.account_commitment.as_bytes());
+        h.update(amount_zat.to_le_bytes());
+        h.update(memo_text.as_bytes());
+        h.finalize().into()
+    };
+    let built = make_builder(change_zat)?
+        .build_for_pczt(StdRng::from_seed(rng_seed), &rule)
+        .map_err(|e| format!("build PCZT: {e:?}"))?;
+    let recipient_action_idx = built
+        .ironwood_meta
+        .output_action_index(0)
+        .ok_or_else(|| "missing recipient action index".to_string())?;
+
+    let created = Creator::build_from_parts(built.pczt_parts)
+        .ok_or_else(|| "failed to create PCZT from parts".to_string())?;
+    let updated = Updater::new(created)
+        .update_ironwood_with(|mut bundle| {
+            bundle.update_action_with(recipient_action_idx, |mut action| {
+                action.set_output_user_address(recipient_ua.clone());
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .map_err(|e| format!("attach recipient address: {e:?}"))?
+        .finish();
+    let finalized = IoFinalizer::new(updated)
+        .finalize_io()
+        .map_err(|e| format!("finalize IO: {e:?}"))?;
+
+    // Attach ZIP-32 spend derivation using the scanned account's seed_fingerprint.
+    let coin_type = target_params.network_type().coin_type();
+    let zip32_path = vec![32 | (1 << 31), coin_type | (1 << 31), account.account_index | (1 << 31)];
+    let with_deriv = Updater::new(finalized)
+        .update_ironwood_with(|mut bundle| {
+            let unsigned: Vec<usize> = bundle
+                .bundle()
+                .actions()
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, a)| a.spend().spend_auth_sig().is_none().then_some(idx))
+                .collect();
+            for idx in unsigned {
+                bundle.update_action_with(idx, |mut action| {
+                    action.set_spend_zip32_derivation(
+                        orchard::pczt::Zip32Derivation::parse(
+                            *account.seed_fingerprint.as_bytes(),
+                            zip32_path.clone(),
+                        )
+                        .expect("hardened zip32 path"),
+                    );
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("attach spend derivation: {e:?}"))?
+        .finish();
+
+    let pczt_bytes = with_deriv
+        .serialize()
+        .map_err(|e| format!("serialize PCZT: {e:?}"))?;
+
+    let op_id: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-op:shielded:");
+        h.update(account.account_commitment.as_bytes());
+        h.update([target_network as u8]);
+        h.update(amount_zat.to_le_bytes());
+        h.update(memo_text.as_bytes());
+        h.finalize().into()
+    };
+    let req_id: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(op_id);
+        h.update([0x01]);
+        h.finalize().into()
+    };
+
+    let signing_req = SigningRequest::new(
+        RequestId::new(req_id),
+        target_network,
+        account.account_commitment,
+        pczt_bytes.clone(),
+    )
+    .map_err(|e| format!("SigningRequest: {e:?}"))?;
+    let round_req = SigningRoundRequest::new(
+        LogicalOperationId::new(op_id),
+        target_network,
+        account.account_commitment,
+        vec![SigningRoundRequestChild::new(0, signing_req)],
+    )
+    .map_err(|e| format!("SigningRoundRequest: {e:?}"))?;
+    let request_cbor = round_req
+        .encode()
+        .map_err(|e| format!("encode SigningRoundRequest: {e:?}"))?;
+
+    Ok(BuiltRequestOutput {
+        request_cbor_hex: hex::encode(&request_cbor),
+        round_digest_hex: hex::encode(round_req.round_digest().as_bytes()),
+        pczt_hex: hex::encode(&pczt_bytes),
+        recipient_address: recipient_ua,
+        fee_zat,
+        input_zat,
+        change_zat,
+        pool: "ironwood",
+        pq_public_key_hex: None,
+    })
+}
+
+/// Core Rust builder for a real synthetic Quantum-Safe / Bonsai v7 signing request
+/// bound to ANY arbitrary ZIP-333 Vault `vv-account` QR carrying PQ key index 0.
+pub fn build_quantum_request(
+    account_input: &[u8],
+    amount_zat: u64,
+    memo_text: &str,
+) -> Result<BuiltRequestOutput, String> {
+    if amount_zat == 0 {
+        return Err("Amount must be greater than 0 zatoshis".into());
+    }
+    let account = decode_account(account_input)?;
+    let pq_keys = account
+        .pq_keys
+        .as_ref()
+        .ok_or_else(|| "Account QR does not carry ZIP-333 Quantum-Safe PQ keys".to_string())?;
+    let pq_pk0: [u8; PQ_PUBLIC_KEY_BYTES] = *pq_keys
+        .public_keys()
+        .first()
+        .ok_or_else(|| "Account PQ key list is empty".to_string())?;
+
+    let params = schedule(account.network);
+    let policy = PqKeyPolicy::first_slice();
+    let input_zat = amount_zat.saturating_add(1_000_000);
+    let pk0_commitment = single_key::commitment(ParameterSet::Bonsai, &pq_pk0)
+        .map_err(|e| format!("PQ key commitment: {e:?}"))?;
+    let recipient_commitment =
+        single_key::commitment(ParameterSet::Bonsai, &SYNTHETIC_PQ_RECIPIENT_KEY)
+            .map_err(|e| format!("PQ recipient commitment: {e:?}"))?;
+
+    let funding_txid: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-pq-fund:");
+        h.update(pq_pk0);
+        h.update(amount_zat.to_le_bytes());
+        h.finalize().into()
+    };
+    let outpoint = OutPoint::new(funding_txid, 0);
+    let spent_coin = PqTxOut::new(
+        Zatoshis::from_u64(input_zat).map_err(|e| format!("input zat: {e:?}"))?,
+        ParameterSet::Bonsai,
+        pk0_commitment,
+    );
+
+    let make_builder = |change_val: u64| -> Result<Builder<SyntheticSchedule, ()>, String> {
+        let mut builder = Builder::new(
+            params,
+            TARGET_HEIGHT.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: None,
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        )
+        .with_expiry_height(EXPIRY_HEIGHT.into());
+        builder
+            .add_transparent_pq_input_external::<Infallible>(&pq_pk0, outpoint.clone(), spent_coin.clone())
+            .map_err(|e| format!("add PQ input: {e:?}"))?;
+        builder
+            .add_transparent_pq_output::<Infallible>(
+                ParameterSet::Bonsai,
+                &recipient_commitment,
+                Zatoshis::from_u64(amount_zat).map_err(|e| format!("amount: {e:?}"))?,
+            )
+            .map_err(|e| format!("add PQ recipient output: {e:?}"))?;
+        builder
+            .add_transparent_pq_output::<Infallible>(
+                ParameterSet::Bonsai,
+                &pk0_commitment,
+                Zatoshis::from_u64(change_val).map_err(|e| format!("change: {e:?}"))?,
+            )
+            .map_err(|e| format!("add PQ change output: {e:?}"))?;
+        Ok(builder)
+    };
+
+    let rule = FeeRule::standard();
+    let fee_zat = u64::from(
+        make_builder(1)?
+            .get_fee(&rule)
+            .map_err(|e| format!("PQ fee: {e:?}"))?,
+    );
+    let change_zat = input_zat
+        .checked_sub(amount_zat.saturating_add(fee_zat))
+        .ok_or_else(|| "synthetic PQ input insufficient for amount + fee".to_string())?;
+
+    let rng_seed: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-pq-pczt:");
+        h.update(pq_pk0);
+        h.update(amount_zat.to_le_bytes());
+        h.update(memo_text.as_bytes());
+        h.finalize().into()
+    };
+    let mut parts = make_builder(change_zat)?
+        .build_for_pczt(StdRng::from_seed(rng_seed), &rule)
+        .map_err(|e| format!("build PQ PCZT: {e:?}"))?
+        .pczt_parts;
+
+    let origin = KeyOrigin::new(
+        *account.seed_fingerprint.as_bytes(),
+        333,
+        vec![
+            params.network_type().coin_type(),
+            account.account_index,
+            u32::from(PqKeyScope::External.code()),
+            0,
+        ],
+        policy.scheme.code(),
+        policy.profile.code(),
+    );
+    if let Some(section) = parts.pq_transparent.as_mut() {
+        if let Some(input) = section.inputs_mut().first_mut() {
+            input
+                .set_key_origin(&pq_pk0, origin.clone())
+                .map_err(|e| format!("set PQ input key origin: {e:?}"))?;
+        }
+        // Output 1 is change back to pq_pk0.
+        if let Some(change_out) = section.outputs_mut().get_mut(1) {
+            change_out
+                .set_key_origin(&pq_pk0, origin)
+                .map_err(|e| format!("set PQ change key origin: {e:?}"))?;
+        }
+    }
+
+    let pczt_v3 = pczt::v3::Pczt::from_parts(parts, TARGET_HEIGHT.into())
+        .map_err(|e| format!("build v3 PCZT: {e:?}"))?;
+    let pczt_bytes = pczt_v3.serialize();
+
+    let op_id: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(b"vizor-demo-wasm-op:quantum:");
+        h.update(account.account_commitment.as_bytes());
+        h.update(pq_pk0);
+        h.update(amount_zat.to_le_bytes());
+        h.update(memo_text.as_bytes());
+        h.finalize().into()
+    };
+    let req_id: [u8; 32] = {
+        let mut h = Sha256::new();
+        h.update(op_id);
+        h.update([0x02]);
+        h.finalize().into()
+    };
+
+    let signing_req = SigningRequest::new(
+        RequestId::new(req_id),
+        account.network,
+        account.account_commitment,
+        pczt_bytes.clone(),
+    )
+    .map_err(|e| format!("SigningRequest: {e:?}"))?;
+    let round_req = SigningRoundRequest::new(
+        LogicalOperationId::new(op_id),
+        account.network,
+        account.account_commitment,
+        vec![SigningRoundRequestChild::new(0, signing_req)],
+    )
+    .map_err(|e| format!("SigningRoundRequest: {e:?}"))?;
+    let request_cbor = round_req
+        .encode()
+        .map_err(|e| format!("encode SigningRoundRequest: {e:?}"))?;
+
+    Ok(BuiltRequestOutput {
+        request_cbor_hex: hex::encode(&request_cbor),
+        round_digest_hex: hex::encode(round_req.round_digest().as_bytes()),
+        pczt_hex: hex::encode(&pczt_bytes),
+        recipient_address: format!("pq:{}", hex::encode(&recipient_commitment[..12])),
+        fee_zat,
+        input_zat,
+        change_zat,
+        pool: "quantum",
+        pq_public_key_hex: Some(hex::encode(pq_pk0)),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CryptoVerifyOutput {
+    pub ok: bool,
+    pub crypto_verified: bool,
+    pub reason: Option<String>,
+    pub round_digest_hex: String,
+    pub signature_digest_hex: String,
+    pub network: u8,
+    pub account_short_id: String,
+    pub signature_count: usize,
+    pub pool: &'static str,
+}
+
+fn fail_verify(
+    req: &SigningRoundRequest,
+    sig_digest_hex: String,
+    pool: &'static str,
+    reason: impl Into<String>,
+) -> CryptoVerifyOutput {
+    CryptoVerifyOutput {
+        ok: false,
+        crypto_verified: false,
+        reason: Some(reason.into()),
+        round_digest_hex: hex::encode(req.round_digest().as_bytes()),
+        signature_digest_hex: sig_digest_hex,
+        network: req.network() as u8,
+        account_short_id: hex::encode(&req.account_commitment().as_bytes()[..4]),
+        signature_count: 0,
+        pool,
+    }
+}
+
+/// Cryptographically verifies a signed `vv-round-response` against the exact `vv-round-request`.
+/// Fails closed on any binding mismatch, tampered RedPallas signature, or tampered Bonsai signature.
+pub fn verify_round_response(
+    request_cbor: &[u8],
+    response_cbor: &[u8],
+    expected_pq_pubkey: Option<&[u8; PQ_PUBLIC_KEY_BYTES]>,
+) -> Result<CryptoVerifyOutput, String> {
+    let req = SigningRoundRequest::decode(request_cbor)
+        .map_err(|e| format!("Invalid vv-round-request CBOR: {e:?}"))?;
+    let resp = SigningRoundResponse::decode_for_pending(response_cbor, false)
+        .or_else(|_| SigningRoundResponse::decode_for_pending(response_cbor, true))
+        .map_err(|e| format!("Invalid vv-round-response CBOR: {e:?}"))?;
+
+    let mut sig_hasher = Sha256::new();
+    let mut total_sigs = 0usize;
+    let mut primary_pool = "ironwood";
+    for child in resp.children() {
+        for sig in child.signatures() {
+            total_sigs += 1;
+            sig_hasher.update([sig.pool as u8]);
+            sig_hasher.update(sig.action_index.to_le_bytes());
+            sig_hasher.update(&sig.signature);
+            primary_pool = match sig.pool {
+                PoolId::QuantumSafe => "quantum",
+                PoolId::Orchard => "orchard",
+                PoolId::Ironwood => "ironwood",
+                PoolId::Sapling => "sapling",
+                PoolId::Transparent => "transparent",
+            };
+        }
+    }
+    let sig_digest_hex = hex::encode(sig_hasher.finalize());
+
+    // 1. Structural & cryptographic binding check.
+    if resp.operation_id() != req.operation_id() {
+        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Operation ID mismatch"));
+    }
+    if resp.network() != req.network() {
+        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Network mismatch"));
+    }
+    if resp.account_commitment() != req.account_commitment() {
+        return Ok(fail_verify(
+            &req,
+            sig_digest_hex,
+            primary_pool,
+            "Account commitment mismatch",
+        ));
+    }
+    if resp.round_digest() != req.round_digest() {
+        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Round digest mismatch"));
+    }
+    if resp.children().len() != req.children().len() {
+        return Ok(fail_verify(&req, sig_digest_hex, primary_pool, "Member count mismatch"));
+    }
+
+    // 2. Cryptographic signature verification per child member.
+    for (req_child, resp_child) in req.children().iter().zip(resp.children().iter()) {
+        let pczt_bytes = req_child.request().pczt();
+        let has_pq = resp_child
+            .signatures()
+            .iter()
+            .any(|s| s.pool == PoolId::QuantumSafe);
+
+        if has_pq {
+            let params = schedule(req.network());
+            let mut pczt_v3 = match pczt::v3::Pczt::parse(pczt_bytes, &params, TARGET_HEIGHT.into()) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        format!("Invalid v3 PQ PCZT: {e:?}"),
+                    ));
+                }
+            };
+            let mut messages: Vec<(Vec<u8>, [u8; 32], &'static [u8])> = Vec::new();
+            if let Err(e) = pczt_v3.sign_bonsai(|request| {
+                messages.push((
+                    request.public_key().to_vec(),
+                    *request.digest(),
+                    request.signing_context(),
+                ));
+                Ok::<Option<Vec<u8>>, ()>(None)
+            }) {
+                return Ok(fail_verify(
+                    &req,
+                    sig_digest_hex,
+                    primary_pool,
+                    format!("Failed to derive v7 PQ sighashes: {e:?}"),
+                ));
+            }
+            for sig in resp_child.signatures() {
+                if sig.pool != PoolId::QuantumSafe {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        "Mixed non-PQ signature in Quantum-Safe response",
+                    ));
+                }
+                let idx = sig.action_index as usize;
+                let Some((pk, digest, ctx)) = messages.get(idx) else {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        format!("PQ signature action index {idx} out of range"),
+                    ));
+                };
+                if let Some(expected_pk) = expected_pq_pubkey
+                    && pk.as_slice() != expected_pk.as_slice()
+                {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        "PQ public key does not match connected account",
+                    ));
+                }
+                if !transparent::pq::bonsai::is_canonical(pk, digest, ctx, &sig.signature) {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        "Bonsai PQ signature cryptographic verification failed",
+                    ));
+                }
+            }
+        } else {
+            let pczt = match pczt::Pczt::parse(pczt_bytes) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        format!("Invalid PCZT: {e:?}"),
+                    ));
+                }
+            };
+            let mut signer = match Signer::new(pczt) {
+                Ok(s) => s,
+                Err(e) => {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        format!("PCZT Signer init failed: {e:?}"),
+                    ));
+                }
+            };
+            for sig in resp_child.signatures() {
+                let value_pool = match sig.pool {
+                    PoolId::Orchard => orchard::ValuePool::Orchard,
+                    PoolId::Ironwood => orchard::ValuePool::Ironwood,
+                    other => {
+                        return Ok(fail_verify(
+                            &req,
+                            sig_digest_hex,
+                            primary_pool,
+                            format!("Unsupported pool for RedPallas verification: {other:?}"),
+                        ));
+                    }
+                };
+                let compact = match sig.compact() {
+                    Ok(c) => c,
+                    Err(_) => {
+                        return Ok(fail_verify(
+                            &req,
+                            sig_digest_hex,
+                            primary_pool,
+                            "Invalid 64-byte RedPallas signature length",
+                        ));
+                    }
+                };
+                if let Err(e) = signer.apply_orchard_spend_auth_signature(
+                    &SpendAuthSignature::from_parts(value_pool, sig.action_index as usize, compact),
+                ) {
+                    return Ok(fail_verify(
+                        &req,
+                        sig_digest_hex,
+                        primary_pool,
+                        format!("RedPallas spend-auth signature verification failed: {e:?}"),
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(CryptoVerifyOutput {
+        ok: true,
+        crypto_verified: true,
+        reason: None,
+        round_digest_hex: hex::encode(req.round_digest().as_bytes()),
+        signature_digest_hex: sig_digest_hex,
+        network: req.network() as u8,
+        account_short_id: hex::encode(&req.account_commitment().as_bytes()[..4]),
+        signature_count: total_sigs,
+        pool: primary_pool,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// WASM Bindings
+// ---------------------------------------------------------------------------
+
+#[wasm_bindgen]
+pub fn build_orchard_request_json(
+    account_bytes: &[u8],
+    amount_zat: u64,
+    memo: &str,
+    wrong_network: bool,
+) -> Result<String, JsValue> {
+    let out = build_orchard_request(account_bytes, amount_zat, memo, wrong_network)
+        .map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn build_quantum_request_json(
+    account_bytes: &[u8],
+    amount_zat: u64,
+    memo: &str,
+) -> Result<String, JsValue> {
+    let out = build_quantum_request(account_bytes, amount_zat, memo)
+        .map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn verify_round_response_json(
+    request_cbor: &[u8],
+    response_cbor: &[u8],
+    expected_pq_pubkey_hex: &str,
+) -> Result<String, JsValue> {
+    let pq_pk = if expected_pq_pubkey_hex.trim().is_empty() {
+        None
+    } else {
+        let bytes = hex::decode(expected_pq_pubkey_hex.trim())
+            .map_err(|e| JsValue::from_str(&format!("invalid pq pubkey hex: {e}")))?;
+        let fixed: [u8; PQ_PUBLIC_KEY_BYTES] = bytes
+            .try_into()
+            .map_err(|_| JsValue::from_str("pq pubkey must be 40 bytes"))?;
+        Some(fixed)
+    };
+    let out = verify_round_response(request_cbor, response_cbor, pq_pk.as_ref())
+        .map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchard::keys::SpendAuthorizingKey;
+    use secrecy::SecretVec;
+    use vault_protocol::{
+        ActionSignature, ReviewHash, SeedFingerprint,
+        pq_keys::AccountPqKeys,
+        signing_round::SigningRoundResponseItem,
+    };
+    use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqSignRequest, PqSigner as _, SeedPqSigner};
+    use zcash_keys::keys::UnifiedSpendingKey;
+
+    fn arbitrary_testnet_account(seed: [u8; 32], with_pq: bool) -> (Vec<u8>, Option<[u8; 40]>) {
+        let params = schedule(NetworkId::Testnet);
+        let usk = UnifiedSpendingKey::from_seed(&params, &seed, zip32::AccountId::ZERO).unwrap();
+        let ufvk = usk.to_unified_full_viewing_key().encode(&params).unwrap();
+        let fp = zip32::fingerprint::SeedFingerprint::from_seed(&seed)
+            .unwrap()
+            .to_bytes();
+
+        let mut account = AccountExport::new(
+            NetworkId::Testnet,
+            0,
+            SeedFingerprint(fp),
+            ufvk,
+        )
+        .unwrap()
+        .with_display_name(Some("Arbitrary Phone".into()))
+        .unwrap();
+
+        let pq_pk0 = if with_pq {
+            let secret = SecretVec::new(seed.to_vec());
+            let mut signer = SeedPqSigner::new(&secret, &params, TARGET_HEIGHT.into()).unwrap();
+            let pk0 = signer
+                .keygen_public(
+                    zip32::AccountId::ZERO,
+                    PqKeyPolicy::first_slice(),
+                    PqKeyIndex::ZERO..PqKeyIndex::new(1).unwrap(),
+                )
+                .unwrap()[0]
+                .public_key;
+            let pq = AccountPqKeys::new(vec![pk0])
+                .unwrap()
+                .with_binding_signature([0x22; 64]);
+            account = account.with_pq_keys(Some(pq));
+            Some(pk0)
+        } else {
+            None
+        };
+
+        let cbor = Message::AccountExport(account).encode().unwrap();
+        (cbor, pq_pk0)
+    }
+
+    #[test]
+    fn arbitrary_ufvk_orchard_build_sign_and_verify_round_trip() {
+        // Fresh arbitrary seed (not the sample fixture).
+        let seed = [0x99u8; 32];
+        let (acct_cbor, _) = arbitrary_testnet_account(seed, false);
+
+        let built = build_orchard_request(&acct_cbor, 250_000, "Live arbitrary UFVK test", false)
+            .expect("build_orchard_request");
+        let req_cbor = hex::decode(&built.request_cbor_hex).unwrap();
+        let pczt_bytes = hex::decode(&built.pczt_hex).unwrap();
+        let round_req = SigningRoundRequest::decode(&req_cbor).unwrap();
+
+        // Sign with the real SpendingKey derived from `seed`.
+        let params = schedule(NetworkId::Testnet);
+        let sk = SpendingKey::from_zip32_seed(
+            &seed,
+            params.network_type().coin_type(),
+            zip32::AccountId::ZERO,
+        )
+        .unwrap();
+        let ask = SpendAuthorizingKey::from(&sk);
+
+        let pczt = pczt::Pczt::parse(&pczt_bytes).unwrap();
+        let unsigned_indices: Vec<usize> = pczt
+            .ironwood()
+            .actions()
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, a)| a.spend().spend_auth_sig().is_none().then_some(idx))
+            .collect();
+        let mut signer = Signer::new(pczt).unwrap();
+        for idx in unsigned_indices {
+            signer.sign_ironwood(idx, &ask).unwrap();
+        }
+        let signed_pczt = signer.finish();
+
+        let mut sigs = Vec::new();
+        for (idx, action) in signed_pczt.ironwood().actions().iter().enumerate() {
+            if let Some(sig) = action.spend().spend_auth_sig() {
+                let raw: [u8; 64] = (*sig).into();
+                sigs.push(ActionSignature {
+                    pool: PoolId::Ironwood,
+                    action_index: idx as u32,
+                    signature: raw.into(),
+                });
+            }
+        }
+        assert!(!sigs.is_empty(), "expected at least one signed Ironwood action");
+
+        let resp = SigningRoundResponse::new(
+            &round_req,
+            ReviewHash([0xAB; 32]),
+            vec![SigningRoundResponseItem::new(sigs.clone())],
+        )
+        .unwrap();
+        let resp_cbor = resp.encode().unwrap();
+
+        // Valid RedPallas signature MUST pass cryptographic verification.
+        let ok = verify_round_response(&req_cbor, &resp_cbor, None).unwrap();
+        assert!(ok.ok && ok.crypto_verified, "expected valid RedPallas: {:?}", ok.reason);
+
+        // Tamper 1 bit of the RedPallas signature -> MUST fail closed!
+        let mut bad_sigs = sigs;
+        let mut raw = bad_sigs[0].signature.to_vec();
+        raw[0] ^= 0x01;
+        bad_sigs[0].signature = raw.into();
+        let bad_resp = SigningRoundResponse::new(
+            &round_req,
+            ReviewHash([0xAB; 32]),
+            vec![SigningRoundResponseItem::new(bad_sigs)],
+        )
+        .unwrap();
+        let bad = verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), None).unwrap();
+        assert!(!bad.ok && !bad.crypto_verified, "tampered RedPallas must fail");
+    }
+
+    #[test]
+    fn arbitrary_ufvk_quantum_bonsai_build_sign_and_verify_round_trip() {
+        let seed = [0x77u8; 32];
+        let (acct_cbor, pq_pk0) = arbitrary_testnet_account(seed, true);
+        let pq_pk0 = pq_pk0.unwrap();
+
+        let built = build_quantum_request(&acct_cbor, 500_000, "Quantum Bonsai test")
+            .expect("build_quantum_request");
+        let req_cbor = hex::decode(&built.request_cbor_hex).unwrap();
+        let pczt_bytes = hex::decode(&built.pczt_hex).unwrap();
+        let round_req = SigningRoundRequest::decode(&req_cbor).unwrap();
+
+        // Sign the v3/v7 PCZT using real SeedPqSigner (ZIP-333 Bonsai).
+        let params = schedule(NetworkId::Testnet);
+        let secret = SecretVec::new(seed.to_vec());
+        let mut pq_signer = SeedPqSigner::new(&secret, &params, TARGET_HEIGHT.into()).unwrap();
+
+        let mut pczt_v3 =
+            pczt::v3::Pczt::parse(&pczt_bytes, &params, TARGET_HEIGHT.into()).unwrap();
+        let mut sigs = Vec::new();
+        pczt_v3
+            .sign_bonsai(|request| {
+                let origin = PqKeyOrigin {
+                    network: params.network_type(),
+                    account: zip32::AccountId::ZERO,
+                    policy: PqKeyPolicy::first_slice(),
+                    scope: PqKeyScope::External,
+                    index: PqKeyIndex::ZERO,
+                };
+                let signed = pq_signer
+                    .sign(&[PqSignRequest {
+                        origin,
+                        message: request.digest().to_vec(),
+                        ctx: request.signing_context().to_vec(),
+                    }])
+                    .unwrap();
+                sigs.push(ActionSignature {
+                    pool: PoolId::QuantumSafe,
+                    action_index: request.pq_input() as u32,
+                    signature: signed[0].0.clone().into(),
+                });
+                Ok::<Option<Vec<u8>>, ()>(None)
+            })
+            .unwrap();
+        assert_eq!(sigs.len(), 1);
+
+        let resp = SigningRoundResponse::new_for_pending(
+            &round_req,
+            ReviewHash([0xCD; 32]),
+            vec![SigningRoundResponseItem::new(sigs.clone())],
+            vec![],
+            true,
+        )
+        .unwrap();
+        let resp_cbor = resp.encode().unwrap();
+
+        // Valid 7,812-byte Bonsai signature MUST pass cryptographic verification.
+        let ok = verify_round_response(&req_cbor, &resp_cbor, Some(&pq_pk0)).unwrap();
+        assert!(ok.ok && ok.crypto_verified, "expected valid Bonsai: {:?}", ok.reason);
+
+        // Tamper 1 bit of the 7,812-byte Bonsai signature -> MUST fail closed!
+        let mut bad_sigs = sigs;
+        let mut raw = bad_sigs[0].signature.to_vec();
+        raw[100] ^= 0x01;
+        bad_sigs[0].signature = raw.into();
+        let bad_resp = SigningRoundResponse::new_for_pending(
+            &round_req,
+            ReviewHash([0xCD; 32]),
+            vec![SigningRoundResponseItem::new(bad_sigs)],
+            vec![],
+            true,
+        )
+        .unwrap();
+        let bad = verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), Some(&pq_pk0))
+            .unwrap();
+        assert!(!bad.ok && !bad.crypto_verified, "tampered Bonsai must fail");
+    }
+}

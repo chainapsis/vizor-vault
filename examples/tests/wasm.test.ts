@@ -1,0 +1,71 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  PoolId,
+  bytesToHex,
+  encodeSigningRoundRequestCbor,
+} from '../src/protocol/protocol';
+import { buildSimulatedResponse, loadSampleTestnetAccount } from '../src/protocol/sample';
+import {
+  buildLiveOrchardRequest,
+  buildLiveQuantumRequest,
+  initWasmEngine,
+  isWasmReady,
+  verifyLiveRoundResponse,
+} from '../src/wasm/engine';
+
+describe('Phase 2 WASM engine (live PCZT construction & cryptographic verification)', () => {
+  beforeAll(async () => {
+    const ok = await initWasmEngine();
+    expect(ok).toBe(true);
+    expect(isWasmReady()).toBe(true);
+  });
+
+  it('constructs a real synthetic Ironwood/Orchard PCZT for the scanned Testnet UFVK with custom amount & memo', () => {
+    const account = loadSampleTestnetAccount();
+    const built = buildLiveOrchardRequest({
+      account,
+      amountZec: '0.42',
+      memo: 'Phase 2 live WASM test',
+      wrongNetwork: false,
+    });
+
+    expect(built.pool).toBe('ironwood');
+    expect(built.feeZat).toBeGreaterThan(0);
+    expect(built.inputZat).toBe(42_500_000);
+    expect(built.changeZat).toBe(built.inputZat - 42_000_000 - built.feeZat);
+    expect(built.recipientAddress.startsWith('utest1')).toBe(true);
+    expect(built.request.children).toHaveLength(1);
+    expect(built.request.children[0].pczt.length).toBeGreaterThan(500);
+    // Exact canonical CBOR round-trip
+    expect(encodeSigningRoundRequestCbor(built.request).length).toBeGreaterThan(500);
+  });
+
+  it('rejects simulated / forged RedPallas signatures fail-closed in cryptographic verification', () => {
+    const account = loadSampleTestnetAccount();
+    const built = buildLiveOrchardRequest({
+      account,
+      amountZec: '0.25',
+      memo: 'Tamper check',
+      wrongNetwork: false,
+    });
+    const forgedResp = buildSimulatedResponse(built.request, PoolId.Ironwood);
+    const result = verifyLiveRoundResponse(built.request, forgedResp);
+
+    expect(result.ok).toBe(false);
+    expect(result.cryptoVerified).toBe(false);
+    expect(result.reason).toContain('RedPallas');
+    expect(result.roundDigestHex).toBe(bytesToHex(built.request.roundDigest));
+  });
+
+  it('fails cleanly when building a Quantum-Safe request for a shielded-only account without PQ keys', () => {
+    const account = loadSampleTestnetAccount();
+    expect(account.pqKeys).toBeUndefined();
+    expect(() =>
+      buildLiveQuantumRequest({
+        account,
+        amountZec: '0.50',
+        memo: 'No PQ keys',
+      })
+    ).toThrow(/Quantum-Safe PQ keys/);
+  });
+});

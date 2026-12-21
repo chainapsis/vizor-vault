@@ -36,4 +36,11 @@ pnpm preview  # Preview the production dist/ bundle locally
 ## Current Scope & Phase-2 Note
 
 - **Exact wire & crypto verified today**: `vv-account` decoding & `account_commitment` verification, ZIP-316 UFVK parsing & transparent `0/0` P2PKH derivation, `vv-account` PQ key secp256k1 ECDSA binding verification, BCR-2020-005 multi-part UR fountain encoding/reassembly, `vv-round-request` encoding, and `vv-round-response` binding & signature structure verification.
-- **Arbitrary-UFVK live PCZT construction (Phase 2)**: For the bundled sample Testnet account, the demo ships the exact `vault-core` synthetic signer PCZT fixture. Building fresh live Orchard/Bonsai PCZTs and RedPallas spend-auth verification for an arbitrary freshly-created iPhone UFVK requires compiling the Rust `pczt` / `orchard` crates to `wasm32-unknown-unknown` in a future phase.
+- **Arbitrary-UFVK live PCZT construction & cryptographic verification (Phase 2 — active)**: A standalone Rust crate in `examples/wasm/` (isolated with its own `[workspace]`) compiles `vault-protocol`, `zakura-orchard`, `zakura-pczt`, `zakura-primitives`, `zakura-keys`, and `zakura-pq-keys` to `wasm32-unknown-unknown`. For **any** freshly scanned Vizor Vault `vv-account` QR, the demo builds real synthetic Testnet Ironwood/Orchard and ZIP-333 Quantum-Safe (Bonsai v7) PCZT signing requests with custom amount/memo, and cryptographically verifies returned RedPallas spend-auth and 7,812-byte Bonsai PQ signatures fail-closed.
+- **Rebuilding the WASM bundle**:
+  ```sh
+  # Requires rustup target add wasm32-unknown-unknown and wasm-pack
+  cd examples && pnpm run build:wasm
+  # Native Rust end-to-end tests (arbitrary UFVK + RedPallas & Bonsai sign/verify/tamper)
+  cd examples/wasm && CARGO_BUILD_JOBS=2 cargo test
+  ```
