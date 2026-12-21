@@ -754,6 +754,10 @@ pub extern "C" fn vault_extra_word_cancel(ticket: u64, now_ms: u64) -> VaultLife
                 return refused_result(outcome);
             };
             flow.now_ms = now_ms;
+            if flow.phase == Phase::ClosingContext {
+                flow.wipe_capability();
+                return result_for(flow, flow.current_reply(), now_ms);
+            }
             if flow.phase.terminal() {
                 return result_for(flow, flow.outcome, now_ms);
             }

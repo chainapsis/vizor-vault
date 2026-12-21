@@ -1378,7 +1378,7 @@ fn uncertain_storage_at_removal_ack_does_not_reset_network() {
     // The durable write still happened. Its outcome alone cannot authorize a reset.
     assert_eq!(
         crate::vault_credential_step(ticket, NOW).reply,
-        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
     );
     end_ticket(ticket);
     let after = crate::vault_network_state();
@@ -1510,6 +1510,33 @@ fn lock_before_enrollment_removal_still_hands_out_remove_work_and_reports_comple
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
     assert_eq!(snap.action, 0);
     end_ticket(ticket);
+}
+
+#[test]
+fn testnet_lock_before_removal_ack_blocks_setup_until_restart() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = delete_on_network(NetworkId::Testnet);
+    complete_delete_cleanup(ticket, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+        NOW,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    let retired = crate::wallet_api::transition_gate()
+        .unwrap()
+        .invalidate_for_lock();
+    drop(retired);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let acked = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(acked.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+    assert!(selection::begin_setup().is_err());
 }
 
 #[test]

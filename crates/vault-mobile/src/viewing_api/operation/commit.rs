@@ -315,6 +315,17 @@ pub(super) fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResu
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
+    if flow.kind == VAULT_CREDENTIAL_KIND_DELETE
+        && flow.settlement_changed
+        && crate::selected_network() == vault_protocol::NetworkId::Testnet
+    {
+        // A durable delete alone cannot prove that the final-slot reset ran.
+        // Fence onboarding until process restart, without disclosing occupancy.
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+        let result = result_for(flow, flow.outcome, now_ms);
+        owner.lifecycle.session_control.report_cleanup_fault();
+        return result;
+    }
     let outcome = if flow.settlement_changed {
         completed_outcome(flow.settlement_changed, flow.biometric_retired)
     } else if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE {
@@ -520,6 +531,17 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
         if let Some(token) = reply_grant_token(reply.token.as_slice()) {
             let _ = cancel_wallet(Some(token));
         }
+        return result;
+    }
+    if flow.kind == VAULT_CREDENTIAL_KIND_DELETE
+        && flow.settlement_changed
+        && !matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING)
+        && crate::selected_network() == vault_protocol::NetworkId::Testnet
+    {
+        flow.note_dropped_grant(reply.token.as_slice());
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+        let result = result_for(flow, flow.outcome, now_ms);
+        owner.lifecycle.session_control.report_cleanup_fault();
         return result;
     }
     if timed_out && reply.code != steps::STEP_OK {

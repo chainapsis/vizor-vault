@@ -678,7 +678,7 @@
             "phase": "RESTORE_INPUT",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 4,
+            "revision": 3,
             "round": 0,
             "tries_left": 0
           }
@@ -700,7 +700,7 @@
             "phase": "RESTORE_INPUT",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 5,
+            "revision": 3,
             "round": 0,
             "tries_left": 0
           }
@@ -720,7 +720,7 @@
             "phase": "RESTORE_INPUT",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 5,
+            "revision": 3,
             "round": 0,
             "tries_left": 0
           }
@@ -741,7 +741,7 @@
             "phase": "RESTORE_INPUT",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 6,
+            "revision": 4,
             "round": 0,
             "tries_left": 0
           }
@@ -762,7 +762,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 7,
+            "revision": 5,
             "round": 0,
             "tries_left": 0
           }
@@ -781,7 +781,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 7,
+            "revision": 5,
             "round": 0,
             "tries_left": 0
           },
@@ -806,7 +806,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 8,
+            "revision": 6,
             "round": 0,
             "tries_left": 0
           }
@@ -825,7 +825,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 8,
+            "revision": 6,
             "round": 0,
             "tries_left": 0
           },
@@ -850,7 +850,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 9,
+            "revision": 7,
             "round": 0,
             "tries_left": 0
           }
@@ -869,7 +869,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 9,
+            "revision": 7,
             "round": 0,
             "tries_left": 0
           },
@@ -895,7 +895,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 10,
+            "revision": 8,
             "round": 0,
             "tries_left": 0
           }
@@ -915,7 +915,7 @@
             "phase": "SAVING",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 10,
+            "revision": 8,
             "round": 0,
             "tries_left": 0
           },
@@ -941,7 +941,7 @@
             "phase": "COMPLETED",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 11,
+            "revision": 9,
             "round": 0,
             "tries_left": 0
           }
@@ -962,7 +962,7 @@
             "phase": "COMPLETED",
             "quiz_end": "NONE",
             "refusal": "NONE",
-            "revision": 11,
+            "revision": 9,
             "round": 0,
             "tries_left": 0
           }

@@ -920,7 +920,10 @@ impl SetupFlows {
                 }
             } else if save.retry_at_ms > 0 && now_ms >= save.retry_at_ms && flow.action == 0 {
                 save.retry_at_ms = 0;
-                if let Some(reason) = save.cancel_reason {
+                if save.committed && save.cancel_reason.is_some() {
+                    // Never send an acknowledged durable write through SAVE_RELEASE.
+                    complete_now = true;
+                } else if let Some(reason) = save.cancel_reason {
                     terminal_reason = Some(reason);
                 } else {
                     flow.action = VAULT_SETUP_ACTION_WORK;
