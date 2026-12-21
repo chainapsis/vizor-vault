@@ -1,28 +1,27 @@
 {
-  "aggregateReviewBinding": "1f4d23c5ccd06b360e2bad3f0f72684e71d429052bc2f6afc8091e2d60f80db7",
+  "aggregateReviewBinding": "7dbb4aeecbd1fb3ad5d31e1dcce42975e6e0411444f5e7944d775afb419bb40b",
   "feeZat": 10000,
-  "finalRound": true,
   "memberReviewHashes": [
     {
-      "ordinal": 1,
-      "reviewHash": "23a6c56a83f4e84c3ee558806fd117f94232e6f55e686fdb43bd66f1956bffd2"
+      "ordinal": 0,
+      "reviewHash": "8e71c6665798c7d5dc59126d2578ccba1ff00f38e7d18929c1d5fea3905ba6b6"
     }
   ],
   "members": [
     {
-      "effectHash": "4219686abb644d26360488ddd270369fb01be04b745e53acb4dd1015d1c3a1f5",
-      "ordinal": 1,
+      "effectHash": "d87f68d846bc63e709b8716908e1b64d449276a4ac4152d6977199276aee47ea",
+      "ordinal": 0,
       "originalBytes": 395,
-      "originalSha256": "07c2f16b9441465fed79513c8f07170bf038db36a8ecb58573be47faa055828b",
+      "originalSha256": "40cba6d4c5901571fb7ad574b7fce4b8dd923c4c9ec0b0690ac328a29499bee9",
       "requiredSignatures": [
         {
           "actionIndex": 0,
           "pool": "transparent"
         }
       ],
-      "shieldedSighash": "77a3ab62e4f0950ba88393b0afed26e7ab8f1b610e74a606204dedfb22c77e97",
+      "shieldedSighash": "c856e65980c4f83295054438ff306f5c7d4a401cea55373384b13e4d3458f10a",
       "signerBytes": 268,
-      "signerSha256": "cdcb6af8f7103a3c589e668f45a2ba312f3c3ced0e8b6bc272121f0e290f60c5"
+      "signerSha256": "515e2bc024d30fb8ecc28a7b8117add55ffd8366699d92a2ef0f38d9ed2503ed"
     }
   ],
   "pools": [
@@ -48,16 +47,7 @@
       "pool": "ironwood"
     }
   ],
-  "projectedPrefixDigest": "4cdacbe4c024a89f4d134c7b5e71347530fd7e7e59f7bec2ecd6d926b0166e10",
-  "roundDigest": "93a833f22303130a424448ff6f69b4865a8025d5d6b8031a3d33b2326600973a",
-  "roundIndex": 1,
+  "requestDigest": "d2fb31fa0ca89560fee5ed4f5d24edf421b61c7ff501df0ba3cd04dc7452f80e",
   "totalLeavingZat": 85000,
-  "verifiedIntermediates": [
-    {
-      "actionIndex": 0,
-      "parentOrdinal": 0,
-      "pool": "transparent",
-      "valueZat": 85000
-    }
-  ]
+  "verifiedIntermediates": []
 }

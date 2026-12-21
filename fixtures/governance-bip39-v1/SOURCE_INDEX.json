@@ -8,9 +8,9 @@
   "context_hash_encoding": "UTF-8 JSON, sorted keys, separators comma and colon, no newline",
   "file_count": 40,
   "files": {
-    "mainnet-1-notes/account-export.cbor": {
-      "bytes": 589,
-      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+    "mainnet-1-notes/account-export.pb": {
+      "bytes": 583,
+      "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
     },
     "mainnet-1-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -21,12 +21,12 @@
       "sha256": "0ff659f7d6c9a485c7eaf2bedc1708f478eeaf21b4c61e50c922a9f1454ce231"
     },
     "mainnet-1-notes/manifest.json": {
-      "bytes": 9269,
-      "sha256": "88690cf5c21aa424ae12c6884644d4a312cdbf65bf009e71579efa00ecf2e060"
+      "bytes": 9254,
+      "sha256": "6c8983fbc3ac518cd07bb5ad373e1c78f52487eb55a389c2a418e36fd337da28"
     },
-    "mainnet-10-notes/account-export.cbor": {
-      "bytes": 589,
-      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+    "mainnet-10-notes/account-export.pb": {
+      "bytes": 583,
+      "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
     },
     "mainnet-10-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -45,12 +45,12 @@
       "sha256": "1c0e6b99854a7ae3e3d6fd2aa8b7b875ec2c720f00d2936919d4d7882633f3d2"
     },
     "mainnet-10-notes/manifest.json": {
-      "bytes": 14346,
-      "sha256": "7a946bbae1631528ab82b57da7e6f0c5b0822330bc919705577faecd458ab5da"
+      "bytes": 14331,
+      "sha256": "dcf3180fd4061feaba4531179dbafbc7369336585b2275c9c3c10cc6986d8642"
     },
-    "mainnet-5-notes/account-export.cbor": {
-      "bytes": 589,
-      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+    "mainnet-5-notes/account-export.pb": {
+      "bytes": 583,
+      "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
     },
     "mainnet-5-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -61,12 +61,12 @@
       "sha256": "e162cd3ca2f1629d1ccbabd64e7a6a92d95e3136e0ecb7f4d6724e128c0e368a"
     },
     "mainnet-5-notes/manifest.json": {
-      "bytes": 9415,
-      "sha256": "a72264e7e8a69372c79062ac757eae51050eb52b735999fe47b3b9133b1cef91"
+      "bytes": 9400,
+      "sha256": "0ea9a6d2d5ffb7e799f9defa8bc74339691cc61b64296dd164131d5d2355e5cb"
     },
-    "mainnet-6-notes/account-export.cbor": {
-      "bytes": 589,
-      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+    "mainnet-6-notes/account-export.pb": {
+      "bytes": 583,
+      "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
     },
     "mainnet-6-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -85,12 +85,12 @@
       "sha256": "b4d476353a3c5583369205e897c5c72c44278f047b11b6efed7edf7940c83276"
     },
     "mainnet-6-notes/manifest.json": {
-      "bytes": 14193,
-      "sha256": "b93b7e303749dc264ce73426e64fe811340eb7c205ec1b7d239c13fb73823bbb"
+      "bytes": 14178,
+      "sha256": "d03f6e22423b7cc5adbcce715c2a69b21b6396680d15b04a496c9d9f053fc477"
     },
-    "testnet-1-notes/account-export.cbor": {
-      "bytes": 593,
-      "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    "testnet-1-notes/account-export.pb": {
+      "bytes": 587,
+      "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     },
     "testnet-1-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -101,12 +101,12 @@
       "sha256": "f9c152e36ef4df78603b631826b43acc78ce305ddc78a9c64b3682132b583bac"
     },
     "testnet-1-notes/manifest.json": {
-      "bytes": 9271,
-      "sha256": "d85cce19151e0ddd69741a6e6bcaab34316a29ef1c41106aa149bb0297fcef68"
+      "bytes": 9256,
+      "sha256": "70f8ff322b24d3e1f49d14b6675a119f883c2d2111cc0002027855c94318f646"
     },
-    "testnet-10-notes/account-export.cbor": {
-      "bytes": 593,
-      "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    "testnet-10-notes/account-export.pb": {
+      "bytes": 587,
+      "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     },
     "testnet-10-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -125,12 +125,12 @@
       "sha256": "77a90b11a68dcc6f5544cb960bfeea1cc3e26b24e64ddd3a67e5b36997447d07"
     },
     "testnet-10-notes/manifest.json": {
-      "bytes": 14348,
-      "sha256": "20a87045c1f293b08150a681182c040bb6e7f7ef3fecaa04a2d716d3fa5db6cb"
+      "bytes": 14333,
+      "sha256": "2aad3244f0f391bff93265ae397635c98a568924ea8e5331e214338f1488ad65"
     },
-    "testnet-5-notes/account-export.cbor": {
-      "bytes": 593,
-      "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    "testnet-5-notes/account-export.pb": {
+      "bytes": 587,
+      "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     },
     "testnet-5-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -141,12 +141,12 @@
       "sha256": "1a01022d2239be90c2a4660abc0d608a99f62d3eb1809f296ef25d8767053e79"
     },
     "testnet-5-notes/manifest.json": {
-      "bytes": 9417,
-      "sha256": "704232c26a85ad52f7cd703e73fd59913713ed96c9a949f7ef2f64dadd8fbe6b"
+      "bytes": 9402,
+      "sha256": "c51b00cac468926391b3b28eeabefb2d5eaa0e9f82bd4802113e7f7dec7a935a"
     },
-    "testnet-6-notes/account-export.cbor": {
-      "bytes": 593,
-      "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    "testnet-6-notes/account-export.pb": {
+      "bytes": 587,
+      "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     },
     "testnet-6-notes/bundle-0-reference-signature.bin": {
       "bytes": 64,
@@ -165,8 +165,8 @@
       "sha256": "a9bd017e0366965678dd94df54de8a6dd6864d550bdf21399546c7568d67cc63"
     },
     "testnet-6-notes/manifest.json": {
-      "bytes": 14195,
-      "sha256": "402a0b06afb8addf86374ed93befa3c5eeb74287895892c420e458b52d1ac3a0"
+      "bytes": 14180,
+      "sha256": "b2830e0a9de141928491d39c0a813ba6a9e432c5dda068c2e6a2b5410a7ec9af"
     }
   },
   "indexed_artifact_count": 32,
@@ -177,10 +177,10 @@
   },
   "scenarios": [
     {
-      "account_commitment_hex": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+      "account_commitment_hex": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
       "account_export": {
-        "bytes": 589,
-        "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+        "bytes": 583,
+        "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
       },
       "account_uuid": "c05721c9-2281-486c-9434-35583079a6d0",
       "bundles": [
@@ -220,10 +220,10 @@
       "snapshot_height": 3428243
     },
     {
-      "account_commitment_hex": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+      "account_commitment_hex": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
       "account_export": {
-        "bytes": 589,
-        "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+        "bytes": 583,
+        "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
       },
       "account_uuid": "d43ea900-657e-481c-a093-b51a5a0d4ab9",
       "bundles": [
@@ -276,10 +276,10 @@
       "snapshot_height": 3428243
     },
     {
-      "account_commitment_hex": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+      "account_commitment_hex": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
       "account_export": {
-        "bytes": 589,
-        "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+        "bytes": 583,
+        "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
       },
       "account_uuid": "d70fa02f-1c2e-415c-9901-04222cd7a41c",
       "bundles": [
@@ -314,10 +314,10 @@
       "snapshot_height": 3428243
     },
     {
-      "account_commitment_hex": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+      "account_commitment_hex": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
       "account_export": {
-        "bytes": 589,
-        "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+        "bytes": 583,
+        "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
       },
       "account_uuid": "000799a0-0bdc-46bb-94bc-1ae72581ff19",
       "bundles": [
@@ -375,10 +375,10 @@
       "snapshot_height": 3428243
     },
     {
-      "account_commitment_hex": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+      "account_commitment_hex": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
       "account_export": {
-        "bytes": 593,
-        "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "bytes": 587,
+        "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
       },
       "account_uuid": "4ce35065-9a8e-4703-821a-9a4155e00e9a",
       "bundles": [
@@ -418,10 +418,10 @@
       "snapshot_height": 4134100
     },
     {
-      "account_commitment_hex": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+      "account_commitment_hex": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
       "account_export": {
-        "bytes": 593,
-        "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "bytes": 587,
+        "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
       },
       "account_uuid": "0753d4a1-80c5-40e2-a58a-b94ef3893dc7",
       "bundles": [
@@ -474,10 +474,10 @@
       "snapshot_height": 4134100
     },
     {
-      "account_commitment_hex": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+      "account_commitment_hex": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
       "account_export": {
-        "bytes": 593,
-        "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "bytes": 587,
+        "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
       },
       "account_uuid": "7144fc37-8351-4c45-8f0b-7bf0c2bbb1d3",
       "bundles": [
@@ -512,10 +512,10 @@
       "snapshot_height": 4134100
     },
     {
-      "account_commitment_hex": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+      "account_commitment_hex": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
       "account_export": {
-        "bytes": 593,
-        "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "bytes": 587,
+        "sha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
       },
       "account_uuid": "f24388cf-557c-4c6d-8f2c-ec6bf5656725",
       "bundles": [

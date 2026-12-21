@@ -25,13 +25,13 @@
       "bytes": 15150,
       "sha256": "99d668c1dfd128de972491f6f11a01677f1edaa8083053e6aaf37b3bbcb588ae"
     },
-    "immediate-migration-1-inputs/request.cbor": {
-      "bytes": 2604,
-      "sha256": "336968b3c5681455d8d0c4ac9cdcc6490c0b712632c8368abb9e8f0da101920e"
+    "immediate-migration-1-inputs/request.pb": {
+      "bytes": 2596,
+      "sha256": "438fbe09525ce0369b5fde495b09208e506c004453169856d3adf05937987d82"
     },
     "immediate-migration-1-inputs/manifest.json": {
-      "bytes": 2172,
-      "sha256": "6d4080131d63539e06388ec067ad7c8c8dc9018000c98e314ee383f7def3af61"
+      "bytes": 2171,
+      "sha256": "e880949235fc3409589310ffc3f4076880f9709a483400c9cbcb6fc8f6cd0bdb"
     },
     "immediate-migration-1-inputs/proven.pczt": {
       "bytes": 19313,
@@ -53,13 +53,13 @@
       "bytes": 59334,
       "sha256": "0146c0cb2f5db478827e71044992a9439b43ca302622c6cfb7b1676c5b102927"
     },
-    "immediate-migration-16-inputs/request.cbor": {
-      "bytes": 19652,
-      "sha256": "5ac95585a137826c61b72bc04358a05ec6419b5a13135cbc54b323d3c3db53ce"
+    "immediate-migration-16-inputs/request.pb": {
+      "bytes": 19646,
+      "sha256": "d294975b74bd6dec731a58ddfd9c0649566f07eefb12c498895da7fba3d0cd93"
     },
     "immediate-migration-16-inputs/manifest.json": {
-      "bytes": 2183,
-      "sha256": "d12fe96045410499250c91568ef2a9b261a9d3883c5cf480897c5d9019d0a19e"
+      "bytes": 2182,
+      "sha256": "6040e63d235e73c9fb43321b06f0d4d0581cc1882a81e79967b79f8617867431"
     },
     "immediate-migration-16-inputs/proven.pczt": {
       "bytes": 82831,
@@ -81,13 +81,13 @@
       "bytes": 62490,
       "sha256": "e72a8e78887de5c484ff689f9aa61fc678f5fc93c8d0d8b0846a03fe042f7498"
     },
-    "immediate-migration-17-inputs/request.cbor": {
-      "bytes": 20829,
-      "sha256": "af33859540b6a9b3bd28ed626de483a25e3135bde6b0be0258bbed66ed18997c"
+    "immediate-migration-17-inputs/request.pb": {
+      "bytes": 20823,
+      "sha256": "ce1409b983c29ee628589f44adfaaf628297af2a4edf9b9a012519b5456ed91a"
     },
     "immediate-migration-17-inputs/manifest.json": {
-      "bytes": 2183,
-      "sha256": "145e75ca0812593b2716ba84dc24e420742da326711444fb629477c6f9c1f02d"
+      "bytes": 2182,
+      "sha256": "4fa62a664e67df58ad1884a0d5974629b1060863cf884c05e91d258c45190bf4"
     },
     "immediate-migration-17-inputs/proven.pczt": {
       "bytes": 87369,
@@ -109,13 +109,9 @@
       "bytes": 9166,
       "sha256": "bc0122bbdb889bb1d4c8f514a34dd319eff35b9a14794e6c99d6d58d0aa00bab"
     },
-    "maximum-no-change/legacy-request.cbor": {
-      "bytes": 1470,
-      "sha256": "443a894ef3ef12252fd7e3c2d1deb3f58633819a42f66dc33f8e52c685868f1f"
-    },
     "maximum-no-change/manifest.json": {
-      "bytes": 2234,
-      "sha256": "a817b6d32e2bdf10d4d03c3ad3ac2bdf9364650e095759da2a34af52aaa5ae70"
+      "bytes": 1992,
+      "sha256": "6c7281a0013c14453a04120431f73e5dd2c95b971c743cc1aa66572cedd5bfee"
     },
     "maximum-no-change/proven.pczt": {
       "bytes": 12162,
@@ -137,13 +133,9 @@
       "bytes": 18634,
       "sha256": "29d7cf1c52cc5385f7be93f7f5771451ef7106951312e45d3cb44997b9135606"
     },
-    "ordinary-four-change/legacy-request.cbor": {
-      "bytes": 3317,
-      "sha256": "ea8230bbe657e6aaed3d29c7edc11ef238c2ddd7042ea39b087da9bd16eeab07"
-    },
     "ordinary-four-change/manifest.json": {
-      "bytes": 2231,
-      "sha256": "1ba3f415cb20aa63d35baf459098f1ad5d8e6f9c05db0cee9555964802459960"
+      "bytes": 1989,
+      "sha256": "78063a1ba3426f76c2d00d8ae188f53958baffe510eaf60a072b15b6ead96058"
     },
     "ordinary-four-change/proven.pczt": {
       "bytes": 26047,
@@ -165,13 +157,9 @@
       "bytes": 12322,
       "sha256": "a7021ca86e81bb5d3d74c37e2972d1a9bc6bcf5be6b7187dec6f766890684596"
     },
-    "ordinary-multi-input/legacy-request.cbor": {
-      "bytes": 2055,
-      "sha256": "9f39c8c8651f466e708d417150099e40d3def1a73184ab2e379a355d8033942b"
-    },
     "ordinary-multi-input/manifest.json": {
-      "bytes": 2230,
-      "sha256": "d23c1b0762ef1790f4023b60671a3d9f208025adef407fa1add1ba5738044456"
+      "bytes": 1988,
+      "sha256": "6aa3d79dc9545503f87655e09b6a194eb8a043e96c64d0baaab7aa62edb2f1e4"
     },
     "ordinary-multi-input/proven.pczt": {
       "bytes": 16735,
@@ -193,13 +181,9 @@
       "bytes": 9166,
       "sha256": "cc483d3095105cc6d77acef8d63e5a59113f54078061b95c9f303aa24506a156"
     },
-    "ordinary-positive-change/legacy-request.cbor": {
-      "bytes": 1472,
-      "sha256": "56be47565910a11e6434c691fc2b8c1bc175e35d9abf383156619eea99b62d2b"
-    },
     "ordinary-positive-change/manifest.json": {
-      "bytes": 2233,
-      "sha256": "176780ecf79ae12060f6c75790d0fe23cc7ca3be2d128ff99472c3d7d340c1ba"
+      "bytes": 1991,
+      "sha256": "a7a8334aa4533d7f4a51833d286aaf2887d3a25188271dfaf7a11f4adf0be8a3"
     },
     "ordinary-positive-change/proven.pczt": {
       "bytes": 12214,
@@ -221,13 +205,9 @@
       "bytes": 18634,
       "sha256": "e59cb945fb1c674b72e4a306171d4dc46d251e8da783ac3c2059d1286fb0c513"
     },
-    "ordinary-self-payment/legacy-request.cbor": {
-      "bytes": 3317,
-      "sha256": "c16afcb41152e871d72e77863c5585f89e9529b3195ad5d429983d136c6d7884"
-    },
     "ordinary-self-payment/manifest.json": {
-      "bytes": 2258,
-      "sha256": "e0692397323f81ac573cb14c17299c44bbc0434c0d6df001110a64c979c06688"
+      "bytes": 2016,
+      "sha256": "c31efd58335e82168923445788c94da53b2e103958fb4a1d6ad920bc4be03b56"
     },
     "ordinary-self-payment/proven.pczt": {
       "bytes": 26047,
@@ -249,13 +229,9 @@
       "bytes": 9166,
       "sha256": "62ea50916e73119101f03d64f12b1d5ef858097bf256820db6a7ea1e6d380014"
     },
-    "ordinary-zero-change/legacy-request.cbor": {
-      "bytes": 1471,
-      "sha256": "3e5d45510453279a51d3f7309ffe1c11cf413d488a680c90d00ffd7a6fe8c76a"
-    },
     "ordinary-zero-change/manifest.json": {
-      "bytes": 2229,
-      "sha256": "fb991495402d15e30952d1e9a1588f325e069f4f7cea517e67d3aa5793fb9ad8"
+      "bytes": 1987,
+      "sha256": "20ca9e6bc746befed2e65030722913bbe9df8d979f2d0d9c26f44b851833532d"
     },
     "ordinary-zero-change/proven.pczt": {
       "bytes": 12213,
@@ -277,13 +253,9 @@
       "bytes": 53350,
       "sha256": "2891d1cab594773d004d362c8fe387f15dd75b10af44b0474a026f3eb9e9ec6a"
     },
-    "preparation-consolidation-0/legacy-request.cbor": {
-      "bytes": 18403,
-      "sha256": "6fe2b0217a30247a8cc44881e52bbdbccc0e34c09f30801c189cb09e22239f3d"
-    },
     "preparation-consolidation-0/manifest.json": {
-      "bytes": 2580,
-      "sha256": "31b0ed23fc0249c5b00b2a947685d8eb8943f5fce64c8ba8327bd09731604f69"
+      "bytes": 2336,
+      "sha256": "1d1aa6eef83f9b651b9138b3fb165cd19776b6338341c6f9e4e68f72a4b347a5"
     },
     "preparation-consolidation-0/proven.pczt": {
       "bytes": 75518,
@@ -301,13 +273,9 @@
       "bytes": 36680,
       "sha256": "4860b681cb645044b5f289fb28b96be842ad772d17647c57f75efd62e5c83ede"
     },
-    "preparation-consolidation-1/legacy-request.cbor": {
-      "bytes": 9871,
-      "sha256": "6daf5b9211ce30afa3adbbf147c02042259c782d5fd359ed7ee3a30208bab080"
-    },
     "preparation-consolidation-1/manifest.json": {
-      "bytes": 2422,
-      "sha256": "7fe8a92cc27c0edaa3ebc20327ef557b02f0bb4714e539317eb2e25d848ae519"
+      "bytes": 2179,
+      "sha256": "93deeb89ed170c971304da46d0f94a0c1bbc64531628e9cc2121cb8f022bf43e"
     },
     "preparation-consolidation-1/resolved-signer.pczt": {
       "bytes": 20080,
@@ -318,12 +286,12 @@
       "sha256": "a5f81b9bef0651d59e3d16c56a231ba98d43a90e55e63f372c18d0a3acab1730"
     },
     "preparation-consolidation-graph.json": {
-      "bytes": 8507,
-      "sha256": "36dca291bf129ab01526e4c0a38a2699a569edd83774d095520c2421c25b8c8d"
+      "bytes": 7668,
+      "sha256": "6c3f848a883555c48b70572173df5cbb38fdcb7d1e078f839a8debf79e51578e"
     },
     "preparation-direct-canonical-graph.json": {
-      "bytes": 3003,
-      "sha256": "f726a27a0731d32a0f455531e8bd4cc03066decb57d31863d385d235bb4af8c7"
+      "bytes": 2725,
+      "sha256": "f3a4106d2f40da71b9afd3f1ec07b70da2f05e5d268c04ddfef1923af4167efe"
     },
     "preparation-fanout-0/base.pczt": {
       "bytes": 36499,
@@ -333,13 +301,9 @@
       "bytes": 53350,
       "sha256": "4d36013a82a3d88c9f347765a67814bdd2018f4424ad34192f7fb61c703b4df5"
     },
-    "preparation-fanout-0/legacy-request.cbor": {
-      "bytes": 10284,
-      "sha256": "196b5edb7ed6200d35d9abcb2d24be893de835bae8e1c96bd6b38acc180f7e22"
-    },
     "preparation-fanout-0/manifest.json": {
-      "bytes": 2573,
-      "sha256": "4c4b6d30c0402f5f90afbdd81b5ec2da30ae1c1efe95287fa0d55d713bfd6e0d"
+      "bytes": 2329,
+      "sha256": "ab654ca48b63940ebffbfd680f0a96183d821d078cb618597860f67de40ef533"
     },
     "preparation-fanout-0/proven.pczt": {
       "bytes": 75574,
@@ -354,8 +318,8 @@
       "sha256": "0314e939a6979eb3f16fab1e0405b339a96ba11c5f63d9b88972518036b11359"
     },
     "preparation-fanout-graph.json": {
-      "bytes": 38687,
-      "sha256": "1c501c698c3b925621a4f65049975e9c17143bf118092342ef1528e33264afbc"
+      "bytes": 34501,
+      "sha256": "c2c5bfca0416740415c0e00de31fa02390ff19b013a65b841c1dae8710515061"
     },
     "preparation-multi-stage-0/base.pczt": {
       "bytes": 36642,
@@ -365,13 +329,9 @@
       "bytes": 53350,
       "sha256": "59ccea4610da7bf711ae554cf5f5167fbc3d26e1bb97365e044454b525044afb"
     },
-    "preparation-multi-stage-0/legacy-request.cbor": {
-      "bytes": 10418,
-      "sha256": "a5b306a8e3f8e2cd1765569f5e52c04f38898c48e610a7e344121a2f3c066ca7"
-    },
     "preparation-multi-stage-0/manifest.json": {
-      "bytes": 2575,
-      "sha256": "78c3c45d2d91d525aaad04325ae66fe10ce1d7be6c510541550a2df545b2308a"
+      "bytes": 2331,
+      "sha256": "c03f4467aa69ab7ea78399c30d67ad19fbf50971fa97673f7fcf9c5b089db802"
     },
     "preparation-multi-stage-0/proven.pczt": {
       "bytes": 75717,
@@ -389,13 +349,9 @@
       "bytes": 36514,
       "sha256": "53611fb48cd6ac2b88c4f10892ed9fcf134025aded6c3745367e7cda711f0ce5"
     },
-    "preparation-multi-stage-1/legacy-request.cbor": {
-      "bytes": 9716,
-      "sha256": "22702b3add583545c01d9c2f353a416508a33ca3aa77a61e19a754614354433e"
-    },
     "preparation-multi-stage-1/manifest.json": {
-      "bytes": 2423,
-      "sha256": "69e1464fc701bed2f33de3c8b5ba7fa80545d9361a2c1515464d7c722d7f2903"
+      "bytes": 2180,
+      "sha256": "aad0f9d8bd578101817a2e7626aacdb95679244558b8144525be1c618008f014"
     },
     "preparation-multi-stage-1/resolved-signer.pczt": {
       "bytes": 19913,
@@ -409,13 +365,9 @@
       "bytes": 36513,
       "sha256": "0e9f7fe2bc7ce6b837513a0ff1869000e6f80d81f572714d8b656224b457f154"
     },
-    "preparation-multi-stage-2/legacy-request.cbor": {
-      "bytes": 9716,
-      "sha256": "e4e337885fc6145bb8b13a3c7472d40f6e339e6bdca58b937a7679848e89e709"
-    },
     "preparation-multi-stage-2/manifest.json": {
-      "bytes": 2423,
-      "sha256": "f023883816bb8b4b728848acb935b33ebe2511aa73cf12083968bb206576d2ed"
+      "bytes": 2180,
+      "sha256": "0c4829ddf5e4543c1f5463aafeed25ae2b936059e39340200f1706c2eea63fa2"
     },
     "preparation-multi-stage-2/resolved-signer.pczt": {
       "bytes": 19913,
@@ -429,13 +381,9 @@
       "bytes": 36514,
       "sha256": "91b8ee56961e0729653f8918ba32b687336e8a1410ba168c7cf05ccd092e4acf"
     },
-    "preparation-multi-stage-3/legacy-request.cbor": {
-      "bytes": 9716,
-      "sha256": "d96ab0c97ed28da5782380c8ce38b0010af8637872fe4a4bf1a1e9cdb9dd39d2"
-    },
     "preparation-multi-stage-3/manifest.json": {
-      "bytes": 2423,
-      "sha256": "f8813ff802ea95299c2ab982c3b6b0493429c91a2551653f6d697a957e205fc1"
+      "bytes": 2180,
+      "sha256": "c6b8b5e59ea5878935869d5154427505fc7aa6a807dd6e87f9631ffc783177f7"
     },
     "preparation-multi-stage-3/resolved-signer.pczt": {
       "bytes": 19913,
@@ -449,13 +397,9 @@
       "bytes": 36514,
       "sha256": "f35415d2526310caa37707528eae494e5e6b3426b7a5eff570e94592fe2bc4c7"
     },
-    "preparation-multi-stage-4/legacy-request.cbor": {
-      "bytes": 9716,
-      "sha256": "f6e27a46214aa01dbf49b4d25ae82aa52b0c2f811bf98951916dc19d4f9a737d"
-    },
     "preparation-multi-stage-4/manifest.json": {
-      "bytes": 2423,
-      "sha256": "d33d8651846563904db5b040dbe14ce2f522e420ad17263e6bb8f6cec8f12217"
+      "bytes": 2180,
+      "sha256": "f16221de1c667f882183bb5b0a594a5ba40e592704a0113142595d612bb85e2b"
     },
     "preparation-multi-stage-4/resolved-signer.pczt": {
       "bytes": 19913,
@@ -466,20 +410,16 @@
       "sha256": "c49d5b10be7d3666a63f49b42414474cb72c47e1c152729649e2c63743550cc5"
     },
     "preparation-multi-stage-graph.json": {
-      "bytes": 155872,
-      "sha256": "1bd9cd4353932bd27ef80fa02276ac981338352b4fcc99caa16866497b11061f"
+      "bytes": 138848,
+      "sha256": "32aa472554a7afce535a1b25208e9e00e98438dba552d6b66a0dd75dde087aa5"
     },
     "scheduled-child-consolidation-0/base.pczt": {
       "bytes": 7053,
       "sha256": "ca9cd75e9b0170b4f82fec1ad66d24f2cbd370079a14fc5f6ca4be4af9f23da1"
     },
-    "scheduled-child-consolidation-0/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "028a8881941d12de7a3f319efd12bcaf290670b5b5fea0e949928eae7ba1755e"
-    },
     "scheduled-child-consolidation-0/manifest.json": {
-      "bytes": 2313,
-      "sha256": "993a88cf21ae00d5c3aabbbbc4b67e79508150ea104f3798778b40b6e13c356d"
+      "bytes": 2071,
+      "sha256": "107ad546938128a70482a443f28079175d3eb0081e317f7c3a2333011813c9cd"
     },
     "scheduled-child-consolidation-0/resolved-signer.pczt": {
       "bytes": 3805,
@@ -497,13 +437,9 @@
       "bytes": 15150,
       "sha256": "639f7528bb8a2167653ad6703fd1eb89bcc6ce947632b544b4568db5e4503987"
     },
-    "scheduled-child-consolidation-0-after-anchor-update/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "028a8881941d12de7a3f319efd12bcaf290670b5b5fea0e949928eae7ba1755e"
-    },
     "scheduled-child-consolidation-0-after-anchor-update/manifest.json": {
-      "bytes": 2719,
-      "sha256": "608c1ad5c5222dd29521def9a1d81bdacd519bc379e05d7bd9b769478d6f9335"
+      "bytes": 2477,
+      "sha256": "9e6f188a8cf602b035405d2ec111fe20fd65d7e3d291a39399d381d9650b5a21"
     },
     "scheduled-child-consolidation-0-after-anchor-update/proven.pczt": {
       "bytes": 19313,
@@ -521,13 +457,9 @@
       "bytes": 7053,
       "sha256": "c1bf5f09d914a910ffcf87ab9b407714db00becf7fd582a9bc7d944e167619c6"
     },
-    "scheduled-child-direct-canonical-0/legacy-request.cbor": {
-      "bytes": 2561,
-      "sha256": "e30572e5ee8e94f74b5909f54dc367f1952c0a05231853a0d537dc140a57346a"
-    },
     "scheduled-child-direct-canonical-0/manifest.json": {
-      "bytes": 2315,
-      "sha256": "d620ca6bfe0f90fcea48fcac8cabbb35c9b0a388f8a21a2242b666c2e4759965"
+      "bytes": 2073,
+      "sha256": "3171d598068c6d17973a91205e1bf923f0660c1f0ecdac8905cf9db5e6e58907"
     },
     "scheduled-child-direct-canonical-0/resolved-signer.pczt": {
       "bytes": 3805,
@@ -545,13 +477,9 @@
       "bytes": 15150,
       "sha256": "b79ba3be6c329efc6a91b1a541bd9671a83c02b68f5572738f766e2f7437c5bf"
     },
-    "scheduled-child-direct-canonical-0-after-anchor-update/legacy-request.cbor": {
-      "bytes": 2561,
-      "sha256": "e30572e5ee8e94f74b5909f54dc367f1952c0a05231853a0d537dc140a57346a"
-    },
     "scheduled-child-direct-canonical-0-after-anchor-update/manifest.json": {
-      "bytes": 2724,
-      "sha256": "4fa861da9986c9cea8ace1698ab7599dd18f913c351abab94951bea78efd8e1c"
+      "bytes": 2482,
+      "sha256": "f619fddea70eebbd5e06e00a7a10328dd1882c691c285c217f35e18c930693c4"
     },
     "scheduled-child-direct-canonical-0-after-anchor-update/proven.pczt": {
       "bytes": 19313,
@@ -569,13 +497,9 @@
       "bytes": 7053,
       "sha256": "0509becbb762771c68a19432431f40a2185b4029c501ca8843725daa20124651"
     },
-    "scheduled-child-fanout-0/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "62778f0895d7300d4da968af34c0ff85657fa606554a712a9accd36998887248"
-    },
     "scheduled-child-fanout-0/manifest.json": {
-      "bytes": 2305,
-      "sha256": "6cba847656b61b521dc7a66c4a4ac128b49d4d3ec105746da1fac3b3b66f469d"
+      "bytes": 2063,
+      "sha256": "1cbe2c4c1e580da8f30b7019673b2935e2a35e1e8b17c9b05b950121284cdb76"
     },
     "scheduled-child-fanout-0/resolved-signer.pczt": {
       "bytes": 3805,
@@ -593,13 +517,9 @@
       "bytes": 15150,
       "sha256": "69bff8078fab2047863bec05c8fe907ebab431dcf209b5243c9f61e4080af5ef"
     },
-    "scheduled-child-fanout-0-after-anchor-update/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "62778f0895d7300d4da968af34c0ff85657fa606554a712a9accd36998887248"
-    },
     "scheduled-child-fanout-0-after-anchor-update/manifest.json": {
-      "bytes": 2704,
-      "sha256": "6263024e107b7d6623bc7c68d0dabf434cfe7f0767d78cc950b8fed45516e172"
+      "bytes": 2462,
+      "sha256": "8213ed5734a4c9ab4d630eb0db996afe2d01f140be961231b8e50ea45c792257"
     },
     "scheduled-child-fanout-0-after-anchor-update/proven.pczt": {
       "bytes": 19313,
@@ -617,13 +537,9 @@
       "bytes": 7053,
       "sha256": "6fe5cb294e592c90fa126e5bb29d6634898485d7c46532e759449fb6c79ad7ed"
     },
-    "scheduled-child-fanout-1/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "adb5e5f08cb1be111f5224cf4e1837aa17e65a0650bd6b114f93945b0f6cd4bd"
-    },
     "scheduled-child-fanout-1/manifest.json": {
-      "bytes": 2306,
-      "sha256": "e62a9eacdf39185ceade20d0cff1af26cece5ea2687bee4445db00232f270d1e"
+      "bytes": 2064,
+      "sha256": "f8c2fb21fc12c4d2486fafae0eb7eb38ffcee61162fbd6915a447c96546fb8f0"
     },
     "scheduled-child-fanout-1/resolved-signer.pczt": {
       "bytes": 3805,
@@ -637,13 +553,9 @@
       "bytes": 7053,
       "sha256": "a2351bd300c542e9a262e807527807163749177a4a2973d0e971af7d2d5e6775"
     },
-    "scheduled-child-fanout-10/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "e3c8c5a2e82fc7f5930bfbe12dfd6b8a484185aaba1f76349118af472dd7ac43"
-    },
     "scheduled-child-fanout-10/manifest.json": {
-      "bytes": 2308,
-      "sha256": "0f6f95548ae4910e45559e976f563b9f3f5e7cd33337de5c84c0468cca0415d1"
+      "bytes": 2066,
+      "sha256": "5811ea4adf0153b47d3fc24668e62187616f19a10758bbf3ba9afd4d99f68dff"
     },
     "scheduled-child-fanout-10/resolved-signer.pczt": {
       "bytes": 3805,
@@ -657,13 +569,9 @@
       "bytes": 7053,
       "sha256": "d0e726263b2b9600406474cf0ff471cd211cfb857687a9019b3f429f021f929e"
     },
-    "scheduled-child-fanout-11/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "61552428ad1f4e53c74855e783bd6c2c3b59a594858b9af36c79147d7c406ade"
-    },
     "scheduled-child-fanout-11/manifest.json": {
-      "bytes": 2308,
-      "sha256": "9dc57088b76076c97c2156955b86ded67a23ab8309f22d5dc9ae103232b791da"
+      "bytes": 2066,
+      "sha256": "97ed736bea6291b03c68654ec4465873b63e654db9c774b9352652ca48f2c94a"
     },
     "scheduled-child-fanout-11/resolved-signer.pczt": {
       "bytes": 3805,
@@ -677,13 +585,9 @@
       "bytes": 7053,
       "sha256": "f2a924010a98e65bf89bb453b2f361ea256ea574dbe80d6a91067f04ae2a414e"
     },
-    "scheduled-child-fanout-12/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "26802d740676cf554fe36016ade30c7f789cee1f3d39e28a840280763915769f"
-    },
     "scheduled-child-fanout-12/manifest.json": {
-      "bytes": 2307,
-      "sha256": "fa01fe4c21c7a4af646e0173a50e48150b126687aa7bdf3a2a72afd743833dcd"
+      "bytes": 2065,
+      "sha256": "f5446cc96a69e9507d624fd049b0de7b802f120f716c5cbdb13aef043bee8263"
     },
     "scheduled-child-fanout-12/resolved-signer.pczt": {
       "bytes": 3805,
@@ -697,13 +601,9 @@
       "bytes": 7053,
       "sha256": "3a401412f9e14e5e303e2bff1f8190de9f24807ceec80b5f2cd4059a83e3c27c"
     },
-    "scheduled-child-fanout-13/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f8d5f917281523c76cfc03e82c74ac20d8a3789ef2a1de8bc42b40f8e28c3b2f"
-    },
     "scheduled-child-fanout-13/manifest.json": {
-      "bytes": 2307,
-      "sha256": "96d785bd0e35ae56c33deef240179a4457db75ef31d3e2fee00b856576a2adc8"
+      "bytes": 2065,
+      "sha256": "29ba10509f5e76dbc4cb5ba47f17f00d055c1590c1e3d80a1c959a3ad1519eec"
     },
     "scheduled-child-fanout-13/resolved-signer.pczt": {
       "bytes": 3805,
@@ -717,13 +617,9 @@
       "bytes": 7053,
       "sha256": "fc7f1c87f88af72b80533ff60a732b22b3b8fbc34fd3702d10028b977acab931"
     },
-    "scheduled-child-fanout-2/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "0dd5d4208e1a35b6fa66fcae4b7432911f9b56cf46b5fd7b8471147b0fbba4fb"
-    },
     "scheduled-child-fanout-2/manifest.json": {
-      "bytes": 2305,
-      "sha256": "aecc42a40b61cdf6cad6c6389459d769249addf097dfcba1fb720b1a71327502"
+      "bytes": 2063,
+      "sha256": "1ffd749032d5eccbb27630ece70c0b403370ceaf7b216029711cdce35cc75277"
     },
     "scheduled-child-fanout-2/resolved-signer.pczt": {
       "bytes": 3805,
@@ -737,13 +633,9 @@
       "bytes": 7053,
       "sha256": "c49cfa127ad22364384c746f52581de9159b46d4674fad576447b6345f18dfda"
     },
-    "scheduled-child-fanout-3/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "4deee3d7d3e96a658d31fef8bdde334d75f2328acf10392361e33c9db2f4b3cd"
-    },
     "scheduled-child-fanout-3/manifest.json": {
-      "bytes": 2306,
-      "sha256": "d8247c458f266068735ae41874bf0615e2d0bfa37015740b85d4b6bd7e781e73"
+      "bytes": 2064,
+      "sha256": "7a18a34d1dc39805ba6e878fa33d15e59bc1b50e770bc10680c7c87403ffc852"
     },
     "scheduled-child-fanout-3/resolved-signer.pczt": {
       "bytes": 3805,
@@ -757,13 +649,9 @@
       "bytes": 7053,
       "sha256": "9eb101576893bece97e5a21bba77925926351ea605bddab09903961e3fc4904f"
     },
-    "scheduled-child-fanout-4/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "b9148914a3121bdc2c1f1c6b3d356c34ae3b40688dfdc13db4758a151fcf63c1"
-    },
     "scheduled-child-fanout-4/manifest.json": {
-      "bytes": 2305,
-      "sha256": "ad3636a472e11c9847bb0855b7fb86c52c8e3a60e399a7f635fa08d76be2d002"
+      "bytes": 2063,
+      "sha256": "730029e6fe98d47db7d99c50baa3c439bf76b60861ff3b802bdfa906927fa921"
     },
     "scheduled-child-fanout-4/resolved-signer.pczt": {
       "bytes": 3805,
@@ -777,13 +665,9 @@
       "bytes": 7053,
       "sha256": "bd9c02fb4e0ebabec868f92661ac11ef17ddd61a86572045ac9df30267bb57c5"
     },
-    "scheduled-child-fanout-5/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "a3e43587fefd35468b44e72bb0dc36ab0f9244fcfe8464ee6045feba82dff447"
-    },
     "scheduled-child-fanout-5/manifest.json": {
-      "bytes": 2305,
-      "sha256": "c07b1a09f10eb7105bc43f956a96c022a4a69a4f8476d34190c6e8b85093634a"
+      "bytes": 2063,
+      "sha256": "163f4d72cfe793f0cd2fd8ae50c821beb6e7003f5edde6d44231eabcbc51d99a"
     },
     "scheduled-child-fanout-5/resolved-signer.pczt": {
       "bytes": 3805,
@@ -797,13 +681,9 @@
       "bytes": 7053,
       "sha256": "49081f693768c9358420ebf85ca289146a68d643ff7bbb8d8bd31f92c066aa3b"
     },
-    "scheduled-child-fanout-6/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "e42debc7c9f555d06b3baba6840ca6a777d4c831bbd04bb3c165a3908bb8fc4a"
-    },
     "scheduled-child-fanout-6/manifest.json": {
-      "bytes": 2305,
-      "sha256": "fea7e7857b806f60bbee0c3772437421b65494f26490e37f62d0388b3b8e2795"
+      "bytes": 2063,
+      "sha256": "ad10eafb4826f51ffe846a5ac3edda12da5a28ec2906a0db53674b11baa39200"
     },
     "scheduled-child-fanout-6/resolved-signer.pczt": {
       "bytes": 3805,
@@ -817,13 +697,9 @@
       "bytes": 7053,
       "sha256": "978b11e9d8e3e406c502c5cec971163b97c1cd5c91c1602a0efe506ea5641239"
     },
-    "scheduled-child-fanout-7/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "a55ea859290d2648931d75d08ad3f9d885571546c66fe84cc512d990a7ce192e"
-    },
     "scheduled-child-fanout-7/manifest.json": {
-      "bytes": 2305,
-      "sha256": "b67bd76d1b0137edfeacae4d7274167644e4ffbe46e97cfcd1ea643cf606dc55"
+      "bytes": 2063,
+      "sha256": "74a70b7ec40cdfe5d574ea054b280856212b192a0645c557ccec3a06a8bea8bb"
     },
     "scheduled-child-fanout-7/resolved-signer.pczt": {
       "bytes": 3805,
@@ -837,13 +713,9 @@
       "bytes": 7053,
       "sha256": "6042b4955e9753acc479dbc224a05384141cb587151dc14fd0f28f52e8900cbc"
     },
-    "scheduled-child-fanout-8/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "510c105b511db67d1bc09f1d03d20bb5255286f06fb85cf4fd8ea4560998a351"
-    },
     "scheduled-child-fanout-8/manifest.json": {
-      "bytes": 2305,
-      "sha256": "374bbfd371858ef657350504d6ed17f50014d70bd8e609c628bcdf09e6fb3664"
+      "bytes": 2063,
+      "sha256": "695e3ce424ce018b8d49cf3eb140c1ca19db0188ed6725bdae1915dfdd3a72d4"
     },
     "scheduled-child-fanout-8/resolved-signer.pczt": {
       "bytes": 3805,
@@ -857,13 +729,9 @@
       "bytes": 7053,
       "sha256": "ca38c66742857d131c2cbc1d9a604d008ea1003e549fce9e8146846ca0b7bdc5"
     },
-    "scheduled-child-fanout-9/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "c3f20ca1d0bedf7f102a62762f7229a5593aad67a7819d15c4e46e3e6c17cf5c"
-    },
     "scheduled-child-fanout-9/manifest.json": {
-      "bytes": 2305,
-      "sha256": "63d7e223ed2edbfd5383e72ee91c6011a63ea3dc1ad45480a5329b1710d28214"
+      "bytes": 2063,
+      "sha256": "6946c408261aa375315b53a06f1a22c48c450c44528d47a4913f16bd432cc645"
     },
     "scheduled-child-fanout-9/resolved-signer.pczt": {
       "bytes": 3805,
@@ -877,13 +745,9 @@
       "bytes": 7053,
       "sha256": "ebcc2afbae42ec694b7c13bb79a719c92f8e28140732bee178636fc9d67611da"
     },
-    "scheduled-child-multi-stage-0/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "976fa9005ecfc7f60aba340721c78e81001ee63b9394607f0cdc87c741311f88"
-    },
     "scheduled-child-multi-stage-0/manifest.json": {
-      "bytes": 2311,
-      "sha256": "c5bd8aa20462d1dfa541f5052ef4c238025c27cca76e3b07ee5ac4e0d6bc381c"
+      "bytes": 2069,
+      "sha256": "abc4fe8b91848aee574c1f71a2091783a2ea9bd2bc79433389b24b9e6ef72da8"
     },
     "scheduled-child-multi-stage-0/resolved-signer.pczt": {
       "bytes": 3805,
@@ -901,13 +765,9 @@
       "bytes": 15150,
       "sha256": "e65222232798e25aa461fe64ddf27a1bf74a87187da4295aebfad5b21b60a686"
     },
-    "scheduled-child-multi-stage-0-after-anchor-update/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "976fa9005ecfc7f60aba340721c78e81001ee63b9394607f0cdc87c741311f88"
-    },
     "scheduled-child-multi-stage-0-after-anchor-update/manifest.json": {
-      "bytes": 2715,
-      "sha256": "7062227fc165fdcc0287047d82e21032b36a1f19e4e7f2ca1ef2e62a743cb885"
+      "bytes": 2473,
+      "sha256": "c203fb2066d6d75c4909e3209e1a1094241296859ece5ed2976947b5bcd84109"
     },
     "scheduled-child-multi-stage-0-after-anchor-update/proven.pczt": {
       "bytes": 19313,
@@ -925,13 +785,9 @@
       "bytes": 7053,
       "sha256": "c2c9b1292ea4306e60f806687a7b32a50505efe43331370d1bbbd9359c7ae727"
     },
-    "scheduled-child-multi-stage-1/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "5c58dae68d5908352381080c7c3e76190d65152adf1d9957998f720529685338"
-    },
     "scheduled-child-multi-stage-1/manifest.json": {
-      "bytes": 2311,
-      "sha256": "597de80b1c42123b9926b01ec79ad35dfeb314e747b3376339e352bbcfb67be4"
+      "bytes": 2069,
+      "sha256": "c7f867a5aa679d234b6ac9d2b7c5ff1e28ea1d8f017428d5f6c28113e4a2d749"
     },
     "scheduled-child-multi-stage-1/resolved-signer.pczt": {
       "bytes": 3805,
@@ -945,13 +801,9 @@
       "bytes": 7053,
       "sha256": "e30d66dc1b964640598ef3799443a11ac2d5dd1d06e18983b9703b8b09203138"
     },
-    "scheduled-child-multi-stage-10/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "17027cd54e28e81200ebaeac447902d27777a478ce2c2c1e6df2903731a08b64"
-    },
     "scheduled-child-multi-stage-10/manifest.json": {
-      "bytes": 2312,
-      "sha256": "994197e7442569a8cb0d4bcd2819e5db843eecaf864a55b031b820521249f479"
+      "bytes": 2070,
+      "sha256": "d8be49e53116efdaa436819862e6e9d7feb798174cb0dbac2649beb9a0ae7687"
     },
     "scheduled-child-multi-stage-10/resolved-signer.pczt": {
       "bytes": 3805,
@@ -965,13 +817,9 @@
       "bytes": 7053,
       "sha256": "fa81c9207daebf20aae32d1930868683781541d8246eda8ab87cca53635a8436"
     },
-    "scheduled-child-multi-stage-11/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "b9cb3661a2c55f99ff13a44da1175650de77cadc8629be63925b7a908427b9ca"
-    },
     "scheduled-child-multi-stage-11/manifest.json": {
-      "bytes": 2313,
-      "sha256": "53895005fd5c3293d8ce297dc953f0abb7e0778b6aad16eb3c7555c5826e3da4"
+      "bytes": 2071,
+      "sha256": "50b7b15993582a679c38bccc36cdfd791e5be49354099b2a64fabe3c21978254"
     },
     "scheduled-child-multi-stage-11/resolved-signer.pczt": {
       "bytes": 3805,
@@ -985,13 +833,9 @@
       "bytes": 7053,
       "sha256": "95acea567d11e650a4a6f9acbb308cd2047b8d41d33a76b350d61f2523be83d3"
     },
-    "scheduled-child-multi-stage-12/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "a3c8bbd047d7117d99c2dfef9ed78d8284d3dba6c2ba1b8df38acfdfa4473047"
-    },
     "scheduled-child-multi-stage-12/manifest.json": {
-      "bytes": 2312,
-      "sha256": "19fe80f3c8520d34fe0a86d066fc2159f3126eaba4556dcad6bd6524d448c4f9"
+      "bytes": 2070,
+      "sha256": "75bf44b86b8fea101f7e9e0007b7b5072c42b182385ab29b5258e4e9e5bc2995"
     },
     "scheduled-child-multi-stage-12/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1005,13 +849,9 @@
       "bytes": 7053,
       "sha256": "5450770c89a5f27a7d5e00829a5a23bc18d918bf7b15264147dea7617c95c1f9"
     },
-    "scheduled-child-multi-stage-13/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f16cc1a64d2115e42f77e59add4645a07051f27f610c7fc5b43a2b8001194cc1"
-    },
     "scheduled-child-multi-stage-13/manifest.json": {
-      "bytes": 2312,
-      "sha256": "41d76f0bfcb578e00bafdedced51cba610ae00a3b42464e70edaccad8d8fc50c"
+      "bytes": 2070,
+      "sha256": "8ae9e3abc2160c17aee3eb3847147e50651bd973ad9a03201991ede9bdf45023"
     },
     "scheduled-child-multi-stage-13/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1025,13 +865,9 @@
       "bytes": 7053,
       "sha256": "99719de83d200534f92f5790f2051a3a34b14411485471a58791e6ac585edf9c"
     },
-    "scheduled-child-multi-stage-14/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "5363b4038e9f24b2913a2146d331c788a063dca4be7f80b38d2a28e9af23b5cd"
-    },
     "scheduled-child-multi-stage-14/manifest.json": {
-      "bytes": 2312,
-      "sha256": "cac8a7c82a141630dd2de77ccd1ffcee25dc4b0366915e120f5e04eee89bb82b"
+      "bytes": 2070,
+      "sha256": "d99192ebb8d518bd1543864fc3f2f09a7f98ee45584488ca34f760eedbe70adc"
     },
     "scheduled-child-multi-stage-14/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1045,13 +881,9 @@
       "bytes": 7053,
       "sha256": "3922fd9c7a18ca0b76683c2b18fdc05a15370ccbd6b9bd10067e58b09b11111b"
     },
-    "scheduled-child-multi-stage-15/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "53bf15d0fd0c4f308a8886ba581ae2b4d04fd9184cd06ae243f500e7d4aaf6c8"
-    },
     "scheduled-child-multi-stage-15/manifest.json": {
-      "bytes": 2313,
-      "sha256": "381e573168e287e5ca36bbff6c763e1f27dce7977c3e520e658ee165f2011b84"
+      "bytes": 2071,
+      "sha256": "7875b37c2369c4015c9783524e02e7a15d68c9a61c00ac51cd365eaccc939716"
     },
     "scheduled-child-multi-stage-15/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1065,13 +897,9 @@
       "bytes": 7053,
       "sha256": "1e39ee26fbfa73a7bcf9938157e98336918c9f28293c33fa210d31ee3c4253f5"
     },
-    "scheduled-child-multi-stage-16/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "e27af4e1834f384da33c4083d01f6f4c8263ab1dd208589e7d1972e43b14963b"
-    },
     "scheduled-child-multi-stage-16/manifest.json": {
-      "bytes": 2312,
-      "sha256": "ae9da8a7d47ebd26db2c57101ee0556812ea1fcd67f5b95efbabd4d8dbf6c0e2"
+      "bytes": 2070,
+      "sha256": "021a1aac4f25dfd66077005910901811db2ecf6fff33cd58c888585f66e97b42"
     },
     "scheduled-child-multi-stage-16/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1085,13 +913,9 @@
       "bytes": 7053,
       "sha256": "4482c4ed91364043fc074e70b9f0d6d5b35d7451b74ff2f8c441b32631fb3171"
     },
-    "scheduled-child-multi-stage-17/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "95cdd1585eeed9218386223479c424b33c6190ff81e6eb18754e437d9c9ef4b6"
-    },
     "scheduled-child-multi-stage-17/manifest.json": {
-      "bytes": 2312,
-      "sha256": "1f8f5d8d526f6c1cc9e9bd1948a4407071a4d09bd6179772ee3895a189de7795"
+      "bytes": 2070,
+      "sha256": "0dccfa25344d542479f08e5ee91983072002aef425dee7dfd5267e28be1c1c82"
     },
     "scheduled-child-multi-stage-17/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1105,13 +929,9 @@
       "bytes": 7053,
       "sha256": "5ac2e3801d89b813d4f55d5dac9b9fbc34bcef59a9d80d5b0c6a4ef7e681bcb0"
     },
-    "scheduled-child-multi-stage-18/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "46c339fdea4c1d32f1b08cb63fa8ce932623c815c15d6df7bc9840c69db5edff"
-    },
     "scheduled-child-multi-stage-18/manifest.json": {
-      "bytes": 2312,
-      "sha256": "722f272d97391853ee1e4496ae3d444b1eedc8592a4d46c6ed6abc368304ecd3"
+      "bytes": 2070,
+      "sha256": "db41f777f27d4c8bbcaa8ee454c0a9273db7bbcc568c33bda49a3d9230eed99a"
     },
     "scheduled-child-multi-stage-18/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1125,13 +945,9 @@
       "bytes": 7053,
       "sha256": "a11f79d01f04998f056f5c35d5a4c32c715bf7951fbc4c7c37c21e6b99c8f078"
     },
-    "scheduled-child-multi-stage-19/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "ccdd739a717beb3f10ba5145188298d710005fdd5a8de3d4f863590075a4f65c"
-    },
     "scheduled-child-multi-stage-19/manifest.json": {
-      "bytes": 2312,
-      "sha256": "adcc6e26346cb550342198be5be6ead22fc5b7882d7e97a4618f1e86b9addeff"
+      "bytes": 2070,
+      "sha256": "9bdd504c6a847ba4215f8915a3190277b1a879f840201fdd51e078b5201088cd"
     },
     "scheduled-child-multi-stage-19/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1145,13 +961,9 @@
       "bytes": 7053,
       "sha256": "e59e907abf9d146601b72a3fd56e702a58ce3a4ef2bf8e73cb04eadab1306532"
     },
-    "scheduled-child-multi-stage-2/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "84b9edfeb96c9d0681d025a941eb09174683cdd1ef251d7ba81ecbe18a724f6d"
-    },
     "scheduled-child-multi-stage-2/manifest.json": {
-      "bytes": 2310,
-      "sha256": "cffd71fd7e2f4a04e5bb82b8b1381208ceaf36dbd608d4a503971cb8ab260d8f"
+      "bytes": 2068,
+      "sha256": "86967c6650013219c7de8209258fbf89033a2fee17e10af50636739f13640433"
     },
     "scheduled-child-multi-stage-2/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1165,13 +977,9 @@
       "bytes": 7053,
       "sha256": "8887f54e1177572b7365793fe5349e7ad48d72c7a395723f753b552a9188a546"
     },
-    "scheduled-child-multi-stage-20/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "4c33edf02280f7f034725c62cd3b2d1074441260e5c116e8af6a6e6cd04110f8"
-    },
     "scheduled-child-multi-stage-20/manifest.json": {
-      "bytes": 2313,
-      "sha256": "c6feb29c38ec3466a88a7ef194935ba79a65171d7a873682cdb03f8bd692706e"
+      "bytes": 2071,
+      "sha256": "0950f9756683e827fe9bac157ea40c1964295674be3505ed29976c0590fbde4a"
     },
     "scheduled-child-multi-stage-20/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1185,13 +993,9 @@
       "bytes": 7053,
       "sha256": "99075e8938098fd283f14e9fabd8fbd8004c6601d83fec92ef7893554af5d504"
     },
-    "scheduled-child-multi-stage-21/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "98f3303a77bc328a589545135943a6fd3397a474e24f3a1a67477ea002041608"
-    },
     "scheduled-child-multi-stage-21/manifest.json": {
-      "bytes": 2312,
-      "sha256": "5407b52b166ad23456a402391678385cc9dea3fa274ebd4cfd6994edeb4174ef"
+      "bytes": 2070,
+      "sha256": "d0c392d29de65e83c47248fabf38b48954c3ae014fb1734594901b6fdb51e929"
     },
     "scheduled-child-multi-stage-21/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1205,13 +1009,9 @@
       "bytes": 7053,
       "sha256": "8b94bfe1cfc7331de820e97790848afec4e19e097011a4a4008eb82cc670b6db"
     },
-    "scheduled-child-multi-stage-22/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "363dd95f66f2a0959abeac51e9d98211747f9ad6c56db7df9a198dc03a900f5d"
-    },
     "scheduled-child-multi-stage-22/manifest.json": {
-      "bytes": 2313,
-      "sha256": "df82f65bdb4d72618ff7f31b7f2bd7bf92b44204847e044a15300e11bef9c053"
+      "bytes": 2071,
+      "sha256": "764253e1f28c7dcd4fbd3e5b4d5a1d8fcb8c03dc4305c8b93fdb688139a3755a"
     },
     "scheduled-child-multi-stage-22/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1225,13 +1025,9 @@
       "bytes": 7053,
       "sha256": "dced0aa2a23dd66309e566f77e606c3af850b458c1b06944dea7e62ad517c653"
     },
-    "scheduled-child-multi-stage-23/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "208c901297f94659cd03404ca37633bac8d9e2617c0b1967f87bf00d15d8a69f"
-    },
     "scheduled-child-multi-stage-23/manifest.json": {
-      "bytes": 2313,
-      "sha256": "b4cf621b87ede394165cab0f3dc43d6ea05ce7ccc5037930f94fe732fa698ece"
+      "bytes": 2071,
+      "sha256": "9a1f8a7e743bc5f4a417a2c1ffc29e5bc4fd4b3abf1726d7582b64b2e369b0cf"
     },
     "scheduled-child-multi-stage-23/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1245,13 +1041,9 @@
       "bytes": 7052,
       "sha256": "0dee6866499c2053a6316c4537a3fbfeb605e52999bc52f257172542f59be25c"
     },
-    "scheduled-child-multi-stage-24/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "98c6c6c1ba8fc5fd595305a4414008a287c972cd3cbe0ec97b169d7c19dba3e9"
-    },
     "scheduled-child-multi-stage-24/manifest.json": {
-      "bytes": 2312,
-      "sha256": "aaa9b6312574b0e8c2fdaae54b06a1defa3b602397f297424f08857f9338309d"
+      "bytes": 2070,
+      "sha256": "f6c2fe18aeb832516810ff322f5b3456089e4defa851fd84c23c72898c98331e"
     },
     "scheduled-child-multi-stage-24/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1265,13 +1057,9 @@
       "bytes": 7053,
       "sha256": "00565ec5b8d3d5b380e776e7723298da517fa48024a08181dfb3ba6479b7e919"
     },
-    "scheduled-child-multi-stage-25/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "5d7195855c3581c144258ab176019413bd616badb7d451c3fc72c82bff16bf4d"
-    },
     "scheduled-child-multi-stage-25/manifest.json": {
-      "bytes": 2312,
-      "sha256": "85732adae39ddc966a40b32788bbd9b4da8bf472377572e3805a8e858fd84792"
+      "bytes": 2070,
+      "sha256": "294dd19e7c65bf634e4c6669050f2d5672d3f57b6eb23faa784c6ee3c6e93868"
     },
     "scheduled-child-multi-stage-25/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1285,13 +1073,9 @@
       "bytes": 7053,
       "sha256": "4d9ea2df1a6f1853254e2e4fede9ea88f5a589cd81c52c4dcd24148ef3e51328"
     },
-    "scheduled-child-multi-stage-26/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "366956d90aab15aadeda1ad87e846a8575505bcc20f971f0bbd04e2dcf99078e"
-    },
     "scheduled-child-multi-stage-26/manifest.json": {
-      "bytes": 2313,
-      "sha256": "2017196b3ca0a425af8161782547278652d99f3d6f249842b1ea0c6a744be3d2"
+      "bytes": 2071,
+      "sha256": "09df8baeb2f9c055cd3a8ec48867147b78aadcd2329d750227028c306fb72a0e"
     },
     "scheduled-child-multi-stage-26/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1305,13 +1089,9 @@
       "bytes": 7053,
       "sha256": "79a3a053c7beaaf9b62ccb6fd7e1e0f20ba721c7fdee8076fe276bd5833e2c70"
     },
-    "scheduled-child-multi-stage-27/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "516b0bbe0aa05b2f4f7484d29b04e7fe77d6d1ee1ecebd5511f57bcad91b0567"
-    },
     "scheduled-child-multi-stage-27/manifest.json": {
-      "bytes": 2312,
-      "sha256": "d180d9db72a1e6e77c7c8e648573651b49e66204d6457b3278ba319cbc4bdf9c"
+      "bytes": 2070,
+      "sha256": "ef471a4ef981fc675036c8496fca849ee57fa1e90382b3126a16306ab5fdf58c"
     },
     "scheduled-child-multi-stage-27/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1325,13 +1105,9 @@
       "bytes": 7053,
       "sha256": "fe795f7c9ba9a65ed1ad8b2527d47d12a4153894c84b57c2ccb784f145f31789"
     },
-    "scheduled-child-multi-stage-28/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "ebb6e62f6f15ffd4666af1db17365dbce7a01f7a920ebfff7fef90fd75aec025"
-    },
     "scheduled-child-multi-stage-28/manifest.json": {
-      "bytes": 2313,
-      "sha256": "f7c871277150c22a08ac0bbc80c30a5ed01bca96a38d97299985676916413a42"
+      "bytes": 2071,
+      "sha256": "0b5cac76d735434b8ae7e056fc89f1b7602c58c6b92f2b34b78eaafe25efa791"
     },
     "scheduled-child-multi-stage-28/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1345,13 +1121,9 @@
       "bytes": 7053,
       "sha256": "b070684cd22743fa7831fda74de39c7100a49c21289825e0bcea87ef2c4cd4f4"
     },
-    "scheduled-child-multi-stage-29/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "4f264d0492725a4ab62997f8deeeae28df63a7b7b9b70df0f4750f75409defc2"
-    },
     "scheduled-child-multi-stage-29/manifest.json": {
-      "bytes": 2313,
-      "sha256": "b95d6da02ba45147d8111558af28b9635dbf5bb7aa1c1828482a89e7d4f04de0"
+      "bytes": 2071,
+      "sha256": "72af3b1c64b934dde65ef008addd513785c6cd023a376431c98d63176ce926df"
     },
     "scheduled-child-multi-stage-29/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1365,13 +1137,9 @@
       "bytes": 7053,
       "sha256": "249a1a8d8f8468954e902cee1d5761b8251ee2aec68361cba92b0294184c491a"
     },
-    "scheduled-child-multi-stage-3/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "3be0e079c352bf3a5484cb651bb3f386c283d42c24a5842634674b7575416f45"
-    },
     "scheduled-child-multi-stage-3/manifest.json": {
-      "bytes": 2311,
-      "sha256": "1665a910873d27a387806be818745cca1de9686932ce2e350a2ee67950a1f51a"
+      "bytes": 2069,
+      "sha256": "c524c4dd0c31914a339d9d6b4d356b55d3ed788f1ff3f7b155c81c7768dbd5d4"
     },
     "scheduled-child-multi-stage-3/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1385,13 +1153,9 @@
       "bytes": 7052,
       "sha256": "6da21147b5bcd7f8cc3df02b496f50bdd0177c861d596799abce5e314a7c0b70"
     },
-    "scheduled-child-multi-stage-30/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "9cb581ad151e958afd5da0fbbc1e9ca6e30ca7e5629d0b570cfbea3ecace87c8"
-    },
     "scheduled-child-multi-stage-30/manifest.json": {
-      "bytes": 2312,
-      "sha256": "f23137e4e93e09e996d79a92445c7a733752e1ce79f799b3c380921975fd2f25"
+      "bytes": 2070,
+      "sha256": "d863f3ebd85783a89bb39b5f2a3764f3d58f010fbe68ac3e6e3d33866211c4c6"
     },
     "scheduled-child-multi-stage-30/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1405,13 +1169,9 @@
       "bytes": 7053,
       "sha256": "c4d30e21d98c7fd0cb320d564a785977717c31abdf7b40bee2bad831df2fed96"
     },
-    "scheduled-child-multi-stage-31/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "d670d58dbf86228e8ac802d4cf9f8b3d67005b2562fb272463d2b43561ac082b"
-    },
     "scheduled-child-multi-stage-31/manifest.json": {
-      "bytes": 2312,
-      "sha256": "46b375e32c4307a3c25931752dca1ba30c168a2c93aa7d52a6c87a6fe6832665"
+      "bytes": 2070,
+      "sha256": "d6e779adfa4b0ffb26b0391cc2ee13594b838973391a2680727b5e781e20bcbd"
     },
     "scheduled-child-multi-stage-31/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1425,13 +1185,9 @@
       "bytes": 7052,
       "sha256": "4dcbe1a500f02079ae5ad99b26a8eafa2fff283d7a1060bfa501ba7d54352875"
     },
-    "scheduled-child-multi-stage-32/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "58770544cfe3b03a9edc92af53f3f653633a8588a331535c093f1c00a7607295"
-    },
     "scheduled-child-multi-stage-32/manifest.json": {
-      "bytes": 2312,
-      "sha256": "a4b92a1c197caaac158145c8041e6bed951159ef36f14d3e033f0ff24e74ace9"
+      "bytes": 2070,
+      "sha256": "fec8102afbd18f36a31cc9831332a5df058717257ca42761c7c67db23649a955"
     },
     "scheduled-child-multi-stage-32/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1445,13 +1201,9 @@
       "bytes": 7053,
       "sha256": "1ff67654919b9e2e329b6c1bde9ae5000fc50572f9540050820e05ce3c50bcbe"
     },
-    "scheduled-child-multi-stage-33/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "fa5ebcab238277ece39cc9d726c9b40158a2513f84be725bf05b79a382034ce8"
-    },
     "scheduled-child-multi-stage-33/manifest.json": {
-      "bytes": 2313,
-      "sha256": "58b953931f9e7866250dc7391e8fd4286d90223a2333ad5259781dba9de056d9"
+      "bytes": 2071,
+      "sha256": "9827851a72579313821afcff30c84f484de802844658d4cd7d0b8b995d41c4e3"
     },
     "scheduled-child-multi-stage-33/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1465,13 +1217,9 @@
       "bytes": 7053,
       "sha256": "3342eb85ea8e30b9741f66510e4ca309f0a4aa9edcf9819a5d90e1463e672647"
     },
-    "scheduled-child-multi-stage-34/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "1d663d0fe910aa18e46b5e3095179b3a0d91be3120c16983442b314f5e051c01"
-    },
     "scheduled-child-multi-stage-34/manifest.json": {
-      "bytes": 2312,
-      "sha256": "5c3695ba33e97935669c6c673031d9b7007f03a722993c063f5763d7a552b51c"
+      "bytes": 2070,
+      "sha256": "c44b9e3b2464ac7d3b5bcb0ceeb89a011054fe9374eab0900dfd2fa79748666b"
     },
     "scheduled-child-multi-stage-34/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1485,13 +1233,9 @@
       "bytes": 7053,
       "sha256": "4e8d1eb3ca171bfdaf5c31d74f12b5b526e876d486e9317fbc4c8122d678fd30"
     },
-    "scheduled-child-multi-stage-35/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "d51f7a1b762ff6356f3d8dd1c294f1630522b6eb2160fc0828ebd77da0ade774"
-    },
     "scheduled-child-multi-stage-35/manifest.json": {
-      "bytes": 2312,
-      "sha256": "120956d7e69148a6a8132f11821a18d1d62c9ca85edbd935c78011b93abdde6c"
+      "bytes": 2070,
+      "sha256": "a10362c002d8d3dbf03f1077224e94a433da6f10c25f2403d0b2214ab1e58e6e"
     },
     "scheduled-child-multi-stage-35/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1505,13 +1249,9 @@
       "bytes": 7053,
       "sha256": "390bb0d6cf40a801abdcbbd51ef4e5c4a5bf3e73285ecfbd4a10384d361c98c7"
     },
-    "scheduled-child-multi-stage-36/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "9ac6f22cdc78d11be2cd1bf6323b4afb663f592ce816075920b21f6338906a23"
-    },
     "scheduled-child-multi-stage-36/manifest.json": {
-      "bytes": 2312,
-      "sha256": "3a3c1063a58381d1871d19839e8db29a2efe31d246205c0adff3b600b8e65457"
+      "bytes": 2070,
+      "sha256": "945f31fad1a3602393a75882809be7562e18e02421fa22c3f5133c27f2976308"
     },
     "scheduled-child-multi-stage-36/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1525,13 +1265,9 @@
       "bytes": 7053,
       "sha256": "140dc6a8fd0c01ae03fb9870e3ff1239e3a56f5b06d62de616276971ebbdc475"
     },
-    "scheduled-child-multi-stage-37/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "56c5301116f67aed45f0bb958ae6bcf1ae353efaa36f2a53ec3d540518412bd4"
-    },
     "scheduled-child-multi-stage-37/manifest.json": {
-      "bytes": 2312,
-      "sha256": "dc8cd2d5f6ea31b727a23e7f3cd1848af869fa4509ac00017d2dd5b42f2cac61"
+      "bytes": 2070,
+      "sha256": "5eefb1b15c6c5b3b075a2544e4e8990b0c469e97f38d002471150052b156f281"
     },
     "scheduled-child-multi-stage-37/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1545,13 +1281,9 @@
       "bytes": 7053,
       "sha256": "2f5b5d6d4fa5d22146b40f0d298e35e0955de460c94d08963e84ef272db15a62"
     },
-    "scheduled-child-multi-stage-38/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "80f63dbdfd959254993cd5b6a15c2ec48576bfba5dac1c2bb04aa9faa850626f"
-    },
     "scheduled-child-multi-stage-38/manifest.json": {
-      "bytes": 2312,
-      "sha256": "aaf8e00f039f3d625c70c47546964ab5ae03e4c58c6372cbf155efebf8baaa6f"
+      "bytes": 2070,
+      "sha256": "e593333c8fc35de240ef46049386d3c2a9d9ee75c860448656fb43aba8fd6ed0"
     },
     "scheduled-child-multi-stage-38/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1565,13 +1297,9 @@
       "bytes": 7052,
       "sha256": "d2acaaf0ffd6e2fa785b7b936e0eee055f6f307a6a839602c1992aad45fb7292"
     },
-    "scheduled-child-multi-stage-39/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "887e4ceaeb05723703cfb0f591f03d48b726544a40e11b36d9e12c14bf62213e"
-    },
     "scheduled-child-multi-stage-39/manifest.json": {
-      "bytes": 2312,
-      "sha256": "968997283bfb6afe1868188ecacd9f2d2e73e2fb94ee36b4dd4a2da8ecf2c8b2"
+      "bytes": 2070,
+      "sha256": "15df72d04d3607bd23078ce52e96c1801bb2d6d762b34b646e16c710c8b57135"
     },
     "scheduled-child-multi-stage-39/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1585,13 +1313,9 @@
       "bytes": 7053,
       "sha256": "86529dbc1c5fcfeb0d8dc51b8d8afc7ec2ed584027bfbaf28908854f5e58cb42"
     },
-    "scheduled-child-multi-stage-4/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "020b119040b9f60ed5c3a7a9aed993b26a0199733b40382f729fa902b49e5d4a"
-    },
     "scheduled-child-multi-stage-4/manifest.json": {
-      "bytes": 2311,
-      "sha256": "c25397ab785d40418b75fe5ae81baeb217a93b5e7494f206a1ce16a58b895481"
+      "bytes": 2069,
+      "sha256": "4d470d6c327c98146907cf3681ba9d51541c54dd80cf6bcc083b3d336f9503cc"
     },
     "scheduled-child-multi-stage-4/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1605,13 +1329,9 @@
       "bytes": 7053,
       "sha256": "c34d730ff1ce36c33836e21455de3865ddbbb899c30476a7e67d8a0aea5d6a39"
     },
-    "scheduled-child-multi-stage-40/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "a3501b21ec74a76bdcfc70440a655845f1a17686292ebaaa210ab2d975e4afdf"
-    },
     "scheduled-child-multi-stage-40/manifest.json": {
-      "bytes": 2313,
-      "sha256": "982467c351bd1491a7f24772a6dc0cffb5df8af548865b0fb2f1e07015ff86bb"
+      "bytes": 2071,
+      "sha256": "f8a638dfe4e1e50312b055ec35442a6845fb1078b1e02c23a925579be897acb9"
     },
     "scheduled-child-multi-stage-40/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1625,13 +1345,9 @@
       "bytes": 7052,
       "sha256": "b26185f3d4b6658f09621f504f9c84dc88bc41527120eb417cc2559eead2e07c"
     },
-    "scheduled-child-multi-stage-41/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "cc63169621f4aeb978ba4f5364499d3c4e4a8c66da3f8a1dafc329ecf4efc292"
-    },
     "scheduled-child-multi-stage-41/manifest.json": {
-      "bytes": 2313,
-      "sha256": "9a295e6e037de3a6721892bf55521934938d37eab6c5770ff7e2d8bb6cf25118"
+      "bytes": 2071,
+      "sha256": "e64935dbe5abba5d70cf22a2ed52adaf096b65d5da23324d527bc9aec5b90247"
     },
     "scheduled-child-multi-stage-41/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1645,13 +1361,9 @@
       "bytes": 7053,
       "sha256": "daf4a52d72345ee7b300958dccbb6bb221973bd10c5ad2510ae4e55b5bc566c5"
     },
-    "scheduled-child-multi-stage-42/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "12ac2e0e7b6bf9ebc91f2a73b7c96aa6f10983d8ffcfbfc3338bedcb4bf9d5ff"
-    },
     "scheduled-child-multi-stage-42/manifest.json": {
-      "bytes": 2312,
-      "sha256": "96338b82324cd63c15fe6cf47b9ad4bfdc8741f3362cc3c795aab7dd22830a1a"
+      "bytes": 2070,
+      "sha256": "8718c592afa99e98d013bd00cfbca87d224e3be39db17aa9e7018e724573a7b7"
     },
     "scheduled-child-multi-stage-42/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1665,13 +1377,9 @@
       "bytes": 7053,
       "sha256": "16d9ae35267339a8efce4da5bab049ff562578302394751e27e2057d194fe18b"
     },
-    "scheduled-child-multi-stage-43/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "405c27eea6c62f6350fe2ce1d5851de0d61e34225ee56d763652853aa8f880be"
-    },
     "scheduled-child-multi-stage-43/manifest.json": {
-      "bytes": 2313,
-      "sha256": "5c2047790d4ce395869ee35cc1dcb4c81d2546eda5a776a88ae8481041df354e"
+      "bytes": 2071,
+      "sha256": "aa5fd61de055f4d05102ec416b973cd8d3846419c30326380868c01107d0a222"
     },
     "scheduled-child-multi-stage-43/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1685,13 +1393,9 @@
       "bytes": 7053,
       "sha256": "fd50f6f2fff583ff09d6c6e9f4e8771cfe62b8fbdca6dc896b2af910e442f5ad"
     },
-    "scheduled-child-multi-stage-44/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f7ff66fea6d2bd7351d9d4dba5d1c349abca88764ac03129ea8285499a89b6e7"
-    },
     "scheduled-child-multi-stage-44/manifest.json": {
-      "bytes": 2312,
-      "sha256": "0e364b1ea39dbaa41981eb864eaa99b93293917c404e0510fb21f41cbb641404"
+      "bytes": 2070,
+      "sha256": "244b98721299cd366d0f15f0fdf1884c8f658cee0eb1069fc8c4399362bece80"
     },
     "scheduled-child-multi-stage-44/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1705,13 +1409,9 @@
       "bytes": 7053,
       "sha256": "14d17c43d9b1f5d216d66cda32c88acd2e4f4424bfe692bb28d6c5ac644fe7b9"
     },
-    "scheduled-child-multi-stage-45/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "ead5f317512c4933d7bcfd1aabdfa599cfeb0f271cc40ad9f1a924961946d0f4"
-    },
     "scheduled-child-multi-stage-45/manifest.json": {
-      "bytes": 2313,
-      "sha256": "5fb1ca601763e7f4c11e14cbf557f8ffec69682b02a5c03124a5122a287c98c6"
+      "bytes": 2071,
+      "sha256": "9280b887016da10306e21589c539cf08ca258ec1161ad648783c6baaf78e9985"
     },
     "scheduled-child-multi-stage-45/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1725,13 +1425,9 @@
       "bytes": 7053,
       "sha256": "d64cf0608eef69f00073afc9c85c989e8b8dd6070702f6e7900e9fa096d1e1d4"
     },
-    "scheduled-child-multi-stage-46/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "d0c61d4595cd61f7f97341c569c76d0535e0b536d7ce0505fe46ba70131d24cd"
-    },
     "scheduled-child-multi-stage-46/manifest.json": {
-      "bytes": 2313,
-      "sha256": "c8eb90552a7cbbc9032bf663e7b66e72274a721bf96e9c0b36afdce4392c65ea"
+      "bytes": 2071,
+      "sha256": "b227826bb54f4ded1fc3bea0b33990e60c7721cd5b05a4e83805f3ec2c5b42e5"
     },
     "scheduled-child-multi-stage-46/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1745,13 +1441,9 @@
       "bytes": 7053,
       "sha256": "413e68862e6a431a8b428807d2a81924a19fa0c499e2d3fca74e050af3c13eec"
     },
-    "scheduled-child-multi-stage-47/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f0b141a8b520b74642d64a9b3085b06cdbb8499dd182db090a389ec12c816710"
-    },
     "scheduled-child-multi-stage-47/manifest.json": {
-      "bytes": 2313,
-      "sha256": "491efd6262c524066c0bb0fab714d5b6d76c3829d5ef422425c973ca132a3c16"
+      "bytes": 2071,
+      "sha256": "b9c4ec2f52f281fbb186aa39fdfb8b50811b78834d54fcdf415a1495c669ed55"
     },
     "scheduled-child-multi-stage-47/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1765,13 +1457,9 @@
       "bytes": 7052,
       "sha256": "c0c4a13804c9554f5b246d8f8840fa83739cda37c968985ef8ef259362072df0"
     },
-    "scheduled-child-multi-stage-48/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "ebd1e3fba83cb4af10b3c7e2a7c8714ab6b14a2623a93a84145235a33cc61b28"
-    },
     "scheduled-child-multi-stage-48/manifest.json": {
-      "bytes": 2313,
-      "sha256": "b11a2dae89a2e3dbc614a73e881d42647ca0505ec59e43a1b7fa553ecc344ad5"
+      "bytes": 2071,
+      "sha256": "9b6af7b3227fbda66d7c0bece7a71b911809d9d94fe4363d253d95b93dcbf42a"
     },
     "scheduled-child-multi-stage-48/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1785,13 +1473,9 @@
       "bytes": 7053,
       "sha256": "a035574fe06f5971f200f1df4028e68e8020db8d9e7356910be68f397c628ff7"
     },
-    "scheduled-child-multi-stage-49/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "e226f36e6945ac0f401d646c67fd301bb432d4b918025f58252d43f4fa222cd9"
-    },
     "scheduled-child-multi-stage-49/manifest.json": {
-      "bytes": 2312,
-      "sha256": "80e1e38cd2fb31ce13ab9dd54fba802a0b849aadd14091dd0fef69fea89f8d0c"
+      "bytes": 2070,
+      "sha256": "ee35bb8b7f2ae3c10e982af7477e7008ae5199fa2e8ccc8969042c952bf39593"
     },
     "scheduled-child-multi-stage-49/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1805,13 +1489,9 @@
       "bytes": 7052,
       "sha256": "b78dd0bd6ea4278e1128b9bb159e73cf0c99444965e0e9624166b76c0826693a"
     },
-    "scheduled-child-multi-stage-5/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "5c1cf3d56d23aca7f42e6e774f165d6f911c437fe90cab408a2534101805b6f5"
-    },
     "scheduled-child-multi-stage-5/manifest.json": {
-      "bytes": 2310,
-      "sha256": "bdd79b0f5a9dc5c5be774e1f3dde65a45ecd17c6d8ed5434b413adb4dcbbdae7"
+      "bytes": 2068,
+      "sha256": "e6dec003f2e345d836c3501ad9c3b3e85eff3702eba879553e123d09fbf59a6d"
     },
     "scheduled-child-multi-stage-5/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1825,13 +1505,9 @@
       "bytes": 7052,
       "sha256": "5d0b41d0e340281bd32f578ecac2851ad9102466dae9ced8a72a21171d6bda6d"
     },
-    "scheduled-child-multi-stage-50/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "0fec8006874c4dade966256b7705a4c5c990fc7daa5dae53bf99c00ca95ce918"
-    },
     "scheduled-child-multi-stage-50/manifest.json": {
-      "bytes": 2312,
-      "sha256": "a4a97e3b1bf60e60dfc96cf7a65bafd890382ae8ee96f4c21900b36bf9114d7f"
+      "bytes": 2070,
+      "sha256": "20dd482427804aa0ee80f4edfd6d990368655d3fb49403befe20b16434641ab2"
     },
     "scheduled-child-multi-stage-50/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1845,13 +1521,9 @@
       "bytes": 7052,
       "sha256": "587a744290cf1887167c288e4ae18f87f3bb7a6c1612aeb0083e6d854e761f22"
     },
-    "scheduled-child-multi-stage-51/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "3c5263459365b1cc9c3a3cb49a3f19c9a9f5949159332b892925f8d5813de59a"
-    },
     "scheduled-child-multi-stage-51/manifest.json": {
-      "bytes": 2312,
-      "sha256": "78605146316a9adf00d0e0a687cac7723ad6b10a163063fad1c81efcf4b37aca"
+      "bytes": 2070,
+      "sha256": "993ceff6738e1c63fd5233782435bd92837b7253b293f0a77c04d81588374c69"
     },
     "scheduled-child-multi-stage-51/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1865,13 +1537,9 @@
       "bytes": 7052,
       "sha256": "39f56d3c750540a7f64220de1eb2285925934b566858db80223c6c31b54f17d4"
     },
-    "scheduled-child-multi-stage-52/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f48c332d78e6f408dccc587a0be07df7c7efac3339382dca0ead313a0b6decee"
-    },
     "scheduled-child-multi-stage-52/manifest.json": {
-      "bytes": 2312,
-      "sha256": "881285e587419474dd167f8db6046373a0bf0ab1e3765300d2fe7cf93c2e72a5"
+      "bytes": 2070,
+      "sha256": "d6f4a6052cdb40f9716f13cf78e763438c7ef1d2492d1908f1d1ef4024d39441"
     },
     "scheduled-child-multi-stage-52/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1885,13 +1553,9 @@
       "bytes": 7053,
       "sha256": "a4ed7fe08e3a4b8bb61511f7fb2a645efb8cf04596992f8dee934e11b0f32970"
     },
-    "scheduled-child-multi-stage-53/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "bcdcd1e8547f345e906527852fbcbb656cdfdfb6179017efbd3a43fc964afe2e"
-    },
     "scheduled-child-multi-stage-53/manifest.json": {
-      "bytes": 2313,
-      "sha256": "cdc26239e2a42bfa06e41722ab714be8ee5833fe4e0ce8a50f07cc6d09c14adb"
+      "bytes": 2071,
+      "sha256": "69123abf553c876aea10fb123fb8a4cadaadedfca282baa89144eba83b9c9abc"
     },
     "scheduled-child-multi-stage-53/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1905,13 +1569,9 @@
       "bytes": 7053,
       "sha256": "09d4cb5fd3d58a7932e4ddfb5c2219c519b2301e4713eb2f37b19824dc678550"
     },
-    "scheduled-child-multi-stage-54/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "424789d8fa12c62e63233618c5ca31e4686bbffa6f905eca06ef6fa016c45113"
-    },
     "scheduled-child-multi-stage-54/manifest.json": {
-      "bytes": 2312,
-      "sha256": "5f65453cee15a9cc852bff5eee05fdcf208a02472bfeb14f684234946f7f7c8c"
+      "bytes": 2070,
+      "sha256": "dad24433b1c1eaf09821aaf52e021fc46a00fe3725d2013fb792018af30647b8"
     },
     "scheduled-child-multi-stage-54/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1925,13 +1585,9 @@
       "bytes": 7053,
       "sha256": "3c4a12c81f8bc3174479f40af0b00e7e0dec3c4dac6f5c828ee4589b3c6cf12c"
     },
-    "scheduled-child-multi-stage-55/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "2491c8092fdf32291ffeaaaa625f95765d7abfeb15772bdf95c125678a9f68e9"
-    },
     "scheduled-child-multi-stage-55/manifest.json": {
-      "bytes": 2312,
-      "sha256": "64123e355a80e4ac6e811f1532cee0984be8e566f2a37a9287edb05345e07ccb"
+      "bytes": 2070,
+      "sha256": "ad1aaa42da0c12f5be87136ab5889b36986b4df8a95901e8d8a1dd66975c5352"
     },
     "scheduled-child-multi-stage-55/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1945,13 +1601,9 @@
       "bytes": 7053,
       "sha256": "027bb9a0055c33a66269ed24988b972e202f79c58a9ab86530871f90fc51e060"
     },
-    "scheduled-child-multi-stage-6/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "bdb094f86acad807cf78990334830b9015e2d6a4c0c95c9f69de27a726f40a19"
-    },
     "scheduled-child-multi-stage-6/manifest.json": {
-      "bytes": 2311,
-      "sha256": "f8bfe0343fce49605b6eb0474613e7ec9403ac309a3dd965db60d7dd0cfad994"
+      "bytes": 2069,
+      "sha256": "c8f2416ef054161ee0bcc2d163dda999e7fb21c4257d680efdbf45f2e470fb9e"
     },
     "scheduled-child-multi-stage-6/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1965,13 +1617,9 @@
       "bytes": 7053,
       "sha256": "9bd9b40d1335cb53985eab7ad43cbc2a6be6dbbca989d31e12f66de9413be279"
     },
-    "scheduled-child-multi-stage-7/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "b1deac3882d73a575dbbdf40150f146315d8c7e7e8f8ff13872dba5c913183ee"
-    },
     "scheduled-child-multi-stage-7/manifest.json": {
-      "bytes": 2310,
-      "sha256": "9b864bbe63989e27cb1419cde36c3ec0627d1032aaaf130ff8f6c523458338d0"
+      "bytes": 2068,
+      "sha256": "889853ae20bf6b70d8235cb26bd886222c02e2df14c9c053ea8637a470317793"
     },
     "scheduled-child-multi-stage-7/resolved-signer.pczt": {
       "bytes": 3805,
@@ -1985,13 +1633,9 @@
       "bytes": 7053,
       "sha256": "db4885ec724e51ca36c5b83f4f27814f2439b77b9895bdfde652dbf7fc5661e9"
     },
-    "scheduled-child-multi-stage-8/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "ac52718da05b4cf7d6f51213944699d5e1a7096b610baecddc267d345af6aeea"
-    },
     "scheduled-child-multi-stage-8/manifest.json": {
-      "bytes": 2310,
-      "sha256": "c9e2a5b0f6e07b0dafd1813411017a1913520be487b6fca8794d486bbefb155d"
+      "bytes": 2068,
+      "sha256": "152c01340d12b84ea666f48b502e6544e30f84b06c6d1720dc07eef4b7ae4e52"
     },
     "scheduled-child-multi-stage-8/resolved-signer.pczt": {
       "bytes": 3805,
@@ -2005,13 +1649,9 @@
       "bytes": 7053,
       "sha256": "7dc581db99709ceb0060b252a6b5071c5a4660c2b5e87b8c3e1614ae36cbfae8"
     },
-    "scheduled-child-multi-stage-9/legacy-request.cbor": {
-      "bytes": 1980,
-      "sha256": "f13fa4259baed6b322b4b603588e138c1cd0e8c9836d8d2167ccbe2fdea903b5"
-    },
     "scheduled-child-multi-stage-9/manifest.json": {
-      "bytes": 2310,
-      "sha256": "45dfd9051b5e61269b6488e6227c86e7c011d591f35147d011c111dae5b41adf"
+      "bytes": 2068,
+      "sha256": "89913fac2a212c28c5937028118e406bd1f940c1c37357d22dfb8511b978b022"
     },
     "scheduled-child-multi-stage-9/resolved-signer.pczt": {
       "bytes": 3805,
@@ -2025,13 +1665,9 @@
       "bytes": 6682,
       "sha256": "5d822dcc6a6e757282ba8feb864e854a06ea75e25c6de07abfa92ee97d4cada3"
     },
-    "v5-orchard-to-sapling/legacy-request.cbor": {
-      "bytes": 3838,
-      "sha256": "89d494381ea81013155219ef2aba4e5033950f5e7fcf1ffa05b3d437c3ceeea5"
-    },
     "v5-orchard-to-sapling/manifest.json": {
-      "bytes": 2108,
-      "sha256": "65927365d07c18897692542a929c59c0900fcf28b0f20774afc95cde0496c102"
+      "bytes": 1866,
+      "sha256": "3ab93a97a48be669d5f92434a60f5382b47da9037868b4fbe4d38d0de897110c"
     },
     "v5-orchard-to-sapling/resolved-signer.pczt": {
       "bytes": 4422,
@@ -2049,13 +1685,9 @@
       "bytes": 9199,
       "sha256": "e412b92b55d07725ac7cbdd5a20dfb1443821e6453bd7a87d595c581f689e7d6"
     },
-    "v5-orchard-to-transparent/legacy-request.cbor": {
-      "bytes": 2027,
-      "sha256": "807fe9cfcfb42b06b7b018b8da52332c6261c61910b887169e1bb6f2bbcd88a0"
-    },
     "v5-orchard-to-transparent/manifest.json": {
-      "bytes": 2290,
-      "sha256": "a343b237a1ce0c26965a6dca66f774d62ce681e6582bc3c7dcbb9e816fa80fa7"
+      "bytes": 2048,
+      "sha256": "f71ea793beb0af30cdd07c47dd972ffb1189d43ba0c9458c707e0419f554e193"
     },
     "v5-orchard-to-transparent/proven.pczt": {
       "bytes": 12172,
@@ -2077,13 +1709,9 @@
       "bytes": 18306,
       "sha256": "ec38fe462db5a4a2cba425accdb459d501126c491d15929d646b2ac3fae220f0"
     },
-    "v6-both-input-pools/legacy-request.cbor": {
-      "bytes": 3255,
-      "sha256": "c3ff5718f59c43f824b8160af4f907eb2a310ab10a01500f2ea2e09e3b67eceb"
-    },
     "v6-both-input-pools/manifest.json": {
-      "bytes": 2229,
-      "sha256": "feb5b16bc3b77817c0d0640cf37d566af62185779c250c1f31784b49026cc328"
+      "bytes": 1987,
+      "sha256": "478d358a29cee33240476000e06bc4c84a622612b54c221fe860c78d53933822"
     },
     "v6-both-input-pools/proven.pczt": {
       "bytes": 24090,
@@ -2101,13 +1729,9 @@
       "bytes": 6713,
       "sha256": "88b9cea0fca897dbdeb4d616da4e9d788748ad3f7c591126375a88671b6542d9"
     },
-    "v6-ironwood-to-sapling/legacy-request.cbor": {
-      "bytes": 3209,
-      "sha256": "2e456baf5a5ebea0b6a4f303953aade9175b117cf4106d0811be00487bf5ba8a"
-    },
     "v6-ironwood-to-sapling/manifest.json": {
-      "bytes": 2109,
-      "sha256": "a9051eeabc10bc301dd8baed7556e74f6ed393b54c23734e48dfa48706eae803"
+      "bytes": 1867,
+      "sha256": "b286c6d70e14f2fcd90cc48141588bcafdb58f1d3480e4a9de5725fef7ef41c0"
     },
     "v6-ironwood-to-sapling/resolved-signer.pczt": {
       "bytes": 4389,
@@ -2125,13 +1749,9 @@
       "bytes": 9200,
       "sha256": "c6df6bc3a00348df53e0107fe0553214b86efd43da5becdbb49479ae7a18231c"
     },
-    "v6-ironwood-to-transparent/legacy-request.cbor": {
-      "bytes": 1430,
-      "sha256": "50519e2782a8c2750e63b14adc910380c9c3ec81646a53309da0b067c76f3a3f"
-    },
     "v6-ironwood-to-transparent/manifest.json": {
-      "bytes": 2291,
-      "sha256": "dc3002d8e3b52ad24ddf8d978fb94b611af83cd5a368b179fba239deeb80be56"
+      "bytes": 2049,
+      "sha256": "6b1714ff3356df9485ddbe9356a9c31b04dad2106fe733b2cbc84acd4e5fb689"
     },
     "v6-ironwood-to-transparent/proven.pczt": {
       "bytes": 12173,

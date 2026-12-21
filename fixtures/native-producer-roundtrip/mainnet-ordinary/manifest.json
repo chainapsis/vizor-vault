@@ -5,15 +5,15 @@
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
-  "account_ur_type": "vv-account",
+  "account_kind": 1,
   "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
-  "base_account_commitment": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
+  "base_account_commitment": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 589,
-      "path": "account-export.cbor",
-      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
+      "bytes": 583,
+      "path": "account-export.pb",
+      "sha256": "df0b459967c816447b4e8a32b32aa9994a77d5926f466d4085b50212dbbb3122"
     },
     "compact": {
       "bytes": 3155,
@@ -36,14 +36,14 @@
       "sha256": "d01d78896ef09a720c93e4ef7f7a8c9f8d6ba563e6056a1b28de328add34aa8a"
     },
     "request": {
-      "bytes": 3529,
-      "path": "request.cbor",
-      "sha256": "a8f62bdd9e0223dbd66b6ca0a0ce3b0201f47180700fe548c4716ac81bb25052"
+      "bytes": 3299,
+      "path": "request.pb",
+      "sha256": "b3e6df58e4abc0fb399945af577ead60d154b6f2e8983c9b8cf8ed4daacec80e"
     },
     "response": {
-      "bytes": 356,
-      "path": "response.cbor",
-      "sha256": "72e472ef0461bf3d10014dd6c1674e78e84990deaa598c32c1d1cb8999ef61e4"
+      "bytes": 281,
+      "path": "response.pb",
+      "sha256": "d9cd5eeeb1e0ba4d0a9a81088b487cdb4bf8cb5ab5d148f746f1dc80c0338072"
     },
     "signed": {
       "bytes": 9757,
@@ -96,8 +96,8 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
-  "request_ur_type": "vv-round-request",
-  "response_ur_type": "vv-round-response",
+  "request_kind": 4,
+  "response_kind": 5,
   "review": {
     "action_counts": [
       {
