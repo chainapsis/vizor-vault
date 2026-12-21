@@ -67,17 +67,17 @@ pub(super) fn round_response(signatures: Vec<ActionSignature>) -> Message {
     ))
 }
 
-fn decode(kind: UrMessageType, wire: &[u8]) -> Result<Message, Error> {
-    Message::decode_for_ur_type(kind.as_str(), wire)
+fn decode(kind: MessageKind, wire: &[u8]) -> Result<Message, Error> {
+    Message::decode_for_kind(kind, wire)
 }
 
-fn assert_all_truncations_are_rejected(kind: UrMessageType, wire: &[u8]) {
+fn assert_all_truncations_are_rejected(kind: MessageKind, wire: &[u8]) {
     for end in 0..wire.len() {
         assert!(decode(kind, &wire[..end]).is_err(), "offset {end}");
     }
 }
 
-fn assert_all_truncations_clear_signatures(kind: UrMessageType, wire: &[u8]) {
+fn assert_all_truncations_clear_signatures(kind: MessageKind, wire: &[u8]) {
     for end in 0..wire.len() {
         reset(&ACTION_SIGNATURE_DROPS);
         assert!(decode(kind, &wire[..end]).is_err(), "offset {end}");
@@ -136,7 +136,7 @@ fn account_export_clears_owned_ufvk_on_constructor_and_decode_failures() {
     *wire.last_mut().unwrap() ^= 1;
     reset(&UFVK_TEMP_CLEANUPS);
     assert!(matches!(
-        decode(UrMessageType::Account, &wire),
+        decode(MessageKind::Account, &wire),
         Err(Error::AccountCommitmentMismatch)
     ));
     assert_eq!(
@@ -185,7 +185,7 @@ fn action_signatures_clear_on_success_constructor_failure_and_partial_decode() {
         .encode()
         .unwrap();
     reset(&ACTION_SIGNATURE_DROPS);
-    assert!(decode(UrMessageType::RoundResponse, &wire[..wire.len() - 1]).is_err());
+    assert!(decode(MessageKind::RoundResponse, &wire[..wire.len() - 1]).is_err());
     let cleanup = stats(&ACTION_SIGNATURE_DROPS);
     assert_eq!(cleanup.observed, cleanup.cleared);
 }
@@ -195,31 +195,14 @@ fn late_noncanonical_signature_order_clears_every_decoded_signature() {
     let mut wire = round_response(vec![signature(0, 0x7a), signature(1, 0x7b)])
         .encode()
         .unwrap();
-    let mut decoder = minicbor::Decoder::new(&wire);
-    let fields = decoder.map().unwrap().unwrap();
-    let mut indexes = Vec::new();
-    for _ in 0..fields {
-        let key = decoder.u8().unwrap();
-        if key != 10 {
-            decoder.skip().unwrap();
-            continue;
-        }
-        assert_eq!(decoder.array().unwrap(), Some(1));
-        assert_eq!(decoder.array().unwrap(), Some(2));
-        for _ in 0..2 {
-            assert_eq!(decoder.array().unwrap(), Some(3));
-            decoder.u8().unwrap();
-            indexes.push(decoder.position());
-            decoder.u32().unwrap();
-            decoder.bytes().unwrap();
-        }
-    }
-    assert_eq!(indexes.len(), 2);
-    wire[indexes[0]] = 1;
-    wire[indexes[1]] = 0;
+    let offset = wire
+        .windows(4)
+        .position(|value| value == [18, 2, 0, 1])
+        .unwrap();
+    wire.swap(offset + 2, offset + 3);
     reset(&ACTION_SIGNATURE_DROPS);
     assert_eq!(
-        decode(UrMessageType::RoundResponse, &wire),
+        decode(MessageKind::RoundResponse, &wire),
         Err(Error::NonCanonicalActionOrder)
     );
     assert_eq!(
@@ -259,7 +242,7 @@ fn current_request_decoders_reject_every_truncation_offset() {
     )
     .encode()
     .unwrap();
-    assert_all_truncations_are_rejected(UrMessageType::RoundRequest, &signing);
+    assert_all_truncations_are_rejected(MessageKind::RoundRequest, &signing);
 }
 
 #[test]
@@ -302,7 +285,7 @@ fn response_decoders_clear_completed_signatures_at_all_truncation_offsets() {
     let signing = round_response(vec![signature(0, 0xb1), signature(1, 0xb2)])
         .encode()
         .unwrap();
-    assert_all_truncations_clear_signatures(UrMessageType::RoundResponse, &signing);
+    assert_all_truncations_clear_signatures(MessageKind::RoundResponse, &signing);
 }
 
 #[test]
@@ -318,7 +301,7 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
     .unwrap();
     let account_message = Message::AccountExport(account);
     let Message::AccountExport(decoded_account) =
-        decode(UrMessageType::Account, &account_message.encode().unwrap()).unwrap()
+        decode(MessageKind::Account, &account_message.encode().unwrap()).unwrap()
     else {
         panic!("typed account decode")
     };
@@ -337,12 +320,13 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
         round_response(vec![signature(0, 0xc1)]),
     ];
     for message in messages {
-        let mut reference = minicbor::Encoder::new(Vec::new());
-        crate::map_codec::encode(&message, &mut reference).unwrap();
-        let reference = Zeroizing::new(reference.into_writer());
-        let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-        crate::map_codec::encode(&message, &mut counter).unwrap();
-        assert_eq!(counter.into_writer().len(), reference.len());
+        let reference = message.encode_sensitive().unwrap();
+        let emit = |w: &mut protobuf::Writer<'_>| match &message {
+            Message::AccountExport(a) => protobuf::account(w, a),
+            Message::SigningRoundRequest(r) => protobuf::request(w, r),
+            Message::SigningRoundResponse(r) => protobuf::response(w, r),
+        };
+        assert_eq!(protobuf::encoded_len(emit).unwrap(), reference.len());
         assert_eq!(
             message.encode_sensitive().unwrap().as_slice(),
             reference.as_slice()
@@ -350,16 +334,11 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
         assert_eq!(message.encode().unwrap().as_slice(), reference.as_slice());
         assert_eq!(decode(message.message_type(), &reference).unwrap(), message);
 
-        let mut short = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(
-            reference.len() - 1,
-        ));
-        assert!(matches!(
-            crate::map_codec::encode(&message, &mut short),
-            Err(Error::CborEncode)
-        ));
+        let mut short = sensitive::SensitiveWriter::with_capacity(reference.len() - 1);
+        assert!(emit(&mut protobuf::Writer(&mut short)).is_err());
         // A full rejected writer can retain a zeroizing prefix. Encoding failed,
         // so callers must never adopt that prefix as a complete message.
-        if let Ok(prefix) = short.into_writer().finish() {
+        if let Ok(prefix) = short.finish() {
             assert_eq!(prefix.len(), reference.len() - 1);
             assert_eq!(prefix.as_slice(), &reference[..reference.len() - 1]);
             assert!(decode(message.message_type(), &prefix).is_err());
@@ -373,11 +352,10 @@ fn responses_reject_removed_software_metadata() {
     {
         let mut bytes = message.encode().unwrap();
         assert_eq!(decode(message.message_type(), &bytes).unwrap(), message);
-        bytes[0] += 1;
-        bytes.extend_from_slice(&[20, 0x83, 9, 8, 7]);
+        bytes.extend_from_slice(&[0xa2, 1, 3, 9, 8, 7]);
         assert!(matches!(
             decode(message.message_type(), &bytes),
-            Err(Error::CborShape)
+            Err(Error::InvalidProtobuf)
         ));
     }
 }

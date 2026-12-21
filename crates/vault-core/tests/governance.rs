@@ -94,38 +94,59 @@ fn governance_codec_rejects_noncanonical_truncated_and_expanded_encodings() {
     for cut in 0..canonical.len() {
         assert!(GovernanceContext::decode(&canonical[..cut]).is_err());
     }
-    let mut expanded_array = vec![0x98, 6];
-    expanded_array.extend_from_slice(&canonical[1..]);
-    assert!(matches!(
-        GovernanceContext::decode(&expanded_array),
-        Err(GovernanceError::Noncanonical)
-    ));
-    assert_eq!(&canonical[..3], &[0x86, 0x58, 32]);
-    let mut expanded_round_id_length = vec![0x86, 0x59, 0, 32];
-    expanded_round_id_length.extend_from_slice(&canonical[3..]);
-    assert!(matches!(
-        GovernanceContext::decode(&expanded_round_id_length),
-        Err(GovernanceError::Noncanonical)
-    ));
-    let mut indefinite = canonical.clone();
-    indefinite[0] = 0x9f;
-    assert!(GovernanceContext::decode(&indefinite).is_err());
-    let mut trailing = canonical.clone();
-    trailing.push(0);
+    assert_eq!(&canonical[..2], &[0x0a, 32]);
+    for prefix in [
+        &[0x8a, 0, 32][..], // overlong field tag
+        &[0x0a, 0xa0, 0],   // overlong field length
+        &[0x08, 32],        // incorrect wire type
+        &[0x12, 32],        // wrong field order
+    ] {
+        let mutated = [prefix, &canonical[2..]].concat();
+        assert!(GovernanceContext::decode(&mutated).is_err());
+    }
+    let duplicate = [&canonical[..34], canonical.as_slice()].concat();
+    assert!(GovernanceContext::decode(&duplicate).is_err());
+    let trailing = [canonical.as_slice(), &[0x38, 0]].concat();
     assert!(GovernanceContext::decode(&trailing).is_err());
-    let mut wrong_round_id_type = canonical.clone();
-    wrong_round_id_type[1] = 2;
-    assert!(GovernanceContext::decode(&wrong_round_id_type).is_err());
     assert!(matches!(
         GovernanceContext::decode(&vec![0; MAX_CONTEXT_BYTES + 1]),
         Err(GovernanceError::TooLarge)
     ));
     // Tiny inputs must not turn attacker-sized collection hints into allocations.
     for input in [
-        vec![0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-        vec![0x86, 0x5a, 0xff, 0xff, 0xff, 0xff],
+        vec![0x0a, 0xff, 0xff, 0xff, 0xff, 0x0f],
+        vec![0x0a, 0x80, 0x80, 0x80, 0x80, 0x10],
     ] {
         assert!(GovernanceContext::decode(&input).is_err());
+    }
+}
+
+#[test]
+fn governance_nested_messages_require_exact_field_presence_and_no_trailing_data() {
+    let mut sample = first();
+    sample.snapshot_height = 0;
+    sample.real_notes[0].scope = 0;
+    let canonical = sample.encode().unwrap();
+    let mut reader = vault_protocol::protobuf::Reader::new(&canonical);
+    assert_eq!(reader.bytes(1).unwrap(), sample.round_id);
+    assert_eq!(reader.string(2).unwrap(), sample.round_name);
+    assert_eq!(reader.uint(3).unwrap(), 0);
+    let opening = reader.bytes(4).unwrap();
+    assert_eq!(&opening[..2], &[0x08, 0]);
+    // Nested openings are shorter than 128 bytes. Corrupt the original
+    // message while preserving an exact, minimal length for the submessage.
+    let start = opening.as_ptr() as usize - canonical.as_ptr() as usize;
+    assert_eq!(canonical[start - 1] as usize, opening.len());
+    for replacement in [
+        opening[2..].to_vec(),
+        [&[0x08, 0][..], opening].concat(),
+        [&[0x08, 0x80, 0][..], &opening[2..]].concat(),
+        [opening, &[0x30, 1]].concat(),
+    ] {
+        let mut malformed = canonical.clone();
+        malformed[start - 1] = u8::try_from(replacement.len()).unwrap();
+        malformed.splice(start..start + opening.len(), replacement);
+        assert!(GovernanceContext::decode(&malformed).is_err());
     }
 }
 

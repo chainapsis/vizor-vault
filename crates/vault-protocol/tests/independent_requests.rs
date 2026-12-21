@@ -1,5 +1,6 @@
 //! Public, synthetic decoder counterexamples for the independent request contract.
-use minicbor::Encoder;
+#[path = "support/protobuf.rs"]
+mod proto;
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, SigningRequest,
     signing_round::{SigningRoundRequest, SigningRoundResponse},
@@ -13,40 +14,29 @@ fn independent_request() -> Vec<u8> {
         vec![0x70, 0x63, 0x7a, 0x74],
     )
     .unwrap();
-    let mut e = Encoder::new(Vec::new());
-    e.map(4).unwrap();
-    e.u8(2).unwrap().bytes(&[1; 32]).unwrap();
-    e.u8(3).unwrap().u8(2).unwrap();
-    e.u8(4).unwrap().bytes(&[2; 32]).unwrap();
-    e.u8(9).unwrap().array(1).unwrap().map(4).unwrap();
-    e.u8(1).unwrap().u32(0).unwrap();
-    e.u8(2).unwrap().bytes(child.request_id.as_bytes()).unwrap();
-    e.u8(3).unwrap().bytes(child.pczt()).unwrap();
-    e.u8(4)
-        .unwrap()
-        .bytes(child.request_digest.as_bytes())
-        .unwrap();
-    e.into_writer()
+    let mut body = header();
+    let mut item = Vec::new();
+    proto::field(&mut item, 2, child.request_id.as_bytes());
+    proto::field(&mut item, 3, child.pczt());
+    proto::field(&mut item, 4, child.request_digest.as_bytes());
+    proto::field(&mut body, 9, &item);
+    body
 }
-
+fn header() -> Vec<u8> {
+    let mut body = Vec::new();
+    proto::field(&mut body, 2, &[1; 32]);
+    body.extend([24, 2]);
+    proto::field(&mut body, 4, &[2; 32]);
+    body
+}
 fn independent_response() -> Vec<u8> {
-    let mut e = Encoder::new(Vec::new());
-    e.map(6).unwrap();
-    e.u8(2).unwrap().bytes(&[1; 32]).unwrap();
-    e.u8(3).unwrap().u8(2).unwrap();
-    e.u8(4).unwrap().bytes(&[2; 32]).unwrap();
-    e.u8(7).unwrap().bytes(&[4; 32]).unwrap();
-    e.u8(8).unwrap().bytes(&[5; 32]).unwrap();
-    e.u8(10).unwrap().array(1).unwrap().array(1).unwrap();
-    e.array(3)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .u32(0)
-        .unwrap()
-        .bytes(&[6; 64])
-        .unwrap();
-    e.into_writer()
+    let mut body = header();
+    proto::field(&mut body, 7, &[4; 32]);
+    proto::field(&mut body, 8, &[5; 32]);
+    let mut member = vec![10, 1, 4, 18, 1, 0];
+    proto::field(&mut member, 3, &[6; 64]);
+    proto::field(&mut body, 10, &member);
+    body
 }
 
 #[test]
@@ -72,23 +62,12 @@ fn independent_response_decodes_without_manifest_index_or_prefix() {
 }
 
 #[test]
-fn former_manifest_request_is_not_a_current_request() {
-    let bytes = include_bytes!(
-        "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
-    );
-    assert!(
-        SigningRoundRequest::decode(bytes).is_err(),
-        "removed authoritative keys must refuse"
-    );
-}
-
-#[test]
-fn former_prefix_response_is_not_a_current_response() {
-    let bytes = include_bytes!(
-        "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor"
-    );
-    assert!(
-        SigningRoundResponse::decode(bytes).is_err(),
-        "removed authoritative keys must refuse"
-    );
+fn removed_authority_fields_are_rejected_even_in_numeric_order() {
+    let mut request = independent_request();
+    let mut response = independent_response();
+    let offset = header().len();
+    request.splice(offset..offset, [42, 1, 0]);
+    response.splice(offset..offset, [48, 1]);
+    assert!(SigningRoundRequest::decode(&request).is_err());
+    assert!(SigningRoundResponse::decode(&response).is_err());
 }
