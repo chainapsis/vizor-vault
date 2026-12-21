@@ -765,6 +765,30 @@ void main() {
     }
   }
 
+  for (final detached in [false, true]) {
+    test('Settings return retries once unless detached=$detached', () async {
+      final value = rig();
+      value.camera.allowed = false;
+      await value.controller.start();
+      var opens = 0;
+      Future<void> open() async {
+        opens++;
+      }
+
+      await value.controller.openApplicationSettings(open);
+      await value.controller.openApplicationSettings(open);
+      expect(opens, 1);
+      value.controller.onLifecycle(AppLifecycleState.hidden);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      if (detached) value.controller.onLifecycle(AppLifecycleState.detached);
+      value.camera.allowed = true;
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+      expect(value.camera.requests, detached ? 1 : 2);
+      await value.controller.close();
+    });
+  }
+
   test('closing on Settings return cancels the queued camera retry', () async {
     final value = rig();
     value.camera.allowed = false;

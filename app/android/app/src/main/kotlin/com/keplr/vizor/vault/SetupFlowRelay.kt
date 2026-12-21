@@ -250,9 +250,12 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         releasedWordsRevision = null
         if (action.first == "save") acceptedSave = mode == RecoveryMode.CREATE
         if (action.first == "revealWords" || action.first == "showWordsAgain" || action.first == "beginQuiz") { resetDisplayForNewFrame() }
-        refresh()
+        val admitted = refresh()
+        // SAVE_PREPARE may advance the owner again during the drain.
+        val saving = if (action.first == "save") publicMap(admitted) else null
         processSnapshot()
-        admission.success(publicMap(snapshot ?: refresh())) }
+        admission.success(terminalMap ?: saving ?: publicMap(snapshot ?: refresh()))
+    }
     private var rewindPending = false
     private fun continueCredential(request: SetupFlowRequest, admission: CredentialOperationAdmission) { if (request.revision != publicRevision) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (!host.isForeground || host.credentialFlutterEngine == null || !scope.owner.isCurrent || activity.isDestroyed || activity.isFinishing) throw VaultFailure(VaultFailureCode.INACTIVE)

@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/design_tokens.dart';
+import '../widgets/secret_text_field.dart';
 import 'reveal.dart';
 
 const double _iosBackEdgeWidth = 20;
@@ -45,7 +46,11 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack> {
     if (route != null && !route.isCurrent) return false;
     final focusContext = FocusManager.instance.primaryFocus?.context;
     return focusContext == null ||
-        (focusContext.widget is! EditableText &&
+        (focusContext.widget is! VaultSecretTextField &&
+            focusContext
+                    .findAncestorWidgetOfExactType<VaultSecretTextField>() ==
+                null &&
+            focusContext.widget is! EditableText &&
             focusContext.findAncestorWidgetOfExactType<EditableText>() == null);
   }
 

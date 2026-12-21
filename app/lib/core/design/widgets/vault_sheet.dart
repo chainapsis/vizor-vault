@@ -91,10 +91,10 @@ class VaultFloatingSheet extends StatelessWidget {
   static double bottomGapFor(BuildContext context) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     if (keyboard > 0) return keyboard + VaultSheetTokens.margin;
-    return VaultSheetTokens.margin +
-        (Theme.of(context).platform == TargetPlatform.iOS
-            ? 0
-            : MediaQuery.viewPaddingOf(context).bottom);
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    return Theme.of(context).platform == TargetPlatform.iOS
+        ? math.max(VaultSheetTokens.margin, bottom)
+        : VaultSheetTokens.margin + bottom;
   }
 
   @override

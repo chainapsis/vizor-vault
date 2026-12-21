@@ -239,6 +239,7 @@ final class UnifiedScanController extends ChangeNotifier {
   Future<void> openApplicationSettings(Future<void> Function() open) async {
     if (_disposed ||
         !_active ||
+        _applicationSettingsReturn != null ||
         phase != UnifiedScanPhase.idle ||
         _operation != null ||
         message?.code != ControllerMessageCode.cameraPermissionRequired) {
@@ -999,7 +1000,8 @@ final class UnifiedScanController extends ChangeNotifier {
   }) {
     final settingsReturn = _applicationSettingsReturn;
     if (settingsReturn != null && state != AppLifecycleState.resumed) {
-      if (_settingsReturnIsCurrent(settingsReturn)) {
+      if (state != AppLifecycleState.detached &&
+          _settingsReturnIsCurrent(settingsReturn)) {
         settingsReturn.leftForeground = true;
       } else {
         _applicationSettingsReturn = null;
@@ -1028,6 +1030,12 @@ final class UnifiedScanController extends ChangeNotifier {
       if (settingsReturn != null) {
         _retryAfterApplicationSettingsReturn(settingsReturn);
       }
+    } else if (settingsReturn != null &&
+        identical(settingsReturn, _applicationSettingsReturn) &&
+        _settingsReturnIsCurrent(settingsReturn)) {
+      // The denial page is idle and owns no camera. Keep only this intent,
+      // never an active scan or a retired wallet, across the Settings visit.
+      _notify();
     } else if (state == AppLifecycleState.inactive ||
         (preservePermissionPrompt &&
             phase == UnifiedScanPhase.permission &&

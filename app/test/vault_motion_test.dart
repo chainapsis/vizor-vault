@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
 void main() {
   _homeEntryMotionTests();
@@ -15,7 +17,7 @@ void main() {
       Widget child = const ColoredBox(color: Colors.white),
     }) => t.pumpWidget(
       MaterialApp(
-        theme: ThemeData(platform: platform),
+        theme: buildAppTheme(Brightness.light, platform: platform),
         home: Directionality(
           textDirection: direction,
           child: VaultIosEdgeBack(
@@ -177,6 +179,35 @@ void main() {
       );
       await t.dragFrom(const Offset(700, 300), const Offset(-120, 0));
       expect(controlUpdates, greaterThan(0));
+      expect(backs, 0);
+    });
+
+    testWidgets('focused secret input blocks edge-back admission', (t) async {
+      var backs = 0;
+      final controller = VaultPasswordController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await pump(
+        t,
+        onBack: () => backs++,
+        child: Material(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: VaultSecretTextField(
+              label: 'Password',
+              controller: controller,
+              enabled: true,
+              focusNode: focus,
+              useVaultKeyboard: true,
+            ),
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await t.pump();
+      expect(focus.hasFocus, isTrue);
+      await t.dragFrom(const Offset(10, 300), const Offset(320, 0));
       expect(backs, 0);
     });
 
