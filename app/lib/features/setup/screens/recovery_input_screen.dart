@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
@@ -26,6 +27,9 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/secret_payload.dart';
+import '../../settings/state/vault_keyboard_preference.dart';
+import '../../wallet/widgets/vault_keyboard.dart';
+import '../../wallet/widgets/vault_keyboard_presence.dart';
 import '../model/recovery_dictionary.dart';
 import '../native/recovery_client.dart';
 import '../native/recovery_input_client.dart';
@@ -44,6 +48,7 @@ class RecoveryInputScreen extends StatefulWidget {
     required this.frame,
     required this.onBack,
     this.client,
+    this.vaultKeyboard,
     this.registerRetirement,
     this.registerProgress,
   });
@@ -52,6 +57,7 @@ class RecoveryInputScreen extends StatefulWidget {
   final SetupFlowSnapshot frame;
   final VoidCallback? onBack;
   final RecoveryInputClient? client;
+  final VaultKeyboardPreference? vaultKeyboard;
   final VoidCallback Function(VoidCallback)? registerRetirement;
   final VoidCallback Function(bool Function())? registerProgress;
 
@@ -179,6 +185,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   var _admissionRetried = false;
   var _shake = 0;
   ModalRoute<int>? _enteredRoute;
+  final _keyboardOwner = Object();
+  VaultKeyboardPresence? _keyboard;
+  VaultKeyboardPreference? _keyboardPref;
+  bool? _builtIn;
+  bool _leavingVaultKeyboard = false;
+  bool _reduced = false;
 
   // The fixed stack/status/review group needs 186pt. Only its heading
   // clearance shrinks on short viewports; prefix/count changes never move it.
@@ -190,6 +202,93 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   bool get _editable => _current && !_submitted && _token != null;
   bool get _concealed => _inactive || _privacy?.covered == true;
   bool get _interactive => _editable && !_concealed;
+  bool get _wantsVaultKeyboard =>
+      _keyboard != null &&
+      _builtIn == true &&
+      !_leavingVaultKeyboard &&
+      _interactive &&
+      !_viewEntered &&
+      !_draft.complete &&
+      !_invalidWords;
+
+  void _syncKeyboard() {
+    if (!mounted) return;
+    final keyboard = _keyboard;
+    if (keyboard == null) return;
+    if (_wantsVaultKeyboard) {
+      keyboard.show(
+        _keyboardOwner,
+        VaultKeyboardClient(
+          mode: VaultKeyboardMode.bip39Word,
+          onKey: _typeRecoveryKey,
+          onDelete: _deleteRecoveryKey,
+          onSystemKeyboard: _useSystemKeyboard,
+          onSubmit: _acceptWord,
+          submitLabel: _draft.count == 23 ? 'Done' : 'Next',
+          submitHighlighted: _draft.canAcceptTypedWord,
+          suggestions: _draft.suggestions,
+          onSuggestion: _chooseSuggestion,
+        ),
+        move: !_reduced,
+      );
+    } else {
+      keyboard.hide(
+        _keyboardOwner,
+        move: !_reduced && !_concealed && !_retired,
+      );
+    }
+  }
+
+  void _typeRecoveryKey(int code) {
+    if (!mounted || !_wantsVaultKeyboard) return;
+    if (!_draft.prefix.editPassword(code)) return;
+    unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _deleteRecoveryKey() {
+    if (!mounted || !_wantsVaultKeyboard) return;
+    if (_draft.prefix.isEmpty) {
+      if (_draft.count > 0) {
+        _draft.previous();
+        unawaited(HapticFeedback.selectionClick());
+      }
+      return;
+    }
+    if (!_draft.prefix.editPassword(null)) return;
+    unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _chooseSuggestion(int slot, int index) {
+    if (!_interactive || _viewEntered) return;
+    if (_draft.chooseSuggestion(slot, expectedIndex: index)) {
+      _wordAccepted();
+    }
+  }
+
+  /// Preserves already-entered words and clears only the active word prefix
+  /// before handing off to the system keyboard.
+  void _useSystemKeyboard() {
+    final keyboard = _keyboard;
+    if (!mounted || !_wantsVaultKeyboard || keyboard == null) return;
+    _draft.prefix.clear();
+    _focus.unfocus();
+    keyboard.position.addListener(_vaultKeyboardMoved);
+    setState(() => _leavingVaultKeyboard = true);
+    keyboard.hide(_keyboardOwner, move: !_reduced);
+    if (keyboard.position.value == 0) _vaultKeyboardMoved();
+  }
+
+  void _vaultKeyboardMoved() {
+    final keyboard = _keyboard;
+    if (keyboard == null || keyboard.position.value != 0) return;
+    keyboard.position.removeListener(_vaultKeyboardMoved);
+    if (!mounted) return;
+    setState(() {
+      _leavingVaultKeyboard = false;
+      _builtIn = false;
+    });
+    _restoreFocus();
+  }
 
   @override
   void initState() {
@@ -218,6 +317,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _keyboard = VaultKeyboardScope.maybeOf(context);
+    _keyboardPref =
+        widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
+    _reduced = VaultMotion.reduced(context);
     final privacy = AppPrivacyScope.maybeOf(context);
     if (privacy != _privacy) {
       _privacy?.removeListener(_privacyChanged);
@@ -256,6 +359,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }
 
   void _conceal() {
+    _keyboard?.hide(_keyboardOwner, move: false);
     _admissionRetried = false;
     if (_editable) _resumeAnnouncementPending = true;
     _viewEntered = false;
@@ -289,6 +393,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         return;
       }
       setState(() => _token = token);
+      _keyboardPref?.prepareForPrompt();
       _restoreFocus();
     } on NativeFailure catch (failure) {
       if (!_current) return;
@@ -316,6 +421,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void _retire({bool notify = true}) {
     if (_retired) return;
     _retired = true;
+    _keyboard?.hide(_keyboardOwner, move: false);
     _resumeAnnouncementPending = false;
     _viewEntered = false;
     _draft.retire(notify: notify);
@@ -513,6 +619,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   @override
   void dispose() {
+    _keyboard?.position.removeListener(_vaultKeyboardMoved);
+    _keyboard?.hide(_keyboardOwner, move: false);
     widget.flow.removeListener(_flowChanged);
     _unregister?.call();
     _unregisterProgress?.call();
@@ -533,10 +641,30 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    final pref = _keyboardPref;
+    if (_keyboard != null && pref != null) {
+      return ListenableBuilder(
+        listenable: pref,
+        builder: (context, _) {
+          if (!pref.busy) _builtIn ??= pref.useVaultKeyboard;
+          return _buildRecovery(context, useVaultKeyboard: _builtIn == true);
+        },
+      );
+    }
+    return _buildRecovery(context, useVaultKeyboard: false);
+  }
+
+  Widget _buildRecovery(
+    BuildContext context, {
+    required bool useVaultKeyboard,
+  }) => ListenableBuilder(
     listenable: _draft,
     builder: (context, _) {
       if (_invalidWords) {
+        if (_keyboard != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
+        }
         final result = ResultScaffold(
           hero: const ResultBadge(tone: ResultTone.warn),
           title: "These words don't work",
@@ -567,12 +695,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       final suggestions = enabled && !complete
           ? _draft.suggestions
           : const <int>[];
-      void choose(int slot, int index) {
-        if (!_interactive || _viewEntered) return;
-        if (_draft.chooseSuggestion(slot, expectedIndex: index)) {
-          _wordAccepted();
-        }
-      }
+      final dockedSuggestions = useVaultKeyboard && _keyboard != null;
 
       final live = !_retired && !_draft.retired && (_token != null || complete);
       final reduced = VaultMotion.reduced(context);
@@ -666,29 +789,39 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                         error: _draft.invalidPrefix,
                                         child: complete
                                             ? _CompletedWordCard(draft: _draft)
-                                            : VaultSecretTextField(
-                                                key: ObjectKey(_draft.prefix),
-                                                label: 'Word ${count + 1}',
-                                                recoveryPosition: count + 1,
-                                                showPasswordSuggestions: false,
-                                                showKeyboardDismissAction:
-                                                    false,
-                                                identifier:
-                                                    'vault.recovery.input.word',
-                                                semanticLabel:
-                                                    'Recovery word input',
-                                                controller: _draft.prefix,
-                                                focusNode: _focus,
-                                                enabled:
-                                                    _editable && !_invalidWords,
-                                                error: _draft.invalidPrefix,
-                                                textInputAction:
-                                                    TextInputAction.next,
-                                                onSubmitted: _acceptWord,
-                                                onEmptyBackspace:
-                                                    enabled && count > 0
-                                                    ? _draft.previous
-                                                    : null,
+                                            : TapRegion(
+                                                groupId: VaultKeyboardPresence
+                                                    .tapGroup,
+                                                child: VaultSecretTextField(
+                                                  key: ValueKey((
+                                                    _draft.prefix,
+                                                    useVaultKeyboard,
+                                                  )),
+                                                  label: 'Word ${count + 1}',
+                                                  recoveryPosition: count + 1,
+                                                  showPasswordSuggestions:
+                                                      false,
+                                                  showKeyboardDismissAction:
+                                                      false,
+                                                  useVaultKeyboard:
+                                                      useVaultKeyboard,
+                                                  identifier: 'vault.recovery.input.word',
+                                                  semanticLabel:
+                                                      'Recovery word input',
+                                                  controller: _draft.prefix,
+                                                  focusNode: _focus,
+                                                  enabled:
+                                                      _editable &&
+                                                      !_invalidWords,
+                                                  error: _draft.invalidPrefix,
+                                                  textInputAction:
+                                                      TextInputAction.next,
+                                                  onSubmitted: _acceptWord,
+                                                  onEmptyBackspace:
+                                                      enabled && count > 0
+                                                      ? _draft.previous
+                                                      : null,
+                                                ),
                                               ),
                                       ),
                                     ),
@@ -772,7 +905,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           SizedBox(
             key: const ValueKey('vault.recovery.input.actionSlot'),
             height: 54,
-            child: suggestions.isNotEmpty
+            child: !dockedSuggestions && suggestions.isNotEmpty
                 ? ShaderMask(
                     key: const ValueKey(
                       'vault.recovery.input.suggestionViewport',
@@ -803,10 +936,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                               label: 'Word suggestion ${slot + 1}',
                               button: true,
                               enabled: true,
-                              onTap: () => choose(slot, index),
+                              onTap: () => _chooseSuggestion(slot, index),
                               excludeSemantics: true,
                               child: Pressable(
-                                onPressed: () => choose(slot, index),
+                                onPressed: () => _chooseSuggestion(slot, index),
                                 builder: (context, pressed) => Container(
                                   height: 44,
                                   alignment: Alignment.center,
@@ -916,6 +1049,17 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           ),
         ],
       );
+      if (dockedSuggestions) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
+        return VaultKeyboardLayout(
+          signing: false,
+          mode: VaultKeyboardMode.bip39Word,
+          position: _reduced
+              ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)
+              : _keyboard!.position,
+          form: page,
+        );
+      }
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // The word stack scrolls between the heading and the fixed action slot.

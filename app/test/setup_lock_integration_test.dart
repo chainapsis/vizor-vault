@@ -62,7 +62,7 @@ void main() {
                 'theme': 'system',
                 'pinShuffle': stored,
                 'setupComplete': previous,
-                'passwordKeyboard': stored,
+                'vaultKeyboard': stored,
               };
             }
             if (call.method == 'pinShuffleSetupRead') {

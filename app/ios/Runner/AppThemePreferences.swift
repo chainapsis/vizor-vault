@@ -109,7 +109,7 @@ final class AppThemePreferences {
       }
       let bootstrap = call.method == "bootstrapPublicState"
       guard bootstrap || call.method == "appAppearanceRead" || call.method == "appAppearanceWrite" else {
-        if call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite" {
+        if call.method == "vaultKeyboardRead" || call.method == "vaultKeyboardWrite" {
           self.keyboardPreference(call, channel: methods, result: result)
         } else {
           result(FlutterMethodNotImplemented)
@@ -134,7 +134,7 @@ final class AppThemePreferences {
 
   private func keyboardPreference(_ call: FlutterMethodCall, channel methods: FlutterMethodChannel,
                                   result: @escaping FlutterResult) {
-    let write = call.method == "passwordKeyboardWrite"
+    let write = call.method == "vaultKeyboardWrite"
     guard let map = call.arguments as? [String: Any],
           Set(map.keys) == (write ? ["version", "enabled"] : ["version"]),
           let version = map["version"] as? NSNumber,
@@ -147,7 +147,7 @@ final class AppThemePreferences {
     }
     let value = map["enabled"] as? Bool
     self.storage.async { [weak self, weak methods, makeStore] in
-      let observed = try? makeStore().passwordKeyboard(writing: value)
+      let observed = try? makeStore().vaultKeyboard(writing: value)
       DispatchQueue.main.async { [weak self, weak methods] in
         guard let self, let methods, self.channel === methods, let observed else {
           result(AppThemePreferences.unavailable()); return
@@ -170,7 +170,7 @@ final class AppThemePreferences {
       let outcome = AppThemePreferences.access(store, writing: theme)
       let shuffle = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: false) : nil
       let marker = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: true) : nil
-      let keyboard = bootstrap ? try? store.passwordKeyboard(writing: nil) : nil
+      let keyboard = bootstrap ? try? store.vaultKeyboard(writing: nil) : nil
       let workStatus = outcome.succeeded ? VAULT_APPEARANCE_WORK_OK : VAULT_APPEARANCE_WORK_FAILED
       let themeValue = outcome.observed.map { UInt32($0.storedValue) } ?? UInt32.max
       DispatchQueue.main.async { [weak self, weak methods] in
@@ -194,7 +194,7 @@ final class AppThemePreferences {
         var reply: [String: Any] = ["version": 1, "theme": observed.rawValue]
         if let shuffle { reply["pinShuffle"] = shuffle }
         if let marker { reply["setupComplete"] = marker }
-        if let keyboard { reply["passwordKeyboard"] = keyboard }
+        if let keyboard { reply["vaultKeyboard"] = keyboard }
         result(reply)
       }
     }

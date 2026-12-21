@@ -6,7 +6,7 @@ import '../native/app_appearance_client.dart';
 import 'app_appearance_controller.dart';
 
 /// Public installation preference. An unreadable value is distinct from off.
-final class PasswordKeyboardPreference extends ChangeNotifier {
+final class VaultKeyboardPreference extends ChangeNotifier {
   bool? _enabled;
   bool get busy => _busy;
   bool _busy = false;
@@ -19,8 +19,8 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   bool saveFailed = false;
   bool _disposed = false;
 
-  static const title = 'Vault keyboard for passwords';
-  static const detail = 'Replace the system keyboard for all vaults.';
+  static const title = 'Vault keyboard';
+  static const detail = 'Passwords, passphrases, and recovery phrases';
 
   void prepareForPrompt() {
     // The first prompt shares the startup read, even if it already failed.
@@ -31,7 +31,7 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   Future<bool> _exchange(bool? value) async {
     final reply = await PlatformAppAppearanceClient.channel
         .invokeMethod<Object?>(
-          value == null ? 'passwordKeyboardRead' : 'passwordKeyboardWrite',
+          value == null ? 'vaultKeyboardRead' : 'vaultKeyboardWrite',
           {'version': 1, 'enabled': ?value},
         )
         .timeout(AppAppearanceController.requestTimeout);
@@ -55,8 +55,7 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
     notifyListeners();
     try {
       try {
-        _enabled =
-            await (bootstrap?.flag('passwordKeyboard') ?? _exchange(value));
+        _enabled = await (bootstrap?.flag('vaultKeyboard') ?? _exchange(value));
       } catch (_) {
         if (value == null || _disposed) rethrow;
         // A commit may have succeeded even if the response was lost.

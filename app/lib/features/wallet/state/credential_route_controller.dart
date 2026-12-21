@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../../settings/state/password_keyboard_preference.dart';
+import '../../settings/state/vault_keyboard_preference.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -30,7 +30,7 @@ final class CredentialRouteController extends ChangeNotifier
     implements CredentialOperationRunner {
   CredentialRouteController(
     this.client, {
-    this.passwordKeyboard,
+    this.vaultKeyboard,
     bool initiallyActive = true,
     CredentialContext Function(CredentialFlow)? contextFor,
     Duration Function()? now,
@@ -44,7 +44,7 @@ final class CredentialRouteController extends ChangeNotifier
     });
   }
   static final _clock = Stopwatch()..start();
-  final PasswordKeyboardPreference Function()? passwordKeyboard;
+  final VaultKeyboardPreference Function()? vaultKeyboard;
   final CredentialOperationClient client;
   final CredentialContext Function(CredentialFlow) _contextFor;
   final Duration Function() _now;
@@ -163,7 +163,7 @@ final class CredentialRouteController extends ChangeNotifier
     }
     final inputMethod = method ?? run.localMethod ?? step.method;
     if (inputMethod == CredentialMethod.password) {
-      passwordKeyboard?.call().prepareForPrompt();
+      vaultKeyboard?.call().prepareForPrompt();
     }
     final remaining = remainingDelayMs;
     _frame = CredentialFormState(

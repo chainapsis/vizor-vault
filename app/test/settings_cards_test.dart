@@ -252,7 +252,7 @@ void main() {
           'theme': 'system',
           'pinShuffle': value,
           'setupComplete': false,
-          'passwordKeyboard': value,
+          'vaultKeyboard': value,
         };
       }
       if (call.method == 'pinShuffleWrite') {
@@ -353,10 +353,10 @@ void main() {
                 'theme': 'system',
                 'pinShuffle': false,
                 'setupComplete': false,
-                'passwordKeyboard': enabled,
+                'vaultKeyboard': enabled,
               };
             }
-            if (call.method == 'passwordKeyboardWrite') {
+            if (call.method == 'vaultKeyboardWrite') {
               enabled = call.arguments['enabled'] as bool;
               writes.add(enabled!);
             }
@@ -364,18 +364,15 @@ void main() {
           },
         );
         await _mount(tester, captureViewports[1]);
-        await _show(tester, 'Unlock method');
-        await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
-        await tester.pumpAndSettle();
-        await _show(tester, 'Vault keyboard for passwords');
-        await tester.tap(
-          vaultControl(VaultSemanticIds.settingsPasswordKeyboard),
-        );
+        await _show(tester, 'Vault keyboard');
+        await tester.tap(vaultControl(VaultSemanticIds.settingsVaultKeyboard));
         await tester.pumpAndSettle();
         expect(writes, [!unreadable]);
-        expect(find.text('Vault keyboard for passwords'), findsOneWidget);
+        expect(find.text('Vault keyboard'), findsOneWidget);
+        expect(
+          find.text('Passwords, passphrases, and recovery phrases'),
+          findsOneWidget,
+        );
       },
     );
   }

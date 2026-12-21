@@ -47,27 +47,27 @@ final class AppThemePreferencesTests: XCTestCase {
     let store = IOSVaultPresentationStore(directory: path)
     try store.writeAppTheme(.dark)
     XCTAssertTrue(try store.pinShuffle())
-    XCTAssertTrue(try store.passwordKeyboard())
+    XCTAssertTrue(try store.vaultKeyboard())
     XCTAssertFalse(try store.pinShuffle(setupMarker: true))
     XCTAssertFalse(try store.pinShuffle(writing: false))
     XCTAssertFalse(try store.pinShuffle())
-    XCTAssertTrue(try store.passwordKeyboard())
+    XCTAssertTrue(try store.vaultKeyboard())
   }
 
-  func testPasswordKeyboardDefaultsOnAndPersistsIndependentlyOfTheme() throws {
+  func testVaultKeyboardDefaultsOnAndPersistsIndependentlyOfTheme() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
-    XCTAssertTrue(try store.passwordKeyboard())
+    XCTAssertTrue(try store.vaultKeyboard())
     let preference = AppThemePreferences { store }
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
-    XCTAssertEqual(messenger.call("passwordKeyboardWrite", arguments: ["version": 1, "enabled": 1])?.first, 1)
-    XCTAssertEqual(messenger.call("passwordKeyboardWrite", arguments: ["version": 1, "enabled": true])?.first, 0)
+    XCTAssertEqual(messenger.call("vaultKeyboardWrite", arguments: ["version": 1, "enabled": 1])?.first, 1)
+    XCTAssertEqual(messenger.call("vaultKeyboardWrite", arguments: ["version": 1, "enabled": true])?.first, 0)
     try store.writeAppTheme(.dark)
-    XCTAssertTrue(try IOSVaultPresentationStore(directory: path).passwordKeyboard())
-    XCTAssertFalse(try store.passwordKeyboard(writing: false))
-    XCTAssertFalse(try IOSVaultPresentationStore(directory: path).passwordKeyboard())
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: path).vaultKeyboard())
+    XCTAssertFalse(try store.vaultKeyboard(writing: false))
+    XCTAssertFalse(try IOSVaultPresentationStore(directory: path).vaultKeyboard())
     XCTAssertEqual(try store.readAppTheme(), .dark)
   }
 

@@ -205,11 +205,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           ),
           const SizedBox(height: 26),
           if (settings != null && _current) ...[
-            _UnlockInputOptions(
-              controller: controller,
-              initialPassword: settings.usesPassword,
-              active: active,
-            ),
+            _UnlockInputOptions(controller: controller, active: active),
             const SizedBox(height: 26),
           ],
           _Section(

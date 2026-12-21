@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'password_keyboard.dart';
-import 'password_keyboard_presence.dart';
+import 'vault_keyboard.dart';
+import 'vault_keyboard_presence.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -146,7 +146,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   CredentialFormState get frame => widget.frame;
   bool? _builtIn;
-  late PasswordKeyboardPresence _keyboard;
+  late VaultKeyboardPresence _keyboard;
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
   bool get _wantsVaultKeyboard =>
@@ -157,7 +157,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (_wantsVaultKeyboard) {
       _keyboard.show(
         frame.identity,
-        PasswordKeyboardClient(
+        VaultKeyboardClient(
           signing: frame.signing != null,
           onKey: _type,
           onDelete: () => _type(null),
@@ -172,7 +172,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   bool get _awaitingPreference =>
       frame.method == CredentialMethod.password &&
-      widget.controller.passwordKeyboard != null &&
+      widget.controller.vaultKeyboard != null &&
       _builtIn == null;
   bool get _enabled =>
       !_retired && !_awaitingPreference && widget.controller.inputEnabled;
@@ -201,6 +201,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     // One keyboard leaves before the other arrives, so the form follows each.
     _keyboard.position.addListener(_vaultKeyboardMoved);
     setState(() => _leavingVaultKeyboard = true);
+    _keyboard.hide(frame.identity, move: !_reduced);
+    if (_keyboard.position.value == 0) _vaultKeyboardMoved();
   }
 
   void _vaultKeyboardMoved() {
@@ -251,7 +253,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _keyboard = PasswordKeyboardScope.of(context);
+    _keyboard = VaultKeyboardScope.of(context);
     _reduced = VaultMotion.reduced(context);
   }
 
@@ -829,7 +831,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
       TapRegion(
-        groupId: PasswordKeyboardPresence.tapGroup,
+        groupId: VaultKeyboardPresence.tapGroup,
         onTapOutside: dismissOutside
             ? (event) {
                 final fieldContext = _primaryField.currentContext;
@@ -1447,7 +1449,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
-    final pref = widget.controller.passwordKeyboard;
+    final pref = widget.controller.vaultKeyboard;
     if (frame.method != CredentialMethod.password || pref == null) {
       return _systemForm(context);
     }
@@ -1459,7 +1461,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         if (!preference.busy) _builtIn ??= preference.useVaultKeyboard;
         if (_builtIn != true) return _systemForm(context);
         WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
-        return PasswordKeyboardLayout(
+        return VaultKeyboardLayout(
           signing: frame.signing != null,
           position: _reduced
               ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)

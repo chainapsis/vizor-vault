@@ -151,7 +151,7 @@ void main() {
               'theme': selection,
               'pinShuffle': false,
               'setupComplete': false,
-              'passwordKeyboard': false,
+              'vaultKeyboard': false,
             };
           }
           throw MissingPluginException(call.method);

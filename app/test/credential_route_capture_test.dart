@@ -2,14 +2,14 @@ import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart'
 
 import 'dart:async';
 
-import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/settings/state/vault_keyboard_preference.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
-import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
@@ -300,7 +300,7 @@ void main() {
                 const keyboard = bool.fromEnvironment(
                   'VAULT_CAPTURE_PASSWORD_KEYBOARD',
                 );
-                final pref = PasswordKeyboardPreference();
+                final pref = VaultKeyboardPreference();
                 addTearDown(pref.dispose);
                 if (keyboard) {
                   tester.binding.defaultBinaryMessenger
@@ -315,7 +315,7 @@ void main() {
                     : 'Public fixture vault';
                 final controller = CredentialRouteController(
                   native,
-                  passwordKeyboard: keyboard ? () => pref : null,
+                  vaultKeyboard: keyboard ? () => pref : null,
                   contextFor: (_) => CredentialContext(
                     flow,
                     signing: flow == CredentialFlow.signing
@@ -411,7 +411,7 @@ void main() {
                     scenario.method == 'password' &&
                     variant == 'none') {
                   expect(tester.testTextInput.hasAnyClients, isFalse);
-                  final panel = find.byType(VaultPasswordKeyboard);
+                  final panel = find.byType(VaultKeyboard);
                   expect(panel, findsOneWidget);
                   if (layout.name == 'duo') {
                     expect(
@@ -426,8 +426,8 @@ void main() {
                 }
                 if (variant == 'invalidFormat') {
                   if (keyboard) {
-                    final keys = tester.widget<VaultPasswordKeyboard>(
-                      find.byType(VaultPasswordKeyboard),
+                    final keys = tester.widget<VaultKeyboard>(
+                      find.byType(VaultKeyboard),
                     );
                     '12345678'.codeUnits.forEach(keys.onKey);
                   } else {
@@ -455,8 +455,8 @@ void main() {
                     }
                   } else {
                     if (keyboard) {
-                      final keys = tester.widget<VaultPasswordKeyboard>(
-                        find.byType(VaultPasswordKeyboard),
+                      final keys = tester.widget<VaultKeyboard>(
+                        find.byType(VaultKeyboard),
                       );
                       'PublicFixture1!'.codeUnits.forEach(keys.onKey);
                       await tester.pump();

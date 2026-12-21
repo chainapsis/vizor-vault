@@ -38,15 +38,15 @@ internal class AppAppearanceChannel(
     private companion object {
         // Serialize across engine replacement, including failed-commit rollback.
         val storage = Executors.newSingleThreadExecutor()
-        const val PASSWORD_KEYBOARD_DEFAULT = true
+        const val VAULT_KEYBOARD_DEFAULT = true
     }
 
     init { channel.setMethodCallHandler(this) }
 
-    private fun passwordKeyboard(call: MethodCall, result: MethodChannel.Result) {
-        val write = call.method == "passwordKeyboardWrite"
+    private fun vaultKeyboard(call: MethodCall, result: MethodChannel.Result) {
+        val write = call.method == "vaultKeyboardWrite"
         val args = call.arguments as? Map<*, *>
-        val key = "password_keyboard"
+        val key = "vault_keyboard"
         val enabled = args?.get("enabled") as? Boolean
         if (args == null || args.keys != (if (write) setOf("version", "enabled") else setOf("version")) ||
             args["version"] != 1 || (write && enabled == null)) {
@@ -57,11 +57,11 @@ internal class AppAppearanceChannel(
         storage.execute {
             val observed = try {
                 val prefs = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
-                val previous = prefs.getBoolean(key, PASSWORD_KEYBOARD_DEFAULT)
+                val previous = prefs.getBoolean(key, VAULT_KEYBOARD_DEFAULT)
                 if (enabled != null && !prefs.edit().putBoolean(key, enabled).commit()) {
                     prefs.edit().putBoolean(key, previous).commit()
                     null
-                } else prefs.getBoolean(key, PASSWORD_KEYBOARD_DEFAULT)
+                } else prefs.getBoolean(key, VAULT_KEYBOARD_DEFAULT)
             } catch (_: Exception) { null }
             main.post {
                 if (currentActivity() == null || observed == null) unavailable(result)
@@ -83,8 +83,8 @@ internal class AppAppearanceChannel(
         }
         val bootstrap = call.method == "bootstrapPublicState"
         if (!bootstrap && call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
-            if (call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite") {
-                passwordKeyboard(call, result)
+            if (call.method == "vaultKeyboardRead" || call.method == "vaultKeyboardWrite") {
+                vaultKeyboard(call, result)
             } else result.notImplemented()
             return
         }
@@ -121,7 +121,7 @@ internal class AppAppearanceChannel(
                 for ((name, key, default) in listOf(
                     Triple("pinShuffle", "pin_shuffle", true),
                     Triple("setupComplete", "pin_shuffle_setup_complete", false),
-                    Triple("passwordKeyboard", "password_keyboard", PASSWORD_KEYBOARD_DEFAULT),
+                    Triple("vaultKeyboard", "vault_keyboard", VAULT_KEYBOARD_DEFAULT),
                 )) {
                     try {
                         preferences[name] = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)

@@ -44,8 +44,6 @@ abstract final class VaultSemanticIds {
 
   static const screenSetupLock = 'vault.screen.setup_lock';
   static const setupPinShuffle = 'vault.setup.lock.pin_shuffle';
-  static const settingsInputPin = 'vault.settings.input.pin';
-  static const settingsInputPassword = 'vault.settings.input.password';
   static const settingsPinShuffle = 'vault.settings.pin_shuffle';
   static const setupLockMethodPin = 'vault.setup.lock.method.pin';
   static const setupLockMethodPassword = 'vault.setup.lock.method.password';
@@ -105,8 +103,8 @@ abstract final class VaultSemanticIds {
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNameSave = 'vault.settings.name.save';
   static const settingsTheme = 'vault.settings.theme';
-  static const settingsPasswordKeyboard = 'vault.settings.password_keyboard';
-  static const passwordKeyboard = 'vault.credential.keyboard';
+  static const settingsVaultKeyboard = 'vault.settings.vault_keyboard';
+  static const vaultKeyboard = 'vault.credential.keyboard';
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';

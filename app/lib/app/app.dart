@@ -24,6 +24,7 @@ import 'app_privacy_host.dart';
 import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_route_controller.dart';
 import '../features/wallet/widgets/credential_route_presenter.dart';
+import '../features/wallet/widgets/vault_keyboard_presence.dart';
 import '../features/account/native/account_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
@@ -166,7 +167,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         widget.credentialClient ?? PlatformCredentialOperationClient();
     _credentials = CredentialRouteController(
       _secretClient,
-      passwordKeyboard: () => _appController.passwordKeyboard,
+      vaultKeyboard: () => _appController.vaultKeyboard,
       contextFor: (flow) => _appController.credentialContext(flow),
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
@@ -404,21 +405,24 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           onRetry: _appController.canRetryFailure
               ? _appController.retryFailure
               : null,
-          child: VaultKeyboardToolbar(
-            child: SetupProgressScope(
-              listenable: _appController,
-              shouldReset: () => _appController.stage == AppStage.welcome,
-              builder: (context) => CredentialRoutePresenter(
-                credentials: _credentials,
-                destinationIdentity: (
-                  _appController.walletPresentationEpoch,
-                  _appController.stage,
-                  _appController.section,
-                  _appController.requests.phase,
-                  _appController.accountDisplay,
-                  _appController.setupFlow.publicFrame,
+          child: VaultKeyboardHost(
+            preference: _appController.vaultKeyboard,
+            child: VaultKeyboardToolbar(
+              child: SetupProgressScope(
+                listenable: _appController,
+                shouldReset: () => _appController.stage == AppStage.welcome,
+                builder: (context) => CredentialRoutePresenter(
+                  credentials: _credentials,
+                  destinationIdentity: (
+                    _appController.walletPresentationEpoch,
+                    _appController.stage,
+                    _appController.section,
+                    _appController.requests.phase,
+                    _appController.accountDisplay,
+                    _appController.setupFlow.publicFrame,
+                  ),
+                  child: child!,
                 ),
-                child: child!,
               ),
             ),
           ),

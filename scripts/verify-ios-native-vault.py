@@ -300,7 +300,7 @@ PREFERENCE_CHANNEL_TESTS = [
     "AppThemePreferencesTests/testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying()",
     "AppThemePreferencesTests/testFreshInstallDefaultsHoldWhileOnlyOtherPreferencesExist()",
     "AppThemePreferencesTests/testNewSelectionSupersedesPendingReadAndSkipsDisconnectedWindows()",
-    "AppThemePreferencesTests/testPasswordKeyboardDefaultsOnAndPersistsIndependentlyOfTheme()",
+    "AppThemePreferencesTests/testVaultKeyboardDefaultsOnAndPersistsIndependentlyOfTheme()",
     "AppThemePreferencesTests/testPinShuffleDefaultsOnAndPersistsIndependentlyOfTheme()",
     "AppThemePreferencesTests/testPreferencePersistsOutsideVaultSelectionAndReachesEveryRegisteredWindow()",
     "AppThemePreferencesTests/testRegistrationUsesOnlyTheSnapshotUntilTheChannelRead()",

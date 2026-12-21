@@ -48,7 +48,7 @@ FORWARDERS = {
 INDIRECT = {
     "experimental_setting_client.dart": "oneTimeAddressVerificationRead oneTimeAddressVerificationSet",
     "pin_shuffle_controller.dart": "pinShuffleRead pinShuffleWrite pinShuffleSetupRead pinShuffleSetupComplete",
-    "password_keyboard_preference.dart": "passwordKeyboardRead passwordKeyboardWrite",
+    "vault_keyboard_preference.dart": "vaultKeyboardRead vaultKeyboardWrite",
     "account_client.dart": "revealReceiveAddress revealQuantumSafeAccount revealAccount",
     "signer_network_client.dart": "networkSwitch",
     "signing_round_client.dart": "finishSharedSpend",
@@ -107,7 +107,7 @@ DYNAMIC = {
     "experimental_setting_client.dart": ["method"],
     "app_appearance_client.dart": ["method"],
     "auto_lock_client.dart": ["method"],
-    "password_keyboard_preference.dart": ["value == null ? 'passwordKeyboardRead' : 'passwordKeyboardWrite'"],
+    "vault_keyboard_preference.dart": ["value == null ? 'vaultKeyboardRead' : 'vaultKeyboardWrite'"],
     "pin_shuffle_controller.dart": ["method ?? (value == null ? 'pinShuffleRead' : 'pinShuffleWrite')"],
     "home_presentation_client.dart": ["method"],
     "signing_round_client.dart": ["method"],
@@ -212,7 +212,7 @@ def dispatch_bodies(text, owner):
 
 def dispatcher_scopes(text):
     # Only named dispatch functions and registered method closures count.
-    starts = re.compile(r"\b(?:fun|func)\s+(?:handle(?:NetworkChannelCall|ExperimentalSettingCall|RoundCall|AddressCloseCall|ScanPresentationCall|UnifiedCall|WalletAction|Selection|Avatar|Permission|Purpose|SetupFlow|Scan|MethodCall)?|onMethodCall|read|route|passwordKeyboard|pinShuffle|keyboardPreference)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|\.setMethodCallHandler\s*\{")
+    starts = re.compile(r"\b(?:fun|func)\s+(?:handle(?:NetworkChannelCall|ExperimentalSettingCall|RoundCall|AddressCloseCall|ScanPresentationCall|UnifiedCall|WalletAction|Selection|Avatar|Permission|Purpose|SetupFlow|Scan|MethodCall)?|onMethodCall|read|route|vaultKeyboard|pinShuffle|keyboardPreference)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|\.setMethodCallHandler\s*\{")
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
     for start in starts.finditer(text):
         depth = 1
@@ -269,7 +269,7 @@ SPECIAL = {
     "camera": ("camera_permission_client.dart", "AndroidCameraSession.kt", "QRCameraRegistration.swift"),
     "qr-camera": ("qr_camera.dart", "QrCameraView.kt", "QRCameraView.swift"),
     "home_presentation": ("home_presentation_client.dart haptics.dart", "HomePresentationEffects.kt", "HomePresentationEffects.swift"),
-    "app_appearance": ("app_appearance_client.dart pin_shuffle_controller.dart password_keyboard_preference.dart",
+    "app_appearance": ("app_appearance_client.dart pin_shuffle_controller.dart vault_keyboard_preference.dart",
                        "AppAppearanceChannel.kt", "AppThemePreferences.swift"),
     "keyboard_toolbar": ("keyboard_toolbar.dart secret_text_field.dart", "KeyboardFrame.kt", "KeyboardToolbarHandler.swift"),
 }
