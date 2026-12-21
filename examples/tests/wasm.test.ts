@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { UrReassembler } from '../src/protocol/ur';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   PoolId,
+  NetworkId,
+  decodeAccountExportCbor,
+  hexToBytes,
+  decodeSigningRoundRequestCbor,
+  decodeSigningRoundResponseCbor,
   bytesToHex,
   encodeSigningRoundRequestCbor,
 } from '../src/protocol/protocol';
@@ -8,6 +15,7 @@ import { buildSimulatedResponse, loadSampleTestnetAccount } from '../src/protoco
 import {
   buildLiveOrchardRequest,
   buildLiveQuantumRequest,
+  deriveReceiveAddress,
   initWasmEngine,
   isWasmReady,
   verifyLiveRoundResponse,
@@ -18,6 +26,44 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     const ok = await initWasmEngine();
     expect(ok).toBe(true);
     expect(isWasmReady()).toBe(true);
+  });
+
+  it('derives an Orchard receive address without sample metadata', () => {
+    const account = loadSampleTestnetAccount();
+    const address = deriveReceiveAddress({ ...account, sampleUnifiedAddress: undefined });
+    expect(address).toMatch(/^utest1/);
+    expect(() => deriveReceiveAddress({ ...account, rawCbor: undefined })).toThrow();
+  });
+
+  it('encodes the opposite network for the refusal scenario', () => {
+    const built = buildLiveOrchardRequest({
+      account: loadSampleTestnetAccount(),
+      amountZec: '0.25',
+      memo: '',
+      wrongNetwork: true,
+    });
+    expect(built.request.network).toBe(NetworkId.Mainnet);
+    expect(built.recipientAddress.startsWith('u1')).toBe(true);
+  });
+
+  // Public zero-entropy BIP-39 test vector. The WASM request (0.25 ZEC)
+  // was reassembled and signed by vault-store, then framed by vault-protocol.
+  it.each(['mainnet-ironwood', 'testnet-quantum'])('verifies %s QR frames in Step 3', (name) => {
+    const vector = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+    const account = decodeAccountExportCbor(hexToBytes(vector.account));
+    expect(deriveReceiveAddress(account)).toBe(vector.addr);
+    const assemble = (frames: string[]) => {
+      const rx = new UrReassembler();
+      for (const frame of frames) {
+        const progress = rx.receive(frame);
+        if (progress.status === 'complete' && progress.payload) return progress.payload;
+      }
+      throw new Error('Incomplete QR sequence');
+    };
+    const request = decodeSigningRoundRequestCbor(assemble(vector.req));
+    const response = decodeSigningRoundResponseCbor(assemble(vector.resp));
+    const result = verifyLiveRoundResponse(request, response, account.pqKeys?.publicKeys[0]);
+    expect(result.cryptoVerified, result.reason).toBe(true);
   });
 
   it('constructs a real synthetic Ironwood/Orchard PCZT for the scanned Testnet UFVK with custom amount & memo', () => {

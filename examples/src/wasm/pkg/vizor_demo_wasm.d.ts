@@ -5,6 +5,8 @@ export function build_orchard_request_json(account_bytes: Uint8Array | number[],
 
 export function build_quantum_request_json(account_bytes: Uint8Array | number[], amount_zat: bigint, memo: string): string;
 
+export function derive_unified_address_from_account(input: Uint8Array | number[]): string;
+
 export function verify_round_response_json(request_cbor: Uint8Array | number[], response_cbor: Uint8Array | number[], expected_pq_pubkey_hex: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -13,6 +15,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly build_orchard_request_json: (a: number, b: number, c: bigint, d: number, e: number, f: number) => [number, number, number, number];
     readonly build_quantum_request_json: (a: number, b: number, c: bigint, d: number, e: number) => [number, number, number, number];
+    readonly derive_unified_address_from_account: (a: number, b: number) => [number, number, number, number];
     readonly verify_round_response_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rustsecp256k1_v0_14_context_create: (a: number) => number;
     readonly rustsecp256k1_v0_14_context_destroy: (a: number) => void;

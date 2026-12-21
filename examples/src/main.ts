@@ -24,6 +24,7 @@ import { renderQrToSvg } from './qr/render';
 import { CameraDevice, WebcamQrScanner } from './qr/scanner';
 import {
   buildLiveOrchardRequest,
+  deriveReceiveAddress,
   buildLiveQuantumRequest,
   initWasmEngine,
   isWasmReady,
@@ -431,6 +432,23 @@ function rebuildRequestStage(): void {
 
   hideStageGuard();
 
+  // Wait once for async WASM initialization before displaying a request or address
+  // so we never silently swap an already-displayed QR mid-scan.
+  if (!wasmInitSettled && !isWasmReady() && connectedAccount.rawCbor) {
+    activeRequest = null;
+    qrControls.hidden = false;
+    scanResponseBtn.hidden = currentScenario === 'wrong-net' || currentScenario === 'verify-addr';
+    qrReadout.textContent = 'Preparing request…';
+    stepInstruction.textContent = 'Initializing offline signing engine…';
+    syncStepperState();
+    void wasmReadyPromise.then(() => {
+      if (currentStep === 2 && stageEpoch === requestStageEpoch) {
+        rebuildRequestStage();
+      }
+    });
+    return;
+  }
+
   if (currentScenario === 'verify-addr') {
     activeRequest = null;
     activePqPubKey = undefined;
@@ -440,37 +458,18 @@ function rebuildRequestStage(): void {
     editDisclosureBtn.setAttribute('aria-expanded', 'false');
     scanResponseBtn.hidden = true;
 
-    const addr =
-      connectedAccount.sampleUnifiedAddress ??
-      connectedAccount.derivedTransparentAddress ??
-      connectedAccount.canonicalUfvk;
+    let addr: string;
+    try {
+      addr = connectedAccount.sampleUnifiedAddress ?? deriveReceiveAddress(connectedAccount);
+    } catch {
+      showStageGuard('Unable to derive address', 'Reload the page and reconnect your account.');
+      return;
+    }
     renderQrToSvg(requestQrSvg, addr);
-    const kind = connectedAccount.sampleUnifiedAddress
-      ? 'Unified Address'
-      : connectedAccount.derivedTransparentAddress
-        ? 'Transparent 0/0'
-        : 'Account UFVK';
-    qrReadout.innerHTML = `${shortAddress(addr)}<span class="mid">·</span>${kind}`;
+    qrReadout.innerHTML = `${shortAddress(addr)}<span class="mid">·</span>Unified Address`;
     stepInstruction.innerHTML =
       'On iPhone, open <strong>My address → Check address</strong> and scan this QR to verify ownership.';
     syncStepperState();
-    return;
-  }
-
-  // Wait once for async WASM initialization before displaying a signing request
-  // so we never silently swap an already-displayed QR mid-scan.
-  if (!wasmInitSettled && !isWasmReady() && connectedAccount.rawCbor) {
-    activeRequest = null;
-    qrControls.hidden = false;
-    scanResponseBtn.hidden = currentScenario === 'wrong-net';
-    qrReadout.textContent = 'Preparing request…';
-    stepInstruction.textContent = 'Initializing offline signing engine…';
-    syncStepperState();
-    void wasmReadyPromise.then(() => {
-      if (currentStep === 2 && stageEpoch === requestStageEpoch) {
-        rebuildRequestStage();
-      }
-    });
     return;
   }
 

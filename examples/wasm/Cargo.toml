@@ -40,6 +40,8 @@ getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] 
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
+vault-core = { path = "../../crates/vault-core" }
+vault-store = { path = "../../crates/vault-store", features = ["test-authorization"] }
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 
 [profile.release]
