@@ -86,13 +86,20 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
       !_awaitingPreference &&
       _inputs != null &&
       !_inputs!.retired;
+  bool get _hasFieldFocus {
+    final inputs = _inputs;
+    return inputs != null &&
+        (inputs.firstFocus.hasFocus || inputs.confirmationFocus.hasFocus);
+  }
+
   bool get _wantsVaultKeyboard =>
       _keyboard != null &&
       _builtIn == true &&
       !_leavingVaultKeyboard &&
       _routeCurrent &&
       _editing &&
-      !_covered;
+      !_covered &&
+      _hasFieldFocus;
 
   void _syncKeyboard() {
     if (!mounted) return;
@@ -107,6 +114,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           onKey: _type,
           onDelete: () => _type(null),
           onSystemKeyboard: _useSystemKeyboard,
+          onDismiss: _dismissKeyboard,
         ),
         move: !_reduced,
       );
@@ -116,6 +124,13 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         move: !_reduced && !_covered && _routeCurrent,
       );
     }
+  }
+
+  void _dismissKeyboard() {
+    final inputs = _inputs;
+    if (!mounted || inputs == null) return;
+    inputs.firstFocus.unfocus();
+    inputs.confirmationFocus.unfocus();
   }
 
   void _type(int? code) {
@@ -178,6 +193,8 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     } else if (inputs.firstFocus.hasFocus) {
       _focusedConfirmation = false;
     }
+    _syncKeyboard();
+    if (_reduced && mounted) setState(() {});
   }
 
   @override
@@ -444,9 +461,15 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   Widget _buildContent(BuildContext context, {required bool useVaultKeyboard}) {
     final inputs = _inputs;
     final editing = _editing;
-    Widget wrapField(Widget child) => useVaultKeyboard
-        ? TapRegion(groupId: VaultKeyboardPresence.tapGroup, child: child)
-        : child;
+    Widget wrapField(Widget child, {bool dismissOutside = false}) => TapRegion(
+      groupId: VaultKeyboardPresence.tapGroup,
+      onTapUpOutside: dismissOutside && useVaultKeyboard
+          ? (_) {
+              if (_hasFieldFocus) _dismissKeyboard();
+            }
+          : null,
+      child: child,
+    );
     final page = frame(
       context,
       widget.controller,
@@ -456,10 +479,11 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             focus: inputs!.firstFocus,
             child: wrapField(
               VaultSecretTextField(
-                key: ValueKey((inputs.revision, 'primary', useVaultKeyboard)),
+                key: ValueKey((inputs.revision, 'primary')),
                 label: 'Passphrase',
                 identifier: 'vault.passphraseAccount.primary',
                 showPasswordSuggestions: false,
+                showKeyboardDismissAction: !useVaultKeyboard,
                 useVaultKeyboard: useVaultKeyboard,
                 controller: inputs.first,
                 enabled: !_covered,
@@ -467,6 +491,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
                 textInputAction: TextInputAction.next,
                 onSubmitted: inputs.confirmationFocus.requestFocus,
               ),
+              dismissOutside: true,
             ),
           )
         else
@@ -480,14 +505,11 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             focus: inputs!.confirmationFocus,
             child: wrapField(
               VaultSecretTextField(
-                key: ValueKey((
-                  inputs.revision,
-                  'confirmation',
-                  useVaultKeyboard,
-                )),
+                key: ValueKey((inputs.revision, 'confirmation')),
                 label: 'Confirm passphrase',
                 identifier: 'vault.passphraseAccount.confirmation',
                 showPasswordSuggestions: false,
+                showKeyboardDismissAction: !useVaultKeyboard,
                 useVaultKeyboard: useVaultKeyboard,
                 controller: inputs.confirmation,
                 enabled: !_covered,
@@ -509,11 +531,14 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           (!inputs!.first.passphraseAccountWithinLimit ||
               !inputs.confirmation.passphraseAccountWithinLimit),
     );
-    if (useVaultKeyboard && _keyboard != null) {
+    if (_keyboard != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
       return VaultKeyboardLayout(
         signing: false,
-        position: _reduced
+        useCompanion: useVaultKeyboard,
+        position: !useVaultKeyboard
+            ? const AlwaysStoppedAnimation(0)
+            : _reduced
             ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)
             : _keyboard!.position,
         form: page,

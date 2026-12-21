@@ -9,6 +9,7 @@ import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show showVaultDetailsSheet;
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -799,6 +800,286 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(VaultKeyboard), findsOneWidget);
         expect(tester.testTextInput.hasAnyClients, isFalse);
+      },
+    );
+  });
+
+  group('VaultKeyboard dismiss & smooth System switch', () {
+    testWidgets(
+      'PassphraseAccountScreen toolbar Done/check button dismisses Vault keyboard and tapping field re-opens it',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final client = _RecordingPassphraseClient();
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        unawaited(route.run('op-passphrase-dismiss', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        final dismiss = _kbKey('dismiss');
+        expect(dismiss, findsOneWidget);
+        expect(tester.getSemantics(dismiss).label, 'Hide keyboard');
+
+        // Tap toolbar Done/check button -> Vault keyboard animates down.
+        await tester.tap(dismiss);
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsNothing);
+
+        // Tapping Passphrase field re-focuses it and re-opens Vault keyboard.
+        await tester.tap(vaultControl('vault.passphraseAccount.primary'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+      },
+    );
+
+    testWidgets(
+      'PassphraseAccountScreen tapping outside dismisses Vault keyboard',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final client = _RecordingPassphraseClient();
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        unawaited(route.run('op-passphrase-outside', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        // Tap outside the fields and keyboard (on the description text).
+        await tester.tap(find.textContaining('Not saved on this phone.'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsNothing);
+
+        // Tapping Confirm passphrase re-opens the Vault keyboard.
+        await tester.tap(vaultControl('vault.passphraseAccount.confirmation'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'PassphraseAccountScreen System keyboard switch clears both fields and keeps screen state mounted without remount flicker',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final client = _RecordingPassphraseClient();
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        unawaited(route.run('op-passphrase-smooth-switch', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Capture mounted elements/states before switching keyboards.
+        final layoutBefore = tester.element(find.byType(VaultKeyboardLayout));
+        final scaffoldBefore = tester.element(find.byType(StepScaffold));
+        final fieldStatesBefore = tester
+            .stateList(find.byType(VaultSecretTextField))
+            .toList();
+
+        // Type into both fields.
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(vaultControl('vault.passphraseAccount.confirmation'));
+        await tester.pump();
+        await tester.tap(_kbKey('key.98'));
+        await tester.pump();
+
+        // Switch to System keyboard.
+        await tester.tap(_kbKey('system'));
+        await tester.pumpAndSettle();
+
+        // Security invariant: both fields cleared, VaultKeyboard hidden, OS IME attached.
+        expect(find.byType(VaultKeyboard), findsNothing);
+        final fields = tester
+            .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .toList();
+        expect(fields[0].controller.isEmpty, isTrue);
+        expect(fields[1].controller.isEmpty, isTrue);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+
+        // No remount flicker: layout, StepScaffold, and field states stayed mounted.
+        final layoutAfter = tester.element(find.byType(VaultKeyboardLayout));
+        final scaffoldAfter = tester.element(find.byType(StepScaffold));
+        final fieldStatesAfter = tester
+            .stateList(find.byType(VaultSecretTextField))
+            .toList();
+        expect(identical(layoutAfter, layoutBefore), isTrue);
+        expect(identical(scaffoldAfter, scaffoldBefore), isTrue);
+        expect(identical(fieldStatesAfter[0], fieldStatesBefore[0]), isTrue);
+        expect(identical(fieldStatesAfter[1], fieldStatesBefore[1]), isTrue);
+      },
+    );
+
+    testWidgets(
+      'RecoveryInputScreen toolbar Done/check button dismisses Vault keyboard, re-opens on tap, and System switch keeps screen mounted',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        final inputClient = _StubRecoveryInputClient();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () {},
+                client: inputClient,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        // Type 'ab' so BIP-39 suggestions appear alongside the compact dismiss button.
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(_kbKey('key.98'));
+        await tester.pump();
+        expect(find.text('abandon'), findsOneWidget);
+        expect(_kbKey('dismiss'), findsOneWidget);
+
+        // Tap dismiss -> Vault keyboard hides.
+        await tester.tap(_kbKey('dismiss'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsNothing);
+
+        // Tap word input -> Vault keyboard re-opens.
+        await tester.tap(vaultControl('vault.recovery.input.word'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        // Switch to System keyboard -> prefix clears, screen stays mounted.
+        final scaffoldBefore = tester.element(find.byType(StepScaffold));
+        final fieldStateBefore = tester.state(
+          find.byType(VaultSecretTextField),
+        );
+        await tester.tap(_kbKey('system'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        expect(
+          identical(tester.element(find.byType(StepScaffold)), scaffoldBefore),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.state(find.byType(VaultSecretTextField)),
+            fieldStateBefore,
+          ),
+          isTrue,
+        );
       },
     );
   });

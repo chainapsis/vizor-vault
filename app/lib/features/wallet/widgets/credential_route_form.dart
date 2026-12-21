@@ -150,8 +150,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
   bool _routeCurrent = true;
+  bool get _hasPasswordFocus =>
+      _primaryFocus.hasFocus || _confirmationFocus.hasFocus;
   bool get _wantsVaultKeyboard =>
-      _builtIn == true && !_leavingVaultKeyboard && _routeCurrent && _enabled;
+      _builtIn == true &&
+      !_leavingVaultKeyboard &&
+      _routeCurrent &&
+      _enabled &&
+      _hasPasswordFocus;
 
   void _syncKeyboard() {
     if (!mounted) return;
@@ -163,12 +169,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onKey: _type,
           onDelete: () => _type(null),
           onSystemKeyboard: _useSystemKeyboard,
+          onDismiss: _dismissKeyboard,
         ),
         move: !_reduced,
       );
     } else {
       _keyboard.hide(frame.identity, move: !_reduced && _routeCurrent);
     }
+  }
+
+  void _dismissKeyboard() {
+    if (!mounted) return;
+    _primaryFocus.unfocus();
+    _confirmationFocus.unfocus();
   }
 
   bool get _awaitingPreference =>
@@ -430,6 +443,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         _holdPairedViewport = false;
       });
     }
+    _syncKeyboard();
+    if (_reduced && mounted) setState(() {});
   }
 
   void _retire() {

@@ -214,7 +214,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       _interactive &&
       !_viewEntered &&
       !_draft.complete &&
-      !_invalidWords;
+      !_invalidWords &&
+      _focus.hasFocus;
 
   void _syncKeyboard() {
     if (!mounted) return;
@@ -228,6 +229,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           onKey: _typeRecoveryKey,
           onDelete: _deleteRecoveryKey,
           onSystemKeyboard: _useSystemKeyboard,
+          onDismiss: _dismissKeyboard,
           onSubmit: _acceptWord,
           submitLabel: _draft.count == 23 ? 'Done' : 'Next',
           submitHighlighted: _draft.canAcceptTypedWord,
@@ -242,6 +244,16 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         move: !_reduced && !_concealed && !_retired && _routeCurrent,
       );
     }
+  }
+
+  void _dismissKeyboard() {
+    if (!mounted) return;
+    _focus.unfocus();
+  }
+
+  void _focusChanged() {
+    _syncKeyboard();
+    if (_reduced && mounted) setState(() {});
   }
 
   void _typeRecoveryKey(int code) {
@@ -301,6 +313,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _focus.addListener(_focusChanged);
     widget.flow.addListener(_flowChanged);
     _unregister = widget.registerRetirement?.call(_retire);
     _unregisterProgress = widget.registerProgress?.call(() => _draft.count > 0);
@@ -333,6 +346,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       _routeCurrent = routeCurrent;
       if (!_routeCurrent) {
         _keyboard?.hide(_keyboardOwner, move: false);
+      } else {
+        _restoreFocus();
       }
     }
     final privacy = AppPrivacyScope.maybeOf(context);
@@ -650,6 +665,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       unawaited(_client.cancel(binding).catchError((Object _) {}));
     }
     _draft.dispose();
+    _focus.removeListener(_focusChanged);
     _focus.dispose();
     super.dispose();
   }
@@ -810,11 +826,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                             : TapRegion(
                                                 groupId: VaultKeyboardPresence
                                                     .tapGroup,
+                                                onTapUpOutside: useVaultKeyboard
+                                                    ? (_) {
+                                                        if (_focus.hasFocus) {
+                                                          _dismissKeyboard();
+                                                        }
+                                                      }
+                                                    : null,
                                                 child: VaultSecretTextField(
-                                                  key: ValueKey((
-                                                    _draft.prefix,
-                                                    useVaultKeyboard,
-                                                  )),
+                                                  key: ValueKey(_draft.prefix),
                                                   label: 'Word ${count + 1}',
                                                   recoveryPosition: count + 1,
                                                   showPasswordSuggestions:
@@ -1067,12 +1087,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           ),
         ],
       );
-      if (dockedSuggestions) {
+      if (_keyboard != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
         return VaultKeyboardLayout(
           signing: false,
           mode: VaultKeyboardMode.bip39Word,
-          position: _reduced
+          useCompanion: useVaultKeyboard,
+          position: !useVaultKeyboard
+              ? const AlwaysStoppedAnimation(0)
+              : _reduced
               ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)
               : _keyboard!.position,
           form: page,

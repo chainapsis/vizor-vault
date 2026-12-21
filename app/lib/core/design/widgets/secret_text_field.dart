@@ -404,6 +404,14 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
       _retire();
     }
+    if (oldWidget.useVaultKeyboard != widget.useVaultKeyboard) {
+      if (widget.useVaultKeyboard) {
+        _closeInput();
+        if (_enabled && _focusNode.hasFocus) _restartCaretBlink();
+      } else if (_enabled && _focusNode.hasFocus) {
+        _openInput();
+      }
+    }
     if ((oldWidget.textInputAction != widget.textInputAction ||
             oldWidget.showPasswordSuggestions !=
                 widget.showPasswordSuggestions) &&
