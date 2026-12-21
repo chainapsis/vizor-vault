@@ -110,6 +110,7 @@ final class IOSSetupFlowOwner {
   private var quizReadAnsweredLocal = false
   private var effectsReported = false
   private var erasePending = false
+  private let relay = RustOwnerRelay(.setup)
   private var cleanupFault = false
   private var presentationClosed = false
   private var awaitingRootDrain = false
@@ -198,7 +199,10 @@ final class IOSSetupFlowOwner {
   }
 
   func drain(workHandler: ((VaultSetupWork) -> Void)? = nil) {
-    precondition(Thread.isMainThread)
+    relay.drain { _ in drainSnapshot(workHandler) }
+  }
+
+  private func drainSnapshot(_ workHandler: ((VaultSetupWork) -> Void)?) {
     let snap = rawSnapshot
     guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
     if waitingForAddition {
@@ -243,7 +247,7 @@ final class IOSSetupFlowOwner {
             vault_setup_work_done(self.ticket, kind, status, rev,
               ptr.baseAddress, ptr.count, IOSMonotonicClock.milliseconds())
           }
-          self.lifecycle?.apply(doneRes)
+          self.relay.apply(doneRes, block: self.markFault) { self.lifecycle?.apply($0) }
         }
       } else {
         lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
@@ -268,8 +272,7 @@ final class IOSSetupFlowOwner {
       if !confirmed { markFault() }
       let result = vault_setup_erased(ticket, revision, cause, confirmed && !cleanupFault ? 1 : 0,
                                       IOSMonotonicClock.milliseconds())
-      let refused = result.status != 0 || result.reply == VAULT_SETUP_OUTCOME_STORAGE ||
-        result.reply == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN || result.reply == VAULT_SETUP_OUTCOME_STALE
+      let refused = result.status != 0 || relay.outcomes.failed(result.reply) || result.reply == VAULT_SETUP_OUTCOME_STALE
       if refused { markFault() }
       lifecycle?.apply(result)
       erasePending = false
@@ -545,8 +548,8 @@ final class IOSSetupFlowOwner {
       }
       let done = vault_setup_effects_done(ticket, cleanupFault ? VAULT_FACT_CLEANUP_FAULT : 0,
                                           IOSMonotonicClock.milliseconds())
-      lifecycle?.apply(done)
-      if done.status != 0 || rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED == 0 { markFault() }
+      relay.apply(done, block: markFault) { lifecycle?.apply($0) }
+      if rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED == 0 { markFault() }
     }
     let final = snapshot
     terminalReceipt = final

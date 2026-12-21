@@ -8,7 +8,7 @@ import Foundation
 /// (`IOSWalletPIN` -> `IOSWalletBytes`), and Flutter channel replies.
 final class IOSRustCredentialRelay {
   typealias Reply = (Any?) -> Void
-  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  typealias Schedule = RustOwnerRelay.Schedule
 
   struct Effects {
     let readRoot: (@escaping (UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Void
@@ -51,7 +51,7 @@ final class IOSRustCredentialRelay {
     }
   }
 
-  private final class ActiveFlow {
+  private final class ActiveFlow: RustSlotFlow {
     let id: String
     let ticket: UInt64
     let kind: UInt32
@@ -118,10 +118,7 @@ final class IOSRustCredentialRelay {
   private var active: ActiveFlow?
   private var pendingParent: PendingParent?
   private var terminals: [(String, [String: Any])] = []
-  private var cancelRetryTimer: (() -> Void)?
-  private var scheduledRetryRevision: UInt32?
-  private var syncing = false
-  private var syncAgain = false
+  private let relay = RustOwnerRelay(.credential)
 
   #if DEBUG
   // Queue behind the current biometric evaluation and its Rust completion.
@@ -140,11 +137,7 @@ final class IOSRustCredentialRelay {
     workEffects: IOSPrivateWorkEffects,
     storageGate: IOSVaultStorageGate,
     nowMs: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
-    schedule: @escaping Schedule = { delay, callback in
-      let work = DispatchWorkItem(block: callback)
-      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-      return { work.cancel() }
-    },
+    schedule: @escaping Schedule = RustOwnerRelay.schedule,
     effects: Effects,
     readSnapshot: @escaping (UInt64) -> VaultCredentialSnapshot = { vault_credential_snapshot($0) },
     onSettlement: @escaping () -> Void = {}
@@ -155,7 +148,6 @@ final class IOSRustCredentialRelay {
   }
 
   deinit {
-    cancelRetryTimer?()
     setPendingPIN(nil)
     setCandidatePIN(nil)
   }
@@ -372,11 +364,6 @@ final class IOSRustCredentialRelay {
     return cancelledTicket == ticket ? activeCancelReason : nil
   }
 
-  private func clearRetryTimer() {
-    cancelRetryTimer?()
-    cancelRetryTimer = nil
-    scheduledRetryRevision = nil
-  }
 
   // MARK: - Flow start and channel entry
 
@@ -665,8 +652,7 @@ final class IOSRustCredentialRelay {
       return callWithIntent(nil, 0)
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
-      let confirmed = result.reply != VAULT_CREDENTIAL_OUTCOME_STORAGE &&
-        result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+      let confirmed = !relay.outcomes.failed(result.reply)
       if !confirmed { storageGate.block() }
       if ownsWork { work.end(confirmed: confirmed) }
       let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE
@@ -707,7 +693,7 @@ final class IOSRustCredentialRelay {
     stateLock.lock(); cancelledTicket = 0; activeCancelReason = nil; stateLock.unlock()
     setPendingPIN(nil)
     setCandidatePIN(nil)
-    clearRetryTimer()
+    relay.clearRetry()
     active = ActiveFlow(
       id: id, ticket: ticket, kind: kind, requestId: requestId,
       verificationOnly: verificationOnly, work: work, ownsWork: ownsWork,
@@ -934,7 +920,7 @@ final class IOSRustCredentialRelay {
     let sendReason = cancelReason(for: ticket) ?? reason
     setPendingPIN(nil)
     setCandidatePIN(nil)
-    clearRetryTimer()
+    relay.clearRetry()
     if flow.pendingReply == nil && !flow.revocationNotified && !flow.settling {
       flow.revocationNotified = true
       effects.sendRevoked(flow.id, Self.revocationReason(sendReason))
@@ -960,26 +946,15 @@ final class IOSRustCredentialRelay {
   // MARK: - Rust snapshot driver
 
   func sync() {
-    precondition(Thread.isMainThread)
-    if syncing { syncAgain = true; return }
-    syncing = true
-    defer { syncing = false }
-    repeat {
-      syncAgain = false
-      guard let flow = active, !flow.settling else { break }
-      let snap = readSnapshot(flow.ticket)
-      if snap.ticket != flow.ticket {
+    relay.drive(
+      active: { active }, read: readSnapshot, releasePending: VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
+      schedule: schedule, wake: { [weak self] in self?.effects.wake(); self?.sync() },
+      clear: { setPendingPIN(nil) },
+      missing: { flow in
         markCancelled(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_SELECTION_REPLACED)
-        setPendingPIN(nil); clearRetryTimer()
         finishOnWorker(flow, outcome: VAULT_CREDENTIAL_OUTCOME_ABSENT, revision: 0)
-        break
-      }
-      // Rust cleanup worker still owns a release; outcome is not final yet.
-      if (snap.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING) != 0 {
-        setPendingPIN(nil); clearRetryTimer()
-        break
-      }
-      if snap.outcome != VAULT_CREDENTIAL_OUTCOME_NONE {
+      },
+      terminal: { flow, snap in
         if !Self.isCompleted(snap.outcome) {
           markCancelled(
             ticket: flow.ticket,
@@ -987,37 +962,21 @@ final class IOSRustCredentialRelay {
               ? VAULT_CREDENTIAL_REASON_EXPIRED : VAULT_CREDENTIAL_REASON_USER
           )
         }
-        setPendingPIN(nil); clearRetryTimer()
         finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
-        break
-      }
-      guard snap.action != 0 else { break }
-      if snap.retry_delay_ms > 0 {
-        if scheduledRetryRevision != snap.revision {
-          clearRetryTimer()
-          scheduledRetryRevision = snap.revision
-          cancelRetryTimer = schedule(Double(snap.retry_delay_ms) / 1000.0) { [weak self] in
-            guard let self else { return }
-            self.scheduledRetryRevision = nil
-            self.cancelRetryTimer = nil
-            self.effects.wake()
-            self.sync()
-          }
+      },
+      ready: { flow, snap in
+        if snap.action == VAULT_CREDENTIAL_ACTION_PROMPT && !effects.safe() {
+          flow.deferredPromptRevision = snap.revision
+          return false
         }
-        break
+        flow.deferredPromptRevision = nil
+        return true
       }
-      clearRetryTimer()
-      if flow.dispatchedRevision == snap.revision { break }
-      if snap.action == VAULT_CREDENTIAL_ACTION_PROMPT && !effects.safe() {
-        flow.deferredPromptRevision = snap.revision
-        break
-      }
-      flow.deferredPromptRevision = nil
-      flow.dispatchedRevision = snap.revision
+    ) { flow, snap in
       for bit in Self.actionOrder where (snap.action & bit) != 0 {
         runAction(flow, snap: snap, bit: bit)
       }
-    } while syncAgain
+    }
   }
 
   private func reportWorkDone(ticket: UInt64, work: UInt32, status: UInt32, revision: UInt32,
@@ -1040,33 +999,27 @@ final class IOSRustCredentialRelay {
       let isUnlock = flow.kind == VAULT_CREDENTIAL_KIND_UNLOCK
       worker.async { [weak self] in
         guard let self else { return }
-        var sent = false
-        do {
+        RustOwnerRelay.withRoot(self.effects.readRoot, prepare: {
           if isSetup {
-            guard self.cancelReason(for: ticket) == nil else {
-              throw IOSVaultFailure.cancelled
-            }
+            guard self.cancelReason(for: ticket) == nil else { throw IOSVaultFailure.cancelled }
             try self.effects.prepareSetupStore()
           }
-          try self.effects.readRoot { root in
-            sent = true
-            self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
-                                status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: root)
-          }
-        } catch is IOSWalletRootStore.AccessDenied where isUnlock && !sent {
-          // Keychain refused access before returning any root. Cancel the
-          // pending request; no storage operation was started or acknowledged.
-          DispatchQueue.main.async {
-            guard let active = self.active, active.ticket == ticket else { return }
-            active.rootAccessDenied = true
-            self.cancel(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_USER)
-          }
-        } catch {
-          if !sent {
+        }, report: { root in
+          self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
+                              status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: root)
+        }, failed: { error in
+          if isUnlock && error is IOSWalletRootStore.AccessDenied {
+            // No root was returned. Cancel without acknowledging storage work.
+            DispatchQueue.main.async {
+              guard let active = self.active, active.ticket == ticket else { return }
+              active.rootAccessDenied = true
+              self.cancel(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+            }
+          } else {
             self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
                                 status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision)
           }
-        }
+        })
       }
     case VAULT_CREDENTIAL_ACTION_PROBE:
       // Take sole ownership so main cannot erase the buffer while Rust reads it.
@@ -1290,10 +1243,9 @@ final class IOSRustCredentialRelay {
     guard active === flow else { return }
     setPendingPIN(nil)
     setCandidatePIN(nil)
-    clearRetryTimer()
-    if revision != 0 { _ = vault_credential_ack_action(flow.ticket, revision, nowMs()) }
-    let confirmed = !cleanupUncertain
-    if !confirmed { storageGate.block() }
+    let confirmed = relay.retire(outcome, revision: revision, uncertain: cleanupUncertain, gate: storageGate,
+      ack: { vault_credential_ack_action(flow.ticket, revision, nowMs()) },
+      apply: effects.applyResult)
     flow.storageUse?.close()
     flow.storageOwner?.close()
     let workSettled = flow.ownsWork ? flow.work.end(confirmed: confirmed) : true
@@ -1497,8 +1449,7 @@ final class IOSRustCredentialRelay {
   #endif
 
   private func applyResult(_ result: VaultLifecycleResult) {
-    if Thread.isMainThread { applyResultOnMain(result) }
-    else { DispatchQueue.main.async { [weak self] in self?.applyResultOnMain(result) } }
+    RustOwnerRelay.deliver(result, to: self) { $0.applyResultOnMain($1) }
   }
 
   private func applyResultOnMain(_ result: VaultLifecycleResult) {

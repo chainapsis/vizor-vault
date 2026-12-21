@@ -33,8 +33,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var eraseFailed = false
     private var retireInFlight = false
     private var retired = false
-    private var dispatching = false
-    private var dirty = false
+    private val relay = RustOwnerRelay<NativeSetupSnapshot>(
+        SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN, host::custodyMarkFault,
+        { host.applyNativeResult(it) },
+    )
     private var credentialAdmission: CredentialOperationAdmission? = null
     private var credentialChild: SetupCredentialChild? = null
     private var credentialChildTerminalHandled = false
@@ -76,7 +78,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     val isPubliclyDetached: Boolean
         get() = !retired && credentialAdmission == null && credentialChild == null && !isTerminal
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
-    private fun apply(result: LifecycleResult): LifecycleResult = host.applyNativeResult(result)
+    private fun apply(result: LifecycleResult): LifecycleResult {
+        relay.apply(result)
+        return result
+    }
     private fun refresh(): NativeSetupSnapshot { val next = try { backend.snapshot(ticket) } catch (_: Exception) { null }
         if (next != null && next.ticket == ticket) snapshot = next
         observeSnapshot()
@@ -326,28 +331,42 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         admission.success(map) }
     private fun disposed() = retired
     fun onNativeChanged() = processSnapshot()
-    private fun processSnapshot() { if (retired || eraseFailed) return
-        if (dispatching) { dirty = true; return }
-        dispatching = true
-        try { var rounds = 0
-            while (rounds++ < 64) { val snap = refresh()
+    private fun processSnapshot() {
+        relay.drain(
+            active = { !retired && !eraseFailed },
+            snapshot = ::refresh,
+            deferDirty = { main.post { processSnapshot() } },
+        ) { first ->
+            var snap = first
+            for (round in 1..64) {
+                relay.observe(snap.outcome)
                 if (isTerminalPhase(snap.phase) && snap.retryDelayMs > 0) break
                 if (isTerminalPhase(snap.phase)) publishTerminalIfReady(snap)
-                when { snap.action and SetupAction.PROMPT != 0 -> { apply(backend.ack(ticket, snap.revision))
-                        refresh() }
-                    snap.action and SetupAction.WORK != 0 -> { if (!workInFlight) launchWork(snap)
-                        break }
-                    snap.action and SetupAction.SECRET_ERASE != 0 -> { if (eraseInFlight) break
-                        eraseInFlight = true
-                        try { if (!handleErase(snap)) return } finally { eraseInFlight = false }
-                        if (dirty) dirty = false }
-                    snap.action and SetupAction.RETIRE != 0 -> { if (!retireInFlight && !retired) { retireInFlight = true
-                            handleRetire(snap) }
+                when {
+                    snap.action and SetupAction.PROMPT != 0 -> apply(backend.ack(ticket, snap.revision))
+                    snap.action and SetupAction.WORK != 0 -> {
+                        if (!workInFlight) launchWork(snap)
                         break
-                    } else -> break } }
+                    }
+                    snap.action and SetupAction.SECRET_ERASE != 0 -> {
+                        if (eraseInFlight) break
+                        eraseInFlight = true
+                        try { if (!handleErase(snap)) return@drain } finally { eraseInFlight = false }
+                    }
+                    snap.action and SetupAction.RETIRE != 0 -> {
+                        if (!retireInFlight && !retired) {
+                            retireInFlight = true
+                            handleRetire(snap)
+                        }
+                        break
+                    }
+                    else -> break
+                }
+                snap = refresh()
+            }
             resolvePendingDisplay()
-        } finally { dispatching = false
-            if (dirty && !retired) { dirty = false; main.post { if (!retired) processSnapshot() } } } }
+        }
+    }
     private fun launchWork(snap: NativeSetupSnapshot) { if (workInFlight) return
         workInFlight = true
         val expectedRevision = snap.revision
@@ -385,9 +404,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 apply(backend.workDone(ticket, kind, outcome.status, outcome.revision, ByteArray(0), SystemClock.elapsedRealtime())) }
         } else { if (outcome.commitDurable && biometricEnrollment != null && biometricBound) { try { biometricEnrollment?.commit(); biometricEnrollment = null; biometricBound = false } catch (_: Exception) { host.custodyMarkFault() } }
             if (kind == SetupWork.BIOMETRIC_BIND) { biometricBound = outcome.identityBound }
-            val bytes = outcome.bytes
-            try { apply(backend.workDone(ticket, kind, outcome.status, outcome.revision, bytes, SystemClock.elapsedRealtime()))
-            } finally { bytes.fill(0) } }
+            relay.withErasedBytes(outcome.bytes) {
+                apply(backend.workDone(ticket, kind, outcome.status, outcome.revision, it, SystemClock.elapsedRealtime()))
+            } }
         if (outcome.replayBytes) outcome.bytes.fill(0)
         processSnapshot() }
     private data class WorkOutcome( val kind: Int, val revision: Int, val status: Int, val bytes: ByteArray, val commitDurable: Boolean = false, val identityBound: Boolean = false, val replayBytes: Boolean = false, )
@@ -484,8 +503,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         return delivered }
     private fun handleRetire(snap: NativeSetupSnapshot) { val verified = prepareNativeRetire() && snap.cleanup != 2 && !host.custodyFault
         val facts = host.setupFacts() or (if (verified) 0 else AdmissionFact.CLEANUP_FAULT)
-        val done = try { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) } catch (_: Exception) { LifecycleResult.lost }
-        apply(done)
+        val done = relay.acknowledge(snap.revision) {
+            backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())
+        } ?: return
         val cleanupClean = verified && done.status == VaultStatusCode.OK && !host.custodyFault
         host.finishScope(scope, cleanupClean) { finalizeRetire() } }
     private fun prepareNativeRetire(): Boolean { var clean = wipeWordBuffer()

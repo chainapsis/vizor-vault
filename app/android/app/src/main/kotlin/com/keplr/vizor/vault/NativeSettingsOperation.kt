@@ -177,7 +177,7 @@ internal class NativeSettingsOperation(
         val res = try { backend.submit(ticket, tok, effects.now()) }
         catch (_: Exception) { LifecycleResult.lost }
         finally { tok.fill(0) }
-        effects.apply(res); dispatch()
+        relay.apply(res); dispatch()
     }
 
     override fun revoke(reply: (CredentialOperationStep) -> Unit) {
@@ -202,9 +202,6 @@ internal class NativeSettingsOperation(
     override fun readSnapshot(): SlotSnapshot = backend.snapshot(ticket).toSlot()
     override fun ackTerminal(revision: Int) = backend.ackAction(ticket, revision, effects.now())
     override fun cancelCall(reason: Int) = backend.cancel(ticket, reason, effects.now())
-    override fun isConfirmedOutcome(outcome: Int) =
-        outcome != SettingsOutcome.CLEANUP_UNCERTAIN && outcome != SettingsOutcome.STORAGE
-
     override fun onFinish(outcome: Int) {
         val step = if (outcome == SettingsOutcome.COMPLETED) {
             CredentialOperationStep.Done(operationId, "completed", null, false, mapOf("version" to 1, "status" to "configured"))
@@ -228,7 +225,7 @@ internal class NativeSettingsOperation(
             SettingsAction.BIOMETRIC_PROMPT -> runBiometricPrompt(snap.revision)
             SettingsAction.CREDENTIAL_PROMPT -> issueCredentialPrompt(snap.revision)
             SettingsAction.PROBE -> runWorker({ backend.probe(ticket, credential, credentialLength, effects.now()) }) { res ->
-                effects.apply(res)
+                relay.apply(res)
                 val queued = pendingCancelReason.also { pendingCancelReason = null }
                 if (queued != null && !terminalDone) { clearCredential(); startCancel(queued) } else dispatch()
             }
@@ -245,14 +242,12 @@ internal class NativeSettingsOperation(
                     if (w.bytes.size == 17) { lastIdentity?.fill(0); lastIdentity = w.bytes.copyOf() }
                     val bytes = runCatching { effects.readPolicy(w.bytes) }.getOrNull()
                     if (bytes == null) backend.workDone(ticket, w.work, SettingsWorkResult.UNREADABLE, revision, ByteArray(0), effects.now())
-                    else try { backend.workDone(ticket, w.work, SettingsWorkResult.OK, revision, bytes, effects.now()) }
-                    finally { bytes.fill(0) }
+                    else relay.withErasedBytes(bytes) { backend.workDone(ticket, w.work, SettingsWorkResult.OK, revision, it, effects.now()) }
                 }
                 SettingsWork.ROOT_READ -> {
                     val root = runCatching { effects.readRoot(null) }.getOrNull()
                     if (root == null) backend.workDone(ticket, w.work, SettingsWorkResult.FAILED, revision, ByteArray(0), effects.now())
-                    else try { backend.workDone(ticket, w.work, SettingsWorkResult.OK, revision, root, effects.now()) }
-                    finally { root.fill(0) }
+                    else relay.withErasedBytes(root) { backend.workDone(ticket, w.work, SettingsWorkResult.OK, revision, it, effects.now()) }
                 }
                 SettingsWork.BIOMETRIC_BIND ->
                     backend.workDone(ticket, w.work, settingsEffects.bindBiometric(w.bytes), revision, ByteArray(0), effects.now())
@@ -267,14 +262,7 @@ internal class NativeSettingsOperation(
                 else -> backend.workDone(ticket, w.work, SettingsWorkResult.FAILED, revision, ByteArray(0), effects.now())
             }
         }
-    }) { res ->
-        val queued = pendingCancelReason.also { pendingCancelReason = null }
-        if (res.status != VaultStatusCode.OK && res.reply == SettingsOutcome.NONE) dispatch()
-        else {
-            effects.apply(res)
-            if (queued != null && !terminalDone) startCancel(queued) else dispatch()
-        }
-    }
+    }, ::completeWorker)
 
     private fun runBiometricPrompt(revision: Int) {
         if (promptRevision == revision && promptOpen != null) return
@@ -288,7 +276,7 @@ internal class NativeSettingsOperation(
                 if (disposed || terminalDone) return@main
                 val res = try { backend.biometricDone(ticket, revision, outcome, effects.now()) }
                 catch (_: Exception) { LifecycleResult.lost }
-                effects.apply(res); dispatch()
+                relay.apply(res); dispatch()
             }
         }
     }
@@ -306,7 +294,7 @@ internal class NativeSettingsOperation(
         }
         val step = CredentialOperationStep.Need(operationId, "authorize", method, prompt.delayMs, tok.copyOf(), feedback)
         val ack = try { backend.ackAction(ticket, revision, effects.now()) } catch (_: Exception) { LifecycleResult.lost }
-        effects.apply(ack)
+        relay.apply(ack)
         (pendingStepReply.also { pendingStepReply = null } ?: initialReply)(step)
     }
 

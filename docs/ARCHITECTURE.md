@@ -16,6 +16,12 @@ Place new responsibilities in separate files by ownership boundary. When modifyi
 
 ## Coordination ownership
 
+### Native owner relays
+
+Rust owns the phase of the one round currently active for signing. In `crates/vault-mobile/src/round_api.rs`, `ActiveRoundPhase` tracks preparation, review, approval, authorization and signing. A published request has separate retirement and terminal cancellation tokens.
+
+For credential, settings, setup, switch and reveal operations, `RustOwnerRelay.kt` and `RustOwnerRelay.swift` drain notifications by reading the matching Rust ticket again. Native hosts perform OS work and report the claimed revision. Rust supplies the retry delay and decides when cleanup has released the owner. A terminal acknowledgement must wait for release, including when a reveal is closed before its first read. A confirmed storage or cleanup fault blocks further custody use even if cancellation follows.
+
 ### Operation-scoped credential boundary
 
 Every sensitive action opens a native operation-scoped credential ticket. Flutter submits credentials once per step via `verify` or `commit`; no per-key secret channel calls are allowed. Stale tokens are rejected and retries require a fresh token.

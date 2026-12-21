@@ -3,6 +3,52 @@ import XCTest
 @testable import Runner
 
 final class VaultStorageGateTests: XCTestCase {
+  func testOwnerRelayReportsBorrowedRootOnlyOnceEvenIfCleanupThrows() {
+    var reports = 0
+    RustOwnerRelay.withRoot({ consume in
+      try [UInt8(1)].withUnsafeBufferPointer { bytes in
+        try consume(bytes)
+        try consume(bytes)
+      }
+      throw IOSVaultFailure.storage
+    }, report: { _ in reports += 1 }, failed: { _ in XCTFail("second receipt") })
+    XCTAssertEqual(reports, 1)
+  }
+
+  func testOwnerRelayLatchesAckFaultBeforeLifecycleDelivery() {
+    for reply in [VAULT_SETTINGS_OUTCOME_STORAGE, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN] {
+      let gate = IOSVaultStorageGate()
+      let relay = RustOwnerRelay(.settings)
+      var receipts = 0
+      let confirmed = relay.retire(VAULT_SETTINGS_OUTCOME_CANCELLED, revision: 7, gate: gate,
+        ack: {
+          var result = VaultLifecycleResult()
+          result.reply = reply
+          return result
+        }, apply: { result in
+          XCTAssertTrue(gate.hasCleanupFault)
+          XCTAssertEqual(result.reply, reply)
+          receipts += 1
+        })
+      XCTAssertFalse(confirmed)
+      XCTAssertEqual(receipts, 1)
+    }
+  }
+
+  func testOwnerRelayCoalescesReentrantDirtyBitsAfterCurrentRevision() {
+    let relay = RustOwnerRelay(.protected)
+    var dispatched: [UInt32] = []
+    relay.drain(VAULT_DIRTY_SWITCH) { owners in
+      dispatched.append(owners)
+      if dispatched.count == 1 {
+        for bit in [VAULT_DIRTY_REVEAL, VAULT_DIRTY_PROTECTED, VAULT_DIRTY_REVEAL] {
+          XCTAssertFalse(relay.drain(bit) { _ in XCTFail("nested dispatch") })
+        }
+      }
+    }
+    XCTAssertEqual(dispatched, [VAULT_DIRTY_SWITCH, VAULT_DIRTY_REVEAL | VAULT_DIRTY_PROTECTED])
+  }
+
   private func fails(_ expected: IOSVaultFailure, _ body: () throws -> Void,
                      file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertThrowsError(try body(), file: file, line: line) {
