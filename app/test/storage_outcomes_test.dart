@@ -220,10 +220,70 @@ void main() {
     expect(controller.stage, AppStage.storageBlocked);
   });
 
+  for (final code in [
+    'vault_expired',
+    'vault_cancelled',
+    'vault_inactive',
+    'vault_screen_capture_active',
+    'vault_screenshot_taken',
+  ]) {
+    testWidgets('transient entry $code offers retry without recovery', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(375, 812);
+      addTearDown(tester.view.reset);
+      final signer = VaultController(CustodyObservationNative());
+      final controller = _StoragePresentation(
+        signer,
+        recoveryEligible: false,
+        inspectable: true,
+        problem: VaultProblem.observation(
+          VaultProblemKind.unavailable,
+          entryInspectionCode: code,
+          entryInspectionDiagnostic: code == 'vault_inactive'
+              ? NativeSupportDiagnostic.fromNative({
+                  'version': 1,
+                  'phase': 'inventory',
+                  'reason': 'inactive',
+                })
+              : null,
+        ),
+      );
+      addTearDown(() {
+        controller.dispose();
+        signer.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: StorageScreen(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Review recovery steps'), findsNothing);
+      expect(find.text('Details for support'), findsNothing);
+      expect(
+        find
+            .text(
+              ['vault_expired', 'vault_cancelled'].contains(code)
+                  ? 'Enter wallet passcode'
+                  : 'Check again',
+            )
+            .hitTestable(),
+        findsOneWidget,
+      );
+    });
+  }
   for (final explained in [false, true]) {
     testWidgets(
-      'support sheet needs an unclear cause and typed facts: explained=$explained',
+      'inline support needs an unclear cause and typed facts: explained=$explained',
       (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(360, 780);
+        addTearDown(tester.view.reset);
         final signer = VaultController(CustodyObservationNative());
         final controller = _StoragePresentation(
           signer,
@@ -264,8 +324,9 @@ void main() {
             find.text('Storage inspection diagnostic: inventory / unavailable'),
             findsOneWidget,
           );
-          expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
-          await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(find.text('Review recovery steps'), findsOneWidget);
+          await tester.tap(find.text('Details for support'));
           await tester.pumpAndSettle();
           expect(controller.stage, AppStage.storageBlocked);
         }

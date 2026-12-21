@@ -103,7 +103,7 @@ void main() {
         expect(find.text('Code: IOS-K03'), findsNothing);
         await t.tap(row);
         await t.pumpAndSettle();
-        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
         expect(find.text('Code: IOS-K03'), findsOneWidget);
         expect(t.takeException(), isNull);
       } finally {

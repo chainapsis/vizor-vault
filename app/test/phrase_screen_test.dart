@@ -516,13 +516,13 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: phrase_unavailable'), findsOneWidget);
+      expect(find.text('phrase_unavailable'), findsOneWidget);
       expect(
         find.text('Phrase diagnostic: protected-attributes / IOS-A03'),
         findsOneWidget,
       );
       expect(find.textContaining('provider-private-code'), findsNothing);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(app.phraseAcknowledged, isFalse);
       await tester.tap(vaultControl(VaultSemanticIds.phraseClose));

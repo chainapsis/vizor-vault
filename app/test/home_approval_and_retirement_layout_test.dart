@@ -401,19 +401,21 @@ void main() {
           devicePixelRatio: 3,
         );
 
-        await tester.scrollUntilVisible(
-          vaultControl(VaultSemanticIds.retirementEntry),
-          180,
+        final exposed = topic == RecoveryTopic.phraseExposure;
+        await tester.ensureVisible(find.text('Keep recovery words offline'));
+        await tester.pumpAndSettle();
+        expect(find.text('Danger'), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.retirementEntry).hitTestable(),
+          exposed ? findsOneWidget : findsNothing,
         );
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.text('Danger'), findsOneWidget);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
           scenario: '$scenario-bottom',
           viewport: viewport,
-          primaryControls: const ['Back', 'Remove vault from this phone'],
-          evidence: {'topic': topic.name, 'scroll': 'danger-visible'},
+          primaryControls: ['Back', if (exposed) 'Remove this vault'],
+          evidence: {'topic': topic.name, 'scroll': 'note-visible'},
           devicePixelRatio: 3,
         );
       });

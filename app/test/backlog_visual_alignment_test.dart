@@ -126,7 +126,6 @@ void main() {
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
-      var routeNotifications = 0;
       await t.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -144,7 +143,6 @@ void main() {
                     title: 'Notice',
                     detail: 'A public diagnostic is available.',
                     supplement: task.VaultSupportDetails(
-                      onRouteChanged: (_) => routeNotifications++,
                       details: Column(
                         children: [
                           for (var i = 0; i < 20; i++)
@@ -169,7 +167,6 @@ void main() {
       await t.tap(find.text(ScreenCopy.detailsForSupport));
       await t.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
-      expect(routeNotifications, 0);
       await t.ensureVisible(find.text('Public diagnostic 19'));
       await t.pumpAndSettle();
       expect(find.text('Public diagnostic 19').hitTestable(), findsOneWidget);

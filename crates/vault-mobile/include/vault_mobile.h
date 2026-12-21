@@ -1164,7 +1164,8 @@ enum {
 #define VAULT_QUIZ_RETRY 2u
 #define VAULT_QUIZ_EXHAUSTED 3u
 #define VAULT_QUIZ_COMPLETE 4u
-#define VAULT_LIMIT_PROTECTED_ACTION_MS 120000u
+#define VAULT_LIMIT_PROTECTED_ACTION_MS 300000u
+#define VAULT_LIMIT_CLEANUP_MS 120000u
 #define VAULT_LIMIT_CAMERA_START_MS 10000u
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
@@ -1625,7 +1626,7 @@ uint32_t vault_custody_abort(VaultNativeToken token);
 /* Explicit selected-context disclosure. The kind is a local operation
  * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
- * 120-second deadline, native network epoch and viewing identity. Finish
+ * 300-second deadline, native network epoch and viewing identity. Finish
  * returns canonical account CBOR (kind 1), or a fresh plain Orchard receive
  * address and the prepared PQ key-0 address, each with its matching local QR
  * matrix (kind 2). Kind 1 requires fresh account credential verification; kind
@@ -1658,7 +1659,7 @@ VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
- * Reserved/deriving work has an original 120-second action deadline. After a
+ * Reserved/deriving work has an original 300-second action deadline. After a
  * successful one-use reveal, the exact owner is untimed until cancellation. */
 typedef struct VaultPhraseBeginResult {
   uint32_t status;
@@ -1766,7 +1767,7 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * revision with vault_credential_ack_action; an old or foreign acknowledgement
  * is ignored. Rust repeats the effect until that acknowledgement. One worker
  * call, vault_credential_step, performs the wallet commit and ACK steps for
- * the current STEP action. The original 120-second deadline uses now_ms (the
+ * the current STEP action. The original 300-second deadline uses now_ms (the
  * sleep-inclusive clock) and is never renewed by a retry or rewind. Secrets
  * (PIN, password, unwrapped root) enter only through one bounded call, live in
  * zeroizing storage, and are consumed once; no secret appears in a snapshot,
@@ -2152,7 +2153,8 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
  * wait and send WAKE; a held action is not acknowledged before it runs. While
  * VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an in-flight worker/release can
  * still change or finalize the outcome. The first cancel/expiry/background/
- * Lock/detach reason wins. A 120-second sleep-inclusive total limit ends lost
+ * Lock/detach reason wins. Cancellation shortens the remaining action
+ * budget to at most 120 seconds. A 300-second sleep-inclusive limit ends lost
  * native work as VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, requests Lock and
  * frees the slot. CANCEL reports VAULT_PROTECTED_ACTION_CANCEL even when no
  * worker was started; cancel reports the terminal outcome once no release is

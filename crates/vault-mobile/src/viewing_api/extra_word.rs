@@ -1,7 +1,7 @@
 //! Extra-word input capability and hidden-context open/close owner.
 //!
 //! Rust owns the one-use 32-byte input capability, retry-after-cleanup gate,
-//! sleep-inclusive 120-second attempt deadline, prepare -> commit order,
+//! sleep-inclusive 300-second attempt deadline, prepare -> commit order,
 //! cancel-by-wake draining, and user-close ordering (input first, then hidden
 //! context). Extra-word bytes are never stored here: valid input transfers into
 //! the single `HiddenAuthorization` inside `ViewingOwner::pending_hidden` and
@@ -78,8 +78,8 @@ thread_local! {
 }
 
 const CAPABILITY_BYTES: usize = 32;
-const ATTEMPT_TIMEOUT_MS: u64 = 120_000;
-const CANCEL_TIMEOUT_MS: u64 = 120_000;
+const ATTEMPT_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
+const CANCEL_TIMEOUT_MS: u64 = crate::CLEANUP_TIMEOUT_MS;
 const RETRY_FIRST_MS: u64 = 10;
 const RETRY_MAX_MS: u64 = 1_000;
 

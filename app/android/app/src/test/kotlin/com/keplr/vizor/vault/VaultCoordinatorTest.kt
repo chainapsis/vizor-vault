@@ -1220,7 +1220,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(f.passcodePresenter.pending)
         val timer = f.scheduler.timers.single { !it.cancelled }
-        assertEquals(120_000L, timer.milliseconds)
+        assertEquals(300_000L, timer.milliseconds)
         timer.fire()
         f.scheduler.drain()
         assertEquals(VaultFailureCode.EXPIRED, result.failureCode())

@@ -424,7 +424,7 @@ fn inactive_waits_background_cancels_and_sleep_skipping_deadline_expires() {
     assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
     let _ = vault_work_end(t1);
 
-    // Sleep-skipping 120s deadline via now_ms WAKE expires and drops unused proof.
+    // Sleep-skipping 300s deadline via now_ms WAKE expires and drops unused proof.
     let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 4_000, FOREGROUND, 0);
     let t2 = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
@@ -496,6 +496,7 @@ fn prepare_cancel_and_uncertain_keep_former_network_and_hold_release_pending() {
     let _ = vault_protected_switch_cancel(t1, VAULT_PROTECTED_REASON_USER, NOW + 40);
     let c1 = vault_protected_switch_snapshot(t1);
     assert_eq!(c1.phase, VAULT_SWITCH_PHASE_CANCELLING);
+    assert_eq!(c1.deadline_ms, NOW + 40 + 120_000);
     assert_ne!(c1.flags & VAULT_SWITCH_FLAG_RELEASE_PENDING, 0);
     assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
 

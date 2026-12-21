@@ -627,6 +627,7 @@ fn groups() -> Vec<Group> {
                     "PROTECTED_ACTION_MS",
                     crate::SESSION_TIMEOUT.as_millis() as u64,
                 ),
+                ("CLEANUP_MS", crate::CLEANUP_TIMEOUT_MS),
                 ("CAMERA_START_MS", CAMERA_START_MS),
                 (
                     "SETUP_DRAFT_MS",

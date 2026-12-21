@@ -33,7 +33,7 @@ Future<void> openDetails(WidgetTester tester, VaultProblem problem) async {
       ),
     ),
   );
-  expect(find.textContaining('Code:'), findsNothing);
+  expect(find.text('Support code'), findsNothing);
   expect(find.textContaining('status:'), findsNothing);
   await tester.tap(find.text('Details for support'));
   await tester.pumpAndSettle();
@@ -73,8 +73,10 @@ void main() {
         entryInspectionDiagnostic: diagnostic(),
       ),
     );
-    expect(find.text('Version: 0.1.0 (2026102084)'), findsOneWidget);
-    expect(find.text('Network: Mainnet'), findsOneWidget);
+    expect(find.text('0.1.0 (2026102084)'), findsOneWidget);
+    expect(find.text('Mainnet'), findsOneWidget);
+    expect(find.text('Network'), findsOneWidget);
+    expect(find.text('App version'), findsOneWidget);
   });
 
   for (final (phase, reason, field, value, label) in [
@@ -249,7 +251,7 @@ void main() {
       'vault_denied',
       VaultInspectionCode.channelUnavailable.wireId,
     ]) {
-      expect(find.text('Code: $code'), findsOneWidget);
+      expect(find.text(code), findsOneWidget);
     }
     expect(
       find.text('Diagnostic: signing-protected-read / auth-failed'),

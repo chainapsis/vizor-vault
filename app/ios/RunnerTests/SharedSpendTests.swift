@@ -572,9 +572,10 @@ final class SharedSpendTests: XCTestCase {
 
 
   func testProtectedActionBudgetRemainsFinitePositiveAndBounded() {
-    XCTAssertEqual(IOSProtectedAction.deadline(now: 10), 130)
+    XCTAssertEqual(IOSProtectedAction.deadline(now: 10), 310)
+    XCTAssertEqual(IOSProtectedAction.cleanupSeconds, 120)
     XCTAssertEqual(IOSProtectedAction.deadline(now: 10, budget: 0.5), 10.5)
-    for budget in [0, -1, 121, TimeInterval.infinity, TimeInterval.nan] {
+    for budget in [0, -1, 301, TimeInterval.infinity, TimeInterval.nan] {
       XCTAssertNil(IOSProtectedAction.deadline(now: 10, budget: budget))
     }
     for now in [-1, TimeInterval.infinity, TimeInterval.nan, TimeInterval.greatestFiniteMagnitude] {

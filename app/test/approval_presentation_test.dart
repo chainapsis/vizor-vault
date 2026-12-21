@@ -119,7 +119,7 @@ void main() {
           );
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
-          expect(find.text('Code: APP-I03'), findsOneWidget);
+          expect(find.text('APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);
           await _capture(
             tester,

@@ -443,7 +443,7 @@ fn review_pending_hidden_expiry_cannot_discard_failed_lock_retirement() {
     let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
     assert_eq!(admission.status, VaultNativeStatus::Ok);
     // Model the real submit/prepare-before-commit interval with the same
-    // derived public-fixture owners, without waiting two minutes in a test.
+    // derived public-fixture owners, without waiting five minutes in a test.
     {
         let mut owner = owner().lock().unwrap();
         let active = owner.selection.active_hidden.take().unwrap();
@@ -467,7 +467,7 @@ fn review_pending_hidden_expiry_cannot_discard_failed_lock_retirement() {
         .pending_hidden
         .as_mut()
         .unwrap()
-        .opened_at = Instant::now() - INSTALL_TIMEOUT - Duration::from_secs(1);
+        .opened_at = Instant::now() - crate::SESSION_TIMEOUT - Duration::from_secs(1);
     assert_eq!(
         call(SESSION_ADMISSION_END, DRAIN_BUDGET_MS + 2, admission.ticket).status,
         VaultNativeStatus::Ok

@@ -683,7 +683,7 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
     for phase in phases {
         let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let submitted_at = NOW + 5_000;
-        let deadline = submitted_at + 120_000;
+        let deadline = submitted_at + 300_000;
         let before_records = cancel_records().len();
         match phase {
             "root" => {

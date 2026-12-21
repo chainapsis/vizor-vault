@@ -682,7 +682,7 @@ pub(super) fn healthy_lock()
         .selection
         .pending_hidden
         .as_ref()
-        .is_some_and(|pending| pending.opened_at.elapsed() >= INSTALL_TIMEOUT)
+        .is_some_and(|pending| pending.opened_at.elapsed() >= crate::SESSION_TIMEOUT)
     {
         // Revoke the authorization as well as read admission. In-flight workers
         // keep their own bounded claim but cannot publish through a retired token.

@@ -7,7 +7,7 @@
 //!
 //! Mainnet return needs no credential or biometric prompt. Hidden wallet and
 //! network switch refuse each other in both directions. Transient `Inactive`
-//! waits inside the original 120-second sleep-inclusive deadline; `Background`,
+//! waits inside the original 300-second sleep-inclusive deadline; `Background`,
 //! `Lock`, expiry and replacement cancel and keep the former network selected
 //! unless commit already switched it.
 //!
@@ -16,7 +16,7 @@
 //! or ticket end while a worker runs reports CANCEL and sets the pending switch
 //! cancelled; `network::switch::commit` rechecks the exact pending switch and
 //! Lock fence after the retirement window before activation. The first cancel
-//! reason wins. Lost native work at the 120-second total limit ends
+//! reason wins. Lost native work at the 300-second total limit ends
 //! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot; a durable commit
 //! settles honestly as COMPLETED.
 //!
@@ -349,6 +349,10 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
         let changed = if in_flight {
             let was_cancelling = entry.phase == SwitchPhase::Cancelling;
             entry.phase = SwitchPhase::Cancelling;
+            // Cancellation can shorten the original action, never renew it.
+            entry.deadline_ms = entry
+                .deadline_ms
+                .min(now_ms.saturating_add(crate::CLEANUP_TIMEOUT_MS));
             if !was_cancelling || upgraded {
                 entry.core.clear_retry();
                 entry.core.touch(VAULT_SWITCH_ACTION_CANCEL);
@@ -554,7 +558,7 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     if !lost_work {
         return abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms);
     }
-    // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
+    // 300 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
     let (source_epoch, ticket) = {
         let Some(entry) = owner.flows.network.switch_flow.entry.as_mut() else {
             return false;

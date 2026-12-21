@@ -1189,11 +1189,11 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Code: IOS-A04'), findsOneWidget);
+    expect(find.text('IOS-A04'), findsOneWidget);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
@@ -1382,8 +1382,8 @@ void main() {
         );
         await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await tester.pumpAndSettle();
-        expect(find.text('Code: APP-I03'), findsOneWidget);
-        await tester.ensureVisible(find.text('Code: APP-I03'));
+        expect(find.text('APP-I03'), findsOneWidget);
+        await tester.ensureVisible(find.text('APP-I03'));
         await tester.pumpAndSettle();
         await captureDesignSurface(
           tester,

@@ -259,7 +259,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           ControllerMessageCode.unifiedScanSigningRequest)
                     VaultSupportDetails(
                       details: Text(ShellCopy.supportCode(code)),
-                      onRouteChanged: (route) => routes.support = route,
                     ),
                 ],
               ),

@@ -83,7 +83,7 @@ void main() {
       expect(find.text('Public diagnostic'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('vault-sheet-close-circle')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     });
@@ -821,12 +821,11 @@ void main() {
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Fixed public test diagnostic'), findsOneWidget);
-          await tester.tap(
-            find.descendant(
-              of: find.byType(BottomSheet),
-              matching: vaultControl(VaultSemanticIds.actionClose),
-            ),
+          expect(find.byType(BottomSheet), findsNothing);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
           );
+          await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Fixed public test diagnostic'), findsNothing);
           expect(tester.takeException(), isNull);

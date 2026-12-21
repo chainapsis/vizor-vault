@@ -150,7 +150,7 @@ void main() {
         await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsOneWidget);
-        await tester.binding.handlePopRoute();
+        await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsNothing);
         expect(title, findsOneWidget);

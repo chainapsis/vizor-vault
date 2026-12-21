@@ -160,7 +160,7 @@ pub(super) fn expire_pending(owner: &mut ViewingOwner) {
             .map(|value| value.token);
     }
     if let Some(pending) = owner.flows.network.pending.as_mut()
-        && pending.opened_at.elapsed() >= INSTALL_TIMEOUT
+        && pending.opened_at.elapsed() >= crate::SESSION_TIMEOUT
     {
         pending.cancelled = true;
         if !pending.preparing {
@@ -319,7 +319,7 @@ fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthoriz
         && authorization.source_generation == owner.selection.generation
         && authorization.source_wallet_epoch == owner.selection.wallet_epoch
         && owner.flows.network.active_custody_generation == Some(authorization.custody_generation)
-        && authorization.opened_at.elapsed() < INSTALL_TIMEOUT
+        && authorization.opened_at.elapsed() < crate::SESSION_TIMEOUT
 }
 
 /// Creates a bounded Testnet intent without staging or changing either network.
@@ -398,7 +398,7 @@ pub(crate) fn capture_switch_authorization(
     }
     Ok(NetworkSwitchAuthorization {
         token: Zeroizing::new(*authorization.token),
-        deadline: authorization.opened_at + INSTALL_TIMEOUT,
+        deadline: authorization.opened_at + crate::SESSION_TIMEOUT,
     })
 }
 
@@ -448,7 +448,7 @@ fn check_pending<'a>(
     {
         return Err(VaultNativeStatus::ViewingStale);
     }
-    if pending.opened_at.elapsed() >= INSTALL_TIMEOUT {
+    if pending.opened_at.elapsed() >= crate::SESSION_TIMEOUT {
         return Err(VaultNativeStatus::Expired);
     }
     Ok(pending)

@@ -278,7 +278,7 @@ pub(super) fn lock_wallet() -> bool {
         if reply.code == steps::STEP_OK {
             return true;
         }
-        if reply.code != steps::STEP_PENDING || started.elapsed() >= crate::SESSION_TIMEOUT {
+        if reply.code != steps::STEP_PENDING || started.elapsed() >= crate::CLEANUP_TIMEOUT {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));

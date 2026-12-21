@@ -1,7 +1,7 @@
 use super::*;
 
 /// Starts one untimed extra-word input flow on a live `VAULT_WORK_CREDENTIAL`
-/// ticket. The 120-second attempt deadline starts only on an accepted submit.
+/// ticket. The 300-second attempt deadline starts only on an accepted submit.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_extra_word_begin(
     ticket: u64,

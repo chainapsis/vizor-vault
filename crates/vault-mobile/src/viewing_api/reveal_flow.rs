@@ -28,7 +28,7 @@
 //! for ACTIVE (transient inactivity), no worker has started; ACTIVE calls
 //! `begin_work_locked` and marks release pending. Cancel, background, Lock,
 //! detach, ticket end or deadline while held ends at once. The first cancel
-//! reason wins; lost native work at the 120-second total limit ends
+//! reason wins; lost native work at the 300-second total limit ends
 //! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot.
 //!
 //! Each pending revision is dispatched by its owner bit.
@@ -373,6 +373,10 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
         let changed = if entry.render_in_flight {
             let was_cancelling = entry.phase == RevealPhase::Cancelling;
             entry.phase = RevealPhase::Cancelling;
+            // Cancellation can shorten the original action, never renew it.
+            entry.deadline_ms = entry
+                .deadline_ms
+                .min(now_ms.saturating_add(crate::CLEANUP_TIMEOUT_MS));
             if !was_cancelling || upgraded {
                 entry.core.clear_retry();
                 entry.core.touch(VAULT_REVEAL_ACTION_CANCEL);
@@ -424,7 +428,7 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     if !lost_work {
         return abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms);
     }
-    // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
+    // 300 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
     if let Some(entry) = owner.flows.reveal.entry.as_mut() {
         entry.clear_payload();
         entry.cleanup_uncertain = true;

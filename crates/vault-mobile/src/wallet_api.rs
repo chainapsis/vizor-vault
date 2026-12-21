@@ -514,7 +514,7 @@ pub(crate) fn cancel_wallet_with_retry(
         return CancelOutcome::NoToken;
     };
     let started = std::time::Instant::now();
-    let mut budget = CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+    let mut budget = CleanupBudget::new(0, crate::CLEANUP_TIMEOUT_MS);
     let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
     loop {
         let reply = steps::cancel(token.as_slice());
@@ -1274,7 +1274,7 @@ pub(crate) fn setup_finish_addition(
     if allow_renew {
         let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
         let started = std::time::Instant::now();
-        let mut budget = CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+        let mut budget = CleanupBudget::new(0, crate::CLEANUP_TIMEOUT_MS);
         let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
         loop {
             match addition::renew_addition(fields) {

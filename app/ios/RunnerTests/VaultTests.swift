@@ -4455,15 +4455,15 @@ final class VaultTests: XCTestCase {
       if phase == 0 {
         keychain.onCopy = {
           reads += 1
-          if reads == 2 { clock.set(220) }
+          if reads == 2 { clock.set(400) }
         }
       }
-      if phase == 1 { sessions.afterPhraseWrite = { clock.set(220) } }
+      if phase == 1 { sessions.afterPhraseWrite = { clock.set(400) } }
       let words = revealPhrase(coordinator, expected: phase < 2 ? .expired : nil)
       XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
       if phase == 2 {
         XCTAssertEqual(try XCTUnwrap(words).wordIndex(at: 23), 102)
-        clock.set(220); XCTAssertEqual(words?.wordIndex(at: 23), 102); closePhrase(coordinator)
+        clock.set(400); XCTAssertEqual(words?.wordIndex(at: 23), 102); closePhrase(coordinator)
       }
       XCTAssertFalse(coordinator.isBusy); XCTAssertEqual(sessions.resets, 0)
     }
@@ -6031,7 +6031,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [reading], timeout: 8)
-    clock.set(221)
+    clock.set(401)
     release.signal()
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)

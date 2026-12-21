@@ -26,18 +26,11 @@ Future<T?> showVaultDetailsSheet<T>(
   ),
 );
 
-/// One support entry: inline in a sheet, a details sheet from a page.
+/// Keep the diagnostic in its owning page or sheet.
 class VaultSupportDetails extends StatefulWidget {
-  const VaultSupportDetails({
-    super.key,
-    required this.details,
-    this.onRouteChanged,
-  });
+  const VaultSupportDetails({super.key, required this.details});
 
   final Widget details;
-
-  /// The observer used by the screen owner to retire this exact sheet route.
-  final ValueChanged<ModalRoute<void>?>? onRouteChanged;
 
   @override
   State<VaultSupportDetails> createState() => _VaultSupportDetailsState();
@@ -46,40 +39,18 @@ class VaultSupportDetails extends StatefulWidget {
 class _VaultSupportDetailsState extends State<VaultSupportDetails> {
   bool _expanded = false;
 
-  Future<void> _open(BuildContext context) async {
-    try {
-      await showVaultDetailsSheet<void>(
-        context,
-        title: ScreenCopy.detailsForSupport,
-        child: Builder(
-          builder: (sheetContext) {
-            widget.onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
-            return widget.details;
-          },
-        ),
-      );
-    } finally {
-      widget.onRouteChanged?.call(null);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final inline = VaultSheetScope.contains(context);
-    final link = DetailsLink(
-      label: ScreenCopy.detailsForSupport,
-      identifier: VaultSemanticIds.reviewSupportDetails,
-      onPressed: inline
-          ? () => setState(() => _expanded = !_expanded)
-          : () => _open(context),
-      expanded: inline ? _expanded : null,
-    );
-    if (!inline) return link;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        link,
+        DetailsLink(
+          label: ScreenCopy.detailsForSupport,
+          identifier: VaultSemanticIds.reviewSupportDetails,
+          onPressed: () => setState(() => _expanded = !_expanded),
+          expanded: _expanded,
+        ),
         TweenAnimationBuilder<double>(
           tween: Tween(end: _expanded ? 1 : 0),
           duration: VaultMotion.reduced(context)
