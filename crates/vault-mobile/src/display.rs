@@ -290,7 +290,8 @@ fn binary_qr_bits(raw_bytes: &[u8]) -> Result<qrcode::bits::Bits, StableError> {
     if raw_bytes.is_empty() {
         return Err(StableError::InvalidInput);
     }
-    let max_version = i16::try_from((MAX_SIDE - 17) / 4).map_err(|_| StableError::TransportLimit)?;
+    let max_version =
+        i16::try_from((MAX_SIDE - 17) / 4).map_err(|_| StableError::TransportLimit)?;
     for version in 1..=max_version {
         let mut bits = qrcode::bits::Bits::new(qrcode::Version::Normal(version));
         let header_bits = if version < 10 { 12 } else { 20 };
@@ -359,8 +360,8 @@ pub(crate) fn binary_account_frames(
     if frame_count == 0 || frame_count > MAX_ACCOUNT_FRAMES {
         return Err(StableError::TransportLimit);
     }
-    let body = vault_protocol::encode_message_proto(message)
-        .map_err(|_| StableError::InvalidAccount)?;
+    let body =
+        vault_protocol::encode_message_proto(message).map_err(|_| StableError::InvalidAccount)?;
     let piece_size = body.len().div_ceil(frame_count);
     let mut encoder = vault_protocol::BinaryQrEncoder::for_account_multipart(message, piece_size)
         .map_err(|_| StableError::TransportLimit)?;
@@ -782,7 +783,8 @@ mod binary_qr_display_tests {
     use super::*;
     use vault_protocol::{
         AccountCommitment, AccountExport, BinaryQrEncoder, RequestId, SeedFingerprint,
-        SigningRequest, UrMessageType, logical_manifest::LogicalOperationId,
+        SigningRequest, UrMessageType,
+        logical_manifest::LogicalOperationId,
         signing_round::{SigningRoundRequest, SigningRoundRequestChild},
     };
 
@@ -804,7 +806,12 @@ mod binary_qr_display_tests {
         assert_eq!(bin_frames.len(), 2);
         for (bin, ur) in bin_frames.iter().zip(ur_frames.iter()) {
             assert!(bin.size <= MAX_SIDE);
-            assert!(bin.size <= ur.size, "binary {} should not exceed UR {}", bin.size, ur.size);
+            assert!(
+                bin.size <= ur.size,
+                "binary {} should not exceed UR {}",
+                bin.size,
+                ur.size
+            );
             assert_eq!(bin.modules.len(), bin.size * bin.size);
         }
     }

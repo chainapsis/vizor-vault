@@ -39,8 +39,22 @@ pub struct QrFrame {
 impl QrFrame {
     pub fn zeroize_sensitive(&mut self) {
         if let Some(payload) = &mut self.payload {
-            payload.zeroize();
+            #[cfg(test)]
+            let non_empty = !payload.is_empty();
+            payload.as_mut_slice().zeroize();
+            #[cfg(test)]
+            if non_empty {
+                let cleared = payload.iter().all(|&b| b == 0);
+                crate::binary_qr::record_qr_frame_drop_cleanup(cleared);
+            }
+            payload.clear();
         }
+    }
+}
+
+impl Drop for QrFrame {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
     }
 }
 
@@ -87,6 +101,12 @@ impl AccountExport {
     }
 }
 
+impl Drop for AccountExport {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, ::prost::Message)]
 pub struct PqKeys {
     #[prost(uint32, optional, tag = "1")]
@@ -104,6 +124,12 @@ impl PqKeys {
         for key in &mut self.public_keys {
             key.zeroize();
         }
+    }
+}
+
+impl Drop for PqKeys {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
     }
 }
 
@@ -133,6 +159,12 @@ impl SigningRequest {
     }
 }
 
+impl Drop for SigningRequest {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, ::prost::Message)]
 pub struct Transaction {
     #[prost(uint32, optional, tag = "1")]
@@ -156,6 +188,12 @@ impl Transaction {
         if let Some(v) = &mut self.request_digest {
             v.zeroize();
         }
+    }
+}
+
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
     }
 }
 
@@ -200,6 +238,12 @@ impl SigningResponse {
     }
 }
 
+impl Drop for SigningResponse {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, ::prost::Message)]
 pub struct Member {
     #[prost(message, repeated, tag = "1")]
@@ -211,6 +255,12 @@ impl Member {
         for sig in &mut self.signatures {
             sig.zeroize_sensitive();
         }
+    }
+}
+
+impl Drop for Member {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
     }
 }
 
@@ -232,6 +282,12 @@ impl Signature {
     }
 }
 
+impl Drop for Signature {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, ::prost::Message)]
 pub struct ProofKey {
     #[prost(uint32, optional, tag = "1")]
@@ -245,5 +301,11 @@ impl ProofKey {
         if let Some(v) = &mut self.key {
             v.zeroize();
         }
+    }
+}
+
+impl Drop for ProofKey {
+    fn drop(&mut self) {
+        self.zeroize_sensitive();
     }
 }

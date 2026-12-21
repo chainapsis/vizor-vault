@@ -31,8 +31,60 @@ use crate::{
 use crc::{CRC_32_ISO_HDLC, Crc};
 use prost::Message as _;
 use std::collections::HashSet;
+use std::ops::Deref;
 use std::time::Duration;
+#[cfg(test)]
+use zeroize::Zeroize;
 use zeroize::Zeroizing;
+
+/// Owned sensitive frame payload that always erases its allocation on drop.
+struct SensitivePayload {
+    bytes: Zeroizing<Vec<u8>>,
+}
+
+impl SensitivePayload {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: Zeroizing::new(bytes),
+        }
+    }
+}
+
+impl Deref for SensitivePayload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+#[cfg(test)]
+impl Drop for SensitivePayload {
+    fn drop(&mut self) {
+        if !self.bytes.is_empty() {
+            self.bytes.as_mut_slice().zeroize();
+            let cleared = self.bytes.iter().all(|&b| b == 0);
+            self.bytes.clear();
+            tests::record_payload_cleanup(cleared);
+        }
+    }
+}
+
+struct DecodedQrFrame {
+    kind: UrMessageType,
+    sequence: u32,
+    sequence_count: u32,
+    message_length: u32,
+    message_checksum: u32,
+    payload: SensitivePayload,
+    #[cfg(test)]
+    frame_checksum: u32,
+}
+
+#[cfg(test)]
+pub(crate) fn record_qr_frame_drop_cleanup(cleared: bool) {
+    tests::record_qr_frame_cleanup(cleared);
+}
 
 /// Protocol version carried in `QRFrame.version`.
 pub const BINARY_QR_VERSION: u32 = 1;
@@ -182,7 +234,8 @@ fn encode_account_proto(a: &AccountExport) -> Result<Zeroizing<Vec<u8>>, Error> 
 }
 
 fn decode_account_proto(raw: &pb::AccountExport) -> Result<AccountExport, Error> {
-    let network_u8 = u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
+    let network_u8 =
+        u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
     let network = NetworkId::try_from(network_u8)?;
     let account_index = raw.account_index.ok_or(Error::CborShape)?;
     let fingerprint_bytes: [u8; 32] = raw
@@ -191,11 +244,7 @@ fn decode_account_proto(raw: &pb::AccountExport) -> Result<AccountExport, Error>
         .ok_or(Error::CborShape)?
         .try_into()
         .map_err(|_| Error::InvalidFixedLength { expected: 32 })?;
-    let ufvk = raw
-        .canonical_ufvk
-        .as_ref()
-        .ok_or(Error::CborShape)?
-        .clone();
+    let ufvk = raw.canonical_ufvk.as_ref().ok_or(Error::CborShape)?.clone();
     let commitment_bytes: [u8; 32] = raw
         .account_commitment
         .as_deref()
@@ -225,12 +274,12 @@ fn decode_account_proto(raw: &pb::AccountExport) -> Result<AccountExport, Error>
             }
             let mut public_keys = Vec::with_capacity(keys_pb.public_keys.len());
             for key in &keys_pb.public_keys {
-                let fixed: [u8; PQ_PUBLIC_KEY_BYTES] = key
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| Error::InvalidFixedLength {
-                        expected: PQ_PUBLIC_KEY_BYTES,
-                    })?;
+                let fixed: [u8; PQ_PUBLIC_KEY_BYTES] =
+                    key.as_slice()
+                        .try_into()
+                        .map_err(|_| Error::InvalidFixedLength {
+                            expected: PQ_PUBLIC_KEY_BYTES,
+                        })?;
                 public_keys.push(fixed);
             }
             let sig: [u8; 64] = sig_bytes
@@ -280,7 +329,8 @@ fn decode_request_proto(raw: &pb::SigningRequest) -> Result<SigningRoundRequest,
         .ok_or(Error::CborShape)?
         .try_into()
         .map_err(|_| Error::InvalidFixedLength { expected: 32 })?;
-    let network_u8 = u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
+    let network_u8 =
+        u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
     let network = NetworkId::try_from(network_u8)?;
     let account_bytes: [u8; 32] = raw
         .account_commitment
@@ -317,7 +367,12 @@ fn decode_request_proto(raw: &pb::SigningRequest) -> Result<SigningRoundRequest,
         children.push(SigningRoundRequestChild::new(ordinal, signing_req));
     }
 
-    SigningRoundRequest::new(LogicalOperationId::new(op_bytes), network, account, children)
+    SigningRoundRequest::new(
+        LogicalOperationId::new(op_bytes),
+        network,
+        account,
+        children,
+    )
 }
 
 fn encode_response_proto(r: &SigningRoundResponse) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -373,7 +428,8 @@ fn decode_response_proto(
         .ok_or(Error::CborShape)?
         .try_into()
         .map_err(|_| Error::InvalidFixedLength { expected: 32 })?;
-    let network_u8 = u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
+    let network_u8 =
+        u8::try_from(raw.network.ok_or(Error::CborShape)?).map_err(|_| Error::CborShape)?;
     let network = NetworkId::try_from(network_u8)?;
     let account_bytes: [u8; 32] = raw
         .account_commitment
@@ -462,16 +518,17 @@ fn encode_qr_frame(
     sequence_count: u32,
     message_length: u32,
     message_checksum: u32,
-    payload: Vec<u8>,
+    mut payload: Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let proto_kind = ur_type_to_proto(kind)?;
     let mut prefix_frame = pb::QrFrame {
         version: Some(BINARY_QR_VERSION),
-        r#type: Some(ur_type_to_proto(kind)?),
+        r#type: Some(proto_kind),
         sequence: Some(sequence),
         sequence_count: Some(sequence_count),
         message_length: Some(message_length),
         message_checksum: Some(message_checksum),
-        payload: Some(payload),
+        payload: Some(std::mem::take(&mut *payload)),
         frame_checksum: None,
     };
     let prefix_len = prefix_frame.encoded_len();
@@ -491,7 +548,7 @@ fn encode_qr_frame(
     Ok(out)
 }
 
-fn decode_and_verify_qr_frame(wire: &[u8]) -> Result<(UrMessageType, pb::QrFrame), Error> {
+fn decode_and_verify_qr_frame(wire: &[u8]) -> Result<DecodedQrFrame, Error> {
     if wire.is_empty() || wire.len() > MAX_BINARY_QR_FRAME_BYTES {
         return Err(Error::UrFragmentTooLarge(wire.len()));
     }
@@ -512,7 +569,9 @@ fn decode_and_verify_qr_frame(wire: &[u8]) -> Result<(UrMessageType, pb::QrFrame
         return Err(Error::InvalidUrFraming);
     }
 
-    let frame = pb::QrFrame::decode(wire).map_err(|_| Error::InvalidUrFraming)?;
+    // `pb::QrFrame` zeroizes `payload` on Drop, so any validation failure below
+    // erases the decoded payload before returning.
+    let mut frame = pb::QrFrame::decode(wire).map_err(|_| Error::InvalidUrFraming)?;
     if frame.version != Some(BINARY_QR_VERSION) {
         return Err(Error::UnsupportedRequest);
     }
@@ -521,23 +580,39 @@ fn decode_and_verify_qr_frame(wire: &[u8]) -> Result<(UrMessageType, pb::QrFrame
     let sequence = frame.sequence.ok_or(Error::InvalidUrFraming)?;
     let sequence_count = frame.sequence_count.ok_or(Error::InvalidUrFraming)?;
     let message_length = frame.message_length.ok_or(Error::InvalidUrFraming)?;
-    let _message_checksum = frame.message_checksum.ok_or(Error::InvalidUrFraming)?;
-    let payload = frame.payload.as_deref().ok_or(Error::InvalidUrFraming)?;
-    let _frame_checksum = frame.frame_checksum.ok_or(Error::InvalidUrFraming)?;
+    let message_checksum = frame.message_checksum.ok_or(Error::InvalidUrFraming)?;
+    let payload_len = frame
+        .payload
+        .as_deref()
+        .ok_or(Error::InvalidUrFraming)?
+        .len();
+    let frame_checksum = frame.frame_checksum.ok_or(Error::InvalidUrFraming)?;
 
     if sequence == 0
         || sequence > MAX_SEQUENCE_NUMBER
         || sequence_count == 0
         || message_length == 0
-        || payload.is_empty()
-        || payload.len() > MAX_FRAGMENT_DATA_BYTES
+        || payload_len == 0
+        || payload_len > MAX_FRAGMENT_DATA_BYTES
     {
         return Err(Error::InvalidUrFraming);
     }
-    if sequence_count == 1 && (sequence != 1 || payload.len() != message_length as usize) {
+    if sequence_count == 1 && (sequence != 1 || payload_len != message_length as usize) {
         return Err(Error::InvalidUrFraming);
     }
-    Ok((kind, frame))
+    let payload = SensitivePayload::new(frame.payload.take().ok_or(Error::InvalidUrFraming)?);
+    #[cfg(not(test))]
+    let _ = frame_checksum;
+    Ok(DecodedQrFrame {
+        kind,
+        sequence,
+        sequence_count,
+        message_length,
+        message_checksum,
+        payload,
+        #[cfg(test)]
+        frame_checksum,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -565,7 +640,10 @@ impl BinaryQrEncoder {
         Self::from_proto_body(UrMessageType::Account, body, piece)
     }
 
-    pub fn for_account_multipart(message: &Message, max_fragment_len: usize) -> Result<Self, Error> {
+    pub fn for_account_multipart(
+        message: &Message,
+        max_fragment_len: usize,
+    ) -> Result<Self, Error> {
         let Message::AccountExport(_) = message else {
             return Err(Error::InvalidUrType);
         };
@@ -657,7 +735,7 @@ impl BinaryQrEncoder {
                 1,
                 self.message_length,
                 self.message_checksum,
-                self.body.to_vec(),
+                Zeroizing::new(self.body.to_vec()),
             );
         }
         let seq_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
@@ -665,7 +743,7 @@ impl BinaryQrEncoder {
             let index = (sequence - 1) as usize;
             let start = index * self.fragment_length;
             let end = (start + self.fragment_length).min(self.body.len());
-            let mut buf = vec![0u8; self.fragment_length];
+            let mut buf = Zeroizing::new(vec![0u8; self.fragment_length]);
             buf[..end - start].copy_from_slice(&self.body[start..end]);
             buf
         } else {
@@ -675,7 +753,7 @@ impl BinaryQrEncoder {
                 self.message_length,
                 self.message_checksum,
             )?;
-            let mut mixed = vec![0u8; self.fragment_length];
+            let mut mixed = Zeroizing::new(vec![0u8; self.fragment_length]);
             for piece_idx in pieces {
                 let start = piece_idx * self.fragment_length;
                 let end = (start + self.fragment_length).min(self.body.len());
@@ -753,7 +831,11 @@ impl BinaryQrReassembler {
         Self::with_mode(timed, Some(kind), pending_bonsai)
     }
 
-    fn with_mode(timed: bool, expected_family: Option<UrMessageType>, pending_bonsai: bool) -> Self {
+    fn with_mode(
+        timed: bool,
+        expected_family: Option<UrMessageType>,
+        pending_bonsai: bool,
+    ) -> Self {
         let limits = match expected_family {
             Some(kind) if pending_bonsai => kind.codec_limits(),
             Some(kind) => kind.admission(),
@@ -827,7 +909,10 @@ impl BinaryQrReassembler {
             }
         }
 
-        self.attempts = self.attempts.checked_add(1).ok_or(Error::IngestAttemptLimit)?;
+        self.attempts = self
+            .attempts
+            .checked_add(1)
+            .ok_or(Error::IngestAttemptLimit)?;
         if self.attempts > self.limits.ingest_attempts {
             return Err(Error::IngestAttemptLimit);
         }
@@ -839,11 +924,11 @@ impl BinaryQrReassembler {
             return Err(Error::CumulativeByteLimit);
         }
 
-        let (kind, mut frame) = decode_and_verify_qr_frame(wire)?;
+        let decoded = decode_and_verify_qr_frame(wire)?;
+        let kind = decoded.kind;
         if let Some(expected) = self.expected_family
             && kind != expected
         {
-            frame.zeroize_sensitive();
             return Err(Error::InvalidUrType);
         }
         let kind_limits = if self.pending_bonsai {
@@ -852,12 +937,11 @@ impl BinaryQrReassembler {
             kind.admission()
         };
 
-        let sequence = frame.sequence.ok_or(Error::InvalidUrFraming)?;
-        let sequence_count = frame.sequence_count.ok_or(Error::InvalidUrFraming)?;
-        let message_length = frame.message_length.ok_or(Error::InvalidUrFraming)?;
-        let message_checksum = frame.message_checksum.ok_or(Error::InvalidUrFraming)?;
-        let payload = frame.payload.take().ok_or(Error::InvalidUrFraming)?;
-        frame.zeroize_sensitive();
+        let sequence = decoded.sequence;
+        let sequence_count = decoded.sequence_count;
+        let message_length = decoded.message_length;
+        let message_checksum = decoded.message_checksum;
+        let payload = decoded.payload;
 
         if sequence_count > kind_limits.source_parts {
             return Err(Error::FragmentCountLimit(sequence_count));
@@ -874,8 +958,7 @@ impl BinaryQrReassembler {
             if CRC.checksum(&payload) != message_checksum {
                 return Err(Error::InvalidUrFraming);
             }
-            let body = Zeroizing::new(payload);
-            let msg = decode_message_proto_pending(kind, &body, self.pending_bonsai)?;
+            let msg = decode_message_proto_pending(kind, &payload, self.pending_bonsai)?;
             self.reset();
             return Ok(BinaryQrReceiveStatus::Complete(msg));
         }
@@ -1002,7 +1085,9 @@ pub fn decode_base45(input: &str) -> Result<Vec<u8>, Error> {
     if bytes.len() % 3 == 1 {
         return Err(Error::InvalidUrFraming);
     }
-    let mut out = Vec::with_capacity((bytes.len() / 3) * 2 + usize::from(bytes.len() % 3 == 2));
+    let mut out = Zeroizing::new(Vec::with_capacity(
+        (bytes.len() / 3) * 2 + usize::from(bytes.len() % 3 == 2),
+    ));
     for chunk in bytes.chunks(3) {
         if chunk.len() == 3 {
             let c = base45_value(chunk[0]).ok_or(Error::InvalidUrFraming)?;
@@ -1024,12 +1109,59 @@ pub fn decode_base45(input: &str) -> Result<Vec<u8>, Error> {
             out.push(n as u8);
         }
     }
-    Ok(out)
+    Ok(std::mem::take(&mut *out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct CleanupCounts {
+        observed: usize,
+        cleared: usize,
+    }
+
+    thread_local! {
+        static PAYLOAD_CLEANUPS: Cell<CleanupCounts> = const { Cell::new(CleanupCounts { observed: 0, cleared: 0 }) };
+        static QR_FRAME_CLEANUPS: Cell<CleanupCounts> = const { Cell::new(CleanupCounts { observed: 0, cleared: 0 }) };
+    }
+
+    pub(super) fn record_payload_cleanup(cleared: bool) {
+        PAYLOAD_CLEANUPS.with(|counts| {
+            let mut next = counts.get();
+            next.observed += 1;
+            if cleared {
+                next.cleared += 1;
+            }
+            counts.set(next);
+        });
+    }
+
+    pub(super) fn record_qr_frame_cleanup(cleared: bool) {
+        QR_FRAME_CLEANUPS.with(|counts| {
+            let mut next = counts.get();
+            next.observed += 1;
+            if cleared {
+                next.cleared += 1;
+            }
+            counts.set(next);
+        });
+    }
+
+    fn reset_cleanup_counts() {
+        PAYLOAD_CLEANUPS.with(|c| c.set(CleanupCounts::default()));
+        QR_FRAME_CLEANUPS.with(|c| c.set(CleanupCounts::default()));
+    }
+
+    fn payload_cleanups() -> CleanupCounts {
+        PAYLOAD_CLEANUPS.with(Cell::get)
+    }
+
+    fn qr_frame_cleanups() -> CleanupCounts {
+        QR_FRAME_CLEANUPS.with(Cell::get)
+    }
 
     fn sample_account(with_pq: bool) -> Message {
         let mut account = AccountExport::new(
@@ -1068,7 +1200,10 @@ mod tests {
         .unwrap()
     }
 
-    fn sample_round_response(request: &SigningRoundRequest, with_sapling_pk: bool) -> SigningRoundResponse {
+    fn sample_round_response(
+        request: &SigningRoundRequest,
+        with_sapling_pk: bool,
+    ) -> SigningRoundResponse {
         let sig = ActionSignature {
             pool: if with_sapling_pk {
                 PoolId::Sapling
@@ -1079,7 +1214,10 @@ mod tests {
             signature: [0x77; 64].into(),
         };
         let pks = if with_sapling_pk {
-            vec![ScopedSaplingProofKey::from_bytes(SaplingProofKeyScope::External, &[0x99; 64]).unwrap()]
+            vec![
+                ScopedSaplingProofKey::from_bytes(SaplingProofKeyScope::External, &[0x99; 64])
+                    .unwrap(),
+            ]
         } else {
             vec![]
         };
@@ -1129,7 +1267,8 @@ mod tests {
                 break;
             }
         }
-        let Message::SigningRoundRequest(decoded) = completed.expect("repair should complete") else {
+        let Message::SigningRoundRequest(decoded) = completed.expect("repair should complete")
+        else {
             panic!("expected round request");
         };
         assert_eq!(*decoded, req);
@@ -1151,7 +1290,10 @@ mod tests {
         };
         assert_eq!(decoded.round_digest(), resp.round_digest());
         assert_eq!(decoded.sapling_proof_keys().len(), 1);
-        assert_eq!(decoded.sapling_proof_keys()[0].scope(), SaplingProofKeyScope::External);
+        assert_eq!(
+            decoded.sapling_proof_keys()[0].scope(),
+            SaplingProofKeyScope::External
+        );
     }
 
     #[test]
@@ -1164,13 +1306,13 @@ mod tests {
             1,
             4,
             0x0000_0000,
-            vec![1, 2, 3, 4],
+            Zeroizing::new(vec![1, 2, 3, 4]),
         )
         .unwrap();
-        let (kind, decoded) = decode_and_verify_qr_frame(&frame_bytes).unwrap();
-        assert_eq!(kind, UrMessageType::Account);
-        assert_eq!(decoded.message_checksum, Some(0x0000_0000));
-        assert!(decoded.frame_checksum.is_some());
+        let decoded = decode_and_verify_qr_frame(&frame_bytes).unwrap();
+        assert_eq!(decoded.kind, UrMessageType::Account);
+        assert_eq!(decoded.message_checksum, 0x0000_0000);
+        assert_ne!(decoded.frame_checksum, 0);
     }
 
     #[test]
@@ -1243,5 +1385,161 @@ mod tests {
             panic!("expected complete");
         };
         assert!(decoded == msg);
+    }
+
+    #[test]
+    fn extracted_payloads_and_invalid_frames_are_zeroized_on_every_exit() {
+        // 1. Multipart signing response carrying a Sapling proof-generation key:
+        //    normal parts, duplicate early return, and completion all zeroize extracted payloads.
+        let req = sample_round_request(128);
+        let resp = sample_round_response(&req, true);
+        let enc = BinaryQrEncoder::for_signing_round_response(&resp, 100).unwrap();
+        assert!(enc.fragment_count() >= 3);
+        let f1 = enc.fragment_with_sequence_bytes(1).unwrap();
+        let f2 = enc.fragment_with_sequence_bytes(2).unwrap();
+
+        let mut rx = BinaryQrReassembler::for_family(UrMessageType::RoundResponse, false, false);
+        reset_cleanup_counts();
+        assert!(matches!(
+            rx.receive_bytes(&f1, Duration::ZERO).unwrap(),
+            BinaryQrReceiveStatus::Incomplete { .. }
+        ));
+        assert_eq!(
+            payload_cleanups(),
+            CleanupCounts {
+                observed: 1,
+                cleared: 1
+            }
+        );
+
+        // Duplicate sequence early return still erases the extracted payload.
+        reset_cleanup_counts();
+        assert!(matches!(
+            rx.receive_bytes(&f1, Duration::ZERO).unwrap(),
+            BinaryQrReceiveStatus::Duplicate { .. }
+        ));
+        assert_eq!(
+            payload_cleanups(),
+            CleanupCounts {
+                observed: 1,
+                cleared: 1
+            }
+        );
+
+        // Remaining frames complete cleanly and erase every extracted payload.
+        reset_cleanup_counts();
+        let mut completed = None;
+        for seq in 2..=(enc.fragment_count() as u32 + 4) {
+            let frame = enc.fragment_with_sequence_bytes(seq).unwrap();
+            if let BinaryQrReceiveStatus::Complete(msg) =
+                rx.receive_bytes(&frame, Duration::ZERO).unwrap()
+            {
+                completed = Some(msg);
+                break;
+            }
+        }
+        assert!(matches!(completed, Some(Message::SigningRoundResponse(_))));
+        let stats = payload_cleanups();
+        assert!(stats.observed >= 2);
+        assert_eq!(stats.observed, stats.cleared);
+
+        // 2. Resource-limit early returns (FragmentCountLimit & EnvelopeTooLarge) erase payload.
+        let limits = UrMessageType::RoundResponse.admission();
+        let too_many_parts = encode_qr_frame(
+            UrMessageType::RoundResponse,
+            1,
+            limits.source_parts + 1,
+            64,
+            0x1234_5678,
+            Zeroizing::new(vec![0xAB; 64]),
+        )
+        .unwrap();
+        reset_cleanup_counts();
+        assert!(matches!(
+            rx.receive_bytes(&too_many_parts, Duration::ZERO),
+            Err(Error::FragmentCountLimit(_))
+        ));
+        assert_eq!(
+            payload_cleanups(),
+            CleanupCounts {
+                observed: 1,
+                cleared: 1
+            }
+        );
+
+        let too_large_envelope = encode_qr_frame(
+            UrMessageType::RoundResponse,
+            1,
+            2,
+            (limits.envelope_bytes as u32) + 1,
+            0x1234_5678,
+            Zeroizing::new(vec![0xCD; 64]),
+        )
+        .unwrap();
+        reset_cleanup_counts();
+        assert!(matches!(
+            rx.receive_bytes(&too_large_envelope, Duration::ZERO),
+            Err(Error::EnvelopeTooLarge(_))
+        ));
+        assert_eq!(
+            payload_cleanups(),
+            CleanupCounts {
+                observed: 1,
+                cleared: 1
+            }
+        );
+
+        // 3. Family mismatch early return erases the extracted payload.
+        let mut account_rx = BinaryQrReassembler::for_family(UrMessageType::Account, false, false);
+        reset_cleanup_counts();
+        assert!(matches!(
+            account_rx.receive_bytes(&f2, Duration::ZERO),
+            Err(Error::InvalidUrType)
+        ));
+        assert_eq!(
+            payload_cleanups(),
+            CleanupCounts {
+                observed: 1,
+                cleared: 1
+            }
+        );
+
+        // 4. Decode-level validation failures erase the decoded `pb::QrFrame` payload on Drop.
+        for bad_wire in [
+            // sequence == 0 with valid CRC
+            encode_qr_frame(
+                UrMessageType::RoundResponse,
+                0,
+                2,
+                64,
+                0x1111_2222,
+                Zeroizing::new(vec![0xEE; 32]),
+            )
+            .unwrap(),
+            // sequence_count == 1 with mismatched message_length
+            encode_qr_frame(
+                UrMessageType::RoundResponse,
+                1,
+                1,
+                100,
+                0x1111_2222,
+                Zeroizing::new(vec![0xEF; 32]),
+            )
+            .unwrap(),
+        ] {
+            reset_cleanup_counts();
+            assert!(matches!(
+                decode_and_verify_qr_frame(&bad_wire),
+                Err(Error::InvalidUrFraming)
+            ));
+            assert_eq!(payload_cleanups(), CleanupCounts::default());
+            assert_eq!(
+                qr_frame_cleanups(),
+                CleanupCounts {
+                    observed: 1,
+                    cleared: 1
+                }
+            );
+        }
     }
 }
