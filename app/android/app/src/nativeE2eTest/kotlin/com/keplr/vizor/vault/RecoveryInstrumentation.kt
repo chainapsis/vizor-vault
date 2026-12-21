@@ -2205,7 +2205,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         openFlutterSettings()
-        revealFlutter("Open with extra word")
+        revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.awaitReady()
@@ -6710,7 +6710,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter hidden vault entry"
         openFlutterSettings()
-        revealFlutter("Open with extra word")
+        revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.awaitReady()
@@ -6745,7 +6745,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
         check(extraWord.submitEnabled())
         extraWord.submit()
-        awaitFlutter("The entries do not match. Enter the extra word again.")
+        awaitFlutter("The entries do not match. Enter the passphrase again.")
         extraWord.awaitReady()
         check(!extraWord.submitEnabled())
         check(E2EVaultKeys.protectedReads.get() == 0)
@@ -7862,7 +7862,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
         val beforeEvents = runCatching { JSONObject(toolFile.readText()).getInt("eventsExamined") }.getOrDefault(0)
         openFlutterSettings()
-        revealFlutter("Open hidden vault")
+        revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.fill("public-ax-passphrase", "public-ax-passphrase")
@@ -8005,7 +8005,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyNativeHiddenDesign(activity: E2EMainActivity, report: Bundle) {
         stage = "public Flutter hidden-vault form"
         openFlutterSettings()
-        revealFlutter("Open hidden vault")
+        revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.awaitReady()
@@ -9151,7 +9151,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!polishChangedWords) {
             if (!catalogSettingsOpen) openFlutterSettings()
             catalogSettingsOpen = true
-            revealFlutter("Open hidden vault")
+            revealFlutter("Unlock passphrase account")
             clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
             val extraWord = ExtraWordUi(this, activity)
             extraWord.awaitReady()
@@ -9169,7 +9169,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (polishReleased2075 || polishCaptureIds == setOf("passphrase-space")) {
                 extraWord.fill("public fixture\u00a0\u3000", "public fixture\u00a0\u3000")
-                awaitFlutter("The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.")
+                awaitFlutter("The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.")
                 record("passphrase-space")
             }
             if (polishCaptureIds == setOf("passphrase-space")) {
@@ -9178,7 +9178,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter("Close hidden vault")
                 check(!extraWord.isVisible() && activity.testAuth.snapshot().length() == auth)
                 clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-                awaitFlutter("Open hidden vault")
+                awaitFlutter("Unlock passphrase account")
                 metrics.put(JSONObject().put("screen_id", "passphrase-space")
                     .put("matching_space_input_opened_hidden_context", true)
                     .put("closed_context_returned_to_base", true))
