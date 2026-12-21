@@ -705,6 +705,27 @@ class NativeCredentialOperationTest {
         owner.close()
     }
 
+    @Test fun changeConfirmBackKeepsTheTicketAndReissuesSetWithoutCancel() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.backend.prompt = NativeCredentialPrompt(CredentialPurpose.CONFIRM, CredentialMethod.PIN, CredentialFeedback.NONE, 0)
+        f.start(owner, kind = CredentialKind.CHANGE, purpose = CredentialPurpose.CURRENT)
+        f.backend.promptDoneBehavior = { ticket, reason, _ ->
+            assertEquals(owner.ticket, ticket)
+            assertEquals(CredentialPromptDone.BACK, reason)
+            f.backend.prompt = NativeCredentialPrompt(CredentialPurpose.SET, CredentialMethod.PIN, CredentialFeedback.NONE, 0)
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 2, CredentialOutcome.NONE)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+        }
+        val steps = mutableListOf<CredentialOperationStep>()
+        owner.changeBack { steps.add(it) }
+        f.drain()
+        assertEquals("set", (steps.single() as CredentialOperationStep.Need).purpose)
+        assertTrue(f.backend.cancelReasons.isEmpty())
+        assertEquals(1, f.backend.beginCalls)
+        assertTrue(f.terminals.isEmpty())
+    }
+
     @Test fun setupConfirmBackRewindsWithoutTerminalAndAdmitsTheSecondChild() {
         val f = Fixture()
         val owner = f.owner("d".repeat(64))
@@ -1327,6 +1348,33 @@ class NativeCredentialOperationTest {
         methodOwner.close()
     }
 
+    @Test fun successfulSystemPromptWaitsForActiveBeforeAuthorizationOrInspection() {
+        for (kind in listOf(CredentialKind.ACCOUNT_REVEAL, CredentialKind.NETWORK_SWITCH, CredentialKind.UNLOCK)) {
+            val f = Fixture()
+            var safe = true
+            val owner = f.owner(current = { safe || kind != CredentialKind.NETWORK_SWITCH }, safe = { safe })
+            f.start(owner, kind = kind)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            f.backend.biometricDoneBehavior = { ticket, _, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.COMPLETED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            f.submit(owner) {}
+            safe = false
+            f.effects.biometricCallback!!(CredentialBiometric.SUCCESS)
+            f.drain()
+            assertTrue(f.backend.biometricDoneRecords.isEmpty())
+            safe = true
+            owner.resume()
+            f.drain()
+            assertEquals(listOf(2 to CredentialBiometric.SUCCESS), f.backend.biometricDoneRecords)
+            assertEquals(1, f.effects.biometricPrompts)
+        }
+    }
+
     @Test fun temporarilyInactiveScreenIssuesHeldPromptOnlyAfterResume() {
         val f = Fixture()
         var safe = false
@@ -1479,6 +1527,15 @@ class NativeCredentialOperationTest {
         assertEquals(VaultFailureCode.CUSTODY_MISSING, credentialFailure(CredentialOutcome.CUSTODY_MISSING).code)
         assertEquals(VaultFailureCode.CUSTODY_CORRUPT, credentialFailure(CredentialOutcome.CUSTODY_CORRUPT).code)
         assertEquals(VaultFailureCode.STORAGE, credentialFailure(CredentialOutcome.NONE).code)
+    }
+
+    @Test fun invalidRequestIsNotACustodyFailure() {
+        val f = Fixture()
+        f.backend.beginBehavior = { _, _, _, _ ->
+            LifecycleResult(status = VaultStatusCode.INVALID_INPUT, reply = CredentialOutcome.INVALID_REQUEST)
+        }
+        f.start(f.owner())
+        assertEquals(listOf(CredentialOutcome.INVALID_REQUEST), f.terminals)
     }
 
     @Test fun failedBeginCannotCompleteRetiredUnlock() {

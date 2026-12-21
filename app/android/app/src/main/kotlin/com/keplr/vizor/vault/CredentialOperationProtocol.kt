@@ -21,7 +21,7 @@ internal data class AppPrivacyTuple(val coverEpoch: Long, val selectionEpoch: Lo
 internal sealed interface CredentialOperationCommand {
     data object PrivacyAttach : CredentialOperationCommand
     class PrivacyReady(val tuple: AppPrivacyTuple) : CredentialOperationCommand
-    class Revoke(val operation: String) : CredentialOperationCommand
+    class Revoke(val operation: String, val changeBack: Boolean = false) : CredentialOperationCommand
     /** The channel wipes decoded buffers after synchronous adoption by the owner. */
     class Submit(val operation: String, val token: ByteArray, val method: WalletCredentialMethod,
         val primary: ByteArray, val confirmation: ByteArray?, val commit: Boolean) : CredentialOperationCommand
@@ -89,7 +89,7 @@ internal object CredentialOperationProtocol {
     val purposes = setOf("unlock", "current", "set", "confirm", "delete", "authorize")
     val feedback = setOf("none", "mismatch", "confirmationMismatch", "duplicate", "biometricCancelled",
         "biometricsUnavailable", "biometricsLockedOut")
-    val revocationReasons = setOf("background", "capture", "lock", "expired", "selectionReplaced", "detached")
+    val revocationReasons = setOf("user", "background", "capture", "lock", "expired", "selectionReplaced", "detached")
     private val operationPattern = Regex("[0-9a-f]{64}")
     private val submissionKeys = setOf("version", "operation", "token", "method", "primary", "confirmation")
     private val privacyKeys = setOf("version", "coverEpoch", "selectionEpoch", "state")
@@ -117,7 +117,7 @@ internal object CredentialOperationProtocol {
         if (method == "privacyReady") return privacy(fields)?.let { CredentialOperationCommand.PrivacyReady(it) }
         if (!operation(fields["operation"])) return null
         val operation = fields["operation"] as String
-        if (method == "revoke") return if (fields.keys == setOf("version", "operation")) CredentialOperationCommand.Revoke(operation) else null
+        if (method == "revoke" || method == "changeBack") return if (fields.keys == setOf("version", "operation")) CredentialOperationCommand.Revoke(operation, method == "changeBack") else null
         if (method !in setOf("verify", "commit") || fields.keys != submissionKeys || !token(fields["token"])) return null
         val credentialMethod = when (fields["method"]) {
             "pin" -> WalletCredentialMethod.PIN

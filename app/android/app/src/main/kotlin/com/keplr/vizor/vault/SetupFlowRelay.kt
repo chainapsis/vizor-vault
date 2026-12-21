@@ -12,6 +12,19 @@ internal fun SetupFlowRequest.matchesBackupRevision(current: Long, released: Lon
     revision == current || (action == "beginQuiz" && released != null &&
         revision == released && flags and SetupFlag.WORDS_RELEASED != 0)
 
+internal fun WordDisplayRequest.finishedQuiz(revision: Long) =
+    copy(revision = revision, round = null, slot = null)
+
+private fun LifecycleResult.setupReply() =
+    if (status == VaultStatusCode.INVALID_INPUT && reply == SetupOutcome.INVALID_REQUEST) reply
+    else ownerReply(SetupOutcome.STORAGE)
+
+internal fun LifecycleResult.setupDisplayFailure(fallback: WordDisplayFailure) =
+    when (setupReply()) {
+        SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> WordDisplayFailure.CLEANUP_UNCERTAIN
+        else -> fallback
+    }
+
 internal class SetupFlowRelay( private val activity: MainActivity, private val host: AndroidSetupSession.Host, val id: String, val generation: Long, val mode: RecoveryMode, val profile: AndroidVaultProfile, val scope: NativeScope, val work: PrivateWorkRegistration, private val backend: SetupOwnerBackend = RustSetupOwnerBackend { it }, private val credentialBackend: CredentialChildBackend = RustCredentialChildBackend { it }, ) { val ticket: Long get() = work.ticket
     private val main = Handler(Looper.getMainLooper())
     private val dictionary: List<String> = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
@@ -65,7 +78,12 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         override fun clock(): ByteArray = host.credentialClock()
         override fun worker(block: () -> Unit) = AndroidSetupWork.execute(block)
         override fun main(block: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block) }
-        override fun apply(result: LifecycleResult): LifecycleResult = host.applyNativeResult(result)
+        override fun apply(result: LifecycleResult): LifecycleResult {
+            val outcome = result.credentialOutcomeOrStorage()
+            if (outcome == CredentialOutcome.STORAGE || outcome == CredentialOutcome.CLEANUP_UNCERTAIN)
+                host.custodyMarkFault()
+            return host.applyNativeResult(result)
+        }
         override fun readRoot(profile: AndroidVaultProfile?): ByteArray = host.credentialReadRoot(profile)
         override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable = host.credentialSchedule(delayMs, block)
         override fun wake() = host.credentialWake() }
@@ -85,7 +103,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         get() = !retired && credentialAdmission == null && credentialChild == null && !isTerminal
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
     private fun apply(result: LifecycleResult): LifecycleResult {
-        relay.apply(result)
+        if (result.setupReply() == SetupOutcome.INVALID_REQUEST) host.applyNativeResult(result)
+        else relay.apply(result)
         return result
     }
     private fun refresh(): NativeSetupSnapshot {
@@ -179,7 +198,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val started = try { backend.begin(ticket, if (mode == RecoveryMode.CREATE) SetupMode.CREATE else SetupMode.RESTORE, SystemClock.elapsedRealtime(), host.setupFacts())
         } catch (_: Exception) { LifecycleResult.lost }
         apply(started)
-        if (started.status != VaultStatusCode.OK || started.reply != SetupOutcome.NONE) { val code = when (started.ownerReply(SetupOutcome.STORAGE)) { SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> VaultFailureCode.STORAGE
+        if (started.status != VaultStatusCode.OK || started.reply != SetupOutcome.NONE) { val code = when (started.setupReply()) { SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> VaultFailureCode.STORAGE
                 SetupOutcome.INACTIVE -> VaultFailureCode.INACTIVE
                 SetupOutcome.UNAVAILABLE -> VaultFailureCode.UNAVAILABLE
                 SetupOutcome.BUSY -> VaultFailureCode.BUSY
@@ -228,8 +247,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val requestedRust = when (requestedPublic) { suspendedPublic -> suspendedRust else -> throw VaultFailure(VaultFailureCode.CANCELLED) }
         if (displayTerminal == null && host.wordCoverHeld) { throw VaultFailure(VaultFailureCode.INACTIVE) }
         val result = backend.action(ticket, SetupCommand.RESUME_DISPLAY, requestedRust, 0L, SystemClock.elapsedRealtime(), host.setupFacts())
-        if (result.reply != SetupOutcome.NONE) { apply(result)
-            throw VaultFailure(replyFailure(result.reply)) }
+        if (result.setupReply() != SetupOutcome.NONE) { apply(result)
+            throw VaultFailure(replyFailure(result.setupReply())) }
         resetDisplayForNewFrame()
         suspendedRevision = null
         suspendedRustRevision = null
@@ -246,7 +265,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (snap.mode != SetupMode.CREATE || (snap.permittedActions and (1 shl action.second)) == 0)
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val result = apply(backend.action(ticket, action.second, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-        if (result.reply != SetupOutcome.NONE) throw VaultFailure(replyFailure(result.reply))
+        if (result.setupReply() != SetupOutcome.NONE) throw VaultFailure(replyFailure(result.setupReply()))
         releasedWordsRevision = null
         if (action.first == "save") acceptedSave = mode == RecoveryMode.CREATE
         if (action.first == "revealWords" || action.first == "showWordsAgain" || action.first == "beginQuiz") { resetDisplayForNewFrame() }
@@ -273,10 +292,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             child.beginOnly(ticket, method, profile)
             try { val snap = refresh()
                 val back = apply(backend.action(ticket, SetupCommand.BACK, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-                if (back.reply != SetupOutcome.REWOUND) throw VaultFailure(replyFailure(back.reply))
+                if (back.setupReply() != SetupOutcome.REWOUND) throw VaultFailure(replyFailure(back.setupReply()))
                 val afterBack = refresh()
                 val chosen = apply(backend.action(ticket, SetupCommand.CHOOSE_METHOD, afterBack.revision, child.ticket, SystemClock.elapsedRealtime(), host.setupFacts() or (params shl 17)))
-                if (chosen.reply != SetupOutcome.NONE) throw VaultFailure(replyFailure(chosen.reply))
+                if (chosen.setupReply() != SetupOutcome.NONE) throw VaultFailure(replyFailure(chosen.setupReply()))
                 rewindPending = false
                 child.attach(rewind = { onCredentialRewind(child) }, terminal = { onCredentialTerminal(child) })
                 refresh()
@@ -300,8 +319,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val methodWire = if (method == WalletCredentialMethod.PIN) SetupMethod.PIN else SetupMethod.PASSWORD
         val params = ((methodWire - 1) and 0x3) or (if (request.useBiometrics) 0x4 else 0)
         val result = apply(backend.action(ticket, SetupCommand.CHOOSE_METHOD, snap.revision, child.ticket, SystemClock.elapsedRealtime(), host.setupFacts() or (params shl 17)))
-        if (result.reply != SetupOutcome.NONE) { credentialAdmission = null; credentialChild = null
-            admission.error(androidVaultChannelCode(replyFailure(result.reply)), "Setup credential was refused.", null)
+        if (result.setupReply() != SetupOutcome.NONE) { credentialAdmission = null; credentialChild = null
+            admission.error(androidVaultChannelCode(replyFailure(result.setupReply())), "Setup credential was refused.", null)
             return }
         refresh()
         child.start(ticket, method, profile, rewind = { onCredentialRewind(child) }, terminal = { onCredentialTerminal(child) })
@@ -616,9 +635,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             pendingAdvanceRequest = request.copy(slot = null)
             releasedWordsRevision = request.revision
             val result = apply(backend.action(ticket, SetupCommand.ADVANCE_WORDS, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-            if (result.reply != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
+            if (result.setupReply() != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
                 releasedWordsRevision = null
-                reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST)); return }
+                reply(WordDisplayReply.Failed(request, result.setupDisplayFailure(WordDisplayFailure.INVALID_REQUEST))); return }
             processSnapshot()
             return }
         val answerPending = quizAnswered
@@ -633,18 +652,18 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         pendingAdvanceRequest = request.copy(slot = null)
         quizAnswered = false
         val result = apply(backend.action(ticket, SetupCommand.ADVANCE_QUIZ, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-        if (result.reply != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
-            reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST)); return }
+        if (result.setupReply() != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
+            reply(WordDisplayReply.Failed(request, result.setupDisplayFailure(WordDisplayFailure.INVALID_REQUEST))); return }
         processSnapshot() }
     private fun receiveChoose(request: WordDisplayRequest, reply: (WordDisplayReply) -> Unit) { val snap = refresh()
         if (!identityMatches(request) || snap.phase != SetupPhase.QUIZ_READY || !quizDisplayVisible() || quizAnswered || request.round == null || request.slot == null || request.round != snap.round.toInt()) { reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ)); return }
         ensureDisplayFrame(request)
         quizAnswered = true
         val chosen = apply(backend.action(ticket, SetupCommand.CHOOSE_QUIZ, snap.revision, (request.slot - 1).toLong(), SystemClock.elapsedRealtime(), host.setupFacts()))
-        if (chosen.reply != SetupOutcome.CHOICE_CORRECT && chosen.reply != SetupOutcome.CHOICE_WRONG) { quizAnswered = false
-            reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ)); return }
+        if (chosen.setupReply() != SetupOutcome.CHOICE_CORRECT && chosen.setupReply() != SetupOutcome.CHOICE_WRONG) { quizAnswered = false
+            reply(WordDisplayReply.Failed(request, chosen.setupDisplayFailure(WordDisplayFailure.STALE_READ))); return }
         val next = refresh()
-        val correct = chosen.reply == SetupOutcome.CHOICE_CORRECT
+        val correct = chosen.setupReply() == SetupOutcome.CHOICE_CORRECT
         reply(WordDisplayReply.Answered(request.copy(slot = null), correct, next.triesLeft)) }
     private fun quizDisplayVisible(): Boolean = displayDelivered && displayTerminal == null
     private fun resolvePendingDisplay() { val snap = snapshot ?: refresh()
@@ -663,7 +682,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             callback?.invoke(WordDisplayReply.Retired(identity, uncertain = false)) }
         if (pendingAdvanceKind == 3 && pendingAdvance != null && !workInFlight && (snap.phase == SetupPhase.CONFIRMED || snap.phase == SetupPhase.EXHAUSTED) && snap.action == 0) { val callback = pendingAdvance; val identity = pendingAdvanceRequest ?: checkNotNull(displayRequest)
             pendingAdvance = null; pendingAdvanceKind = 0
-            val request = identity.copy(revision = publicRevision)
+            val request = identity.finishedQuiz(publicRevision)
             callback?.invoke(WordDisplayReply.Advanced(request, if (snap.phase == SetupPhase.CONFIRMED) SetupBackupPhase.CONFIRMED else SetupBackupPhase.EXHAUSTED)) }
         if (pendingAdvanceKind == 3 && pendingAdvance != null && !workInFlight && isTerminalPhase(snap.phase)) { val callback = pendingAdvance; val identity = pendingAdvanceRequest ?: checkNotNull(displayRequest)
             pendingAdvance = null; pendingAdvanceKind = 0
@@ -712,7 +731,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val buffer = ByteBuffer.allocateDirect(48)
         return try { buffer.put(indices); buffer.flip()
             val result = apply(backend.submit(ticket, token, buffer, SystemClock.elapsedRealtime()))
-            when (result.reply) { SetupOutcome.NONE -> { restoreInputOperation = null
+            when (result.setupReply()) { SetupOutcome.NONE -> { restoreInputOperation = null
                     processSnapshot()
                     request.reply("accepted") }
                 SetupOutcome.INVALID_WORDS -> { restoreInputOperation = null
@@ -727,7 +746,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (!matches(SetupFlowRequest(request.id, request.generation)) || snap.phase != SetupPhase.RESTORE_INPUT || request.revision != publicRevision || restoreInputOperation != request.operation) { return request.reply("absent") }
         restoreInputOperation = null
         val result = apply(backend.action(ticket, SetupCommand.INPUT_CANCEL, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-        return request.reply(if (result.reply == SetupOutcome.CLOSED) "closed" else "absent") }
+        if (result.status != VaultStatusCode.OK || relay.storageFault)
+            return request.reply("failed", mapOf("code" to "vault_storage"))
+        return request.reply(if (result.setupReply() == SetupOutcome.CLOSED) "closed" else "absent") }
     fun awaitTermination(completion: (Map<String, Any>) -> Unit) { refresh()
         if (retired || terminalPublished) { val map = terminalMap ?: publicMap(snapshot ?: refresh())
             if (isTerminal) { completion(map); return } }

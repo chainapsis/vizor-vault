@@ -6,7 +6,6 @@ import com.keplr.vizor.vault.MainActivity.NativeScope
 import io.flutter.plugin.common.MethodChannel
 internal class AdditionRelay( private val activity: MainActivity, private val host: AndroidSetupSession.Host, private val scope: NativeScope, private val painted: Boolean, private val completion: (Result<Boolean>) -> Unit, private val backend: AdditionOwnerBackend = RustAdditionOwnerBackend { it }, ) { val ticket: Long = checkNotNull(scope.owner.privateWork?.ticket?.takeIf { it != 0L }) { "addition work registration" }
     private val main = Handler(Looper.getMainLooper())
-    private var snapshot: NativeAdditionSnapshot? = null
     private var workerBusy = false
     private var dispatching = false
     private var dirty = false
@@ -21,18 +20,25 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
     private var terminalPhase = 0
     private var terminalOutcome = 0
     private var terminalFlags = 0
-    private fun apply(result: LifecycleResult): LifecycleResult = host.applyNativeResult(result)
+    private val faults = RustOwnerRelay<Unit>(
+        AdditionOutcome.STORAGE, AdditionOutcome.CLEANUP_UNCERTAIN, { host.custodyMarkFault() }, {},
+    )
+    private val failedBridge get() = faults.storageFault
+    private fun apply(result: LifecycleResult): LifecycleResult {
+        faults.observe(result.reply, result.status)
+        return host.applyNativeResult(result)
+    }
     private fun <T> deferred(block: () -> T): T { mutating++
         try { return block()
         } finally { mutating--
             if (mutating == 0 && pendingProcess) { pendingProcess = false
                 process() } } }
     private fun refresh(): NativeAdditionSnapshot? { val next = try { backend.snapshot(ticket) } catch (_: Exception) { null }
-        if (next != null) snapshot = next
-        return snapshot }
+        faults.observeReceipt(ticket, next?.ticket, next?.outcome, AdditionOutcome.ABSENT)
+        return next }
     private fun acknowledge(snap: NativeAdditionSnapshot) { if (lastAckRevision == snap.revision) return
         lastAckRevision = snap.revision
-        apply(backend.ack(ticket, snap.revision, SystemClock.elapsedRealtime())) }
+        apply(runCatching { backend.ack(ticket, snap.revision, SystemClock.elapsedRealtime()) }.getOrDefault(LifecycleResult.lost)) }
     fun begin(reply: MethodChannel.Result) { if (retired) { reply.error("vault_inactive", "Wallet lock is unavailable now.", null); return }
         var failure: Pair<Int, String>? = null
         deferred { val result = try { backend.begin(ticket, if (painted) 1 else 0, SystemClock.elapsedRealtime(), host.setupFacts())
@@ -71,9 +77,9 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
         if (dispatching) { dirty = true; return }
         dispatching = true
         try { var rounds = 0
-            while (rounds++ < 64) { val snap = refresh() ?: break
-                if (snap.ticket != ticket) { if (!retireInFlight && !retired) { retireInFlight = true
-                        host.finishScope(scope, true) { finalizeRetire(true, NativeAdditionSnapshot(ticket, AdditionPhase.FAILED, 0, 0, AdditionOutcome.ABSENT, 0, 0)) } }
+            while (rounds++ < 64) { val snap = refresh()
+                if (snap == null || snap.ticket != ticket || (failedBridge && !isTerminalPhase(snap.phase))) { if (!retireInFlight && !retired) { retireInFlight = true
+                        host.finishScope(scope, !failedBridge) { finalizeRetire(!failedBridge, NativeAdditionSnapshot(ticket, AdditionPhase.FAILED, 0, 0, AdditionOutcome.ABSENT, 0, 0)) } }
                     break }
                 if (isTerminalPhase(snap.phase)) { acknowledge(snap)
                     if (!retireInFlight) { retireInFlight = true; handleRetire(snap) }
@@ -81,6 +87,7 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
                 if (!retirementPublished && snap.phase == AdditionPhase.TRANSFERRING) { retirementPublished = true
                     host.publishSessionRetirement(publicFramePainted = painted) }
                 if (snap.action == AdditionAction.CHECK_CAPACITY || snap.action == AdditionAction.TRANSFER || snap.action == AdditionAction.LOCK) { acknowledge(snap)
+                    if (failedBridge) continue
                     if (workerBusy || snap.retryDelayMs > 0 || snap.revision == lastStepRevision) break
                     lastStepRevision = snap.revision
                     launchStep(snap)
@@ -88,7 +95,7 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
                 acknowledge(snap)
                 break }
         } finally { dispatching = false
-            if (dirty && !retired) { dirty = false; main.post { if (!retired) process() } } } }
+            if (dirty && !retired && !retireInFlight) { dirty = false; main.post { if (!retired) process() } } } }
     private fun isTerminalPhase(phase: Int) = phase in setOf(AdditionPhase.LOCKED, AdditionPhase.FULL, AdditionPhase.CANCELLED, AdditionPhase.FAILED)
     private fun launchStep(snap: NativeAdditionSnapshot) { workerBusy = true
         val revision = snap.revision
@@ -105,8 +112,8 @@ internal class AdditionRelay( private val activity: MainActivity, private val ho
         val done = try { backend.effectsDone(ticket, snap.revision, facts, SystemClock.elapsedRealtime())
         } catch (_: Exception) { LifecycleResult.lost }
         apply(done)
-        val verified = clean && done.status == VaultStatusCode.OK && done.reply != AdditionOutcome.CLEANUP_UNCERTAIN && done.reply != AdditionOutcome.STORAGE && done.reply != AdditionOutcome.STALE
         val captured = refresh() ?: snap
+        val verified = clean && !failedBridge && done.status == VaultStatusCode.OK && done.reply != AdditionOutcome.CLEANUP_UNCERTAIN && done.reply != AdditionOutcome.STORAGE && done.reply != AdditionOutcome.STALE
         host.finishScope(scope, verified) { finalizeRetire(verified, captured) } }
     private fun finalizeRetire(clean: Boolean, snap: NativeAdditionSnapshot) { if (retired) return
         retired = true

@@ -8,8 +8,6 @@ internal class NativeWalletAction(
     private val activity: MainActivity,
     private val kind: Int,
     private val owner: NativeCredentialOperation,
-    private val rewindId: String? = null,
-    private val onRewound: (() -> Unit)? = null,
     private val lockWallet: () -> Unit = { WalletNative.lockUntilSettled() },
     private var completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
@@ -42,16 +40,6 @@ internal class NativeWalletAction(
             },
             parent = 0, method = method,
             grantUse = NativeCredentialGrantUse.RELEASE,
-            onRewind = if (kind == 3) { {
-                owner.completed("cancelled", value = mapOf(
-                    "version" to 1, "id" to (rewindId ?: ""), "status" to "rewound",
-                ))
-                if (onRewound != null) {
-                    terminal = true
-                    finalizing = false
-                    onRewound()
-                } else finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)), lockUnlock = false)
-            } } else null,
             onTerminal = { code, grant ->
                 grant?.fill(0)
                 if (terminal || finalizing) return@NativeCredentialRequest

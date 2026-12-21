@@ -148,7 +148,7 @@ internal class NativeSettingsOperation(
             backend.begin(ticket, operation, target, session, effects.now(), effects.facts(), effects.clock())
         } catch (_: Exception) { LifecycleResult.lost }
         finally { session.fill(0) }
-        handleBegin(res, SettingsOutcome.CANCELLED..SettingsOutcome.DENIED)
+        handleBegin(res, SettingsOutcome.CANCELLED..SettingsOutcome.DENIED, SettingsOutcome.INVALID_REQUEST)
     }
 
     override fun retire(reason: String) {
@@ -205,6 +205,8 @@ internal class NativeSettingsOperation(
     override fun onFinish(outcome: Int) {
         val step = if (outcome == SettingsOutcome.COMPLETED) {
             CredentialOperationStep.Done(operationId, "completed", null, false, mapOf("version" to 1, "status" to "configured"))
+        } else if (outcome == SettingsOutcome.CANCELLED || outcome == SettingsOutcome.ABSENT) {
+            CredentialOperationStep.Done(operationId, "cancelled", null, false, null)
         } else {
             CredentialOperationStep.Failed(operationId, settingsFailure(outcome))
         }
@@ -282,7 +284,8 @@ internal class NativeSettingsOperation(
     }
 
     private fun issueCredentialPrompt(revision: Int) {
-        if (!safe() || !current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (!current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (!safe()) return // Keep this revision unacknowledged for resume().
         val prompt = try { backend.prompt(ticket) } catch (_: Exception) { startCancel(SettingsReason.USER); return }
         val tok = try { backend.token(ticket) } catch (_: Exception) { startCancel(SettingsReason.USER); return }
         clearToken(); issuedToken = tok
