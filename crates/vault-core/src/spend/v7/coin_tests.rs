@@ -766,26 +766,17 @@ fn bonsai_multi_output_round_trips_through_binary_protobuf_frames() {
         },
     };
     let (w, c, p, l) = fixture();
-    let other_a = PqWallet::public("bonsai-multi-a").unwrap();
     let other_b = PqWallet::public("bonsai-multi-b").unwrap();
     let mut plan = w.payment().unwrap();
-    plan.outputs = vec![
-        Output {
-            to: Receiver::PqTransparent(other_a.commitment(0).unwrap()),
-            value: Some(400_000),
-            origin: None,
-        },
+    plan.outputs[0].value = Some(400_000);
+    plan.outputs.insert(
+        1,
         Output {
             to: Receiver::PqTransparent(other_b.commitment(0).unwrap()),
             value: Some(300_000),
             origin: None,
         },
-        Output {
-            to: Receiver::PqTransparent(w.commitment(1).unwrap()),
-            value: None,
-            origin: Some(w.origin(1).unwrap()),
-        },
-    ];
+    );
     let built = w.build(&plan).unwrap();
     let original_req = round(&c, &[&built.pczt]);
 
