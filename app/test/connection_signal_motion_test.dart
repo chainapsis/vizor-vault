@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
@@ -42,10 +43,21 @@ void main() {
     double wave() => ripple().wave.value as double;
 
     await tester.pumpWidget(page());
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('connection-signal-panel')))
+          .height,
+      164,
+    );
+    expect(tester.widget<Icon>(find.byIcon(VaultIcons.wifiAlert)).size, 64);
+    expect(
+      ripple().amber,
+      tester.element(find.byType(ConnectionSignalPanel)).colors.warn,
+    );
     await tester.pump(const Duration(milliseconds: 100));
     final moving = wave();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(wave(), greaterThan(moving));
+    expect(wave() - moving, closeTo(100 / 4800, .00001));
     final Animation<double> retainedWave = ripple().wave;
     final Animation<double> retainedPresence = ripple().presence;
     await tester.pumpWidget(page(currentUi: true));
@@ -94,6 +106,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(VaultIcons.wifiOff), findsOneWidget);
     expect(find.byType(AsciiField), findsOneWidget);
+    expect(
+      tester.widget<AsciiField>(find.byType(AsciiField)).color,
+      Colors.white.withValues(alpha: .37),
+    );
+    final colors = tester.element(find.byType(ConnectionSignalPanel)).colors;
+    expect(
+      tester
+          .widgetList<ColoredBox>(
+            find.descendant(
+              of: find.byType(ConnectionSignalPanel),
+              matching: find.byType(ColoredBox),
+            ),
+          )
+          .map((box) => box.color),
+      contains(colors.ok),
+    );
     expect(tester.takeException(), isNull);
   });
 }

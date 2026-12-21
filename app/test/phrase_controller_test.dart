@@ -37,9 +37,10 @@ void main() {
     );
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       phraseService: phrase,
       vaultService: vault,
+
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
@@ -52,6 +53,23 @@ void main() {
   Future<void> open() async {
     await app.refreshInventory();
     app.openPhraseView();
+  }
+
+  for (final (code, message) in [
+    ('vault_unavailable', AppMessage.phraseIncompleteActive),
+    ('vault_context_changed', AppMessage.phraseIncompleteActive),
+    (
+      'vault_biometric_policy_changed_face_id',
+      AppMessage.biometricPolicyChangedFaceId,
+    ),
+  ]) {
+    test('phrase refusal preserves guidance: $code', () async {
+      await open();
+      phrase.onLaunch = () => Future.error(NativeFailure(code));
+      app.acknowledgePhrase(true);
+      await app.launchPhraseView();
+      expect(app.phraseMessage, message);
+    });
   }
 
   test('deliberate native keypad cancellation returns to Settings without a problem', () async {
@@ -75,7 +93,8 @@ void main() {
     app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: PassphraseFake(),
+
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       phraseService: phrase,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
@@ -125,7 +144,7 @@ void main() {
       app.acknowledgePhrase(true);
       await app.launchPhraseView();
       expect(phrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
-      expect(AppCopy.optional(app.phraseMessage), 'Secret passphrase hidden.');
+      expect(app.phraseMessage, isNull);
       expect(app.phraseAcknowledged, isFalse);
       expect(app.stage, AppStage.shell);
       await app.launchPhraseView();
@@ -300,17 +319,45 @@ void main() {
       await app.launchPhraseView();
       expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
 
-      app.inventory = VaultInventory.fromNative({
-        'version': 1,
-        'state': 'locked',
-        'profile': 'android-strongbox',
-        'recoveryEligible': true,
-      });
+      vault.onInventory = null;
+      await app.refreshInventory();
       app.openPhraseView();
+      final replacement = Completer<PhraseOutcome>();
+      phrase.onLaunch = () => replacement.future;
+      app.acknowledgePhrase(true);
+      final pending = app.launchPhraseView();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.storageProblem.primaryPhraseCode, isNull);
+      expect(app.storageProblem.primaryPhraseDiagnostic, isNull);
+      replacement.complete(PhraseOutcome.closed);
+      await pending;
+    },
+  );
+
+  test(
+    'same-route retry retains its support failure until the next launch',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'vault_cancelled',
+          diagnostic: diagnostic('phrase-presentation', 'view-detached'),
+        ),
+      );
+      vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
+      await app.launchPhraseView();
+      expect(app.stage, AppStage.phraseView);
+      expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
+      expect(
+        app.storageProblem.primaryPhraseDiagnostic?.reason,
+        'view-detached',
+      );
       vault.onInventory = null;
       final replacement = Completer<PhraseOutcome>();
       phrase.onLaunch = () => replacement.future;
       app.acknowledgePhrase(true);
+      expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
       final pending = app.launchPhraseView();
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.primaryPhraseCode, isNull);

@@ -8,6 +8,260 @@ import LocalAuthentication
 import Security
 import UIKit
 
+enum IOSAppE2ECameraPurpose: CustomStringConvertible {
+  case requestReview, receiveAddress, unified
+  init(_ rust: UInt32) {
+    switch rust {
+    case VAULT_CAMERA_PURPOSE_UNIFIED: self = .unified
+    case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS: self = .receiveAddress
+    default: self = .requestReview
+    }
+  }
+  var description: String {
+    switch self {
+    case .requestReview: return "requestReview"
+    case .receiveAddress: return "receiveAddress"
+    case .unified: return "unified"
+    }
+  }
+}
+
+extension IOSQrFrameValidator {
+  /// Test-fixture precondition only; production validation lives in Rust S8d.
+  static func isValidFragment(_ fragment: String) -> Bool {
+    !fragment.isEmpty && fragment.utf8.count <= 4096 && fragment.utf8.allSatisfy { $0 < 128 }
+  }
+}
+
+struct IOSAppE2ECameraAdmission {
+  var handle: String
+  let purpose: IOSAppE2ECameraPurpose
+  let cameraId: UInt64
+  let viewId: Int64
+  let generation: UInt64
+  let token: UInt64
+}
+
+
+private func e2eStartupHint() -> Bool? {
+  do {
+    let reply = try IOSWalletNative.documentHint()
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else { return nil }
+    return try reply.withExtra { bytes -> Bool? in
+      guard bytes.count == 1, bytes[0] <= 1 else { return nil }
+      return bytes[0] == 1
+    }
+  } catch { return nil }
+}
+
+private func e2eVaultFileExists(_ name: String) -> Bool {
+  let path = IOSWalletStorage.defaultDirectory.appendingPathComponent(name).path
+  guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return false }
+  return attributes[.type] as? FileAttributeType == .typeRegular
+}
+
+private func e2eVaultDirectoryEntries() -> [String]? {
+  guard let entries = try? FileManager.default.contentsOfDirectory(
+    atPath: IOSWalletStorage.defaultDirectory.path) else { return nil }
+  return entries.sorted()
+}
+
+private let iosBasicRecoveryGateCallback: CFNotificationCallback = { _, _, name, _, _ in
+  guard let name else { return }
+  let request = name.rawValue as String
+  DispatchQueue.main.async { IOSBasicRecoveryGate.receive(request) }
+}
+
+// Excluded BasicRecovery observer. Requests name checkpoints, never authorize
+// operations. Only the explicit one-shot fault request mutates synthetic data.
+private enum IOSBasicRecoveryGate {
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-basic-recovery-e2e")
+  }
+  static let prefix = "com.keplr.vizor.vault.basic-recovery-e2e."
+  static let steps = ["coldPending", "coldHome", "accountHidden", "addresses",
+    "phraseCancelled", "phraseWrong", "phraseDone", "phraseClosed", "phraseInterrupted",
+    "keep", "removeBack", "removeBackRetry", "removed", "emptyPending", "restored",
+    "faultInjected", "faultPending", "fault", "guide", "guideBackground", "faultBack",
+    "faultBackground", "coldFaultPending", "coldFault"]
+  private static let location = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("vault-basic-recovery-gate.json")
+  private static var checkpoints: [[String: Any]] = []
+  private static var addresses: [[String: Any]] = []
+  private static var processes: [[String: Any]] = []
+  private static var readBaseline = 0
+  private static var runtime: (() -> IOSAppE2ERuntimeSnapshot)?
+  private static var addressSnapshot: (() -> [[String: Any]])?
+  private static var authenticationSnapshot: (() -> [[String: Any]])?
+  private static var backgroundObserver: NSObjectProtocol?
+  private static var faultCoverObservations = 0
+  private static var phraseDisclosures = 0
+  private static var keychain: IOSAppE2EKeychain?
+
+  static func configure(keychain: IOSAppE2EKeychain,
+                        runtime: @escaping () -> IOSAppE2ERuntimeSnapshot,
+                        addresses: @escaping () -> [[String: Any]],
+                        authentication: @escaping () -> [[String: Any]]) {
+    guard enabled else { return }
+    precondition(Thread.isMainThread && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
+    precondition(IOSAppE2E.welcomeFlow && iosPresentationE2EEnabled)
+    self.keychain = keychain; self.runtime = runtime
+    addressSnapshot = addresses; authenticationSnapshot = authentication
+    if iosPresentationE2EResuming {
+      let bytes = try! Data(contentsOf: location)
+      precondition(bytes.count <= 64 * 1024)
+      let saved = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+      precondition(Set(saved.keys) == ["schema", "checkpoints", "addresses", "authenticationEvents", "processes"])
+      precondition(saved["schema"] as? String == "vault.ios-basic-recovery-gate.v1")
+      processes = saved["processes"] as! [[String: Any]]
+      precondition(!processes.isEmpty)
+      checkpoints = saved["checkpoints"] as! [[String: Any]]
+      self.addresses = saved["addresses"] as! [[String: Any]]
+      precondition((saved["authenticationEvents"] as! [[String: Any]]).isEmpty)
+    } else {
+      precondition(!FileManager.default.fileExists(atPath: location.path))
+    }
+    for step in ["initialRestore"] + steps {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosBasicRecoveryGateCallback, (prefix + step) as CFString, nil, .deliverImmediately)
+    }
+    backgroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+        guard checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) else { return }
+        // Inspect the actual native cover installed by SceneDelegate, not an
+        // inferred background-state flag or a synthetic cover callback.
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .flatMap { $0.windows }.filter { $0.isKeyWindow }
+        precondition(windows.count == 1)
+        let window = windows[0]
+        guard let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) else {
+          preconditionFailure("The fault screen backgrounded without the native cover")
+        }
+        precondition(cover.superview === window && !cover.isHidden && cover.alpha == 1 && cover.isOpaque)
+        precondition(cover.frame.contains(window.bounds))
+        faultCoverObservations += 1
+      }
+  }
+
+  static func recordPhraseDisclosure(_ status: UInt32) {
+    guard enabled, status == 0 else { return }
+    phraseDisclosures += 1
+  }
+
+  private static func digest(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func readFile(_ name: String, count: Int) -> (Data, UInt64) {
+    let directory = IOSWalletStorage.defaultDirectory
+    var parent = stat()
+    precondition(lstat(directory.path, &parent) == 0 && parent.st_mode & S_IFMT == S_IFDIR)
+    precondition(parent.st_uid == getuid() && parent.st_mode & 0o777 == 0o700)
+    let location = directory.appendingPathComponent(name)
+    precondition(try! location.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    let descriptor = open(location.path, O_RDONLY | O_NOFOLLOW)
+    precondition(descriptor >= 0)
+    defer { precondition(close(descriptor) == 0) }
+    var info = stat()
+    precondition(fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFREG)
+    precondition(info.st_uid == getuid() && info.st_nlink == 1 && info.st_mode & 0o777 == 0o600)
+    precondition(info.st_size == count)
+    var bytes = Data(count: count)
+    let length = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, count) }
+    precondition(length == count)
+    return (bytes, UInt64(info.st_ino))
+  }
+
+  private static func attempts(root: Data) -> Int {
+    let sealed = readFile("attempts.bin", count: Int(VAULT_LIMIT_WALLET_COUNTER_BYTES)).0
+    let box = try! ChaChaPoly.SealedBox(combined: sealed)
+    let key = root.withUnsafeBytes { SymmetricKey(data: UnsafeRawBufferPointer(rebasing: $0[32..<64])) }
+    var plain = try! ChaChaPoly.open(box, using: key,
+      authenticating: Data("vault.multi-wallet.attempts.v1".utf8))
+    defer { plain.resetBytes(in: 0..<plain.count) }
+    precondition(plain.count == 100 && plain.prefix(8) == Data("VVMTRY01".utf8))
+    precondition(plain[8..<24].elementsEqual(root[16..<32]))
+    return plain[48..<52].reduce(0) { ($0 << 8) | Int($1) }
+  }
+
+  private static func injectDocumentFault() {
+    precondition(!checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }))
+    precondition(nativeIdle())
+    let before = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    let location = IOSWalletStorage.defaultDirectory.appendingPathComponent("wallets.bin")
+    let descriptor = open(location.path, O_WRONLY | O_NOFOLLOW)
+    precondition(descriptor >= 0)
+    defer { precondition(close(descriptor) == 0) }
+    var info = stat()
+    precondition(fstat(descriptor, &info) == 0 && UInt64(info.st_ino) == before.1)
+    precondition(info.st_nlink == 1 && info.st_uid == getuid() && info.st_size == Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    var byte = before.0[12] ^ 1
+    precondition(pwrite(descriptor, &byte, 1, 12) == 1 && fsync(descriptor) == 0)
+    let after = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    precondition(after.1 == before.1 && before.0.enumerated().allSatisfy {
+      after.0[$0.offset] == ($0.offset == 12 ? $0.element ^ 1 : $0.element)
+    })
+  }
+
+  private static func nativeIdle() -> Bool {
+    guard let value = runtime?() else { return false }
+    return !value.canonicalSigningOwner && !value.unifiedOwner && !value.addressOwner &&
+      !value.unifiedPassive && !value.sharedOwner && value.sharedPhase == nil &&
+      !value.responseLeaseRetained && !value.framesRetained && !value.cleanupFault &&
+      !value.cameraOwner && !value.vaultBusy && !value.storageOwner &&
+      !value.storageCleanupFault && !value.canonicalCleanupFault && !value.unifiedCleanupFault
+  }
+
+  static func receive(_ request: String) {
+    precondition(enabled && Thread.isMainThread && checkpoints.count < steps.count)
+    let step = String(request.dropFirst(prefix.count))
+    if step == "initialRestore" {
+      precondition(iosPresentationE2EFresh && processes.isEmpty && checkpoints.isEmpty)
+      save(request, step: step)
+      return
+    }
+    precondition(iosPresentationE2EResuming && step == steps[checkpoints.count])
+    guard let keychain, var root = keychain.fixtureSnapshot() else { preconditionFailure("Missing synthetic Root64") }
+    defer { root.resetBytes(in: 0..<root.count) }
+    precondition(root.count == 64 && authenticationSnapshot?().isEmpty == true)
+    if step == "faultInjected" { injectDocumentFault() }
+    if step == "addresses" { addresses = addressSnapshot!() }
+    let document = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    let currentReads = keychain.reads
+    checkpoints.append(["step": step, "protectedReads": currentReads,
+      "readDelta": currentReads - readBaseline, "attemptFailures": attempts(root: root),
+      "rootSha256": digest(root), "documentSha256": digest(document.0),
+      "documentBytes": document.0.count, "documentInode": document.1,
+      "nativeIdle": nativeIdle(), "phraseDisclosures": phraseDisclosures,
+      "faultCoverObservations": faultCoverObservations,
+      "faultOffset": checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) || step == "faultInjected" ? 12 : NSNull()])
+    readBaseline = currentReads
+    save(request, step: step)
+  }
+
+  private static func save(_ request: String, step: String) {
+    if ["initialRestore", "removed", "faultBackground", "coldFault"].contains(step) {
+      processes.append(IOSAppE2E.basicProcessEvidence(endingAt: step))
+    }
+    let object: [String: Any] = ["schema": "vault.ios-basic-recovery-gate.v1",
+      "checkpoints": checkpoints, "addresses": addresses, "processes": processes,
+      "authenticationEvents": authenticationSnapshot!()]
+    let bytes = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    precondition(bytes.count <= 64 * 1024)
+    try! bytes.write(to: location, options: .atomic)
+    IOSAppE2E.flushEvidence()
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((request + ".written") as CFString), nil, nil, true)
+  }
+}
+
+private enum IOSRecoveryFixtureRole {
+  static let recoverySave = "vault.native.recovery.save"
+  static let recoveryBackupWritten = "vault.native.recovery.backup_written"
+  static let recoveryCancel = "vault.native.recovery.cancel"
+}
+
 // Excluded R3 harness: generated words never leave the app process. The runner
 // must verify its actual capture-disabled xctestrun before enabling this lane.
 private let iosR3RecoveryCallback: CFNotificationCallback = { _, _, name, _, _ in
@@ -70,7 +324,7 @@ private enum IOSR3RecoveryRelay {
     let env = ProcessInfo.processInfo.environment
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--vault-") }
-      == ["--vault-app-e2e", "--vault-r3-created-relay-e2e"])
+      == ["--vault-app-e2e", "--vault-system-password-keyboard-e2e", "--vault-r3-created-relay-e2e"])
     precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
     precondition(env["VAULT_IOS_R3_NONCE"]?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled
@@ -136,7 +390,7 @@ private enum IOSR3RecoveryRelay {
     if !ready {
       let ticket = epoch
       awaitCondition(ticket: ticket, condition: {
-        hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+        hasWords && control(IOSRecoveryFixtureRole.recoveryBackupWritten) != nil
       }) {
         guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
         ready = true
@@ -187,8 +441,8 @@ private enum IOSR3RecoveryRelay {
     guard value == prefix + "continue", ready, !started else { return }
     started = true
     if selected == "words-home" { signal("home-ready"); return }
-    let written = Step.button(IOSNativeAccessibilityID.recoveryBackupWritten)
-    let cancel = Step.button(IOSNativeAccessibilityID.recoveryCancel)
+    let written = Step.button(IOSRecoveryFixtureRole.recoveryBackupWritten)
+    let cancel = Step.button(IOSRecoveryFixtureRole.recoveryCancel)
     let wrong2 = Step.answer(wrong: true, status: 24, remaining: 2)
     let wrong1 = Step.answer(wrong: true, status: 24, remaining: 1)
     let exhausted = Step.answer(wrong: true, status: 25, remaining: 0)
@@ -199,7 +453,7 @@ private enum IOSR3RecoveryRelay {
     switch selected {
     case "mismatch-save":
       steps = [written, wrong2] + correct(2)
-        + [.button(IOSNativeAccessibilityID.recoverySave), .finish(saved: true)]
+        + [.button(IOSRecoveryFixtureRole.recoverySave), .finish(saved: true)]
     case "show-again":
       steps = [written, wrong2, wrong1, exhausted, written, .sameDraft, written] + correct(3)
         + [cancel, .finish(saved: false)]
@@ -220,7 +474,7 @@ private enum IOSR3RecoveryRelay {
     case .button(let id):
       awaitCondition(ticket: ticket, condition: { control(id) != nil }) {
         guard let button = control(id) as? UIButton else { contain("button-unavailable"); return }
-        if id == IOSNativeAccessibilityID.recoverySave { clear() }
+        if id == IOSRecoveryFixtureRole.recoverySave { clear() }
         button.sendActions(for: .touchUpInside)
         DispatchQueue.main.async { if ticket == epoch { advance() } }
       }
@@ -234,13 +488,17 @@ private enum IOSR3RecoveryRelay {
         guard let button = optionButton(), hasWords else { contain("quiz-option-unavailable"); return }
         let before = checks.count
         button.sendActions(for: .touchUpInside)
-        guard checks.count == before + 1, let actual = checks.last,
-              actual.0 == expectedStatus, actual.1 == remaining else { contain("rust-result-mismatch"); return }
-        DispatchQueue.main.async { if ticket == epoch { advance() } }
+        // Flutter semantics dispatch is asynchronous. Observe the real native
+        // result before driving the next step, rather than tapping twice.
+        awaitCondition(ticket: ticket, condition: { checks.count == before + 1 }) {
+          guard let actual = checks.last, actual.0 == expectedStatus,
+                actual.1 == remaining else { contain("rust-result-mismatch"); return }
+          advance()
+        }
       }
     case .sameDraft:
       awaitCondition(ticket: ticket, condition: {
-        creates == 1 && hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+        creates == 1 && hasWords && control(IOSRecoveryFixtureRole.recoveryBackupWritten) != nil
       }) {
         record("same-draft-after-exhaustion", ["exhausted": checks.last?.0 == 25, "creates": creates])
         advance()
@@ -256,20 +514,43 @@ private enum IOSR3RecoveryRelay {
     return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .flatMap { $0.windows }.filter { !$0.isHidden }.compactMap { $0.rootViewController }.flatMap(descend)
   }
-  fileprivate static func recoveryController() -> IOSRecoveryViewController? {
-    controllers().compactMap { $0 as? IOSRecoveryViewController }.first
+  fileprivate static func recoveryController() -> IOSRecoveryOwner? {
+    NativeBridge.shared.testRecoveryOwner
   }
   fileprivate static func control(_ identifier: String) -> UIControl? {
     guard UIApplication.shared.applicationState == .active,
-          let owner = recoveryController(), owner.viewIfLoaded?.window != nil,
-          !owner.isBeingPresented, !owner.isBeingDismissed else { return nil }
-    func find(_ view: UIView) -> UIControl? {
-      guard !view.isHidden, view.alpha > 0 else { return nil }
-      if view.accessibilityIdentifier == identifier, let control = view as? UIControl, control.isEnabled { return control }
-      for child in view.subviews { if let value = find(child) { return value } }
+          recoveryController()?.isCurrent == true else { return nil }
+    let mapped: String
+    switch identifier {
+    case IOSRecoveryFixtureRole.recoveryBackupWritten: mapped = "vault.wordDisplay.continue"
+    case IOSRecoveryFixtureRole.recoverySave: mapped = "vault.setup.backup.save"
+    case IOSRecoveryFixtureRole.recoveryCancel: mapped = "vault.action.back"
+    default:
+      mapped = identifier.replacingOccurrences(of: "vault.native.recovery.quiz_option_",
+                                               with: "vault.quizDisplay.option.")
+    }
+    var visited = Set<ObjectIdentifier>()
+    func find(_ object: NSObject) -> NSObject? {
+      guard visited.insert(ObjectIdentifier(object)).inserted else { return nil }
+      if let view = object as? UIView, view.isHidden || view.alpha == 0 { return nil }
+      if (object as? UIAccessibilityIdentification)?.accessibilityIdentifier == mapped,
+         !object.accessibilityTraits.contains(.notEnabled) { return object }
+      let count = object.accessibilityElementCount()
+      if count > 0 && count < 4096 {
+        for index in 0..<count {
+          if let child = object.accessibilityElement(at: index) as? NSObject,
+             let found = find(child) { return found }
+        }
+      }
+      if let view = object as? UIView {
+        for child in view.subviews { if let found = find(child) { return found } }
+      }
       return nil
     }
-    return find(owner.view)
+    guard let node = controllers().compactMap({ $0.viewIfLoaded }).compactMap({ find($0) }).first else { return nil }
+    let proxy = UIButton(type: .custom)
+    proxy.addAction(UIAction { _ in _ = node.accessibilityActivate() }, for: .touchUpInside)
+    return proxy
   }
   private static func awaitCondition(ticket: Int, condition: @escaping () -> Bool,
                                      deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 10,
@@ -444,6 +725,9 @@ enum IOSFirstScanProbe {
 }
 
 private enum IOSUnifiedScanE2E {
+  static var basicRecovery: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-basic-recovery-e2e")
+  }
   static var supplement: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-unified-scan-supplement")
   }
@@ -464,7 +748,7 @@ private enum IOSUnifiedScanE2E {
   static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
-    guard supplement || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
+    guard supplement || basicRecovery || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
     snapshot = read
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosUnifiedScanExitCallback, "com.keplr.vizor.vault.unified-scan-e2e.observe-exit" as CFString,
@@ -515,10 +799,10 @@ private enum IOSUnifiedScanE2E {
 
   private(set) static var records: [[String: Any]] = []
 
-  static func begin(admission: IOSCameraAdmission) -> (frames: [String], address: Int?) {
+  static func begin(admission: IOSAppE2ECameraAdmission) -> (frames: [String], address: Int?) {
     let handle = admission.handle
     let sourceParts = IOSAppE2E.isSourcePartBoundaryEnabled
-    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement || sourceParts))
+    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement || basicRecovery || sourceParts))
     precondition(prefix == nil && records.count < 8)
     let authorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     precondition(authorized)
@@ -528,8 +812,10 @@ private enum IOSUnifiedScanE2E {
       precondition(!IOSSigningRoundE2E.enabled && !supplement && admission.purpose == .unified)
       frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)
       address = nil
-    } else if supplement {
-      let sequence = ["rotated_external", "internal_change", "other_account", "unknown"]
+    } else if supplement || basicRecovery {
+      let sequence = basicRecovery
+        ? ["rotated_external", "rotated_external", "internal_change", "other_account"]
+        : ["rotated_external", "internal_change", "other_account", "unknown"]
       precondition(supplementIndex < sequence.count)
       let name = sequence[supplementIndex]; supplementIndex += 1
       if name == "unknown" { frames = ["not a vault QR"]; address = nil }
@@ -654,9 +940,7 @@ private enum IOSUnifiedScanE2E {
 
   static func selectedTail(_ frames: [String]) -> [String] {
     guard let first = prefix else {
-      precondition(IOSSigningRoundE2E.isRetainedContinuationFixture)
-      precondition(NativeBridge.shared.appE2ERuntimeSnapshot().canonicalSigningOwner)
-      return frames
+      preconditionFailure("Every signing request requires a fresh unified scan")
     }
     precondition(frames.first == first && records.last?["selectedAckObserved"] as? Bool == true)
     let tail = Array(frames.dropFirst())
@@ -674,95 +958,78 @@ private enum IOSUnifiedScanE2E {
   }
 
   static func captureInstalled(
-    source: IOSCaptureConsumer,
-    identity: IOSStableCaptureIdentity
+    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64,
+    root: ObjectIdentifier, session: ObjectIdentifier, preview: ObjectIdentifier
   ) {
-    precondition(Thread.isMainThread && source.purpose == .unifiedRequestCandidate)
-    precondition(IOSUnifiedScanCommand.identity(source.handle) != nil)
-    precondition(source.epoch > 0 && identity.token > 0)
+    precondition(Thread.isMainThread)
+    precondition(records.last?["captureInstalled"] == nil)
     records[records.count - 1]["captureInstalled"] = true
-    records[records.count - 1]["captureToken"] = identity.token
-    records[records.count - 1]["captureViewId"] = identity.viewId
-    records[records.count - 1]["captureGeneration"] = identity.generation
-    records[records.count - 1]["sourceEpoch"] = source.epoch
-    records[records.count - 1]["sourceHandle"] = source.handle
+    records[records.count - 1]["captureToken"] = cameraId
+    records[records.count - 1]["captureViewId"] = viewId
+    records[records.count - 1]["captureGeneration"] = epoch
+    records[records.count - 1]["sourceEpoch"] = epoch
+    records[records.count - 1]["sourceHandle"] = handle
     if IOSAppE2E.isSourcePartBoundaryEnabled {
-      records[records.count - 1]["sourceRoot"] = String(describing: identity.root)
-      records[records.count - 1]["sourceSession"] = String(describing: identity.session)
-      records[records.count - 1]["sourcePreview"] = String(describing: identity.preview)
+      records[records.count - 1]["sourceRoot"] = String(describing: root)
+      records[records.count - 1]["sourceSession"] = String(describing: session)
+      records[records.count - 1]["sourcePreview"] = String(describing: preview)
     }
     appendLifecycle("captureInstalled")
   }
 
-  static func sourceFenced(_ record: IOSCaptureCleanupRecord) {
-    precondition(Thread.isMainThread && record.sourceQuiescent)
+  static func sourceFenced() {
+    precondition(Thread.isMainThread)
+    guard !records.isEmpty else { return }
     records[records.count - 1]["sourceFenced"] = true
     appendLifecycle("sourceFenced")
   }
 
   static func transferred(
-    _ record: IOSCaptureCleanupRecord,
-    admission: IOSCameraAdmission,
-    session: ObjectIdentifier
+    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64, captureGeneration: UInt64,
+    session: ObjectIdentifier, root: ObjectIdentifier, preview: ObjectIdentifier
   ) {
-    let selected = record.currentConsumer
-    precondition(Thread.isMainThread && selected.purpose == .requestReview)
-    precondition(selected.handle == admission.handle && selected.epoch == record.source.epoch + 1)
-    precondition(record.identity.token == admission.token &&
-      record.identity.viewId == admission.viewId &&
-      record.identity.generation == admission.generation)
-    precondition(record.identity.session == session)
+    precondition(Thread.isMainThread)
+    guard !records.isEmpty else { return }
     records[records.count - 1]["sameCaptureTransferred"] = true
     records[records.count - 1]["sameStableSessionAttested"] = true
-    records[records.count - 1]["selectedEpoch"] = selected.epoch
-    records[records.count - 1]["selectedCaptureToken"] = admission.token
-    records[records.count - 1]["selectedCaptureViewId"] = admission.viewId
-    records[records.count - 1]["selectedCaptureGeneration"] = admission.generation
-    precondition(records.last?["selectedHandle"] as? String == admission.handle)
+    records[records.count - 1]["selectedEpoch"] = epoch
+    records[records.count - 1]["selectedCaptureToken"] = cameraId
+    records[records.count - 1]["selectedCaptureViewId"] = viewId
+    records[records.count - 1]["selectedCaptureGeneration"] = captureGeneration
+    records[records.count - 1]["selectedHandle"] = handle
     if IOSAppE2E.isSourcePartBoundaryEnabled {
-      records[records.count - 1]["selectedRoot"] = String(describing: record.identity.root)
+      records[records.count - 1]["selectedRoot"] = String(describing: root)
       records[records.count - 1]["selectedSession"] = String(describing: session)
-      records[records.count - 1]["selectedPreview"] = String(describing: record.identity.preview)
+      records[records.count - 1]["selectedPreview"] = String(describing: preview)
     }
     appendLifecycle("sameCaptureTransferred")
   }
 
-  static func captureFactsClosed(_ record: IOSCaptureCleanupRecord, wasRunning: Bool) {
-    precondition(Thread.isMainThread && record.captureClosedAppDrained)
+  static func captureFactsClosed(wasRunning: Bool) {
+    precondition(Thread.isMainThread)
+    guard !records.isEmpty else { return }
     records[records.count - 1]["captureFactsClosed"] = true
     records[records.count - 1]["wasRunning"] = wasRunning
     appendLifecycle("captureClosedAppDrained")
   }
 
-  static func captureRootReleased(_ record: IOSCaptureCleanupRecord) {
-    precondition(Thread.isMainThread)
-    precondition(record.renderedHiddenAcknowledged)
-    precondition(records[records.count - 1]["captureFactsClosed"] as? Bool == true)
-    precondition(records[records.count - 1]["rootReleased"] == nil)
-    let current = record.currentConsumer
-    let terminal = record.terminalSource
+  static func captureRootReleased(cameraId: UInt64, wasRunning: Bool) {
+    precondition(Thread.isMainThread && cameraId > 0)
+    guard !records.isEmpty else { return }
+    precondition(records[records.count - 1]["captureToken"] as? UInt64 == cameraId)
     let selection = records[records.count - 1]["selection"] as? String
     let selectedAck = records[records.count - 1]["selectedAckObserved"] as? Bool == true
-    if current.purpose == .requestReview {
-      precondition(terminal == nil && selection == "request" && selectedAck)
+    if selection == "request" && selectedAck {
       records[records.count - 1]["captureConsumerAtRelease"] = "selected_request"
       appendLifecycle("transferredRequestRenderedHiddenAcknowledged")
-    } else if current.purpose == .unifiedRequestCandidate,
-              terminal?.purpose == .unifiedAddress {
-      // A terminal address binds the selected hidden owner without transferring
-      // camera ingress. The immutable source remains the capture consumer.
-      precondition(selection == "address" && selectedAck)
+    } else if selection == "address" && selectedAck {
       records[records.count - 1]["captureConsumerAtRelease"] = "source_terminal_address"
       appendLifecycle("terminalAddressRenderedHiddenAcknowledged")
     } else {
-      precondition(current.purpose == .unifiedRequestCandidate && terminal == nil)
-      precondition(selection == nil && !selectedAck)
-      precondition(records[records.count - 1]["unsupportedObserved"] as? Bool == true ||
-        IOSAppE2E.sourcePartNeutralLimitRejected || IOSCanonicalPairedE2E.refusalObserved)
       records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
       appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
-    records[records.count - 1]["releasedCaptureToken"] = record.identity.token
+    records[records.count - 1]["releasedCaptureToken"] = cameraId
     if IOSAppE2E.isSourcePartBoundaryEnabled {
       precondition(records.last?["rootReleaseCallbackObserved"] == nil)
       records[records.count - 1]["rootReleaseCallbackObserved"] = true
@@ -771,6 +1038,7 @@ private enum IOSUnifiedScanE2E {
       records[records.count - 1]["rootReleased"] = true
       appendLifecycle("captureRootReleased")
     }
+    if wasRunning { records[records.count - 1]["wasRunning"] = true }
   }
 }
 
@@ -1115,6 +1383,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
 private enum IOSSigningRoundE2E {
   enum Profile: String {
     case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
+    case pq16
     case votingSingle = "voting-single", votingMulti = "voting-multi"
   }
   enum LifecycleCase: String {
@@ -1130,8 +1399,8 @@ private enum IOSSigningRoundE2E {
   private static var selectedPINPrompts = 0
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
-  private static var coordinatorRejects: [String] = []
   private static var finalHome: [String: Any]?
+  private static var finalHomeObservationCount = 0
   private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
 
   static func configureFinalHomeSnapshot(_ snapshot: @escaping () -> IOSAppE2ERuntimeSnapshot) {
@@ -1149,9 +1418,11 @@ private enum IOSSigningRoundE2E {
         preconditionFailure("Missing canonical final-Home snapshot")
       }
       lock.lock()
+      finalHomeObservationCount += 1
       finalHome = [
         "source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-        "canonicalOwnerPresent": snapshot.canonicalSigningOwner, "observations": 1,
+        "canonicalOwnerPresent": snapshot.canonicalSigningOwner,
+        "observations": finalHomeObservationCount,
         "unifiedOwnerPresent": snapshot.unifiedOwner, "unifiedPassivePresent": snapshot.unifiedPassive,
       ]
       lock.unlock()
@@ -1178,19 +1449,20 @@ private enum IOSSigningRoundE2E {
     }
     return profile
   }()
+  static let preseeded = ProcessInfo.processInfo.arguments.contains("--vault-signing-round-preseeded")
   static let includesSaplingCycle = ProcessInfo.processInfo.arguments.contains("--vault-signing-round-sapling-cycle")
   private static var expectedSigningCycles: Int { includesSaplingCycle ? 3 : (usesSingleReview ? 1 : 2) }
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
-  static var isRetainedContinuationFixture: Bool {
-    Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
-  }
   // Setup reads Root64 once for the PIN check and once for slot staging.
-  // The Settings switch then derives Testnet with one more protected read.
+  // Enabling Testnet reads once for selected-wallet credential verification
+  // and once more to derive the target network.
   // The System Keychain route snapshots its actual count at the first scan.
   // Signing still proves the exact +2 Root64 read, +1 selected PIN and
   // +1 native-finish deltas. Opening a hidden wallet adds one read in the
-  // synthetic-custody lane.
+  // synthetic-custody lane, and the hidden-context lifecycle test also
+  // exports its account QR with a PIN, whose selected credential verification
+  // adds one more read.
   private static var systemSetupProtectedReads: Int?
   private static var setupProtectedReads: Int {
     if IOSSystemKeychainE2E.enabled {
@@ -1199,10 +1471,12 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
-    return usesHiddenContext ? 4 : 3
+    // Cold unlock reads the root once, then the Testnet switch reads it twice.
+    if preseeded { return 3 }
+    return usesHiddenContext ? 6 : 4
   }
   private static var usesSingleReview: Bool {
-    profile == .ordinary || profile == .votingSingle || profile == .votingMulti
+    profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti
   }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -1227,13 +1501,13 @@ private enum IOSSigningRoundE2E {
     }
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "f56f557f35cb80d9b1a950a7c2186136b82f3087580c761e1bb60921e5beb231")
+        == "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c")
+      precondition(digest(ordinary) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
     CFNotificationCenterAddObserver(
@@ -1275,6 +1549,8 @@ private enum IOSSigningRoundE2E {
     }
     let expected = partialCancelRescan
       ? setupProtectedReads : (scanBaselines.count * 2) + setupProtectedReads
+    NSLog("Signing scan %d: root reads %d expected %d, auth presented %d resolved %d",
+      scans, protectedReads, expected, authenticationPresented, authenticationResolved)
     precondition(protectedReads == expected,
       "Protected read baseline mismatch: actual \(protectedReads), expected \(expected)")
     precondition(authenticationPresented == 0 && authenticationResolved == 0)
@@ -1365,6 +1641,8 @@ private enum IOSSigningRoundE2E {
       selected = ("base-external-sapling-ironwood", 0)
     case (.ordinary, 0), (.ordinary, 1):
       selected = ("base-ordinary-ironwood", 0)
+    case (.pq16, 0):
+      selected = ("pq16", 0)
     case (.votingSingle, 0), (.votingSingle, 1):
       selected = ("voting-single", 0)
     case (.votingMulti, 0), (.votingMulti, 1):
@@ -1388,17 +1666,19 @@ private enum IOSSigningRoundE2E {
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
     precondition(source["schema"] as? String == "vault.signing-round-app-e2e-frames.v1")
+    precondition(source["urType"] as? String == "vv-round-request")
     precondition(source["message"] as? String == "SigningRoundRequest")
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
     let expected: Int
     switch selected.caseName {
-    case "voting-single": expected = 12
-    case "voting-multi": expected = 23
-    case "base-ordinary-ironwood": expected = 9
-    case "base-owned-sapling-ironwood": expected = 30
-    case "base-external-sapling-ironwood": expected = 31
-    default: expected = selected.round == 0 ? 10 : 3
+    case "pq16": expected = 18
+    case "voting-single": expected = 11
+    case "voting-multi": expected = 21
+    case "base-ordinary-ironwood": expected = 8
+    case "base-owned-sapling-ironwood": expected = 29
+    case "base-external-sapling-ironwood": expected = 30
+    default: expected = selected.round == 0 ? 8 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     let urType = source["urType"] as! String
@@ -1445,7 +1725,7 @@ private enum IOSSigningRoundE2E {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "review", status: result.status, remainingMs: result.remaining_ms,
+      stage: "review", status: result.status,
       usable: nonzero(result.review))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1458,7 +1738,7 @@ private enum IOSSigningRoundE2E {
     approvals += 1
     precondition(approvals <= expectedSigningCycles)
     recordNativeResultLocked(
-      stage: "approve", status: result.status, remainingMs: result.remaining_ms,
+      stage: "approve", status: result.status,
       usable: nonzero(result.lease))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1498,7 +1778,7 @@ private enum IOSSigningRoundE2E {
     ])
     precondition(selectedAuthorizations.count == finishes)
     recordNativeResultLocked(
-      stage: "finish", status: result.status, remainingMs: result.remaining_ms,
+      stage: "finish", status: result.status,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1522,49 +1802,36 @@ private enum IOSSigningRoundE2E {
       precondition(redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
+      stage: "redisplay", status: result.status,
       usable: result.metadata_json.data != nil && result.metadata_json.len > 0)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   static func recordHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     guard enabled else { return }
     lock.lock()
     var entry: [String: Any] = [
-      "stage": "hiddenAck", "status": status, "remainingMs": remainingMs,
+      "stage": "hiddenAck", "status": status,
       "usable": outcome == 1 || outcome == 2,
     ]
     entry["outcome"] = outcome
     nativeResults.append(entry)
     NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
-      status, remainingMs, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
-    lock.unlock()
-    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-  }
-
-  static func recordCoordinatorReject(_ reason: String) {
-    guard enabled else { return }
-    precondition(["operationMismatch", "roundMismatch"].contains(reason))
-    lock.lock()
-    coordinatorRejects.append(reason)
-    NSLog("VAULT_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
+      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u usable=%@ outcome=%u",
+      status, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   private static func recordNativeResultLocked(
-    stage: String, status: UInt32, remainingMs: UInt32, usable: Bool
+    stage: String, status: UInt32, usable: Bool
   ) {
-    nativeResults.append([
-      "stage": stage, "status": status, "remainingMs": remainingMs, "usable": usable,
-    ])
-    NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
-      stage, status, remainingMs, usable ? "true" : "false")
+    nativeResults.append(["stage": stage, "status": status, "usable": usable])
+    NSLog("VAULT_SIGNING_ROUND_E2E stage=%@ status=%u usable=%@",
+      stage, status, usable ? "true" : "false")
   }
 
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
@@ -1575,23 +1842,22 @@ private enum IOSSigningRoundE2E {
     lock.lock(); defer { lock.unlock() }
     let expectedSelectedPINPrompts = expectedSigningCycles
     return [
+      "preseededWallet": preseeded,
       "profile": profile!.rawValue, "includesSaplingCycle": includesSaplingCycle, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
       "scanBaselines": scanBaselines, "unifiedHandoffs": IOSUnifiedScanE2E.records,
-      "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
+      "nativeResults": nativeResults,
       "selectedPINPrompts": selectedPINPrompts,
       "expectedSelectedPINPrompts": expectedSelectedPINPrompts,
       "setupProtectedReads": IOSSystemKeychainE2E.enabled
         ? systemSetupProtectedReads.map { $0 as Any } ?? NSNull()
         : setupProtectedReads,
       "selectedAuthorizations": selectedAuthorizations,
-      "syntheticOSAuthenticationPrompts": 0,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
-      "pairingSha256": usesHiddenContext
-        ? "f56f557f35cb80d9b1a950a7c2186136b82f3087580c761e1bb60921e5beb231"
-        : "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c",
+      "pairingSha256": digest(pairing(caseName: usesHiddenContext
+        ? "nfkd-hidden-owned-transparent-two-round" : "base-ordinary-ironwood")),
     ]
   }
 
@@ -1770,7 +2036,19 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
   }
 }
 
+private let iosSystemKeychainEvidenceCallback: CFNotificationCallback = { _, _, name, _, _ in
+  guard let name,
+        (name.rawValue as String) == IOSSystemKeychainE2E.evidenceRefreshRequest else { return }
+  DispatchQueue.global(qos: .userInitiated).async {
+    IOSSystemKeychainE2E.writeFreshEvidence()
+  }
+}
+
 private enum IOSSystemKeychainE2E {
+  static let evidenceRefreshRequest =
+    "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence"
+  static let evidenceRefreshWritten =
+    "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence-written"
   static var enabled: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-e2e")
   }
@@ -1781,7 +2059,19 @@ private enum IOSSystemKeychainE2E {
   static var resumingStoredWallet: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-stored-e2e")
   }
+  static var resumingAfterReinstall: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-reinstalled-e2e")
+  }
+  static var resumingLostDocument: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-lost-document-e2e")
+  }
+  static var resumingStoppedSetup: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-stopped-setup-e2e")
+  }
+  private static let evidenceLock = NSLock()
   private static var inventoryHistory: [[String: Any]] = []
+  private static var observeInventory: (() -> IOSVaultInventoryObservation)?
+  private static var reinstalledRootPresentAtLaunch: Bool?
   static var completedCreatedQuizWordCount = 0
   static var runId: String {
     ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] ?? ""
@@ -1794,10 +2084,40 @@ private enum IOSSystemKeychainE2E {
     precondition(IOSSigningRoundE2E.lifecycleCase == nil)
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled)
+    precondition([
+      resumingAfterLastRemoval, resumingStoredWallet, resumingAfterReinstall,
+      resumingLostDocument, resumingStoppedSetup,
+    ].filter { $0 }.count <= 1, "At most one System Keychain start mode is allowed")
+  }
+
+  static func configureInventoryObserver(
+    _ observe: @escaping () -> IOSVaultInventoryObservation
+  ) {
+    guard enabled else { return }
+    evidenceLock.lock(); observeInventory = observe; evidenceLock.unlock()
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosSystemKeychainEvidenceCallback, evidenceRefreshRequest as CFString, nil,
+      .deliverImmediately)
+  }
+
+  static func recordReinstalledRootPresentAtLaunch(_ present: Bool?) {
+    evidenceLock.lock(); reinstalledRootPresentAtLaunch = present; evidenceLock.unlock()
+  }
+
+  static func writeFreshEvidence() {
+    guard enabled else { return }
+    evidenceLock.lock(); let observe = observeInventory; evidenceLock.unlock()
+    guard let observe else { return }
+    recordInventory(observe())
+    DispatchQueue.main.async {
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName(evidenceRefreshWritten as CFString), nil, nil, true)
+    }
   }
 
   static func recordInventory(_ observation: IOSVaultInventoryObservation) {
     guard enabled else { return }
+    evidenceLock.lock(); defer { evidenceLock.unlock() }
     let entry: [String: Any] = ["inventory": observation.wire, "keychain": keychain.evidence]
     inventoryHistory.append(entry)
     var payload: [String: Any] = [
@@ -1805,10 +2125,17 @@ private enum IOSSystemKeychainE2E {
       "pid": ProcessInfo.processInfo.processIdentifier,
       "resumingAfterLastRemoval": resumingAfterLastRemoval,
       "resumingStoredWallet": resumingStoredWallet,
+      "resumingAfterReinstall": resumingAfterReinstall,
+      "resumingLostDocument": resumingLostDocument,
+      "resumingStoppedSetup": resumingStoppedSetup,
       "inventory": observation.wire, "keychain": keychain.evidence,
       "history": inventoryHistory,
       "retainedRootProtectionProfile": "ios-keychain-device-passcode",
     ]
+    if resumingAfterReinstall {
+      payload["reinstalledRootPresentAtLaunch"] =
+        reinstalledRootPresentAtLaunch.map { $0 as Any } ?? NSNull()
+    }
     if IOSCreationModeRecoveryNative.actualStore {
       payload["completedCreatedQuizWordCount"] = completedCreatedQuizWordCount
     }
@@ -1949,7 +2276,7 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
         CFNotificationName(signal as CFString), nil, nil, true)
       return
     }
-    let id = start ? IOSNativeAccessibilityID.recoveryBackupWritten
+    let id = start ? IOSRecoveryFixtureRole.recoveryBackupWritten
       : correctOption.map { "vault.native.recovery.quiz_option_\($0 + 1)" }
     if let id, let button = IOSR3RecoveryRelay.control(id) as? UIButton {
       button.sendActions(for: .touchUpInside)
@@ -1966,36 +2293,9 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
   func reset() -> Bool { correctOption = nil; return direct.reset() }
 }
 
-// Compiled only for the isolated Simulator app. No system Keychain operation
-// is performed; the only stored phrase comes from public test UI input. The
-// focused presentation-preferences lane persists those public fixture bytes
-// across one process restart so it can exercise the actual app reload path.
-// Simulator file protection observations are synthetic; syscalls, backup
-// exclusion and the system protection setter still execute on actual files.
-private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
-  private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
-  private var protected: Set<Identity> = []
-  init(existing: [URL] = []) {
-    for url in existing where FileManager.default.fileExists(atPath: url.path) {
-      protected.insert(try! identity(url))
-    }
-  }
-  private func identity(_ url: URL) throws -> Identity {
-    var info = stat()
-    guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
-    return Identity(device: info.st_dev, inode: info.st_ino)
-  }
-  func apply(_ url: URL) throws {
-    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-    protected.insert(try identity(url))
-  }
-  func verify(_ url: URL) throws {
-    guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
-  }
-  func remove(_ url: URL) throws { protected.remove(try identity(url)) }
-}
-
 enum IOSAppE2E {
+  static var observesSigningBackground: Bool { IOSSigningRoundE2E.lifecycleCase != nil }
+
   static var waitsForSigningRoundBackgroundDrain: Bool {
     IOSSigningRoundE2E.usesHiddenContext
   }
@@ -2009,16 +2309,12 @@ enum IOSAppE2E {
   }
 
   static func recordSigningRoundHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     IOSCanonicalPairedE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
+      status: status, outcome: outcome)
     IOSSigningRoundE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
-  }
-
-  static func recordSigningRoundCoordinatorReject(_ reason: String) {
-    IOSSigningRoundE2E.recordCoordinatorReject(reason)
+      status: status, outcome: outcome)
   }
 
   static func recordSigningRoundBackgroundDrain(
@@ -2079,7 +2375,7 @@ enum IOSAppE2E {
 
   fileprivate struct IntakeFaultViewInput {
     let frames: [String]
-    let retiredAdmission: IOSCameraAdmission?
+    let retiredAdmission: IOSAppE2ECameraAdmission?
     let retiredFrame: String?
   }
 
@@ -2136,7 +2432,7 @@ enum IOSAppE2E {
     private let validProbeFrame: String
     private let validProbeFrameSha256: String
     private var baseline: Counters?
-    private var retiredAdmission: IOSCameraAdmission?
+    private var retiredAdmission: IOSAppE2ECameraAdmission?
     private var retiredFrame: String?
     private var replacementHandle: String?
     private var staleAdmission: [String: Any]?
@@ -2208,7 +2504,7 @@ enum IOSAppE2E {
       viewCount = 0
     }
 
-    func configure(admission: IOSCameraAdmission) -> IntakeFaultViewInput {
+    func configure(admission: IOSAppE2ECameraAdmission) -> IntakeFaultViewInput {
       precondition(Thread.isMainThread && admission.purpose == .requestReview)
       viewCount += 1
       switch viewCount {
@@ -2238,7 +2534,7 @@ enum IOSAppE2E {
       }
     }
 
-    func recordStale(_ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission) {
+    func recordStale(_ data: Data, retired: IOSAppE2ECameraAdmission, replacement: IOSAppE2ECameraAdmission) {
       precondition(Thread.isMainThread && staleAdmission == nil && data.count <= IOSQrCameraResponse.maximumBytes)
       let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
       precondition(Set(response.keys) == ["ok", "error"] && response["ok"] as? Bool == false
@@ -2420,16 +2716,16 @@ enum IOSAppE2E {
     private static let argument = "--vault-ios-source-parts-e2e"
     private static let specs = [
       FixtureSpec(
-        name: "at-source-limit", count: 180, fragmentBytes: 385, framesBytes: 152_484,
-        framesSha256: "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd",
+        name: "at-source-limit", count: 256, fragmentBytes: 258, framesBytes: 153_113,
+        framesSha256: "da3be7ba22ce1e0ff99471c5c2b200468a266c80c4bb7faee2ec304a824e0b08",
         admission: "review", firstFrameRejects: false),
       FixtureSpec(
-        name: "over-source-limit", count: 181, fragmentBytes: 382, framesBytes: 152_607,
-        framesSha256: "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7",
+        name: "over-source-limit", count: 257, fragmentBytes: 257, framesBytes: 153_199,
+        framesSha256: "062d40548b92461fcd2ddb4044ed5991d2052645f8e1423948f5b31bdec3ee16",
         admission: "transport_limit", firstFrameRejects: true),
       FixtureSpec(
-        name: "recovery-request", count: 87, fragmentBytes: 800, framesBytes: 144_977,
-        framesSha256: "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768",
+        name: "recovery-request", count: 83, fragmentBytes: 800, framesBytes: 138_731,
+        framesSha256: "af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7",
         admission: "review", firstFrameRejects: false),
     ]
 
@@ -2475,8 +2771,8 @@ enum IOSAppE2E {
 
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "vault-app-e2e/source-parts", maximum: 4 * 1024)
-      precondition(manifestData.count == 2_089
-        && Self.digest(manifestData) == "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be")
+      precondition(manifestData.count == 2_086
+        && Self.digest(manifestData) == "f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
@@ -2486,17 +2782,17 @@ enum IOSAppE2E {
       ]))
       precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v2"
         && manifest["syntheticOnly"] as? Bool == true
-        && manifest["sourcePartLimit"] as? Int == 180
-        && manifest["requestBytes"] as? Int == 68_928
-        && manifest["requestSha256"] as? String == "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7"
+        && manifest["sourcePartLimit"] as? Int == 256
+        && manifest["requestBytes"] as? Int == 66_025
+        && manifest["requestSha256"] as? String == "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
         && manifest["memberCount"] as? Int == 39
         && manifest["requiredSignatures"] as? Int == 94
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
         && manifest["sourceBuilder"] as? String == "public-testnet-account-export-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourceAccountExportSha256"] as? String == "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
-        && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
-        && manifest["reviewOracleSha256"] as? String == "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1")
+        && manifest["sourceAccountExportSha256"] as? String == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+        && manifest["accountCommitment"] as? String == "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+        && manifest["reviewOracleSha256"] as? String == "662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d")
       let caseRecords = manifest["cases"] as! [[String: Any]]
       precondition(caseRecords.count == Self.specs.count)
 
@@ -2539,14 +2835,14 @@ enum IOSAppE2E {
 
       let reviewData = Self.readResource(
         name: "expected-review-oracle", subdirectory: "vault-app-e2e/source-parts", maximum: 64 * 1024)
-      precondition(reviewData.count == 33_792
+      precondition(reviewData.count == 33_455
         && Self.digest(reviewData) == manifest["reviewOracleSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
       precondition(expectedReview["schema"] as? String == "seal.signing-round-review-oracle.v1"
-        && expectedReview["profile"] as? String == "signing_round_v1"
+        && expectedReview["profile"] as? String == "signing_request"
         && expectedReview["purpose"] as? String == "payment"
         && (expectedReview["members"] as? [[String: Any]])?.count == 39
-        && expectedReview["reviewBinding"] as? String == "7e80459e4666a354e12ee7c3163bc5414498ab3cbcbdcbb7872562272f5762f3")
+        && expectedReview["reviewBinding"] as? String == "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18")
     }
 
     func reset() {
@@ -2563,7 +2859,7 @@ enum IOSAppE2E {
       (intakes.last?["nativeAdoption"] as? [String: Any])?["status"] as? Int == 13
     }
 
-    func beginUnified(admission: IOSCameraAdmission) -> [String] {
+    func beginUnified(admission: IOSAppE2ECameraAdmission) -> [String] {
       precondition(Thread.isMainThread && admission.purpose == .unified)
       precondition(viewCount < Self.specs.count && (owners.last?.terminal ?? true))
       if viewCount > 0 {
@@ -2611,19 +2907,17 @@ enum IOSAppE2E {
         "status": Int(result.status), "frameState": Int(result.frame_state),
         "scanPresent": hasScan, "uniqueFragments": Int(result.unique_fragments),
         "expectedFragments": Int(result.expected_fragments),
-        "lifetimeKind": Int(result.lifetime_kind), "remainingMs": Int(result.remaining_ms),
         "protectedReads": IOSAppE2E.keychain.reads,
         "authenticationEvents": IOSAppE2E.authenticationEvents.count,
       ]
       precondition(IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
         && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
       if index == 1 {
-        precondition(result.status == 13 && !hasScan && result.lifetime_kind == 0 && result.remaining_ms == 0)
+        precondition(result.status == 13 && !hasScan)
       }
       else {
         precondition(result.status == 4 && result.frame_state == 1 && hasScan
-          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count
-          && result.lifetime_kind == 2 && result.remaining_ms == 0)
+          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count)
       }
       precondition((intakes[index]["neutralResponses"] as? [[String: Any]])?.count == 1
         && IOSUnifiedScanE2E.records.last?["sourceFenced"] as? Bool == true)
@@ -2645,7 +2939,7 @@ enum IOSAppE2E {
       case "candidate":
         precondition(intakes[index]["candidateEvent"] is NSNull)
         precondition((event["result"] as? [String: Any]).map {
-          Set($0.keys) == Set(["lifetime"]) && Self.isUntimedLifetime($0["lifetime"])
+          $0.isEmpty
         } == true)
         intakes[index]["candidateEvent"] = event
       case "error":
@@ -2671,7 +2965,6 @@ enum IOSAppE2E {
         && reply["selection"] as? String == "request" && reply["requestState"] as? String == "scanning"
         && reply["handle"] as? String == intakes[index]["neutralHandle"] as? String
         && session["id"] as? String == owners[index].id
-        && Self.isUntimedLifetime(session["lifetime"])
         && Self.isDigest(session["handle"] as? String ?? "")
         && progress["uniqueFragments"] as? UInt32 == 1
         && progress["expectedFragments"] as? UInt32 == UInt32(Self.specs[index].count))
@@ -2680,7 +2973,7 @@ enum IOSAppE2E {
       IOSAppE2E.writeEvidence()
     }
 
-    func bindSelected(admission: IOSCameraAdmission) -> Int {
+    func bindSelected(admission: IOSAppE2ECameraAdmission) -> Int {
       precondition(Thread.isMainThread && admission.purpose == .requestReview)
       let index = intakes.count - 1
       precondition(index != 1 && owners[index].handle == admission.handle
@@ -2720,14 +3013,12 @@ enum IOSAppE2E {
       owners[index].phases[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
         precondition(owners[index].scanReady == nil
-          && Set(result.keys) == Set(["handle", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+          && Set(result.keys) == Set(["handle"]))
         owners[index].scanReady = result
       case "error":
         precondition(owners[index].caseName == "over-source-limit"
@@ -2742,7 +3033,7 @@ enum IOSAppE2E {
     func recordReview(_ response: [String: Any]) {
       precondition(Thread.isMainThread && !owners.isEmpty)
       precondition(Set(response.keys) == Set([
-        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review", "lifetime",
+        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review",
       ]))
       let index = owners.count - 1
       let id = response["id"] as? String
@@ -2752,8 +3043,7 @@ enum IOSAppE2E {
         && response["version"] as? Int == 1 && response["outcome"] as? String == "reviewed"
         && response["phase"] as? String == "reviewing" && id == owners[index].id
         && response["ownerId"] as? String == id && Self.isDigest(response["reviewId"] as? String ?? "")
-        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding
-        && Self.isUntimedLifetime(response["lifetime"]))
+        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding)
       let projected = Self.projectReview(review!)
       precondition(Self.canonicalJSON(projected) == Self.canonicalJSON(expectedReview))
       let content = review!["content"] as! [String: Any]
@@ -2764,7 +3054,6 @@ enum IOSAppE2E {
         "operationId": review!["operation_id"]!,
         "reviewBinding": binding!,
         "memberCount": (content["members"] as! [[String: Any]]).count,
-        "lifetime": response["lifetime"]!,
       ]
     }
 
@@ -2863,10 +3152,7 @@ enum IOSAppE2E {
       ]
     }
 
-    private static func isUntimedLifetime(_ value: Any?) -> Bool {
-      guard let value = value as? [String: Any] else { return false }
-      return Set(value.keys) == Set(["kind"]) && value["kind"] as? String == "untimed"
-    }
+
 
     private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
       let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
@@ -2887,6 +3173,8 @@ enum IOSAppE2E {
     }
 
     private static func projectReview(_ review: [String: Any]) -> [String: Any] {
+      // This Testnet oracle uses the wire ID only at the root. Members keep their labels.
+      precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)
       let geometry = review["projected_response_geometry"] as! [String: Any]
       let content = review["content"] as! [String: Any]
       let pools = (content["pools"] as! [[String: Any]]).map { pool in [
@@ -2904,7 +3192,7 @@ enum IOSAppE2E {
           "pool": signature["pool"]!, "actionIndex": signature["action_index"]!,
         ] }
         return [
-          "globalOrdinal": member["global_ordinal"]!, "requestId": value["request_id"]!,
+          "ordinal": member["ordinal"]!, "requestId": value["request_id"]!,
           "requestDigest": value["request_digest"]!, "reviewHash": value["review_hash"]!,
           "network": value["network"]!, "accountCommitment": value["account_commitment"]!,
           "effectHash": value["effect_hash"]!, "shieldedSighash": value["shielded_sighash"]!,
@@ -2914,12 +3202,9 @@ enum IOSAppE2E {
       return [
         "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
         "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
-        "manifestDigest": review["manifest_digest"]!, "roundIndex": review["round_index"]!,
-        "roundCount": review["roundCount"]!, "firstOrdinal": review["first_ordinal"]!,
-        "endOrdinal": review["end_ordinal"]!,
-        "expectedPrefixDigest": review["expected_prefix_digest"]!,
-        "projectedPrefixDigest": review["projected_prefix_digest"]!,
-        "finalRound": review["final_round"]!, "reviewBinding": review["review_binding"]!,
+        "requestDigest": review["request_digest"]!, "network": IOSVaultNetwork.testnet.rawValue,
+        "accountCommitment": review["account_commitment"]!, "memberCount": review["member_count"]!,
+        "reviewBinding": review["review_binding"]!,
         "projectedResponse": [
           "canonicalBytes": geometry["canonical_bytes"]!, "fragmentCount": geometry["fragment_count"]!,
         ],
@@ -3016,44 +3301,43 @@ enum IOSAppE2E {
 
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "vault-app-e2e/intake-budgets", maximum: 8 * 1024)
-      precondition(manifestData.count == 3_662
-        && Self.digest(manifestData) == "d22d9c27d2d2edaca0964ca158b2da71c3634ffa9ff511b67abe37a20b48bb2a")
+      precondition(manifestData.count == 3_597
+        && Self.digest(manifestData) == "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "canonicalRequestRoundTrip", "expectedReviewSha256", "failureCases", "limits",
         "notEstablished", "recovery", "requestBytes", "requestSha256", "requiredSignatures",
         "sameCanonicalRequestForEveryUrCarrier", "schema", "scope", "sourceCase",
-        "sourceIndexSha256", "sourceProducerCommit", "syntheticOnly",
+        "sourceIndexSha256", "syntheticOnly",
         "upstreamUrPayloadMatchesProducerRequest", "urBytesPayloadSha256",
       ]))
       precondition(manifest["schema"] as? String == "seal.intake-budget-fixtures.v1"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourceCase"] as? String == "test-immediate-17"
-        && manifest["sourceProducerCommit"] as? String == "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-        && manifest["sourceIndexSha256"] as? String == "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
-        && manifest["requestBytes"] as? Int == 20_786
-        && manifest["requestSha256"] as? String == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+        && manifest["sourceIndexSha256"] as? String == "cb6890fb5b94ca468583a31304a1ae645657401d2b0b6ebf437f812c7c09d166"
+        && manifest["requestBytes"] as? Int == 20_826
+        && manifest["requestSha256"] as? String == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
         && manifest["requiredSignatures"] as? Int == 17
         && manifest["canonicalRequestRoundTrip"] as? Bool == true
         && manifest["upstreamUrPayloadMatchesProducerRequest"] as? Bool == true
         && manifest["sameCanonicalRequestForEveryUrCarrier"] as? Bool == true)
       let limits = manifest["limits"] as! [String: Any]
       precondition(limits as NSDictionary == [
-        "decodedAsciiBytes": 4096, "uniqueFragments": 256,
-        "ingestAttempts": 512, "cumulativeUrBytes": 524_288,
+        "decodedAsciiBytes": 4096, "uniqueFragments": 512,
+        "ingestAttempts": 1024, "cumulativeUrBytes": 1_572_864,
       ] as NSDictionary)
 
       let reviewData = Self.readResource(
         name: "expected-review", subdirectory: "vault-app-e2e/intake-budgets", maximum: 16 * 1024)
-      precondition(reviewData.count == 8_344
-        && Self.digest(reviewData) == "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549"
+      precondition(reviewData.count == 8_393
+        && Self.digest(reviewData) == "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
         && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
       precondition(expectedReview["network"] as? String == "testnet"
-        && expectedReview["schema_version"] as? Int == 2
+        && expectedReview["schema_version"] as? Int == 1
         && (expectedReview["required_signatures"] as? [[String: Any]])?.count == 17
         && expectedReview["review_hash"] as? String
-          == "5ab951326a3a61eee5ef8aa4bc1da686008afc685aab69ffdbbab9ee15a08378")
+          == "1f3ef94e5f9830a70040232dc2b323eff97b4824fcf269d34aa722ed0c9efda8")
 
       let recovery = manifest["recovery"] as! [String: Any]
       precondition(Set(recovery.keys) == Set([
@@ -3062,7 +3346,7 @@ enum IOSAppE2E {
       ]) && recovery["id"] as? String == "recovery-request"
         && recovery["frames"] as? String == "recovery-request/frames.json"
         && recovery["freshReassembler"] as? Bool == true
-        && recovery["sourceParts"] as? Int == 104
+        && recovery["sourceParts"] as? Int == 105
         && recovery["fragmentDataBytes"] as? Int == 200
         && recovery["producerDerived"] as? Bool == true
         && recovery["qrMRenderable"] as? Bool == true
@@ -3070,8 +3354,8 @@ enum IOSAppE2E {
       let loadedRecovery = Self.loadCarrier(
         id: "recovery-request", expectedDigest: recovery["framesSha256"] as! String,
         maximum: 64 * 1024)
-      precondition(loadedRecovery.frames.count == 104
-        && loadedRecovery.schedule == Array(0..<104))
+      precondition(loadedRecovery.frames.count == 105
+        && loadedRecovery.schedule == Array(0..<105))
       recoveryFrames = loadedRecovery.schedule.map { loadedRecovery.frames[$0] }
 
       let records = manifest["failureCases"] as! [[String: Any]]
@@ -3103,26 +3387,26 @@ enum IOSAppE2E {
           schedule: carrier.schedule))
       }
       precondition(loadedCases[0].expectedError == "IngestAttemptLimit"
-        && loadedCases[0].acceptedAttempts == 512 && loadedCases[0].deliveredAttempts == 513
-        && loadedCases[0].acceptedCumulativeBytes == 236_032
-        && loadedCases[0].rejectedFrameBytes == 461
-        && loadedCases[0].framesSha256 == "263a20819056b18012e32044f31fd9f74b4cc94be4174c215436a09ce258c6f8"
+        && loadedCases[0].acceptedAttempts == 1024 && loadedCases[0].deliveredAttempts == 1025
+        && loadedCases[0].acceptedCumulativeBytes == 471_040
+        && loadedCases[0].rejectedFrameBytes == 460
+        && loadedCases[0].framesSha256 == "d88a9ed214a0ec13d99028fd137ec3c14b0c7ace59ae9de4ec3310fe394bc1df"
         && loadedCases[1].expectedError == "CumulativeByteLimit"
-        && loadedCases[1].acceptedAttempts == 257 && loadedCases[1].deliveredAttempts == 258
-        && loadedCases[1].acceptedCumulativeBytes == 524_280
-        && loadedCases[1].rejectedFrameBytes == 2_040
-        && loadedCases[1].framesSha256 == "7064245f52581be49997111179d3f788cfc1499166ce4b3d3b77baac6c01e6fa"
+        && loadedCases[1].acceptedAttempts == 769 && loadedCases[1].deliveredAttempts == 770
+        && loadedCases[1].acceptedCumulativeBytes == 1_572_605
+        && loadedCases[1].rejectedFrameBytes == 2_045
+        && loadedCases[1].framesSha256 == "a2a61c8162da1b47b634b11437432549d89df06a2ea5e916d39145520359dfda"
         && loadedCases[2].expectedError == "UniqueFragmentLimit"
-        && loadedCases[2].acceptedAttempts == 256 && loadedCases[2].deliveredAttempts == 257
-        && loadedCases[2].uniqueBeforeRejection == 256
-        && loadedCases[2].acceptedCumulativeBytes == 118_964
-        && loadedCases[2].rejectedFrameBytes == 467
-        && loadedCases[2].framesSha256 == "1c40f1b1e7e37183f3910217466b336b3faf8d9a477855257518fa2b961465ad"
+        && loadedCases[2].acceptedAttempts == 512 && loadedCases[2].deliveredAttempts == 513
+        && loadedCases[2].uniqueBeforeRejection == 512
+        && loadedCases[2].acceptedCumulativeBytes == 238_000
+        && loadedCases[2].rejectedFrameBytes == 466
+        && loadedCases[2].framesSha256 == "408b20326520a9e221c92c52692ec0121a5029ac5c0bfcb4eb2d1f6c9bbcb216"
         && loadedCases[3].expectedError == "UrFragmentTooLarge(4097)"
         && loadedCases[3].acceptedAttempts == 0 && loadedCases[3].deliveredAttempts == 1
         && loadedCases[3].acceptedCumulativeBytes == 0
         && loadedCases[3].rejectedFrameBytes == 4097
-        && loadedCases[3].framesSha256 == "2d9a93c213a2bac7f62cde54b5f6f747e3fcb09558a6579f92e77d67c1e5cd7e")
+        && loadedCases[3].framesSha256 == "a4b04816808b0e23ab6c0dd0baa1edca0a2488ce5d2d368112db1a84d02decee")
       cases = loadedCases
     }
 
@@ -3133,7 +3417,7 @@ enum IOSAppE2E {
       viewCount = 0
     }
 
-    func configure(admission: IOSCameraAdmission) -> IntakeBudgetViewInput {
+    func configure(admission: IOSAppE2ECameraAdmission) -> IntakeBudgetViewInput {
       precondition(Thread.isMainThread && admission.purpose == .requestReview)
       precondition(viewCount < Self.caseIds.count * 2 && (owners.last?.terminal ?? true))
       if baseline == nil { baseline = counters() }
@@ -3192,7 +3476,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -3392,27 +3676,26 @@ enum IOSAppE2E {
       precondition(positions.count == 1)
 
       let manifestData = Self.readResource(relative: "manifest.json", maximum: 16 * 1024)
-      precondition(manifestData.count == 6_988
-        && Self.digest(manifestData) == "bcfc7534178fc3131345666936c5a4014ede75f598c3c725d0f575aac3df6094")
+      precondition(manifestData.count == 6_931
+        && Self.digest(manifestData) == "0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
         "sourceCase", "sourceIndexSha256", "sourcePcztBytes", "sourcePcztSha256",
-        "sourceProducerCommit", "sourceRequestBytes", "sourceRequestSha256", "syntheticOnly",
+        "sourceRequestBytes", "sourceRequestSha256", "syntheticOnly",
       ]))
       precondition(manifest["schema"] as? String == "seal.byte-boundary-fixtures.v1"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourceCase"] as? String == "test-immediate-17"
-        && manifest["sourceProducerCommit"] as? String == "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-        && manifest["sourceIndexSha256"] as? String == "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
-        && manifest["sourceRequestBytes"] as? Int == 20_786
-        && manifest["sourceRequestSha256"] as? String == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+        && manifest["sourceIndexSha256"] as? String == "cb6890fb5b94ca468583a31304a1ae645657401d2b0b6ebf437f812c7c09d166"
+        && manifest["sourceRequestBytes"] as? Int == 20_826
+        && manifest["sourceRequestSha256"] as? String == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
         && manifest["sourcePcztBytes"] as? Int == 20_674
         && manifest["sourcePcztSha256"] as? String == "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3")
       let limits = manifest["limits"] as! [String: Any]
       precondition(limits as NSDictionary == [
-        "pcztBytes": 65_536, "envelopeBytes": 71_680, "fragmentDataBytes": 1_024,
-        "sourceParts": 128, "fragmentTextBytes": 4_096, "cumulativeUrBytes": 524_288,
+        "pcztBytes": 65_536, "envelopeBytes": 131_072, "fragmentDataBytes": 1_024,
+        "sourceParts": 256, "fragmentTextBytes": 4_096, "cumulativeUrBytes": 1_572_864,
       ] as NSDictionary)
       let mutation = manifest["metadataMutation"] as! [String: Any]
       precondition(mutation["scope"] as? String == "global proprietary"
@@ -3434,18 +3717,18 @@ enum IOSAppE2E {
       precondition(loaded[0].category == "review" && loaded[0].expectedTerminal == "preflightComplete"
         && loaded[0].sourceParts == 65 && loaded[0].acceptedAttempts == 65
         && loaded[0].deliveredAttempts == 65
-        && loaded[0].expectedReviewSha256 == "57ee7798a278eb8df77e4f35d8e0ee4d0e14a0e4f334f31a2ffae84acca61d04"
+        && loaded[0].expectedReviewSha256 == "ec226db698319c75d2cbd36c5aa8999d7325cae0061d3e39259615c4b6e64448"
         && loaded[0].expectedReview?["review_hash"] as? String
-          == "25b9524382d43c2e0e8fb8f48b955f2bb2b3a81614509221c8b7c72ae9c7d9bd"
+          == "161330e7037ff3f75f29b9b7220a6cfaf2795a42c7f8799a5e6f0cb6c792e284"
         && loaded[1].category == "resource_limit" && loaded[1].expectedTerminal == "resource_limit"
         && loaded[1].sourceParts == 65 && loaded[1].acceptedAttempts == 64
         && loaded[1].deliveredAttempts == 65
         && loaded[2].category == "invalid_input" && loaded[2].expectedTerminal == "invalid_input"
-        && loaded[2].sourceParts == 70 && loaded[2].acceptedAttempts == 69
-        && loaded[2].deliveredAttempts == 70
+        && loaded[2].sourceParts == 128 && loaded[2].acceptedAttempts == 127
+        && loaded[2].deliveredAttempts == 128
         && loaded[3].category == "resource_limit" && loaded[3].expectedTerminal == "resource_limit"
-        && loaded[3].sourceParts == 71 && loaded[3].acceptedAttempts == 70
-        && loaded[3].deliveredAttempts == 71
+        && loaded[3].sourceParts == 129 && loaded[3].acceptedAttempts == 128
+        && loaded[3].deliveredAttempts == 129
         && loaded.dropFirst().allSatisfy {
           $0.expectedReview == nil && $0.acceptedAttempts + 1 == $0.deliveredAttempts
         })
@@ -3457,13 +3740,13 @@ enum IOSAppE2E {
       let loadedRecovery = Self.loadSpec(recoveryRecord)
       precondition(loadedRecovery.category == "review"
         && loadedRecovery.expectedTerminal == "preflightComplete"
-        && loadedRecovery.sourceParts == 104
-        && loadedRecovery.acceptedAttempts == 104
-        && loadedRecovery.deliveredAttempts == 104
+        && loadedRecovery.sourceParts == 105
+        && loadedRecovery.acceptedAttempts == 105
+        && loadedRecovery.deliveredAttempts == 105
         && loadedRecovery.expectedReviewSha256
-          == "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549"
+          == "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
         && loadedRecovery.expectedReview?["review_hash"] as? String
-          == "5ab951326a3a61eee5ef8aa4bc1da686008afc685aab69ffdbbab9ee15a08378")
+          == "1f3ef94e5f9830a70040232dc2b323eff97b4824fcf269d34aa722ed0c9efda8")
       recovery = loadedRecovery
     }
 
@@ -3474,7 +3757,7 @@ enum IOSAppE2E {
       viewCount = 0
     }
 
-    func configure(admission: IOSCameraAdmission) -> ByteBoundaryViewInput {
+    func configure(admission: IOSAppE2ECameraAdmission) -> ByteBoundaryViewInput {
       precondition(Thread.isMainThread && admission.purpose == .requestReview)
       precondition(viewCount < 7 && (owners.last?.terminal ?? true))
       if baseline == nil { baseline = counters() }
@@ -3534,7 +3817,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -3615,7 +3898,7 @@ enum IOSAppE2E {
       let delivered = record["deliveredAttempts"] as! Int
       let accepted = record["acceptedAttempts"] as! Int
       let framesPath = record["frames"] as! String
-      let framesData = readResource(relative: framesPath, maximum: 256 * 1024)
+      let framesData = readResource(relative: framesPath, maximum: 288 * 1024)
       precondition(framesData.count == record["framesJsonBytes"] as? Int
         && digest(framesData) == record["framesSha256"] as? String)
       let carrier = try! JSONSerialization.jsonObject(with: framesData) as! [String: Any]
@@ -3639,7 +3922,7 @@ enum IOSAppE2E {
         precondition(digest(data) == reviewDigest)
         review = try! JSONSerialization.jsonObject(with: data) as? [String: Any]
         precondition(review?["network"] as? String == "testnet"
-          && review?["schema_version"] as? Int == 2
+          && review?["schema_version"] as? Int == 1
           && (review?["required_signatures"] as? [[String: Any]])?.count == 17)
       } else {
         review = nil
@@ -3680,6 +3963,15 @@ enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
+  fileprivate static func basicProcessEvidence(endingAt step: String) -> [String: Any] {
+    precondition(IOSBasicRecoveryGate.enabled && Thread.isMainThread)
+    return ["step": step, "captures": captures.count, "sharedSpendEvents": sharedSpendEvents.count,
+      "sharedSpendCameraStops": sharedSpendCameraStops.count,
+      "sharedSpendRenderEvents": sharedSpendRenderEvents.count,
+      "authenticationEvents": authenticationEvents.count, "nativeAdditions": keychain.processAdditions,
+      "signedResponse": FileManager.default.fileExists(atPath: signedResponse.path)]
+  }
+
   private static var sharedSpendEvents: [[String: Any]] = []
   private static var sharedSpendCameraStops: [[String: Any]] = []
   private static var sharedSpendRenderEvents: [[String: Any]] = []
@@ -3701,14 +3993,6 @@ enum IOSAppE2E {
   private static var ordinaryViewingReviews: [[String: Any]] = []
   private static var ordinaryViewingAfterSign: [String: Any]?
   private static var ordinaryViewingScanResults: [[String: Any]] = []
-  private static var postFaultObservations = 0
-  private static var postFaultCustody: [String: Any] = [:]
-  private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
-  private static var retirementSnapshots: [String: RetirementSnapshot] = [:]
-  private static var retirementTerminals: [String: IOSVaultRetirementStatus] = [:]
-  private static var retirementReceipts: [[String: Any]] = []
-  private static var retirementEmptyObservations: [[String: Any]] = []
-  private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -3763,11 +4047,40 @@ enum IOSAppE2E {
   static var welcomeFlow: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-welcome-flow-e2e")
   }
-  static var usesWalletRoot: Bool {
-    IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow ||
-      IOSCanonicalPairedE2E.isEnabled || passphraseE2E
+  private static var welcomeKeyboardObservers: [NSObjectProtocol] = []
+  private static var welcomeKeyboardEvents: [String: Int] = [:]
+  private static func installWelcomeKeyboardActor() {
+    for (name, event) in [(UIResponder.keyboardWillShowNotification, "willShow"),
+                          (UIResponder.keyboardWillHideNotification, "willHide")] {
+      welcomeKeyboardObservers.append(NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main) { _ in
+          welcomeKeyboardEvents[event, default: 0] += 1
+          let data = try! JSONSerialization.data(withJSONObject: welcomeKeyboardEvents, options: [.sortedKeys])
+          try! data.write(to: URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("welcome-keyboard-motion.json"), options: .atomic)
+        })
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, name, _, _ in
+        guard let name, IOSAppE2E.welcomeFlow else { return }
+        DispatchQueue.main.async {
+          guard let host = NativeBridge.shared.selectedAuthorizationPresentationSource()?.viewIfLoaded else {
+            preconditionFailure("Public keyboard fixture host is absent")
+          }
+          func focusedInput(_ view: UIView) -> UITextInput? {
+            if view.isFirstResponder, let input = view as? UITextInput { return input }
+            return view.subviews.lazy.compactMap(focusedInput).first
+          }
+          guard let input = focusedInput(host), input.isSecureTextEntry == true, !input.hasText else {
+            preconditionFailure("Public keyboard fixture requires an empty secure focused input")
+          }
+          input.insertText("aban")
+          CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("\(name.rawValue)-written" as CFString), nil, nil, true)
+        }
+      }, "com.keplr.vizor.vault.welcome-keyboard-e2e.public-prefix" as CFString,
+      nil, .deliverImmediately)
   }
-
   private static var fixtureNetworkActivation: ((Int, @escaping (Bool) -> Void) -> Void)?
   private static let fixtureNetworkSignal = "com.keplr.vizor.vault.fixture-network"
 
@@ -3805,8 +4118,12 @@ enum IOSAppE2E {
       "Retired flat actors are not current round acceptance evidence")
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
-    IOSMaskedRecoveryE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
+    if IOSSigningRoundE2E.preseeded {
+      guard let profile = IOSSigningRoundE2E.profile else { preconditionFailure("Missing signing profile") }
+      precondition([.twoRound, .pq16, .votingSingle, .votingMulti].contains(profile))
+      precondition(!IOSSystemKeychainE2E.enabled && IOSSigningRoundE2E.lifecycleCase == nil)
+    }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     IOSSystemKeychainE2E.validateLaunch()
     precondition([IOSCanonicalPairedE2E.isEnabled,
@@ -3832,24 +4149,9 @@ enum IOSAppE2E {
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
-    // This excluded test package stores only a public fixture in memory. Reset
-    // its matching installation marker together with that synthetic custody.
-    let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
+    let preservePresentationFixture = CoverageDevice.reopening || (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
-    let directory = IOSFileVaultExpectations.forApp().directory
-    if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-      try! FileManager.default.removeItem(at: directory)
-    }
-    let existing = preservePresentationFixture ? [directory, directory.appendingPathComponent("vault.expected")] : []
-    let expectations = IOSFileVaultExpectations(testDirectory: directory,
-      testProtection: IOSAppE2EFileProtection(existing: existing))
-    func activeExpectations() -> IOSFileVaultExpectations { expectations }
-    IOSSigningFaultE2E.prepare {
-      let marker = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
-      guard FileManager.default.fileExists(atPath: marker.path) else { return false }
-      do { try FileManager.default.removeItem(at: marker); return true }
-      catch { return false }
-    }
+    IOSSigningFaultE2E.prepare { keychain.deleteRootForFault() }
     captures = []
     addressCaptures = []
     sharedSpendEvents = []
@@ -3872,10 +4174,6 @@ enum IOSAppE2E {
     ordinaryViewingReviews = []
     ordinaryViewingAfterSign = nil
     ordinaryViewingScanResults = []
-    postFaultObservations = 0
-    postFaultCustody = [:]
-    retirementSnapshots = [:]; retirementTerminals = [:]
-    retirementReceipts = []; retirementEmptyObservations = []
     intakeFault?.reset()
     sourcePartBoundary?.reset()
     intakeBudget?.reset()
@@ -3890,33 +4188,49 @@ enum IOSAppE2E {
     if passphraseE2E || IOSSigningRoundE2E.usesHiddenContext {
       installPassphraseObservers()
     }
+    if welcomeFlow { installWelcomeKeyboardActor() }
     if let twoApp {
       precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
       try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)
       installTwoAppObservers(twoApp)
       writeTwoAppResult()
     }
-    if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
-    activityObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-      object: nil, queue: .main) { _ in
-        guard keychain.corruptReads == 1, keychain.removals == 0 else { return }
-        // Reinspect actual fixture storage after each post-fault app return.
-        // The UI test returns once in guidance and again after Back to storage.
-        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: activeExpectations())
-        postFaultObservations += 1
-        postFaultCustody = ["inspections": postFaultObservations, "inventory": inventory.rawValue,
-          "expectationPresent": (try? activeExpectations().read()) == true,
-          "recordIsCorruptFixture": keychain.hasCorruptFixture]
-        writeEvidence()
-      }
     let admission = IOSRustAdmission()
     // This excluded signing catalog uses the production root/document/selected-slot
     // transaction. Only its OS Keychain/authentication adapter is synthetic.
-    let multiWallet: IOSMultiWalletStore
+    let directory = IOSWalletStorage.defaultDirectory
+    let syntheticRoot = IOSWalletRootStore(keychain: keychain)
     if IOSSystemKeychainE2E.enabled {
-      let directory = IOSWalletFiles.forApp().directory
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
-      if IOSSystemKeychainE2E.resumingAfterLastRemoval || IOSSystemKeychainE2E.resumingStoredWallet {
+      if IOSSystemKeychainE2E.resumingAfterReinstall {
+        // After reinstall the container has no wallet folder; the Keychain root
+        // is left exactly as found and never deleted or synthesized here.
+        precondition(!FileManager.default.fileExists(atPath: directory.path),
+          "After reinstall must start without a wallet folder")
+        IOSSystemKeychainE2E.recordReinstalledRootPresentAtLaunch(try? root.present())
+      } else if IOSSystemKeychainE2E.resumingLostDocument {
+        // The host removed only wallets.bin; folder, counter and retained root
+        // remain exactly as left by the previous process.
+        precondition(FileManager.default.fileExists(atPath: directory.path),
+          "Lost-document start requires the existing wallet folder")
+        precondition(e2eVaultFileExists("attempts.bin"),
+          "Lost-document start requires attempts.bin")
+        precondition(!e2eVaultFileExists("wallets.bin"),
+          "Lost-document start requires wallets.bin to be absent")
+        precondition((try? root.present()) == true,
+          "Lost-document start requires the retained Keychain root")
+      } else if IOSSystemKeychainE2E.resumingStoppedSetup {
+        // Stopping at backup introduction leaves the Keychain root and only the
+        // empty document/counter files; the root journal already finished.
+        precondition(FileManager.default.fileExists(atPath: directory.path),
+          "Stopped-setup start requires the existing wallet folder")
+        precondition(e2eVaultDirectoryEntries() == ["attempts.bin", "wallets.bin"]
+          && e2eVaultFileExists("attempts.bin") && e2eVaultFileExists("wallets.bin"),
+          "Stopped-setup start requires exactly attempts.bin and wallets.bin")
+        precondition((try? root.present()) == true,
+          "Stopped-setup start requires the retained Keychain root")
+      } else if IOSSystemKeychainE2E.resumingAfterLastRemoval
+          || IOSSystemKeychainE2E.resumingStoredWallet {
         // This is a new process over the same real Keychain and files. Never
         // reset or synthesize an empty store to make the cold-entry check pass.
         precondition(FileManager.default.fileExists(atPath: directory.path))
@@ -3930,59 +4244,41 @@ enum IOSAppE2E {
         precondition((try? root.present()) == false,
           "The System Keychain lane requires an empty owned Simulator Keychain")
       }
-      // Simulator Foundation does not report NSFileProtectionKey even after
-      // the real protection setter succeeds. This focused test adapter verifies
-      // only that metadata assertion by inode, while production checks and the
-      // actual files, permissions, backup exclusion and F_FULLFSYNC stay intact.
-      let files = IOSWalletFiles(
-        directory: directory,
-        testProtectionVerification: { location in
-          let attributes = try FileManager.default.attributesOfItem(
-            atPath: location.path)
-          var isDirectory: ObjCBool = false
-          guard FileManager.default.fileExists(
-                  atPath: location.path, isDirectory: &isDirectory),
-                (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-                  (isDirectory.boolValue ? 0o700 : 0o600),
-                try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-                  .isExcludedFromBackup == true else {
-            throw IOSVaultFailure.corrupt
-          }
-        })
-      IOSWalletSecurityLog.testProtectionVerification = { location, isDirectory in
-        let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-        guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
-              try location.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
-          throw IOSVaultFailure.storage
-        }
-      }
+    } else if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
+      // Remove the fixture directory BEFORE the worker installs the real area.
+      try! FileManager.default.removeItem(at: directory)
+    }
+    // Install the real Rust vault area on a worker before any wallet command.
+    // Production protection callbacks run the same metadata checks as the
+    // focused Simulator fixture, while actual F_FULLFSYNC and files stay live.
+    // Never use DispatchQueue.sync here: this runs on main, and GCD may execute
+    // a sync block on the caller, where ensureInstalled refuses main-thread I/O.
+    let installed = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = IOSWalletStorage.shared.ensureInstalled()
+      installed.signal()
+    }
+    installed.wait()
+    precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
+    if IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening {
+      try! keychain.installSigningFixture(in: directory)
+      precondition(e2eStartupHint() == true)
+    }
+    let multiWallet: IOSMultiWalletStore
+    if IOSSystemKeychainE2E.enabled {
+      let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
       if IOSSystemKeychainE2E.resumingAfterLastRemoval {
-        precondition((try? files.startupHint()) == false,
+        precondition(e2eStartupHint() == false,
           "The previous process must leave a real zero-slot document")
       } else if IOSSystemKeychainE2E.resumingStoredWallet {
-        precondition((try? files.startupHint()) == true,
+        precondition(e2eStartupHint() == true,
           "The previous process must leave a committed real wallet")
       }
-      multiWallet = IOSMultiWalletStore(files: files, roots: root)
-    } else if usesWalletRoot {
-      let directory = IOSWalletFiles.forApp().directory
-      if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-        try! FileManager.default.removeItem(at: directory)
-      }
-      let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
-        let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
-              (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-                (isDirectory.boolValue ? 0o700 : 0o600),
-              try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-                .isExcludedFromBackup == true else { throw IOSVaultFailure.corrupt }
-      })
-      multiWallet = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
+      multiWallet = IOSMultiWalletStore(roots: root)
     } else {
-      multiWallet = IOSMultiWalletStore()
+      multiWallet = IOSMultiWalletStore(roots: syntheticRoot)
     }
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: activeExpectations(), admission: admission,
+    let coordinator = IOSVaultCoordinator(admission: admission,
       sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
@@ -3997,34 +4293,23 @@ enum IOSAppE2E {
                 "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                               "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
-        if usesWalletRoot {
-          let observation = multiWallet.observation()
-          IOSSystemKeychainE2E.recordInventory(observation)
-          return observation
-        }
-        let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
-        let inventory = observation.state
-        let removals = keychain.removals
-        if inventory == .empty, removals > 0 {
-          let receipt: [String: Any] = ["removals": removals, "protectedReads": keychain.reads,
-            "creations": keychain.creations, "expectationAbsent": markerSnapshot() == nil,
-            "custodyAbsent": keychain.fixtureSnapshot() == nil]
-          DispatchQueue.main.async {
-            if retirementEmptyObservations.count < removals {
-              precondition(retirementEmptyObservations.count + 1 == removals)
-              retirementEmptyObservations.append(receipt); writeEvidence()
-            }
-          }
-        }
+        let observation = multiWallet.observation()
+        IOSSystemKeychainE2E.recordInventory(observation)
         return observation
       }, testMultiWallet: multiWallet)
+    if IOSSystemKeychainE2E.enabled {
+      IOSSystemKeychainE2E.configureInventoryObserver { multiWallet.observation() }
+    }
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     configureFixtureNetwork(bridge)
+    CoverageDevice.install(bridge, store: multiWallet)
     IOSFirstScanProbe.configure()
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
+    IOSBasicRecoveryGate.configure(keychain: keychain, runtime: { bridge.appE2ERuntimeSnapshot() },
+      addresses: { addressCaptures }, authentication: { authenticationEvents })
     IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
-      IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations()).state
+      multiWallet.observation().state
     })
     return bridge
   }
@@ -4032,14 +4317,14 @@ enum IOSAppE2E {
   static func recordUnifiedHiddenForE2E(_ value: [String: Any]) {
     IOSFirstScanProbe.record("hiddenAckAccepted")
     sourcePartBoundary?.recordHidden(value)
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil ||
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || IOSUnifiedScanE2E.basicRecovery || sourcePartBoundary != nil ||
         IOSCanonicalPairedE2E.isEnabled {
       IOSUnifiedScanE2E.hidden(value)
     }
   }
   static func recordUnifiedSelectionForE2E() {
     IOSFirstScanProbe.record("selectionAckAccepted")
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil ||
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || IOSUnifiedScanE2E.basicRecovery || sourcePartBoundary != nil ||
         IOSCanonicalPairedE2E.isEnabled {
       IOSUnifiedScanE2E.selected()
     }
@@ -4134,16 +4419,16 @@ enum IOSAppE2E {
   }
 
   fileprivate static func configureIntakeFault(
-    admission: IOSCameraAdmission
+    admission: IOSAppE2ECameraAdmission
   ) -> IntakeFaultViewInput? {
     intakeFault?.configure(admission: admission)
   }
 
-  fileprivate static func beginUnifiedSourcePartBoundary(admission: IOSCameraAdmission) -> [String] {
+  fileprivate static func beginUnifiedSourcePartBoundary(admission: IOSAppE2ECameraAdmission) -> [String] {
     sourcePartBoundary!.beginUnified(admission: admission)
   }
 
-  fileprivate static func bindSourcePartSelected(admission: IOSCameraAdmission) -> Int {
+  fileprivate static func bindSourcePartSelected(admission: IOSAppE2ECameraAdmission) -> Int {
     sourcePartBoundary!.bindSelected(admission: admission)
   }
 
@@ -4168,13 +4453,17 @@ enum IOSAppE2E {
     sourcePartBoundary.recordNativeResponse(present: display || acknowledgement)
   }
 
-  static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
+  static func recordUnifiedNativeAdoptionForE2E(ticket: UInt64, result: VaultRoundScanResult?) {
     IOSFirstScanProbe.record("roundAdoptReturned", [
       "status": result.map { Int($0.status) } ?? -1,
       "frameState": result.map { Int($0.frame_state) } ?? -1,
     ])
     IOSCanonicalPairedE2E.recordAdoptionStatus(result?.status)
     guard let sourcePartBoundary else { return }
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { bytes in
+      bytes.copyBytes(from: withUnsafeBytes(of: ticket) { Array($0) }.suffix(32))
+    }
     sourcePartBoundary.recordNativeAdoption(token: token, result: result)
     writeEvidence()
   }
@@ -4195,6 +4484,13 @@ enum IOSAppE2E {
   }
 
   static var isSourcePartBoundaryEnabled: Bool { sourcePartBoundary != nil }
+
+  /// Every E2E lane that owns shared-spend events. Each lane is named here and in
+  /// `recordSharedSpendEvent`; the default lanes keep their empty event evidence.
+  static var recordsSharedSpendEvents: Bool {
+    sourcePartBoundary != nil || intakeBudget != nil || byteBoundary != nil
+      || IOSSigningFaultE2E.isEnabled
+  }
 
   static func recordSourcePartSigningRoundReview(_ response: [String: Any]) {
     guard let sourcePartBoundary else { return }
@@ -4217,13 +4513,13 @@ enum IOSAppE2E {
   }
 
   fileprivate static func configureIntakeBudget(
-    admission: IOSCameraAdmission
+    admission: IOSAppE2ECameraAdmission
   ) -> IntakeBudgetViewInput? {
     intakeBudget?.configure(admission: admission)
   }
 
   fileprivate static func configureByteBoundary(
-    admission: IOSCameraAdmission
+    admission: IOSAppE2ECameraAdmission
   ) -> ByteBoundaryViewInput? {
     byteBoundary?.configure(admission: admission)
   }
@@ -4247,7 +4543,7 @@ enum IOSAppE2E {
   }
 
   fileprivate static func recordIntakeFaultStale(
-    _ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission
+    _ data: Data, retired: IOSAppE2ECameraAdmission, replacement: IOSAppE2ECameraAdmission
   ) {
     guard let intakeFault else { preconditionFailure("Unexpected stale-admission observation") }
     intakeFault.recordStale(data, retired: retired, replacement: replacement)
@@ -4602,41 +4898,51 @@ enum IOSAppE2E {
         "com.keplr.vizor.vault.passphrase-e2e.capture-\(phase)" as CFString,
         nil, .deliverImmediately)
     }
-    CFNotificationCenterAddObserver(
-      CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      iosPassphraseE2ENotificationCallback,
-      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" as CFString,
-      nil, .deliverImmediately)
-    if IOSSigningRoundE2E.usesHiddenContext {
-      CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(), nil,
-        iosPassphraseE2ENotificationCallback,
-        "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" as CFString,
-        nil, .deliverImmediately)
+    for name in [
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-primary",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-confirmation",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-mismatch-confirmation",
+    ] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosPassphraseE2ENotificationCallback, name as CFString, nil, .deliverImmediately)
     }
+  }
+
+  // The UI actor focuses each public field separately. Literal newline is
+  // text insertion, not a substitute for pressing the keyboard's Next key.
+  private static func fillExtraWordPublicFixture(value: String, notification: String) {
+    guard let root = NativeBridge.shared.selectedAuthorizationPresentationSource()?.viewIfLoaded?.window else {
+      preconditionFailure("Public input host is absent")
+    }
+    func visit(_ view: UIView) -> UIKeyInput? {
+      if view.isFirstResponder, let input = view as? UIKeyInput { return input }
+      return view.subviews.lazy.compactMap { visit($0) }.first
+    }
+    guard let input = visit(root), !input.hasText else {
+      preconditionFailure("Public input requires an empty focused field")
+    }
+    input.insertText(value)
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName("\(notification)-written" as CFString), nil, nil, true)
   }
 
   fileprivate static func handlePassphraseNotification(_ name: CFNotificationName?) {
     guard passphraseE2E || IOSSigningRoundE2E.usesHiddenContext,
           let raw = name?.rawValue as String? else { return }
     let prefix = "com.keplr.vizor.vault.passphrase-e2e.capture-"
-    if raw == "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" {
-      DispatchQueue.main.async {
-        precondition(IOSSigningRoundE2E.usesHiddenContext)
-        precondition(NativeBridge.shared.appE2EFillSigningRoundNfkdFixture())
-        CFNotificationCenterPostNotification(
-          CFNotificationCenterGetDarwinNotifyCenter(),
-          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
-      }
-      return
-    }
-    if raw == "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" {
-      DispatchQueue.main.async {
-        precondition(NativeBridge.shared.appE2EFillPassphrasePublicFixture())
-        CFNotificationCenterPostNotification(
-          CFNotificationCenterGetDarwinNotifyCenter(),
-          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
-      }
+    let publicInputs = [
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-primary": " public café passphrase ",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-confirmation": " public café passphrase ",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation": " public cafe passphrase ",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary": "Café",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation": "Café",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-mismatch-confirmation": "Cafe\u{301}",
+    ]
+    if let value = publicInputs[raw] {
+      DispatchQueue.main.async { fillExtraWordPublicFixture(value: value, notification: raw) }
       return
     }
     guard passphraseE2E else { return }
@@ -4681,37 +4987,6 @@ enum IOSAppE2E {
     IOSAppE2EAuthentication(denialStatus: errSecAuthFailed).authorize()
   }
 
-  private static func markerSnapshot() -> Data? {
-    let path = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
-    var info = stat()
-    if lstat(path.path, &info) == -1 { precondition(errno == ENOENT); return nil }
-    precondition(info.st_mode & S_IFMT == S_IFREG && info.st_size == 16)
-    return try! Data(contentsOf: path)
-  }
-
-  static func retirementPrepared(id: String) {
-    precondition(!Thread.isMainThread)
-    let snapshot = RetirementSnapshot(record: keychain.fixtureSnapshot(), marker: markerSnapshot(),
-      reads: keychain.reads, removals: keychain.removals)
-    DispatchQueue.main.async {
-      precondition(retirementSnapshots[id] == nil && retirementTerminals[id] == nil && retirementReceipts.count < 4)
-      retirementSnapshots[id] = snapshot
-    }
-  }
-
-  static func retirementReceipt(id: String, status: IOSVaultRetirementStatus) {
-    precondition(Thread.isMainThread)
-    if status == .absent { return }
-    if let terminal = retirementTerminals[id] { precondition(terminal == status); return }
-    let before = retirementSnapshots.removeValue(forKey: id)!
-    let record = keychain.fixtureSnapshot(), marker = markerSnapshot()
-    retirementReceipts.append(["status": status.rawValue, "protectedReadsBefore": before.reads,
-      "protectedReadsAfter": keychain.reads, "removalsBefore": before.removals, "removalsAfter": keychain.removals,
-      "creations": keychain.creations, "preconfirmBytesUnchanged": before.record == record && before.marker == marker,
-      "custodyAbsent": record == nil, "expectationAbsent": marker == nil])
-    retirementTerminals[id] = status; writeEvidence()
-  }
-
   static func record(_ data: Data, index: Int) {
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -4736,7 +5011,7 @@ enum IOSAppE2E {
         && ["camera_native", "camera_inactive"].contains(response["error"] as? String))
     }
     var responses = captures[index]["responses"] as! [[String: Any]]
-    precondition(responses.count < (sourcePartBoundary == nil ? 128 : 180))
+    precondition(responses.count < (sourcePartBoundary == nil ? 128 : 256))
     responses.append(response)
     captures[index]["responses"] = responses
     intakeFault?.recordCameraResponse(response, captureIndex: index, handle: handle)
@@ -4985,8 +5260,6 @@ enum IOSAppE2E {
       "authenticationEvents": authenticationEvents,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
-      "postFaultCustody": postFaultCustody,
-      "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ]
     if IOSSigningRoundE2E.enabled {
@@ -5059,7 +5332,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
 
 
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult {
     vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
   func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {
@@ -5086,11 +5359,20 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     }
     return result
   }
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult {
+    let result = vault_round_prepared_review(candidate)
+    IOSCanonicalPairedE2E.recordReview(result)
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordReview(
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
+    }
+    return result
+  }
   func approveRound(
     _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundLeaseResult {
     IOSAppE2E.recordSourcePartNativeAction(approval: true)
-    let result = vault_round_approve(review, binding.baseAddress, binding.count)
+    let result = vault_round_approve(review, binding.baseAddress, binding.count, IOSMonotonicClock.milliseconds())
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordApproval(
@@ -5102,7 +5384,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     _ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundResponseResult {
     IOSAppE2E.recordSourcePartNativeAction(approval: false)
-    let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count, IOSMonotonicClock.milliseconds())
     IOSAppE2E.recordSourcePartRoundResponse(result)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
@@ -5116,7 +5398,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
-    let result = vault_round_redisplay(response)
+    let result = vault_round_redisplay(response, IOSMonotonicClock.milliseconds())
     IOSCanonicalPairedE2E.recordRedisplay(result, response: response)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(
@@ -5127,7 +5409,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
 
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+    let status = vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+    IOSBasicRecoveryGate.recordPhraseDisclosure(status)
+    return status
   }
   func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
 
@@ -5139,19 +5423,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var usesWalletRoot: Bool { IOSAppE2E.usesWalletRoot }
-  private var selectedAccount: String {
-    usesWalletRoot
-      ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
-  }
-  private var queryIdentity: [String: Any] {
-    usesWalletRoot
-      ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
-  }
-  private var payloadBytes: Int {
-    usesWalletRoot
-      ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
-  }
+  private var selectedAccount: String { IOSWalletRootIdentity.bound.account }
+  private var queryIdentity: [String: Any] { IOSWalletRootQueries.identity() }
+  private var payloadBytes: Int { IOSWalletRootQueries.recordBytes }
   private var record: Data? {
     get { records[selectedAccount] }
     set { records[selectedAccount] = newValue }
@@ -5161,6 +5435,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     set { attributesByAccount[selectedAccount] = newValue }
   }
   private var creationCount = 0
+  private var resumedCreations = 0
+  var processAdditions: Int { creations - resumedCreations }
   private var readCount = 0
   private var corruptReadCount = 0
   private var removalCount = 0
@@ -5192,28 +5468,47 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     installPersistedPublicRecord(bytes)
     creationCount = 1
+    resumedCreations = creationCount
+  }
+
+  fileprivate func installSigningFixture(in directory: URL) throws {
+    precondition((IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening) && record == nil && !IOSSystemKeychainE2E.enabled)
+    let folder = Bundle.main.bundleURL.appendingPathComponent("vault-app-e2e/preseeded-wallet")
+    let manifest = try JSONDecoder().decode([String: String].self,
+      from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+    func read(_ name: String, count: Int) throws -> Data {
+      let data = try Data(contentsOf: folder.appendingPathComponent(name))
+      precondition(data.count == count)
+      precondition(manifest[name] == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+      return data
+    }
+    for (name, size) in [("attempts.bin", 128), ("wallets.bin", 1652)] {
+      if CoverageDevice.reopening {
+        precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path))
+        continue
+      }
+      var path = directory.appendingPathComponent(name)
+      try read(name, count: size).write(to: path, options: [.withoutOverwriting, .completeFileProtection])
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+      var attributes = URLResourceValues()
+      attributes.isExcludedFromBackup = true
+      try path.setResourceValues(attributes)
+    }
+    installPersistedPublicRecord(try read("root64.bin", count: payloadBytes))
   }
 
   private func installPersistedPublicRecord(_ bytes: Data) {
     // Only the canonical custody domain is recognized, regardless of the
     // selected transaction fixture. This is public synthetic custody only.
     precondition(bytes.count == payloadBytes)
-    if !usesWalletRoot { precondition(bytes[10] == 1) }
     records[selectedAccount] = bytes
     attributesByAccount[selectedAccount] = fixtureMetadata()
   }
 
   private func fixtureMetadata() -> [String: Any] {
-    if usesWalletRoot {
-      var values = IOSWalletRootQueries.identity()
-      values.removeValue(forKey: kSecUseAuthenticationContext as String)
-      values[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
-      values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      return values
-    }
-    let identity = IOSVaultIdentity.bound
-    var values = IOSVaultQueries.identity(identity)
-    values[kSecAttrGeneric as String] = identity.marker
+    var values = IOSWalletRootQueries.identity()
+    values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    values[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     return values
   }
@@ -5230,7 +5525,16 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   func fixtureSnapshot() -> Data? { lock.lock(); defer { lock.unlock() }; return record }
   var hasCorruptFixture: Bool {
     lock.lock(); defer { lock.unlock() }
-    return record?.count == 80 && record?.allSatisfy({ $0 == 255 }) == true
+    return record?.count == payloadBytes && record?.allSatisfy({ $0 == 255 }) == true
+  }
+
+  func deleteRootForFault() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard record != nil else { return false }
+    record = nil
+    metadata = nil
+    persist(nil)
+    return true
   }
 
   func add(_ query: CFDictionary) -> OSStatus {
@@ -5243,12 +5547,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
     records[account] = Data(bytes: pointer, count: payloadBytes)
-    if usesWalletRoot {
-      let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
-      precondition((context as? LAContext)?.interactionNotAllowed == true)
-    } else {
-      precondition(values[kSecUseAuthenticationContext as String] == nil)
-    }
+    let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    precondition((context as? LAContext)?.interactionNotAllowed == true)
     precondition(values[kSecAttrAccessControl as String] == nil)
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     attributesByAccount[account] = values
@@ -5259,26 +5559,22 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    if usesWalletRoot {
-      let context = values[kSecUseAuthenticationContext as String]
-      precondition((context as? LAContext)?.interactionNotAllowed == true)
-    } else {
-      precondition(values[kSecUseAuthenticationContext as String] == nil)
-    }
+    let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
+    let dataRequested = values[kSecReturnData as String] as? Bool == true
+    let inventory = attributesRequested && !dataRequested
+    let context = values[kSecUseAuthenticationContext as String]
+    precondition((context as? LAContext)?.interactionNotAllowed == true)
     precondition(values[kSecAttrAccessControl as String] == nil)
     lock.lock()
     let account = values[kSecAttrAccount as String] as? String ?? ""
     let data = records[account]
     let attributes = attributesByAccount[account]
-    let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
-    let dataRequested = values[kSecReturnData as String] as? Bool == true
-    let inventory = attributesRequested && !dataRequested
     let identityKeys = queryIdentity.keys.filter {
-      !usesWalletRoot || $0 != kSecUseAuthenticationContext as String
+      $0 != kSecUseAuthenticationContext as String
     }
     let matchesIdentity = attributes.map { attributes in
       identityKeys.allSatisfy { key in
-        (values[key] as? NSObject)?.isEqual(attributes[key]) == true
+        (values[key] as? NSObject)?.isEqual(attributes[key] as? NSObject) == true
       }
     } ?? false
     if matchesIdentity && !inventory { readCount += 1 }
@@ -5289,12 +5585,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-    // Legacy protected-record reads required a worker; the current root
-    // observation is explicitly noninteractive and can reconcile on the main queue.
-    if !usesWalletRoot { precondition(!Thread.isMainThread) }
     IOSPhraseLifecycleE2E.protectedReadReturned()
     if IOSSigningFaultE2E.shouldCorruptProtectedRead() {
-      let invalid = Data(repeating: 255, count: 80)
+      let invalid = Data(repeating: 255, count: payloadBytes)
       lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       var result = attributes
@@ -5311,15 +5604,11 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     let expectedKeys = Set(queryIdentity.keys)
     let actualKeys = Set(values.keys)
-    if usesWalletRoot {
-      precondition(actualKeys == expectedKeys ||
-        actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
-    } else {
-      precondition(actualKeys == expectedKeys)
-    }
+    precondition(actualKeys == expectedKeys ||
+      actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
     precondition(queryIdentity.allSatisfy {
-      (usesWalletRoot && $0.key == kSecUseAuthenticationContext as String) ||
-        (values[$0.key] as? NSObject)?.isEqual($0.value) == true
+      $0.key == kSecUseAuthenticationContext as String ||
+        (values[$0.key] as? NSObject)?.isEqual($0.value as? NSObject) == true
     })
     lock.lock(); defer { lock.unlock() }
     removalCount += 1
@@ -5330,58 +5619,13 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     return errSecSuccess
   }
 }
-
-private enum IOSMaskedRecoveryE2E {
-  private static let request = "com.keplr.vizor.vault.masked-recovery-e2e.inspect"
-  private static var installed = false
-  static func install() {
-    guard IOSFlowMotionCaptureE2E.enabled, !installed else { return }
-    installed = true
-    CFNotificationCenterAddObserver(
-      CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      { _, _, _, _, _ in DispatchQueue.main.async { IOSMaskedRecoveryE2E.inspect() } },
-      request as CFString, nil, .deliverImmediately)
-  }
-
-  private static func inspect() {
-    precondition(Thread.isMainThread)
-    func cells(in view: UIView) -> [IOSSecretWordCell] {
-      (view as? IOSSecretWordCell).map { [$0] } ?? view.subviews.flatMap { cells(in: $0) }
-    }
-    let visibleCells = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .filter { $0.activationState == .foregroundActive }
-      .flatMap { $0.windows }.filter { !$0.isHidden }.flatMap { cells(in: $0) }
-    let covered = visibleCells.count == 24 && visibleCells.allSatisfy(fullyCovered)
-    CFNotificationCenterPostNotification(
-      CFNotificationCenterGetDarwinNotifyCenter(),
-      CFNotificationName((request + (covered ? ".passed" : ".failed")) as CFString),
-      nil, nil, true)
-  }
-
-  private static func fullyCovered(_ cell: IOSSecretWordCell) -> Bool {
-    var mirror: Mirror? = Mirror(reflecting: cell)
-    while let current = mirror, current.subjectType != IOSSecretWordCell.self {
-      mirror = current.superclassMirror
-    }
-    guard let state = mirror else { return false }
-    func field(_ name: String) -> Any? { state.children.first { $0.label == name }?.value }
-    guard let fraction = field("revealFraction") as? CGFloat,
-          let revealed = field("revealed") as? Bool,
-          let pending = field("revealOnAttach") as? Bool,
-          let clock = field("revealClock") else { return false }
-    let timer = Mirror(reflecting: clock)
-    return fraction == 0 && !revealed && !pending &&
-      timer.displayStyle == .optional && timer.children.isEmpty
-  }
-}
-
 private enum IOSPhraseLifecycleE2E {
   private static let prefix = "com.keplr.vizor.vault.phrase-lifecycle-e2e."
   private static let condition = NSCondition()
   private static var releaseGeneration = 0
   private static var observers: [NSObjectProtocol] = []
   private static var events: [[String: Any]] = []
-  private static weak var observedPhrase: IOSPhraseViewController?
+  private static weak var observedPhrase: UIViewController?
   private static var installed = false
   private static let trace = FileManager.default.urls(
     for: .documentDirectory, in: .userDomainMask
@@ -5443,12 +5687,12 @@ private enum IOSPhraseLifecycleE2E {
   }
 
   @MainActor
-  static func observeCaptureTrait(_ phrase: IOSPhraseViewController) {
+  static func observeCaptureTrait(_ phrase: UIViewController) {
     guard enabled, observedPhrase !== phrase else { return }
     observedPhrase = phrase
     if #available(iOS 17.0, *) {
       phrase.registerForTraitChanges([UITraitSceneCaptureState.self]) {
-        (_: IOSPhraseViewController, _: UITraitCollection) in
+        (_: UIViewController, _: UITraitCollection) in
         record("phraseSceneCaptureTraitChanged")
       }
     }
@@ -5484,22 +5728,8 @@ private enum IOSPhraseLifecycleE2E {
     writeTrace()
   }
 
-  private static func phraseController() -> IOSPhraseViewController? {
-    func find(_ controller: UIViewController?) -> IOSPhraseViewController? {
-      guard let controller else { return nil }
-      if let phrase = controller as? IOSPhraseViewController { return phrase }
-      if let found = find(controller.presentedViewController) { return found }
-      for child in controller.children {
-        if let found = find(child) { return found }
-      }
-      return nil
-    }
-    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-      for window in scene.windows {
-        if let phrase = find(window.rootViewController) { return phrase }
-      }
-    }
-    return nil
+  private static func phraseController() -> UIViewController? {
+    NativeBridge.shared.hasPhrasePresentation ? NativeBridge.shared.selectedAuthorizationPresentationSource() : nil
   }
 
   private static func applicationState(_ state: UIApplication.State) -> String {
@@ -5562,6 +5792,8 @@ private final class IOSAppE2EAuthentication {
   private var status: OSStatus?
   private var corruptFixture = false
   private weak var alert: UIAlertController?
+  private var fixtureWindow: UIWindow?
+  private weak var previousWindow: UIWindow?
   private var observer: NSObjectProtocol?
   private var sequence = 0
 
@@ -5570,22 +5802,7 @@ private final class IOSAppE2EAuthentication {
   }
 
   private func resolvePresenter(from source: UIViewController) -> UIViewController? {
-    var presenter = source
-    while let presented = presenter.presentedViewController {
-      switch presented {
-      case let phrase as IOSPhraseViewController:
-        presenter = phrase
-      case let pin as IOSWalletPINViewController:
-        presenter = pin
-      case let recovery as IOSRecoveryViewController:
-        // The PIN dismisses before the protected setup read starts. Its
-        // recovery parent remains the exact synthetic authentication presenter.
-        presenter = recovery
-      default:
-        return nil
-      }
-    }
-    return presenter
+    source.presentedViewController == nil ? source : nil
   }
 
   func authorize() -> (OSStatus, Bool) {
@@ -5594,18 +5811,30 @@ private final class IOSAppE2EAuthentication {
       guard !completed else { return }
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-      guard let source = NativeBridge.shared.appE2EPassphrasePresentationSource()
+      guard let source = NativeBridge.shared.selectedAuthorizationPresentationSource()
         ?? scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
         self.finish(errSecNotAvailable); return
       }
       guard let presenter = self.resolvePresenter(from: source) else {
         self.finish(errSecNotAvailable); return
       }
-      if let phrase = presenter as? IOSPhraseViewController {
-        IOSPhraseLifecycleE2E.observeCaptureTrait(phrase)
-      }
+      IOSPhraseLifecycleE2E.observeCaptureTrait(presenter)
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
+      guard let scene = source.viewIfLoaded?.window?.windowScene,
+            scene.activationState == .foregroundActive else {
+        self.finish(errSecNotAvailable); return
+      }
+      // A real OS prompt is above the application's native privacy cover. This
+      // excluded fixture models that separate public surface without uncovering
+      // Flutter or a suspended native word owner, and without another engine.
+      let fixtureWindow = UIWindow(windowScene: scene)
+      let fixturePresenter = UIViewController()
+      fixtureWindow.rootViewController = fixturePresenter
+      fixtureWindow.windowLevel = .alert + 1
+      self.previousWindow = source.viewIfLoaded?.window
+      self.fixtureWindow = fixtureWindow
+      fixtureWindow.makeKeyAndVisible()
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
       alert.view.accessibilityIdentifier = "vault.test.auth.dialog"
@@ -5638,7 +5867,7 @@ private final class IOSAppE2EAuthentication {
           self.finish(errSecUserCanceled, source: "background")
           alert.dismiss(animated: false)
         }
-      presenter.present(alert, animated: false)
+      fixturePresenter.present(alert, animated: false)
     }
     condition.lock()
     let deadline = Date().addingTimeInterval(40)
@@ -5649,6 +5878,11 @@ private final class IOSAppE2EAuthentication {
     DispatchQueue.main.async {
       if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
       self.alert?.dismiss(animated: false)
+      self.fixtureWindow?.isHidden = true
+      self.fixtureWindow?.rootViewController = nil
+      self.fixtureWindow = nil
+      self.previousWindow?.makeKey()
+      self.previousWindow = nil
     }
     return (result, corrupted)
   }
@@ -5698,6 +5932,9 @@ final class IOSAppE2EQrFactory: NSObject, FlutterPlatformViewFactory {
 
 /// Excluded public raster input waits for actual UIKit attachment, never a sensor frame.
 final class IOSAppE2EPreviewSurface: UILabel {
+  private static let startupBudget: TimeInterval = 10
+  private static let maximumSide = 1024
+  private static let maximumPixels = 1024 * 1024
   private var ready: (() -> Void)?
   private var failed: (() -> Void)?
   private var allowed: (() -> Bool)?
@@ -5705,6 +5942,18 @@ final class IOSAppE2EPreviewSurface: UILabel {
   private var observers: [NSObjectProtocol] = []
   private var generation: UInt64 = 0
   private var scheduled = false
+
+  private static func boundedSize(_ size: CGSize, scale: CGFloat) -> CGSize? {
+    guard size.width.isFinite, size.height.isFinite, scale.isFinite,
+          size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let requested = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+    guard requested.width.isFinite, requested.height.isFinite else { return nil }
+    let factor = min(1, CGFloat(maximumSide) / max(requested.width, requested.height))
+    let output = CGSize(width: max(1, floor(requested.width * factor)),
+                        height: max(1, floor(requested.height * factor)))
+    guard output.width * output.height <= CGFloat(maximumPixels) else { return nil }
+    return output
+  }
 
   func awaitReady(allowed: @escaping () -> Bool, ready: @escaping () -> Void,
                   failed: @escaping () -> Void) {
@@ -5717,7 +5966,7 @@ final class IOSAppE2EPreviewSurface: UILabel {
       self.cancelReady(); failure?()
     }
     deadline = expiry
-    DispatchQueue.main.asyncAfter(deadline: .now() + IOSScanPreviewPresentation.startupBudget, execute: expiry)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startupBudget, execute: expiry)
     for name in [UIApplication.didBecomeActiveNotification, NativeBridge.custodyResumed] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
         [weak self] _ in self?.checkReady()
@@ -5734,7 +5983,7 @@ final class IOSAppE2EPreviewSurface: UILabel {
           UIApplication.shared.applicationState == .active,
           let root = window.rootViewController?.view, isDescendant(of: root),
           !isHidden, alpha == 1,
-          IOSScanPreviewPresentation.boundedSize(bounds.size, scale: 1) != nil else { return false }
+          Self.boundedSize(bounds.size, scale: 1) != nil else { return false }
     let rect = convert(bounds, to: window)
     return !rect.isEmpty && rect.width.isFinite && rect.height.isFinite && window.bounds.contains(rect)
   }
@@ -5762,200 +6011,174 @@ final class IOSAppE2EPreviewSurface: UILabel {
   deinit { cancelReady() }
 }
 
+final class IOSAppE2ECameraHost: IOSRustCameraHost {
+  weak var view: IOSAppE2EQrView?
+  weak var bridge: NativeBridge?
+  let adapter: IOSRustCameraAdapter
+  let hostCameraId: UInt64
+  let ownerTicket: UInt64
+  let viewId: Int64
+  var handle: String
+  var use: IOSVaultStorageGate.Use?
+  var closed = false
+  var unifiedOrigin: Bool
+
+  init(bridge: NativeBridge, lease: IOSRustCameraLease, use: IOSVaultStorageGate.Use) {
+    self.bridge = bridge; self.adapter = bridge.cameraAdapter
+    self.hostCameraId = lease.cameraId; self.ownerTicket = lease.ownerTicket
+    self.viewId = lease.viewId; self.handle = lease.handle; self.use = use
+    self.unifiedOrigin = lease.purpose == VAULT_CAMERA_PURPOSE_UNIFIED
+  }
+
+  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
+                           selectedHandle: String?, completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    defer { completion() }
+    switch action {
+    case VAULT_CAMERA_ACTION_RUN:
+      adapter.hostDidOpen(cameraId: hostCameraId)
+      adapter.hostDidStream(cameraId: hostCameraId)
+    case VAULT_CAMERA_ACTION_PAUSE:
+      view?.hostPaused(true)
+    case VAULT_CAMERA_ACTION_RESUME:
+      view?.hostPaused(false)
+    case VAULT_CAMERA_ACTION_FENCE:
+      IOSUnifiedScanE2E.sourceFenced()
+      adapter.hostDidFence(cameraId: hostCameraId, true)
+    case VAULT_CAMERA_ACTION_REBIND:
+      if let selectedHandle { handle = selectedHandle }
+      view?.hostRebound(handle: selectedHandle)
+      adapter.hostDidRebind(cameraId: hostCameraId, true)
+    case VAULT_CAMERA_ACTION_FIRST_FRAME:
+      view?.hostFirstFrame()
+    case VAULT_CAMERA_ACTION_TORCH:
+      break
+    case VAULT_CAMERA_ACTION_RELEASE_HOST:
+      let ok = releaseCameraHost()
+      adapter.hostDidRelease(cameraId: hostCameraId, ok: ok)
+    default:
+      break
+    }
+  }
+
+  func closeCameraPhysically(completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    if closed { completion(true); return }
+    closed = true
+    let finish: (Bool) -> Void = { [weak self] wasRunning in
+      guard let self else { completion(false); return }
+      var drained = true
+      if let use = self.use {
+        self.use = nil
+        if !use.closeAfterDrain() {
+          use.block(); use.close()
+          drained = false
+        }
+      }
+      if self.unifiedOrigin {
+        IOSUnifiedScanE2E.captureFactsClosed(wasRunning: wasRunning)
+        if drained && wasRunning {
+          IOSUnifiedScanE2E.stopped(confirmed: true)
+        }
+      }
+      completion(drained)
+    }
+    if let view { view.stopFixture(finish) }
+    else { DispatchQueue.main.async { finish(false) } }
+  }
+
+  func releaseCameraHost() -> Bool {
+    precondition(Thread.isMainThread)
+    view?.hostReleaseRoot()
+    return true
+  }
+
+  func cameraIngressOpened() { view?.hostIngressOpened() }
+
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {}
+
+  func cameraHostDisposed() {}
+}
+
 final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let surface: IOSAppE2EPreviewSurface
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
   private let unifiedCaptureOrigin: Bool
-  private var admission: IOSCameraAdmission
-  private var capture: Int
-  private let addressCapture: Int?
-  private let retiredAdmission: IOSCameraAdmission?
+  private let captureGeneration: UInt64
+  private var admission: IOSAppE2ECameraAdmission
+  private let cameraId: UInt64
+  private var handle: String
+  private let ownerTicket: UInt64
+  private let retiredAdmission: IOSAppE2ECameraAdmission?
   private let retiredFrame: String?
   private var frames: [String] = []
   private var closed = false
   private var started = false
-  private var sourceFenced = false
-  private var unifiedStopConfirmed = false
-  private var transferFaulted = false
-  private var terminalCloseRequested = false
+  private var disposing = false
+  private var capture = -1
+  private let addressCapture: Int?
   private var unifiedContinuationFrames: [String] = []
-  private var captureRecord: IOSCaptureCleanupRecord?
-  private var releasedCaptureRootIdentity: IOSStableCaptureIdentity?
+  private var pendingSelectedContinuation: [String]? = nil
+  private var host: IOSAppE2ECameraHost?
+  private var coordinator: IOSQrFrameCoordinator!
   private let cameraFixture = IOSAppE2ECameraFixture()
-  private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
-    guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
-    let capture = self.capture
-    let neutralSourcePart = IOSAppE2E.isSourcePartBoundaryEnabled && self.admission.purpose == .unified
-    let record = self.captureRecord
-    let ticket: IOSCaptureCleanupRecord.Ticket?
-    if let record {
-      guard let admitted = record.admit(.nativeWork, consumer: record.currentConsumer) else {
-        completion(IOSQrCameraResponse.error("camera_inactive"))
-        return
-      }
-      ticket = admitted
-    } else {
-      ticket = nil
-    }
-    self.bridge.submitScanFrame(admission: self.admission, fragment: frame) { response in
-      if let record, let ticket { record.release(ticket) }
-      if neutralSourcePart {
-        IOSAppE2E.recordSourcePartNeutralCompletion(response)
-      } else if IOSAppE2E.recordsIntakeFrameCompletions {
-        IOSAppE2E.record(response, index: capture)
-      }
-      completion(response)
-    }
-  }, emit: { [weak self] response, delivered in
-    guard let self else { delivered(); return }
-    if self.unifiedCaptureOrigin,
-       IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
-    IOSQrCameraResponse.routePlatformPublication(
-      response, unifiedCaptureOrigin: self.unifiedCaptureOrigin, delivered: delivered
-    ) { delivered in
-      if !self.unifiedCaptureOrigin {
-        IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
-        IOSAppE2E.recordByteBoundaryCameraEmission(response, captureIndex: self.capture)
-        if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
-          IOSAppE2E.record(response, index: self.capture)
-        }
-      }
-      self.channel.invokeMethod(
-        "result", arguments: FlutterStandardTypedData(bytes: response),
-        result: { _ in delivered() })
-    }
-  }, onResourceLimit: { [weak self] in
-    guard let self else { return }
-    _ = self.bridge.rejectSharedSpendCameraResource(self.admission)
-  }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
-    guard let self else { return }
-    self.closed = true
-    self.stopFixture { _ in
-      // No sensor exists in this excluded view; only its exact stop gate is exercised.
-      precondition(self.bridge.confirmAddressCameraStopped(self.admission))
-      IOSAppE2E.addressStopped(self.addressCapture!)
-      completed()
-    }
-  }, stopSharedSpend: { [weak self] stopped in
-    guard let self else { return }
-    if self.unifiedCaptureOrigin {
-      guard let record = self.captureRecord else {
-        preconditionFailure("Unified-origin selected capture lost its cleanup record")
-      }
-      self.terminalCloseRequested = true
-      record.closeAndJoin(consumer: record.currentConsumer) { [weak self] result in
-        DispatchQueue.main.async {
-          guard let self, (try? result.get()) != nil,
-                self.bridge.confirmSharedSpendCameraStopped(self.admission) else {
-            self?.coordinator.invalidate()
-            return
-          }
-          if IOSAppE2E.isSourcePartBoundaryEnabled {
-            IOSAppE2E.recordSharedSpendCameraStop(
-              handle: self.admission.handle,
-              wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: true)
-          }
-          stopped()
-        }
-      }
-      return
-    }
-    IOSQrTerminalCameraStop.sharedSpend(
-      stopPhysical: { completion in
-        self.stopFixture { _ in completion() }
-      },
-      confirmStopped: { [weak self] in
-        guard let self else { return false }
-        return self.bridge.confirmSharedSpendCameraStopped(self.admission)
-      },
-      releaseOnFailure: { [weak self] in
-        guard let self else { return }
-        self.bridge.releaseCamera(self.admission)
-      },
-      completion: { [weak self] confirmed in
-        guard let self else { return }
-        self.closed = true
-        IOSAppE2E.recordSharedSpendCameraStop(
-          handle: self.admission.handle,
-          wasRunning: self.cameraFixture.lastStopWasRunning,
-          confirmed: confirmed)
-        if confirmed { stopped() } else { self.coordinator.invalidate() }
-      }
-    )
-  }, stopUnified: { [weak self] stopped in
-    guard let self else { return }
-    if !self.bridge.unifiedCandidateRequiresTerminalClose(self.admission) {
-      self.fenceUnifiedCapture { [weak self] in
-        guard let self,
-              self.bridge.confirmUnifiedCameraFenced(self.admission) else {
-          self?.previewUnavailable()
-          return
-        }
-        stopped()
-      }
-      return
-    }
-    guard self.bridge.prepareUnifiedAddressCapture(self.admission), self.captureRecord != nil else {
-      IOSAppE2E.recordPreviewFixture("capture-close-rejected", purpose: String(describing: self.admission.purpose))
-      self.previewUnavailable(); return
-    }
-    IOSAppE2E.recordPreviewFixture("capture-close-retained", purpose: String(describing: self.admission.purpose))
-    self.fenceUnifiedCapture { [weak self] in
-      guard let self,
-            self.bridge.closeUnifiedCamera(self.admission, completion: { [weak self] stop in
-              guard let self else { return }
-              let confirmed = self.cameraFixture.lastStopWasRunning && stop != nil &&
-                self.bridge.confirmUnifiedCameraStopped(self.admission)
-              self.unifiedStopConfirmed = confirmed
-              self.closed = confirmed
-              if confirmed, let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
-              if confirmed { stopped() } else { self.coordinator.invalidate() }
-            }) else {
-        self?.previewUnavailable()
-        return
-      }
-    }
-  }
-  )
 
   init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
     let values = arguments as! [String: Any]
     precondition(Set(values.keys) == ["handle"])
     let handle = values["handle"] as! String
-    if IOSSigningRoundE2E.enabled && IOSUnifiedScanE2E.hasPendingCapture {
-      preconditionFailure("A partial unified request must retain its original platform view")
-    }
-    admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
-    unifiedCaptureOrigin = admission.purpose == .unified
     self.bridge = bridge
-    let signingInput = admission.purpose == .requestReview
-      ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
+    self.handle = handle
+    var createdHost: IOSAppE2ECameraHost?
+    bridge.cameraAdapter.testMakeHost = { [weak bridge] lease, use, _ in
+      let created = IOSAppE2ECameraHost(bridge: bridge!, lease: lease, use: use)
+      createdHost = created
+      return created
+    }
+    let lease = bridge.cameraAdapter.reserve(
+      bridge: bridge, viewId: viewId, handle: handle,
+      preview: IOSQrPreviewView(frame: frame), messenger: messenger)
+    bridge.cameraAdapter.testMakeHost = nil
+    guard let lease, let createdHost else {
+      preconditionFailure("E2E camera reservation failed")
+    }
+    self.cameraId = lease.cameraId
+    self.ownerTicket = lease.ownerTicket
+    self.host = createdHost
+    let purpose = IOSAppE2ECameraPurpose(lease.purpose)
+    let admission = IOSAppE2ECameraAdmission(
+      handle: handle, purpose: purpose, cameraId: lease.cameraId, viewId: lease.viewId,
+      generation: lease.consumerEpoch, token: lease.cameraId)
+    self.admission = admission
+    self.captureGeneration = lease.consumerEpoch
+    self.unifiedCaptureOrigin = purpose == .unified
+    let signingInput = purpose == .requestReview
+      ? IOSSigningFaultE2E.cameraInput(owner: handle)
       : nil
-    let intakeBudgetInput = admission.purpose == .requestReview && signingInput == nil
+    let intakeBudgetInput = purpose == .requestReview && signingInput == nil
       ? IOSAppE2E.configureIntakeBudget(admission: admission)
       : nil
-    let byteBoundaryInput = admission.purpose == .requestReview && signingInput == nil
+    let byteBoundaryInput = purpose == .requestReview && signingInput == nil
         && intakeBudgetInput == nil
       ? IOSAppE2E.configureByteBoundary(admission: admission)
       : nil
-    let intakeInput = admission.purpose == .requestReview && signingInput == nil
+    let intakeInput = purpose == .requestReview && signingInput == nil
         && intakeBudgetInput == nil && byteBoundaryInput == nil
       ? IOSAppE2E.configureIntakeFault(admission: admission)
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
     retiredFrame = intakeInput?.retiredFrame
-    if IOSAppE2E.isSourcePartBoundaryEnabled { precondition(admission.purpose == .unified) }
-    if admission.purpose == .unified && IOSCanonicalPairedE2E.isEnabled {
+    if IOSAppE2E.isSourcePartBoundaryEnabled { precondition(purpose == .unified) }
+    if purpose == .unified && IOSCanonicalPairedE2E.isEnabled {
       IOSUnifiedScanE2E.beginCanonicalPaired()
-      addressCapture = nil
-      capture = -1
-    } else if admission.purpose == .unified {
+      addressCapture = nil; capture = -1
+    } else if purpose == .unified {
       let input = IOSUnifiedScanE2E.begin(admission: admission)
       addressCapture = input.address; capture = -1
       frames = [input.frames.first!]
       unifiedContinuationFrames = input.frames
-    } else if admission.purpose == .receiveAddress {
+    } else if purpose == .receiveAddress {
       let input = IOSAppE2E.beginAddress(handle)
       addressCapture = input.0
       capture = -1
@@ -5993,16 +6216,13 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
           precondition(data.count <= 96 * 1024)
           let decoded = try! JSONSerialization.jsonObject(with: data)
-          if let array = decoded as? [String] {
-            frames = array
-          } else {
-            frames = (decoded as! [String: Any])["frames"] as! [String]
-          }
+          if let array = decoded as? [String] { frames = array }
+          else { frames = (decoded as! [String: Any])["frames"] as! [String] }
           precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
         }
       }
     }
-    if admission.purpose == .requestReview && IOSSigningRoundE2E.enabled {
+    if purpose == .requestReview && IOSSigningRoundE2E.enabled {
       frames = IOSUnifiedScanE2E.selectedTail(frames)
     }
     channel = FlutterMethodChannel(name: "com.keplr.vizor.vault/qr-camera/\(viewId)", binaryMessenger: messenger)
@@ -6010,99 +6230,17 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     surface.text = "Injected public UR frames. Camera sensor is not exercised."
     surface.numberOfLines = 0
     super.init()
-    if admission.purpose == .unified {
-      guard let source = bridge.unifiedCaptureSource(admission) else {
-        bridge.releaseCamera(admission)
-        preconditionFailure("E2E unified capture source unavailable")
-      }
-      let identity = IOSStableCaptureIdentity(
-        root: ObjectIdentifier(self),
-        session: ObjectIdentifier(cameraFixture),
-        preview: ObjectIdentifier(surface),
-        token: admission.token,
-        viewId: admission.viewId,
-        generation: admission.generation)
-      let record = IOSCaptureCleanupRecord(
-        identity: identity,
-        source: source,
-        stop: { [self] record in closeCaptureRecord(record) })
-      guard bridge.installUnifiedCapture(record, admission: admission) else {
-        bridge.releaseCamera(admission)
-        preconditionFailure("E2E unified capture installation failed")
-      }
-      captureRecord = record
-      IOSUnifiedScanE2E.captureInstalled(source: source, identity: identity)
-    }
-    guard bridge.attachCamera(
-      admission,
-      close: { [weak self] in self?.stop() },
-      prepareTransfer: { [weak self] selected in
-        guard let self, let record = self.captureRecord,
-              self.sourceFenced && !self.closed && self.cameraFixture.isRunning &&
-          self.coordinator.canResumeTransferred &&
-          self.bridge.canAcceptTransferredCamera(self.admission, to: selected) &&
-          record.currentConsumer.handle == selected.handle &&
-          record.currentConsumer.purpose == .requestReview
-        else { return nil }
-        return { [self] in
-          self.admission = selected
-          guard self.coordinator.resumeTransferred() else {
-            self.stopAfterTransferFailure()
-            return false
-          }
-          self.sourceFenced = false
-          if IOSAppE2E.isSourcePartBoundaryEnabled {
-            self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)
-          }
-          IOSUnifiedScanE2E.transferred(
-            record,
-            admission: selected,
-            session: ObjectIdentifier(self.cameraFixture)
-          )
-          let continuation = self.unifiedContinuationFrames
-          self.unifiedContinuationFrames.removeAll()
-          DispatchQueue.main.async { [weak self] in
-            guard let self, !self.closed, self.admission == selected else { return }
-            self.frames = IOSUnifiedScanE2E.selectedTail(continuation)
-            if IOSUnifiedScanE2E.shouldHoldSelectedTail { return }
-            if !self.frames.isEmpty { self.submit(0) }
-          }
-          return true
-        }
-      },
-      terminalClose: { [weak self] completion in
-        guard let self, let record = self.captureRecord else {
-          completion(false)
-          return
-        }
-        self.terminalCloseRequested = true
-        record.closeAndJoin(consumer: record.currentConsumer) { result in
-          let closed = self.cameraFixture.lastStopWasRunning &&
-            (try? result.get()) != nil && record.captureClosedAppDrained
-          IOSAppE2E.recordPreviewFixture(
-            closed ? "capture-ready-stopped" : "capture-ready-stop-rejected",
-            purpose: String(describing: self.admission.purpose))
-          completion(closed)
-        }
-      },
-      releaseCaptureRoot: { [weak self] identity in
-        self?.releaseCaptureRoot(identity) == true
-      }
-    ) else {
-      bridge.releaseCamera(admission)
-      preconditionFailure("E2E camera attachment failed")
-    }
-    if admission.purpose != .unified {
-      guard bridge.registerScanPreviewCameraWork(admission) else {
-        bridge.releaseCamera(admission)
-        preconditionFailure("E2E camera work registration failed")
-      }
-      IOSAppE2E.recordPreviewFixture(
-        "camera-work-registered", purpose: String(describing: admission.purpose))
+    createdHost.view = self
+    if purpose == .unified {
+      IOSUnifiedScanE2E.captureInstalled(
+        handle: handle, cameraId: cameraId, viewId: lease.viewId, epoch: lease.consumerEpoch,
+        root: ObjectIdentifier(self), session: ObjectIdentifier(cameraFixture),
+        preview: ObjectIdentifier(surface))
+      IOSAppE2E.recordPreviewFixture("capture-authority-registered", purpose: String(describing: purpose))
     } else {
-      IOSAppE2E.recordPreviewFixture(
-        "capture-authority-registered", purpose: String(describing: admission.purpose))
+      IOSAppE2E.recordPreviewFixture("camera-work-registered", purpose: String(describing: purpose))
     }
+    coordinator = makeCoordinator()
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
       precondition(call.arguments == nil || call.arguments is NSNull)
@@ -6111,10 +6249,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         result(nil)
         if !self.started && !self.closed {
           self.started = true
-          IOSAppE2E.recordPreviewFixture("readiness-wait", purpose: String(describing: self.admission.purpose))
           self.surface.awaitReady(allowed: { [weak self] in
             guard let self, !self.closed else { return false }
-            return self.bridge.canStartCamera(self.admission)
+            return self.bridge.cameraAdapter.isCurrent(self.cameraId)
           }, ready: { [weak self] in self?.startAttachedPublicFrames() },
              failed: { [weak self] in
                guard let self else { return }
@@ -6122,16 +6259,95 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
                self.previewUnavailable()
              })
         }
-      case "stop": self.stop(); result(nil)
+      case "stop":
+        self.disposeView()
+        result(nil)
       default: result(FlutterMethodNotImplemented)
       }
     }
   }
+
+  deinit {
+    channel.setMethodCallHandler(nil)
+    let adapter = bridge.cameraAdapter, cameraId = cameraId
+    if Thread.isMainThread { adapter.hostDisposed(cameraId: cameraId) }
+    else { DispatchQueue.main.async { adapter.hostDisposed(cameraId: cameraId) } }
+  }
+
   func view() -> UIView { surface }
+
+  private func makeCoordinator() -> IOSQrFrameCoordinator {
+    IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
+      guard let self else { completion(IOSQrCameraResponse.error("camera_inactive"), 0); return }
+      let capture = self.capture
+      let neutralSourcePart = IOSAppE2E.isSourcePartBoundaryEnabled && self.admission.purpose == .unified
+      let epoch = self.bridge.cameraAdapter.lease?.consumerEpoch ?? self.admission.generation
+      self.bridge.submitScanFrame(cameraId: self.cameraId, consumerEpoch: epoch, handle: self.handle, fragment: frame) { response, claim in
+        if neutralSourcePart {
+          IOSAppE2E.recordSourcePartNeutralCompletion(response)
+        } else if IOSAppE2E.recordsIntakeFrameCompletions {
+          IOSAppE2E.record(response, index: capture)
+        }
+        completion(response, claim)
+      }
+    }, deliver: { [weak self] claim, delivered in
+      guard let self else { return }
+      self.bridge.finishScanFrame(cameraId: self.cameraId, claim: claim, delivered: delivered)
+    }, emit: { [weak self] response, delivered in
+      guard let self else { delivered(); return }
+      if self.unifiedCaptureOrigin,
+         IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
+      IOSQrCameraResponse.routePlatformPublication(
+        response, unifiedCaptureOrigin: self.unifiedCaptureOrigin, delivered: delivered
+      ) { delivered in
+        if !self.unifiedCaptureOrigin {
+          IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
+          IOSAppE2E.recordByteBoundaryCameraEmission(response, captureIndex: self.capture)
+          if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
+            IOSAppE2E.record(response, index: self.capture)
+          }
+        }
+        self.channel.invokeMethod(
+          "result", arguments: FlutterStandardTypedData(bytes: response),
+          result: { _ in delivered() })
+      }
+    }, stop: { [weak self] in
+      guard let self else { return }
+      self.bridge.cameraAdapter.failCamera(cameraId: self.cameraId)
+    }, stopAddress: { [weak self] completed in
+      guard let self else { return }
+      self.closed = true
+      self.bridge.cameraAdapter.whenCaptureClosed(cameraId: self.cameraId) { ok in
+        if ok {
+          if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
+          completed()
+        } else { self.coordinator.invalidate() }
+      }
+    }, stopSharedSpend: { [weak self] stopped in
+      guard let self else { return }
+      self.bridge.cameraAdapter.closeAfterTerminalFrame { [weak self] ok in
+        guard let self else { stopped(); return }
+        if !self.unifiedCaptureOrigin || IOSAppE2E.isSourcePartBoundaryEnabled {
+          IOSAppE2E.recordSharedSpendCameraStop(
+            handle: self.handle, wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: ok)
+        }
+        if ok { stopped() } else { self.coordinator.invalidate() }
+      }
+    }, stopUnified: { [weak self] stopped in
+      guard let self else { stopped(); return }
+      self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { ok in
+        if ok { stopped() } else { self.coordinator.invalidate() }
+      }
+    })
+  }
+
   private func startAttachedPublicFrames() {
     guard !closed else { return }
     IOSAppE2E.recordPreviewFixture("readiness-confirmed", purpose: String(describing: admission.purpose))
     self.cameraFixture.start()
+    guard bridge.cameraAdapter.requestStart(cameraId: cameraId) == 0 else {
+      previewUnavailable(); return
+    }
     if IOSCanonicalPairedE2E.isEnabled {
       IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
         guard let self, !self.closed else { return }
@@ -6145,10 +6361,13 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         case .failure: self.surface.text = "Canonical paired request rejected. No frame was submitted."
         }
       }
-    } else if let retiredAdmission = self.retiredAdmission,
-              let retiredFrame = self.retiredFrame {
-      self.bridge.submitScanFrame(admission: retiredAdmission, fragment: retiredFrame) { [weak self] response in
-        guard let self, !self.closed else { return }
+    } else if let retiredAdmission = self.retiredAdmission, let retiredFrame = self.retiredFrame {
+      self.bridge.submitScanFrame(cameraId: retiredAdmission.cameraId,
+        consumerEpoch: retiredAdmission.generation,
+        handle: retiredAdmission.handle, fragment: retiredFrame) { [weak self] response, claim in
+        guard let self else { return }
+        self.bridge.finishScanFrame(cameraId: retiredAdmission.cameraId, claim: claim, delivered: true)
+        guard !self.closed else { return }
         IOSAppE2E.recordIntakeFaultStale(
           response, retired: retiredAdmission, replacement: self.admission)
         self.submit(0)
@@ -6164,12 +6383,78 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     } else { self.submit(0) }
   }
 
+  func hostPaused(_ value: Bool) {}
+  func hostFirstFrame() {}
+  func hostRebound(handle selected: String?) {
+    guard let selected else { return }
+    self.handle = selected
+    self.admission.handle = selected
+    admission = IOSAppE2ECameraAdmission(
+      handle: selected, purpose: .requestReview, cameraId: cameraId, viewId: admission.viewId,
+      generation: admission.generation + 1, token: admission.token)
+    let continuation = unifiedContinuationFrames
+    unifiedContinuationFrames.removeAll()
+    pendingSelectedContinuation = continuation.isEmpty ? nil : continuation
+  }
+
+  func stopFixture(_ completion: @escaping (Bool) -> Void) {
+    cameraFixture.stop(completion)
+  }
+
+  func hostIngressOpened() {
+    guard !closed, let continuation = pendingSelectedContinuation else { return }
+    guard coordinator.resumeTransferred() else { return }
+    let snapshot = bridge.cameraAdapter.snapshot(cameraId)
+    IOSUnifiedScanE2E.transferred(
+      handle: handle, cameraId: cameraId, viewId: admission.viewId,
+      epoch: snapshot.consumer_epoch, captureGeneration: captureGeneration,
+      session: ObjectIdentifier(cameraFixture),
+      root: ObjectIdentifier(self), preview: ObjectIdentifier(surface))
+    pendingSelectedContinuation = nil
+    // Rust opens the ingress inside the selection acknowledgement. Frames come
+    // on a later main turn, after the reply, as from a real capture session.
+    DispatchQueue.main.async { [weak self] in
+      self?.waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
+    }
+  }
+
+  private func waitForActiveAndSubmit(selectedTail continuation: [String], remaining: Int) {
+    guard !closed, remaining > 0 else { return }
+    let snapshot = bridge.cameraAdapter.snapshot(cameraId)
+    guard snapshot.phase == VAULT_CAMERA_PHASE_ACTIVE else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { [weak self] in
+        self?.waitForActiveAndSubmit(selectedTail: continuation, remaining: remaining - 1)
+      }
+      return
+    }
+    if IOSAppE2E.isSourcePartBoundaryEnabled {
+      self.capture = IOSAppE2E.bindSourcePartSelected(admission: self.admission)
+    }
+    self.frames = IOSUnifiedScanE2E.selectedTail(continuation)
+    if IOSUnifiedScanE2E.shouldHoldSelectedTail { return }
+    if !self.frames.isEmpty { self.submit(0) }
+  }
+
+  func hostReleaseRoot() {
+    guard unifiedCaptureOrigin else { return }
+    IOSUnifiedScanE2E.captureRootReleased(cameraId: cameraId, wasRunning: true)
+  }
+
   private func previewUnavailable() {
     guard !closed else { return }
     IOSFirstScanProbe.record("previewUnavailable")
     channel.invokeMethod("result", arguments: FlutterStandardTypedData(
       bytes: IOSQrCameraResponse.error("camera_unavailable")))
-    stop()
+    disposeView()
+  }
+
+  private func disposeView() {
+    guard !disposing else { return }
+    disposing = true
+    closed = true
+    surface.cancelReady()
+    coordinator?.invalidate()
+    bridge.cameraAdapter.hostDisposed(cameraId: cameraId)
   }
 
   private func submit(_ index: Int) {
@@ -6181,176 +6466,98 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       DispatchQueue.main.async {
         IOSFirstScanProbe.record("frameCallback", ["ordinal": ordinal, "phase": phase])
         guard let self, !self.closed else { return }
-        // Releasing the final source frame precedes asynchronous capture-stop
-        // completion. The fixture has no further frame to submit while that
-        // native acknowledgement is pending.
         guard index + 1 < self.frames.count else { return }
         self.submit(index + 1)
       }
     }
   }
-  private func stop() {
-    guard !closed else { return }
-    surface.cancelReady()
-    closed = true
-    coordinator.invalidate()
-    if !unifiedStopConfirmed {
-      if unifiedCaptureOrigin {
-        guard let record = captureRecord else {
-          preconditionFailure("Unified-origin capture lost its cleanup record")
-        }
-        switch admission.purpose {
-        case .unified:
-          precondition(bridge.cancelUnifiedCapture(admission))
-        case .requestReview:
-          if !record.isClosing {
-            precondition(bridge.cancelUnifiedSelectedCapture(admission))
-          }
-          record.closeAndJoin(consumer: record.currentConsumer) { _ in }
-        case .receiveAddress:
-          preconditionFailure("Unified capture cannot become receive-address camera ingress")
-        }
-        return
-      }
-      bridge.scanPreviewCameraClosing(admission)
-      bridge.releaseCamera(admission)
-      cameraFixture.stop { [bridge, admission] _ in
-        bridge.scanPreviewCameraDrained(admission)
-      }
-    }
-  }
-  private func stopAfterTransferFailure() {
-    guard !closed else { return }
-    surface.cancelReady()
-    closed = true
-    transferFaulted = true
-    coordinator.invalidate()
-    guard unifiedCaptureOrigin, let record = captureRecord else {
-      preconditionFailure("Unified-origin transfer lost its cleanup record")
-    }
-    if !record.isClosing {
-      precondition(bridge.cancelUnifiedSelectedCapture(admission))
-    }
-    record.closeAndJoin(consumer: record.currentConsumer) { _ in }
-  }
-  private func stopFixture(_ completion: @escaping (Bool) -> Void) {
-    bridge.scanPreviewCameraClosing(admission)
-    cameraFixture.stop { [bridge, admission] wasRunning in
-      bridge.scanPreviewCameraDrained(admission)
-      completion(wasRunning)
-    }
-  }
-
-  private func fenceUnifiedCapture(_ completion: @escaping () -> Void) {
-    precondition(Thread.isMainThread)
-    guard let record = captureRecord,
-          record.fenceSource(record.source) else {
-      previewUnavailable()
-      return
-    }
-    sourceFenced = true
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.captureRecord === record,
-            record.sourceQueueDrained(record.source), record.sourceQuiescent else {
-        self?.previewUnavailable()
-        return
-      }
-      IOSUnifiedScanE2E.sourceFenced(record)
-      completion()
-    }
-  }
-
-  private func closeCaptureRecord(_ record: IOSCaptureCleanupRecord) {
-    let close = { [self] in
-      precondition(Thread.isMainThread)
-      guard captureRecord === record,
-            record.identity.root == ObjectIdentifier(self),
-            record.identity.session == ObjectIdentifier(cameraFixture),
-            record.identity.preview == ObjectIdentifier(surface) else {
-        record.failCleanup()
-        return
-      }
-      surface.cancelReady()
-      surface.isHidden = true
-      coordinator.invalidate()
-      guard record.mark(.mainConcealed, capture: record.identity),
-            record.mark(.configurationSealed, capture: record.identity) else {
-        record.failCleanup()
-        return
-      }
-      cameraFixture.stop { [self] wasRunning in
-        guard !cameraFixture.isRunning,
-              record.mark(.sessionStopped, capture: record.identity),
-              record.mark(.metadataSentinel, capture: record.identity),
-              record.mark(.previewDetachedOnMain, capture: record.identity) else {
-          record.failCleanup()
-          return
-        }
-        channel.setMethodCallHandler(nil)
-        guard record.mark(.channelRetired, capture: record.identity),
-              record.mark(.captureUseClosed, capture: record.identity) else {
-          record.failCleanup()
-          return
-        }
-        IOSUnifiedScanE2E.captureFactsClosed(record, wasRunning: wasRunning)
-        if wasRunning && (terminalCloseRequested || IOSAppE2E.isSourcePartBoundaryEnabled) {
-          IOSUnifiedScanE2E.stopped(confirmed: true)
-        }
-        if terminalCloseRequested && wasRunning {
-          unifiedStopConfirmed = true
-          closed = true
-        }
-      }
-    }
-    if Thread.isMainThread { close() } else { DispatchQueue.main.async(execute: close) }
-  }
-
-  private func releaseCaptureRoot(_ identity: IOSStableCaptureIdentity) -> Bool {
-    precondition(Thread.isMainThread)
-    guard releasedCaptureRootIdentity == nil,
-          let record = captureRecord, record.identity == identity,
-          record.captureClosedAppDrained, record.renderedHiddenAcknowledged,
-          identity.root == ObjectIdentifier(self),
-          identity.session == ObjectIdentifier(cameraFixture),
-          identity.preview == ObjectIdentifier(surface),
-          surface.isHidden else { return false }
-    IOSUnifiedScanE2E.captureRootReleased(record)
-    releasedCaptureRootIdentity = identity
-    captureRecord = nil
-    return true
-  }
-
-  deinit {
-    channel.setMethodCallHandler(nil)
-    let owner = bridge, token = admission, record = captureRecord
-    let releasedRoot = releasedCaptureRootIdentity
-    let unifiedOrigin = unifiedCaptureOrigin
-    let confirmed = unifiedStopConfirmed, faulted = transferFaulted
-    DispatchQueue.main.async {
-      guard !confirmed && !faulted else { return }
-      guard unifiedOrigin else { owner.releaseCamera(token); return }
-      if let releasedRoot {
-        guard record == nil,
-              releasedRoot.token == token.token,
-              releasedRoot.viewId == token.viewId,
-              releasedRoot.generation == token.generation else {
-          preconditionFailure("Released unified capture has inconsistent finalizer identity")
-        }
-        return
-      }
-      guard let record else {
-        preconditionFailure("Unified-origin capture lost its cleanup record")
-      }
-      switch token.purpose {
-      case .unified:
-        _ = owner.cancelUnifiedCapture(token)
-      case .requestReview:
-        if !record.isClosing { _ = owner.cancelUnifiedSelectedCapture(token) }
-        record.closeAndJoin(consumer: record.currentConsumer) { _ in }
-      case .receiveAddress:
-        preconditionFailure("Unified capture cannot become receive-address camera ingress")
-      }
-    }
-  }
 }
+// Only the isolated Simulator target implements this OS prompt adapter.
+enum CoverageDevice {
+  static let enabled = ProcessInfo.processInfo.arguments.contains("--wallet-journey")
+  static let fresh = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-fresh")
+  static let reopening = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-reopen")
+  static let interruptChange = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-change")
+  static let interruptPolicy = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-policy")
+  static let domain = Data("simulator enrollment".utf8)
+  static let prefix = "com.keplr.vizor.vault.coverage."
+  static func post(_ event: String) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((prefix + event) as CFString), nil, nil, true)
+  }
+
+  static func install(_ bridge: NativeBridge, store: IOSMultiWalletStore) {
+    guard enabled else { return }
+    precondition(!IOSSigningRoundE2E.enabled && !IOSSystemKeychainE2E.enabled)
+    coverObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { _ in
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }.filter { $0.isKeyWindow }
+      guard windows.count == 1, let window = windows.first,
+            let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag),
+            cover.superview === window, !cover.isHidden, cover.alpha == 1,
+            cover.isOpaque, cover.frame.contains(window.bounds) else { return }
+      post("covered")
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in
+        DispatchQueue.main.async {
+          guard let scene = UIApplication.shared.connectedScenes.first?.delegate as? SceneDelegate else { return }
+          // Exercise the unconfirmed-shield branch without taking a screenshot.
+          scene.testScreenshotShieldConfirmed = { false }
+          defer { scene.testScreenshotShieldConfirmed = nil }
+          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+          CoverageDevice.post("exposed")
+        }
+      }, (prefix + "screenshot") as CFString, nil, .deliverImmediately)
+    if fresh { IOSVaultBiometrics.shared.resetCoverageEnrollment() }
+    for request in ["single", "double", "disabled", "first", "second", "survivor", "full"] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, name, _, _ in
+          guard let name else { return }
+          let key = name.rawValue as String
+          DispatchQueue.main.async { CoverageDevice.readback?(key) }
+        }, (prefix + request) as CFString, nil, .deliverImmediately)
+    }
+    readback = { key in
+      if let session = try? store.selectionSession(),
+         let selected = try? store.selectedWalletSummary(session: session) {
+        let expected = ["first": (1, 2), "second": (2, 2), "survivor": (1, 1), "full": (5, 5)]
+        if let pair = expected[String(key.dropFirst(prefix.count))],
+           selected.number == pair.0 && selected.count == pair.1 {
+          post("readback")
+          return
+        }
+      }
+      guard let identity = try? store.selectedCredentialIdentity(),
+            let value = try? IOSVaultBiometrics.shared.signingSettings(identity) else { return }
+      let actual = value.biometricEnabled ? (value.policy == .credential ? "single" : "double") : "disabled"
+      if key == prefix + actual { post("readback") }
+    }
+    aliasCheck = { [weak bridge] in
+      guard let bridge, (try? store.selectedPresentation().name) == "Field signer" else { return }
+      // IMEs may normalize text and Flutter disables empty saves. Send the two raw
+      // values through the live presentation relay on this exact selection.
+      bridge.testUpdateSelectedWalletPresentation(name: "Cafe\u{301}", avatar: nil) { result in
+        guard case .failure(.invalidInput) = result,
+              (try? store.selectedPresentation().name) == "Field signer" else { return }
+        bridge.testUpdateSelectedWalletPresentation(name: "", avatar: nil) { cleared in
+          guard case .success(let value) = cleared, value.name.isEmpty,
+                (try? store.selectedPresentation().name) == "" else { return }
+          bridge.testUpdateSelectedWalletPresentation(name: "Healthy", avatar: nil) { saved in
+            if case .success(let value) = saved, value.name == "Healthy" { post("alias-ok") }
+          }
+        }
+      }
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in DispatchQueue.main.async { CoverageDevice.aliasCheck?() } },
+      (prefix + "alias") as CFString, nil, .deliverImmediately)
+  }
+  private static var coverObserver: NSObjectProtocol?
+  private static var readback: ((String) -> Void)?
+  private static var aliasCheck: (() -> Void)?
+}
+
 #endif

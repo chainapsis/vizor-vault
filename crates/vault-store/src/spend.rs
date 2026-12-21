@@ -7,6 +7,8 @@ use vault_protocol::{ActionSignature, PoolId};
 #[cfg(test)]
 use vault_protocol::{RequestDigest, RequestId, ReviewHash, SigningResponse};
 
+#[cfg(test)]
+use crate::inline_key_slot::InlineKeySlot;
 use crate::transparent_inputs::sign_transparent_inputs_prepared;
 #[cfg(test)]
 use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
@@ -52,17 +54,15 @@ pub(crate) struct SignedSpend {
 }
 
 pub(crate) fn sign_revalidated_spend_prepared(
-    validated: ValidatedSpend,
+    mut validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<SignedSpend, SpendError> {
-    let sk = keys
-        .orchard_spending_key()
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let ask = SpendAuthorizingKey::from(&sk);
-    let mut pczt =
-        Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
-    pczt.resolve_fields()
-        .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
+    use vault_core::spend::RevalidatedTransaction;
+    let ask = keys.authorizing_key();
+    let pczt = match validated.take_revalidated_transaction()? {
+        RevalidatedTransaction::Legacy(pczt) => *pczt,
+        RevalidatedTransaction::V7(pczt) => return sign_v7_spend(validated, ask, *pczt),
+    };
     let transparent_signatures = match validated.transparent_context() {
         Some(context) => sign_transparent_inputs_prepared(
             validated.account_context().network(),
@@ -79,7 +79,7 @@ pub(crate) fn sign_revalidated_spend_prepared(
     finish_revalidated_spend(
         validated,
         pczt,
-        &ask,
+        ask,
         transparent_signatures,
         sapling_signatures,
     )
@@ -110,9 +110,11 @@ fn sign_revalidated_spend(
     validated: ValidatedSpend,
     seed: &[u8],
 ) -> Result<SignedSpend, SpendError> {
-    let sk = derive_matching_spending_key(validated.account_context(), seed)
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let ask = SpendAuthorizingKey::from(&sk);
+    let ask = {
+        let sk = derive_matching_spending_key(validated.account_context(), seed)
+            .map_err(|_| SpendError::SeedMismatch)?;
+        InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()))
+    };
     let mut pczt =
         Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
@@ -129,7 +131,79 @@ fn sign_revalidated_spend(
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
         None => Vec::new(),
     };
-    finish_revalidated_spend(validated, pczt, &ask, transparent_signatures, Vec::new())
+    finish_revalidated_spend(
+        validated,
+        pczt,
+        ask.as_ref(),
+        transparent_signatures,
+        Vec::new(),
+    )
+}
+
+/// Signs each required Ironwood action of a revalidated version 7 member over its own
+/// digest, and verifies every signature against the original request before any
+/// leaves. The caller proved each claimed own Quantum-Safe key beforehand.
+fn sign_v7_spend(
+    validated: ValidatedSpend,
+    ask: &SpendAuthorizingKey,
+    mut pczt: pczt::v3::Pczt,
+) -> Result<SignedSpend, SpendError> {
+    let mut bundle = pczt
+        .ironwood_bundle()
+        .map_err(|error| SpendError::Parse(format!("{error:?}")))?
+        .ok_or(SpendError::UnsupportedInputPool)?;
+    let mut signatures = Vec::with_capacity(validated.required_signatures().len());
+    for location in validated.required_signatures() {
+        if location.pool != ReviewPool::Ironwood {
+            return Err(SpendError::UnsupportedInputPool);
+        }
+        let index = location.action_index as usize;
+        let digest = pczt
+            .ironwood_sighash(index)
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        let action = bundle
+            .actions_mut()
+            .get_mut(index)
+            .ok_or(SpendError::MissingSignature {
+                pool: location.pool,
+                action_index: location.action_index,
+            })?;
+        action
+            .sign(
+                digest,
+                ask,
+                getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+            )
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        let signature: [u8; 64] = action
+            .spend()
+            .spend_auth_sig()
+            .as_ref()
+            .map(Into::into)
+            .ok_or(SpendError::MissingSignature {
+                pool: location.pool,
+                action_index: location.action_index,
+            })?;
+        // Upstream rechecks the signature against the original request's digest.
+        pczt.apply_ironwood_signature(index, signature)
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature: signature.into(),
+        });
+    }
+    Ok(SignedSpend {
+        #[cfg(test)]
+        request_id: *validated.request_id(),
+        #[cfg(test)]
+        account_commitment: validated.account_context().account_commitment(),
+        #[cfg(test)]
+        request_digest: *validated.request_digest(),
+        #[cfg(test)]
+        review_hash: *validated.review_hash(),
+        signatures,
+    })
 }
 
 fn finish_revalidated_spend(
@@ -150,7 +224,7 @@ fn finish_revalidated_spend(
     if sapling_signatures.len() != expected_sapling {
         return Err(SpendError::WrongRequestProfile);
     }
-    let signed = sign_shielded_actions(pczt, &other_required, ask)?;
+    let signed = sign_shielded_actions(pczt, validated.shielded_sighash(), &other_required, ask)?;
     let mut signatures = Vec::with_capacity(validated.review().required_signatures.len());
     for location in &validated.review().required_signatures {
         let signature = if location.pool == ReviewPool::Transparent {
@@ -164,7 +238,7 @@ fn finish_revalidated_spend(
             ActionSignature {
                 pool: PoolId::Transparent,
                 action_index: location.action_index,
-                signature: signature.signature,
+                signature: signature.signature.into(),
             }
         } else if location.pool == ReviewPool::Sapling {
             sapling_signatures
@@ -198,10 +272,14 @@ fn finish_revalidated_spend(
 /// Admission and fresh selected-account verification remain with the owner.
 pub(crate) fn sign_shielded_actions(
     pczt: Pczt,
+    reviewed_sighash: &[u8; 32],
     required: &[SignatureLocation],
     ask: &SpendAuthorizingKey,
 ) -> Result<Pczt, SpendError> {
     let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
+    if signer.shielded_sighash() != *reviewed_sighash {
+        return Err(SpendError::ReviewBinding);
+    }
     for location in required {
         match location.pool {
             ReviewPool::Orchard => signer
@@ -211,7 +289,7 @@ pub(crate) fn sign_shielded_actions(
                 .sign_ironwood(location.action_index as usize, ask)
                 .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
             ReviewPool::Transparent => {} // Signed and bound independently above.
-            ReviewPool::Sapling => {
+            ReviewPool::Sapling | ReviewPool::QuantumSafe => {
                 return Err(SpendError::UnsupportedInputPool);
             }
         }
@@ -237,14 +315,9 @@ pub(crate) fn shielded_action_signature(
             action_index: location.action_index,
         })?;
     Ok(ActionSignature {
-        pool: match location.pool {
-            ReviewPool::Orchard => PoolId::Orchard,
-            ReviewPool::Ironwood => PoolId::Ironwood,
-            ReviewPool::Transparent => PoolId::Transparent,
-            ReviewPool::Sapling => PoolId::Sapling,
-        },
+        pool: location.pool.into(),
         action_index: location.action_index,
-        signature,
+        signature: signature.into(),
     })
 }
 

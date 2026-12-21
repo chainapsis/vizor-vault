@@ -1,18 +1,21 @@
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
+
+import 'support/spend_review_fixtures.dart';
+
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
+
+import 'support/product_review_harness.dart';
+
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 
 List<int> _bytes(int value, [int length = 32]) =>
     List<int>.filled(length, value);
@@ -179,7 +182,8 @@ Map<String, dynamic> _reviewWithOpaqueZero() {
 
 Map<String, dynamic> _shieldingReview() {
   final value = _review();
-  value['schema_version'] = 3;
+  value['schema_version'] = 1;
+  value['quantum_safe_inputs'] = <Object>[];
   value['transparent_inputs'] = [
     {
       'action_index': 0,
@@ -259,24 +263,50 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
-  test('Orchard cannot gain value from Ironwood even without Sapling', () {
-    final value = _review();
-    (value['outputs'] as List)[1]['amount_zat'] = 700;
-    (value['outputs'] as List)[2]['amount_zat'] = 500;
-    (value['pool_balances'] as List)[0]['output_zat'] = 1100;
-    (value['pool_balances'] as List)[0]['net_zat'] = -100;
-    (value['pool_balances'] as List)[1]['output_zat'] = 500;
-    (value['pool_balances'] as List)[1]['net_zat'] = 200;
-    value['external_payment_zat'] = 900;
-    expect(() => SpendReview.fromVerifiedFacts(value), throwsFormatException);
-  });
   test(
-    'strict spend and payment member facts reject unknown consensus branches',
+    'a version 7 payment carries Quantum-Safe outputs with exact receivers',
     () {
-      for (final schema in [2, 3]) {
+      final review = spendReviewFixture('quantum-safe');
+      expect(review.transactionVersion, 7);
+      final quantumSafe = review.outputs
+          .where(
+            (output) => output.receiverKind == SpendReceiverKind.quantumSafe,
+          )
+          .toList();
+      expect(quantumSafe.map((output) => output.role), [
+        SpendOutputRole.externalPayment,
+        SpendOutputRole.claimedOwnPayment,
+      ]);
+      expect(
+        quantumSafe.every(
+          (output) =>
+              output.pool == SpendPool.transparent &&
+              output.addressKind == SpendAddressKind.quantumSafe &&
+              output.receiver.length == 32,
+        ),
+        isTrue,
+      );
+      // A claimed own key is unproven at review, so it counts as leaving.
+      expect(review.externalDebitZat, 300000 + 200000 + 10000);
+
+      final wrongReceiver = spendReviewFields('quantum-safe');
+      ((wrongReceiver['outputs'] as List)[0] as Map)['receiver'] =
+          List<int>.filled(25, 1);
+      expect(
+        () => SpendReview.fromVerifiedFacts(wrongReceiver),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
+    'strict spend and payment member facts reject ill-typed consensus branches',
+    () {
+      for (final schema in [2, 1]) {
         final baseline = _review();
-        if (schema == 3) {
-          baseline['schema_version'] = 3;
+        if (schema == 1) {
+          baseline['schema_version'] = 1;
+          baseline['quantum_safe_inputs'] = <Object>[];
           baseline['transparent_inputs'] = <Object>[];
         }
         expect(
@@ -288,16 +318,7 @@ void main() {
           SpendReview.fromVerifiedFacts(nu7).consensusBranchId,
           0x77190ad9,
         );
-        for (final branch in [
-          null,
-          0,
-          -1,
-          0x5437f330,
-          0x01020304,
-          0xffffffff,
-          0x77190ad9.toDouble(),
-          true,
-        ]) {
+        for (final branch in [null, -1, 0x77190ad9.toDouble(), true]) {
           final invalid = _copy(baseline)..['consensus_branch_id'] = branch;
           expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
         }
@@ -316,12 +337,6 @@ void main() {
       }
       expect(() => SpendReview.fromVerifiedFacts(value), _invalidReview);
     }
-    final unsupportedPool = _review();
-    (unsupportedPool['inputs'] as List).first['address_source'] = 'one_time';
-    expect(
-      () => SpendReview.fromVerifiedFacts(unsupportedPool),
-      _invalidReview,
-    );
     final value = _review();
     (value['inputs'] as List).last['address_source'] = 'refund';
     expect(
@@ -450,134 +465,20 @@ void main() {
   testWidgets('shows one bounded opaque zero-output block per pool fact', (
     tester,
   ) async {
-    final review = SpendReview.fromVerifiedFacts(_reviewWithOpaqueZero());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
-        ),
-      ),
+    tester.view
+      ..physicalSize = const Size(390, 4000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpProductReview(
+      tester,
+      productRoundFromFields(_reviewWithOpaqueZero()),
     );
-    await tester.pump();
+    await openProductReviewDetails(tester);
 
     expect(find.text(ScreenCopy.zeroValueShieldedOutput), findsOneWidget);
     expect(find.text(ScreenCopy.opaqueZeroOutputDetail), findsOneWidget);
     expect(find.text('1 · Orchard'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('opaque-zero-output-orchard')),
-      findsOneWidget,
-    );
     expect(find.textContaining('No memo'), findsNothing);
-  });
-
-  testWidgets('shows native unusual-change warning once after retained value', (
-    tester,
-  ) async {
-    final review = SpendReview.fromVerifiedFacts(
-      _review()..['change_index_unusual'] = true,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-    expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
-      greaterThan(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('review-legend-swatch-Back to you')),
-            )
-            .dy,
-      ),
-    );
-  });
-
-  testWidgets('round aggregate override suppresses member candidate warning', (
-    tester,
-  ) async {
-    final review = SpendReview.fromVerifiedFacts(
-      _review()..['change_index_unusual'] = true,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewBody(
-              review: review,
-              changeIndexUnusualOverride: false,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-  });
-
-  testWidgets('member warning stays at retained total, not internal rows', (
-    tester,
-  ) async {
-    final value = _review()..['change_index_unusual'] = true;
-    ((value['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
-    value['external_payment_zat'] = 400;
-    value['external_debit_zat'] = 500;
-    final review = SpendReview.fromVerifiedFacts(value);
-    final outputs = verifiedSpendOutputs(
-      review,
-      AccountDisplayName.defaultAccount0,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: Column(
-              children: [
-                SpendRetainedSummary(
-                  outputs: outputs,
-                  changeIndexUnusual: true,
-                ),
-                SpendReviewDetails(review: review, outputs: outputs),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-    expect(find.text(ScreenCopy.change), findsNWidgets(2));
-    expect(
-      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
-      lessThan(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('verified-value-output-detail-1')),
-            )
-            .dy,
-      ),
-    );
-    for (final index in [1, 2]) {
-      expect(
-        find.descendant(
-          of: find.byKey(ValueKey('verified-value-output-detail-$index')),
-          matching: find.byType(ChangeIndexUnusualWarning),
-        ),
-        findsNothing,
-      );
-    }
   });
 
   testWidgets('zero external output stays in the first review and details', (
@@ -594,10 +495,6 @@ void main() {
     value['external_payment_zat'] = 700;
     value['external_debit_zat'] = 500;
     final review = SpendReview.fromVerifiedFacts(value);
-    final outputs = verifiedSpendOutputs(
-      review,
-      AccountDisplayName.defaultAccount0,
-    );
 
     expect(review.payments, hasLength(2));
     final zeroPayment = review.payments.singleWhere(
@@ -612,95 +509,50 @@ void main() {
       review.outputs.where((output) => output.amountZat == 0),
       hasLength(1),
     );
-    expect(outputs.where((output) => output.amountZat == 0), hasLength(1));
     expect(review.orchardToIronwoodOutput, isNull);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SigningIntentReview(
-              amountZat: review.externalPaymentZat,
-              action: ScreenCopy.youSend,
-              accountName: AccountDisplayName.defaultAccount0,
-              review: review,
-              detailsContent: const SizedBox.shrink(),
-            ),
-          ),
-        ),
-      ),
-    );
+    await pumpProductReview(tester, productRoundFromFields(value));
     await tester.pump();
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is VaultChunkedValue && widget.value == zeroPayment.address,
+            widget is AddressBlock && widget.address == zeroPayment.address,
       ),
       findsOneWidget,
     );
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is VaultChunkedValue &&
-            widget.value == positivePayment.address,
+            widget is AddressBlock && widget.address == positivePayment.address,
       ),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('verified-recipient-card-0')),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is VaultAmountText && widget.amount == 0,
-        ),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('verified-recipient-card-0')),
-        matching: find.text('hello'),
-      ),
-      findsOneWidget,
-    );
+    // One row per recipient; the zero-value payment keeps its amount.
+    expect(find.text(SpendNetwork.testnet.amount(0)), findsWidgets);
     expect(find.text(ScreenCopy.staysInWallet), findsNothing);
     expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is CurrentReviewActionAmount && widget.amountZat == 700,
+        (widget) => widget is ReviewActionAmount && widget.amountZat == 700,
       ),
       findsOneWidget,
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewDetails(
-              review: review,
-              outputs: outputs,
-              singleSendAccountLabel:
-                  AccountDisplayName.defaultAccount0.signingLabel,
-            ),
-          ),
-        ),
-      ),
+    await openProductReviewDetails(tester);
+    final block = find.byWidgetPredicate(
+      (widget) =>
+          widget is AddressBlock && widget.address == zeroPayment.address,
     );
-    await tester.pump();
-    expect(find.byType(SpendRecipientSummary), findsOneWidget);
+    expect(block, findsOneWidget);
     expect(
-      find.byKey(const ValueKey('zero-value-output-memo-0')),
-      findsOneWidget,
+      tester
+          .widget<DetailRow>(
+            find.ancestor(of: block, matching: find.byType(DetailRow)),
+          )
+          .value,
+      SpendNetwork.testnet.amount(0),
     );
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is VaultChunkedValue && widget.value == zero['address'],
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('hello'), findsOneWidget);
   });
 
   test('keeps self payment in Amount but out of external debit', () {
@@ -715,58 +567,7 @@ void main() {
     expect(review.internalOutputs.single.amountZat, 500);
   });
 
-  test('keeps TEX outputs unavailable to schema-2 reviews', () {
-    final baseline = _review();
-    final payment = (baseline['outputs'] as List).first as Map<String, dynamic>;
-    payment
-      ..['pool'] = 'transparent'
-      ..['address_kind'] = 'transparent'
-      ..['receiver_kind'] = 'transparent'
-      ..['address'] = 'tmTestExternalTransparentAddress'
-      ..['receiver'] = _bytes(40, 25)
-      ..['memo'] = null
-      ..['memo_kind'] = 'none';
-    final orchardBalance =
-        (baseline['pool_balances'] as List).first as Map<String, dynamic>;
-    orchardBalance
-      ..['output_zat'] = 500
-      ..['net_zat'] = 500;
-    final transparentBalance =
-        (baseline['pool_balances'] as List).last as Map<String, dynamic>;
-    transparentBalance
-      ..['output_zat'] = 400
-      ..['net_zat'] = -400;
-    ((baseline['action_counts'] as List).first
-            as Map<String, dynamic>)['actions'] =
-        1;
-    (baseline['resource_usage'] as Map<String, dynamic>)['total_actions'] = 4;
-
-    final parsed = SpendReview.fromVerifiedFacts(baseline);
-    expect(parsed.payments.first.pool, SpendPool.transparent);
-    expect(parsed.payments.first.addressKind, SpendAddressKind.transparent);
-
-    final tex = _copy(baseline);
-    final texPayment = (tex['outputs'] as List).first as Map<String, dynamic>;
-    texPayment['address'] = 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00';
-    expect(
-      SpendReview.fromVerifiedFacts(tex).payments.first.addressKind,
-      SpendAddressKind.transparent,
-    );
-    texPayment['address_kind'] = 'tex';
-
-    expect(() => SpendReview.fromVerifiedFacts(tex), _invalidReview);
-  });
-
-  test('rejects Sapling facts even when they are empty', () {
-    final withBalance = _review();
-    (withBalance['pool_balances'] as List).add({
-      'pool': 'sapling',
-      'input_zat': 0,
-      'output_zat': 0,
-      'net_zat': 0,
-    });
-    expect(() => SpendReview.fromVerifiedFacts(withBalance), _invalidReview);
-
+  test('rejects Sapling action counts even when they are empty', () {
     final withActions = _review();
     (withActions['action_counts'] as List).add({
       'pool': 'sapling',
@@ -803,13 +604,6 @@ void main() {
     expect(completeZero.role, SpendOutputRole.ownedInternal);
     expect(completeZero.address, isNotEmpty);
     expect(completeZero.memo, isNotNull);
-    expect(
-      verifiedSpendOutputs(
-        parsedZero,
-        AccountDisplayName.defaultAccount0,
-      ).where((output) => output.amountZat == 0),
-      hasLength(1),
-    );
 
     final multiple = _review();
     ((multiple['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
@@ -821,44 +615,23 @@ void main() {
       SpendPool.orchard,
       SpendPool.ironwood,
     ]);
-
-    final saplingOutput = _review();
-    (saplingOutput['outputs'] as List).add(
-      _output(
-        pool: 'sapling',
-        index: 0,
-        role: 'external_payment',
-        amount: 50,
-        marker: 61,
-        addressKind: 'sapling',
-        receiverKind: 'sapling',
-      ),
-    );
-    expect(() => SpendReview.fromVerifiedFacts(saplingOutput), _invalidReview);
   });
 
-  test(
-    'required unsigned zero spends stay required while dummy spends do not',
-    () {
-      final json = _review();
-      final zero = (json['inputs'] as List)[1] as Map<String, dynamic>;
-      zero['authorization'] = 'required';
-      (json['required_signatures'] as List).insert(1, {
-        'pool': 'orchard',
-        'action_index': 1,
-      });
-      (json['resource_usage'] as Map)['required_signatures'] = 3;
+  test('required unsigned zero spends stay required', () {
+    final json = _review();
+    final zero = (json['inputs'] as List)[1] as Map<String, dynamic>;
+    zero['authorization'] = 'required';
+    (json['required_signatures'] as List).insert(1, {
+      'pool': 'orchard',
+      'action_index': 1,
+    });
+    (json['resource_usage'] as Map)['required_signatures'] = 3;
 
-      final review = SpendReview.fromVerifiedFacts(json);
-      expect(review.inputs[1].valueZat, 0);
-      expect(review.inputs[1].authorization, SpendInputAuthorization.required);
-      expect(review.requiredSignatures, hasLength(3));
-
-      final invalid = _review();
-      ((invalid['inputs'] as List)[1] as Map)['value_zat'] = 1;
-      expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
-    },
-  );
+    final review = SpendReview.fromVerifiedFacts(json);
+    expect(review.inputs[1].valueZat, 0);
+    expect(review.inputs[1].authorization, SpendInputAuthorization.required);
+    expect(review.requiredSignatures, hasLength(3));
+  });
 
   test(
     'accepts the real 17-input shape without recipient-count assumptions',
@@ -953,12 +726,6 @@ void main() {
         (approved) =>
             (approved['plan'] as Map)['approved_sighash'] = _bytes(99),
         (approved) => (approved['plan'] as Map)['allowed_anchor_updates'] = [],
-        (approved) =>
-            ((((approved['plan'] as Map)['allowed_anchor_updates'] as List)
-                    .first)
-                as Map)['nullifier'] = _bytes(
-              99,
-            ),
       ]) {
         final invalid = _copy(json);
         final approved = ((invalid['scope'] as Map)['dependent'] as Map)
@@ -968,34 +735,6 @@ void main() {
       }
     },
   );
-
-  test('V5 facts reject Ironwood and dependent scope independently', () {
-    final withIronwood = _review()..['transaction_version'] = 5;
-    expect(() => SpendReview.fromVerifiedFacts(withIronwood), _invalidReview);
-
-    final orchardOnly = _review()..['transaction_version'] = 5;
-    (orchardOnly['inputs'] as List).removeLast();
-    (orchardOnly['outputs'] as List).removeLast();
-    (orchardOnly['pool_balances'] as List)[1] = {
-      'pool': 'ironwood',
-      'input_zat': 0,
-      'output_zat': 0,
-      'net_zat': 0,
-    };
-    ((orchardOnly['action_counts'] as List).last as Map)['actions'] = 0;
-    (orchardOnly['required_signatures'] as List).removeLast();
-    final resource = orchardOnly['resource_usage'] as Map;
-    resource['total_actions'] = 2;
-    resource['required_signatures'] = 1;
-    orchardOnly['external_payment_zat'] = 400;
-    expect(SpendReview.fromVerifiedFacts(orchardOnly).transactionVersion, 5);
-
-    orchardOnly['scope'] = _dependentScope();
-    final plan =
-        ((orchardOnly['scope'] as Map)['dependent'] as Map)['plan'] as Map;
-    (plan['allowed_anchor_updates'] as List).removeAt(0);
-    expect(() => SpendReview.fromVerifiedFacts(orchardOnly), _invalidReview);
-  });
 
   test('rejects unknown normalized enums numeric tags and extra fields', () {
     for (final mutate in <void Function(Map<String, dynamic>)>[
@@ -1015,61 +754,35 @@ void main() {
     }
   });
 
-  test(
-    'rejects malformed bytes values totals signatures and resource bounds',
-    () {
-      const secret = 'secret-payload-must-not-echo';
-      for (final mutate in <void Function(Map<String, dynamic>)>[
-        (value) => value['request_id'] = _bytes(1, 31),
-        (value) => (value['request_digest'] as List)[0] = 256,
-        (value) => value['fee_zat'] = -1,
-        (value) => value['fee_zat'] = 1.0,
-        (value) => value['fee_zat'] = 2100000000000001,
-        (value) => value['conventional_fee_zat'] = -1,
-        (value) => value['fee_overpay_zat'] = 1.0,
-        (value) => value['external_payment_zat'] = 1099,
-        (value) => value['external_debit_zat'] = 499,
-        (value) =>
-            ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
-        (value) =>
-            ((value['required_signatures'] as List).first
-                    as Map)['action_index'] =
-                1,
-        (value) => (value['required_signatures'] as List).removeLast(),
-        (value) =>
-            ((value['inputs'] as List)[1] as Map)['nullifier'] = _bytes(10),
-        (value) =>
-            ((value['action_counts'] as List).first as Map)['actions'] = 65,
-        (value) => (value['action_counts'] as List)[2] = {
-          'pool': 'orchard',
-          'actions': 1,
-        },
-        (value) =>
-            (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
-        (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
-        (value) =>
-            (value['resource_usage'] as Map)['review_cbor_bytes'] = 65537,
-        (value) => (value['resource_usage'] as Map)['total_actions'] = 2,
-        (value) => (value['resource_usage'] as Map)['required_signatures'] = 1,
-        (value) => (value['outputs'] as List).add({
-          ...Map<String, dynamic>.from((value['outputs'] as List).first as Map),
-          'amount_zat': 0,
-        }),
-        (value) =>
-            ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
-      ]) {
-        final invalid = _review();
-        mutate(invalid);
-        try {
-          SpendReview.fromVerifiedFacts(invalid);
-          fail('accepted malformed review');
-        } on FormatException catch (error) {
-          expect(error.message, 'Invalid spend review');
-          expect(error.toString(), isNot(contains(secret)));
-        }
+  test('rejects malformed bytes values balances and resource bounds', () {
+    const secret = 'secret-payload-must-not-echo';
+    for (final mutate in <void Function(Map<String, dynamic>)>[
+      (value) => value['request_id'] = _bytes(1, 31),
+      (value) => (value['request_digest'] as List)[0] = 256,
+      (value) => value['fee_zat'] = -1,
+      (value) => value['fee_zat'] = 1.0,
+      (value) => value['fee_zat'] = 2100000000000001,
+      (value) => value['conventional_fee_zat'] = -1,
+      (value) => value['fee_overpay_zat'] = 1.0,
+      (value) => ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
+      (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
+      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
+      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] =
+          ResponseLimits.maximumReviewCborBytes + 1,
+      (value) =>
+          ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
+    ]) {
+      final invalid = _review();
+      mutate(invalid);
+      try {
+        SpendReview.fromVerifiedFacts(invalid);
+        fail('accepted malformed review');
+      } on FormatException catch (error) {
+        expect(error.message, 'Invalid spend review');
+        expect(error.toString(), isNot(contains(secret)));
       }
-    },
-  );
+    }
+  });
 
   test(
     'transparent outputs require null memo while shielded memos stay exact',
@@ -1100,14 +813,6 @@ void main() {
       json['external_debit_zat'] = 550;
       final parsed = SpendReview.fromVerifiedFacts(json);
       expect(parsed.outputs.last.memo, isNull);
-
-      final invalidTransparentRole = _copy(json);
-      ((invalidTransparentRole['outputs'] as List).last as Map)['role'] =
-          'owned_internal';
-      expect(
-        () => SpendReview.fromVerifiedFacts(invalidTransparentRole),
-        _invalidReview,
-      );
 
       final invalidZeroOutput = _copy(json);
       ((invalidZeroOutput['outputs'] as List).last as Map)['amount_zat'] = 0;

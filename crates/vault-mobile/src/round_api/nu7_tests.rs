@@ -38,7 +38,7 @@ fn product_begin() -> RoundScanHandle {
     // The public product ABI, including its supported-era admission capture.
     let result = crate::vault_custody_round_scan_begin();
     assert_eq!(result.status, VaultNativeStatus::Ok);
-    RoundScanHandle(result.scan.bytes)
+    RoundScanHandle(result.scan)
 }
 
 #[test]
@@ -64,8 +64,9 @@ fn sign_and_verify(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     let response = {
@@ -85,7 +86,7 @@ fn sign_and_verify(
             .unwrap()
     };
     let identity = selection.material.process_viewing_identity().unwrap();
-    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+    let prepared = vault_core::signing_round_verification::prepare_request(
         identity.signing_account(),
         SpendPolicy::provisional_exact(crate::selected_network(), branch),
         request,
@@ -93,7 +94,6 @@ fn sign_and_verify(
             64,
             4096,
             64,
-            8 * 1024 * 1024,
             8 * 1024 * 1024,
             64,
         )
@@ -106,7 +106,7 @@ fn sign_and_verify(
         .iter()
         .map(|s| s.pool)
         .collect();
-    assert_ne!(finished.response.handle, [0; HANDLE_BYTES]);
+    assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
     terminal_cancel(terminal).unwrap();
     pools
 }
@@ -153,19 +153,19 @@ fn nu7_impossible_expiry_is_a_distinct_terminal_error_before_review() {
         changed_global(fresh_pczt(), "expiry_height", activation - 1),
     ));
     let scan = product_begin();
-    intake_tests::feed(scan, &request);
-    let hidden = camera_stopped(scan).unwrap().hidden;
+    intake_tests::feed(&scan, &request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
     assert!(matches!(
-        acknowledge_hidden(hidden),
+        acknowledge_hidden(&hidden),
         Err(VaultNativeStatus::ConsensusBranchExpiry)
     ));
     assert!(matches!(
-        scan_status(scan),
+        scan_status(&scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
     // Failure grants no lease and drains enough to admit a fresh exchange.
     let again = product_begin();
-    cancel_intake(again).unwrap();
+    cancel_intake(&again).unwrap();
 }
 
 #[test]
@@ -182,30 +182,10 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
             u32::from(SupportedConsensusBranch::Nu6_3),
         ),
     );
-    let manifest = vault_protocol::logical_manifest::LogicalSigningManifest::new(
+    let mixed = SigningRoundRequest::new(
         vault_protocol::logical_manifest::LogicalOperationId::new([0x75; 32]),
         first.network,
         first.account_commitment,
-        vec![
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                0,
-                first.request_id,
-                first.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                1,
-                second.request_id,
-                second.request_digest,
-            ),
-        ],
-        vec![vault_protocol::logical_manifest::LogicalManifestRound::new(
-            0, 0, 2,
-        )],
-        vec![],
-    )
-    .unwrap();
-    let mixed = SigningRoundRequest::round_zero(
-        manifest,
         vec![
             vault_protocol::signing_round::SigningRoundRequestChild::new(0, first),
             vault_protocol::signing_round::SigningRoundRequestChild::new(1, second),
@@ -224,7 +204,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     ));
     assert!(matches!(
         admission.resolve(&unknown),
-        Err(VaultNativeStatus::InvalidInput)
+        Err(VaultNativeStatus::UnsupportedVersion)
     ));
     let other = match crate::selected_network() {
         vault_protocol::NetworkId::Mainnet => vault_protocol::NetworkId::Testnet,
@@ -237,7 +217,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     // The core exact-policy seam must also reject every mismatched member.
     let identity = selection.material.process_viewing_identity().unwrap();
     assert!(
-        vault_core::signing_round_verification::prepare_round_zero(
+        vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             SpendPolicy::provisional_exact(
                 crate::selected_network(),
@@ -248,7 +228,6 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
                 64,
                 4096,
                 64,
-                8 * 1024 * 1024,
                 8 * 1024 * 1024,
                 64
             )

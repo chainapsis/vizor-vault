@@ -1,23 +1,15 @@
 {
-  "arrow_down": [
-    "flutter"
-  ],
   "arrow_outward": [
     "flutter"
   ],
-  "arrow_right": [
-    "flutter"
-  ],
   "back": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "blocked": [
     "flutter"
   ],
   "check": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "chevron_down": [
     "flutter"
@@ -26,22 +18,16 @@
     "flutter"
   ],
   "chevron_right": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "clock": [
     "flutter"
   ],
   "close": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "document": [
     "flutter"
-  ],
-  "eye": [
-    "flutter",
-    "native"
   ],
   "flashlight": [
     "flutter"
@@ -52,21 +38,11 @@
   "globe": [
     "flutter"
   ],
-  "hourglass": [
-    "flutter"
-  ],
   "info": [
     "flutter"
   ],
-  "key": [
-    "flutter"
-  ],
-  "list": [
-    "flutter"
-  ],
   "lock": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "pause": [
     "flutter"
@@ -75,6 +51,9 @@
     "flutter"
   ],
   "play": [
+    "flutter"
+  ],
+  "pool_quantum_safe": [
     "flutter"
   ],
   "pool_shield": [
@@ -93,8 +72,7 @@
     "flutter"
   ],
   "shield": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "shield_alert": [
     "flutter"
@@ -108,14 +86,10 @@
   "timer_off": [
     "flutter"
   ],
-  "vote": [
-    "flutter"
-  ],
   "wallet": [
     "flutter"
   ],
   "warning": [
-    "flutter",
-    "native"
+    "flutter"
   ]
 }

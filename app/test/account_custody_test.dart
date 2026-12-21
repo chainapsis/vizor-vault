@@ -1,5 +1,7 @@
+import 'support/receive_address_fixture.dart';
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:async';
 
@@ -25,11 +27,11 @@ void main() {
   late RecordingAccountService account;
   late AppController app;
   var disposed = false;
-  var accountTime = Duration.zero;
+
   Completer<void>? hiddenFrame;
   setUp(() {
     disposed = false;
-    accountTime = Duration.zero;
+
     hiddenFrame = null;
     signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
@@ -37,18 +39,14 @@ void main() {
       profile: RecoveryProfile.androidStrongBox.wireId,
     );
     account = RecordingAccountService();
-    account.onReveal = () async => AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    account.onReveal = () async => AccountDisplay.fromNative(fixture());
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: RecordingAddressService(),
       vaultService: vault,
       accountService: account,
       waitForHiddenFrame: () => hiddenFrame?.future ?? Future<void>.value(),
-      accountNow: () => accountTime,
     );
   });
   tearDown(() async {
@@ -64,6 +62,20 @@ void main() {
     await app.refreshInventory();
     app.openAccountReveal();
     app.acknowledgeAccount(true);
+  }
+
+  for (final code in [
+    'vault_unavailable',
+    'vault_context_changed',
+    'vault_screen_capture_active',
+  ]) {
+    test('transient account refusal stays retryable: $code', () async {
+      account.onReveal = () => Future.error(NativeFailure(code));
+      await open();
+      await app.revealAccount();
+      expect(app.accountMessage, AppMessage.accountRevealActive);
+      expect(app.accountDisplay, isNull);
+    });
   }
 
   for (final code in ['vault_cancelled', 'vault_denied']) {
@@ -88,7 +100,7 @@ void main() {
           expect(app.accountBusy, isFalse);
           expect(
             app.accountMessage,
-            diagnosed ? AppMessage.accountRevealStorage : null,
+            diagnosed ? AppMessage.accountRevealActive : null,
           );
           expect(app.hasViewingContext, isTrue);
         },
@@ -158,6 +170,19 @@ void main() {
           summaryMethods.add(call.method);
           return {'version': 2, 'number': 1, 'count': 1};
         }
+        if (call.method == 'selectedWalletDisplayIdentity') {
+          summaryMethods.add(call.method);
+          expect(call.arguments, {
+            'version': 2,
+            'session': '0100000000000000',
+            'viewingGeneration': vault.sessions.current!.context.generation,
+          });
+          return DisplayProjectionFixture(
+            shortId: 'A3B6 9B12',
+            avatar: 6,
+            name: 'Calm Owl',
+          ).wire;
+        }
         if (call.method == 'vaultAvatarRead') {
           expect(call.arguments, {'version': 1});
           return {
@@ -207,8 +232,11 @@ void main() {
       expect(vault.authenticatedInspections, protectedReads);
       expect(summaryMethods, [
         'walletSelectionSession',
+        'selectedWalletDisplayIdentity',
+        'walletSelectionSession',
         'selectedWalletSummary',
       ]);
+      expect(app.walletDisplayIdentity?.shortId, 'A3B6 9B12');
       expect(methods, [
         'oneTimeAddressVerificationRead',
         'oneTimeAddressVerificationSet',
@@ -235,6 +263,70 @@ void main() {
     await app.revealAccount();
     expect(account.reveals, hasLength(2));
   });
+
+  test(
+    'closing during rotation cancels once and prevents a replacement',
+    () async {
+      await app.refreshInventory();
+      final address = AccountDisplay.fromReceiveAddress({
+        'ok': true,
+        'kind': 'receiveAddress',
+        'quantumSafe': quantumSafeHalfFixture(),
+        'network': kSignerNetwork,
+        'address':
+            '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
+        'frame': {'size': 21, 'modules': '1' * 441},
+      });
+      account.onReceiveAddressReveal = () async => address;
+      app.openReceiveAddress();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.accountDisplay, same(address));
+      final id = account.receiveAddressReveals.single;
+      expect(app.accountDisplayId, id);
+
+      hiddenFrame = Completer<void>();
+      final rotating = app.rotateReceiveAddress();
+      expect(address.isClosed, isTrue);
+      expect(app.accountDisplayId, isNull);
+      final closing = app.closeAccountReveal();
+      expect(app.closeAccountReveal(), same(closing));
+      expect(account.cancellations, isEmpty);
+
+      hiddenFrame!.complete();
+      await Future.wait([rotating, closing]);
+      expect(account.cancellations, [id]);
+      expect(account.receiveAddressReveals, [id]);
+      expect(app.accountDisplay, isNull);
+      expect(app.accountBusy, isFalse);
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
+  test(
+    'a stale presentation cannot acknowledge a replacement account QR',
+    () async {
+      await open();
+      await app.revealAccount();
+      final first = app.accountDisplay!;
+      final firstId = app.accountDisplayId!;
+      await app.closeAccountReveal();
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      app.connectionIntroductionPending = true;
+      await app.revealAccount();
+      final current = app.accountDisplay!;
+      final currentId = app.accountDisplayId!;
+      expect(currentId, isNot(firstId));
+
+      app.accountPresentationShown(firstId, current);
+      app.accountPresentationShown(currentId, first);
+      expect(app.connectionIntroductionPending, isTrue);
+      app.accountPresentationShown(currentId, current);
+      expect(app.connectionIntroductionPending, isFalse);
+      await app.closeAccountReveal();
+      expect(account.cancellations, [firstId, currentId]);
+    },
+  );
 
   test('hide erases modules before frame acknowledgement and exact native cancellation', () async {
     await open();
@@ -263,16 +355,10 @@ void main() {
       await app.closeAccountReveal();
       app.openAccountReveal();
       app.acknowledgeAccount(true);
-      account.onReveal = () async => AccountDisplay.fromNative(
-        fixture(),
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      account.onReveal = () async => AccountDisplay.fromNative(fixture());
       await app.revealAccount();
       final replacement = app.accountDisplay;
-      final stale = AccountDisplay.fromNative(
-        fixture(),
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final stale = AccountDisplay.fromNative(fixture());
       old.complete(stale);
       await first;
       expect(stale.isClosed, isTrue);
@@ -321,10 +407,7 @@ void main() {
       final pending = app.revealAccount();
       await Future<void>.delayed(Duration.zero);
       app.setActive(false);
-      final late = AccountDisplay.fromNative(
-        fixture(),
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final late = AccountDisplay.fromNative(fixture());
       result.complete(late);
       await Future<void>.delayed(Duration.zero);
       expect(app.accountDisplay, isNull);
@@ -390,8 +473,8 @@ void main() {
       final pending = app.revealAccount();
       await tester.pump();
       await tester.pump(const Duration(seconds: 121));
-      // Native owns the captured timer before the completed display reply.
-      // Untimed and timed admissions cannot be guessed from a Dart timer.
+      // Native owns the protected-work deadline before the display reply.
+      // Dart consumes the native refusal instead of inferring a display timer.
       response.completeError(const NativeFailure('vault_expired'));
       await pending;
       expect(AppCopy.optional(app.accountMessage), contains('expired'));
@@ -407,10 +490,7 @@ void main() {
     final pending = app.revealAccount();
     await Future<void>.delayed(Duration.zero);
     app.setActive(false);
-    final display = AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    final display = AccountDisplay.fromNative(fixture());
     result.complete(display);
     await Future<void>.delayed(Duration.zero);
     expect(app.accountDisplay, isNull);
@@ -422,35 +502,35 @@ void main() {
     expect(account.cancellations, isEmpty);
   });
 
-  test('resume before an overdue timer cannot publish an expired QR', () async {
-    await open();
-    final result = Completer<AccountDisplay>();
-    account.onReveal = () => result.future;
-    var published = false;
-    app.addListener(() {
-      if (app.accountDisplay != null) published = true;
-    });
-    final pending = app.revealAccount();
-    await Future<void>.delayed(Duration.zero);
-    app.setActive(false);
-    final display = AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
-    result.complete(display);
-    await Future<void>.delayed(Duration.zero);
-    expect(display.isClosed, isFalse);
+  test(
+    'covered account disclosure publishes on resume and closes on exit',
+    () async {
+      await open();
+      final result = Completer<AccountDisplay>();
+      account.onReveal = () => result.future;
+      var published = false;
+      app.addListener(() {
+        if (app.accountDisplay != null) published = true;
+      });
+      final pending = app.revealAccount();
+      await Future<void>.delayed(Duration.zero);
+      app.setActive(false);
+      final display = AccountDisplay.fromNative(fixture());
+      result.complete(display);
+      await Future<void>.delayed(Duration.zero);
+      expect(display.isClosed, isFalse);
 
-    // Advance only the monotonic observation, leaving the Timer undelivered.
-    accountTime = const Duration(seconds: 121);
-    app.setActive(true);
-    await pending;
-    expect(published, isFalse);
-    expect(app.accountDisplay, isNull);
-    expect(display.isClosed, isTrue);
-    expect(account.cancellations, account.reveals);
-    expect(AppCopy.optional(app.accountMessage), contains('expired'));
-    expect(app.accountAcknowledged, isFalse);
-    expect(app.accountBusy, isFalse);
-  });
+      app.setActive(true);
+      await pending;
+      expect(published, isTrue);
+      expect(app.accountDisplay, same(display));
+      expect(display.isClosed, isFalse);
+      expect(account.cancellations, isEmpty);
+      await app.closeAccountReveal();
+      expect(display.isClosed, isTrue);
+      expect(account.cancellations, account.reveals);
+      expect(app.accountAcknowledged, isFalse);
+      expect(app.accountBusy, isFalse);
+    },
+  );
 }

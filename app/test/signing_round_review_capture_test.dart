@@ -12,11 +12,10 @@ import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultChunkedValue;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
@@ -161,17 +160,34 @@ void main() {
               theme: buildAppTheme(Brightness.light),
               darkTheme: buildAppTheme(Brightness.dark),
               themeMode: ThemeMode.system,
-              home: SharedRequestScreen(
-                controller: controller,
-                accountName: AccountDisplayName.defaultAccount0,
-                walletName: 'Vault 1',
-                presentationService: _PresentationEffects(),
-                onExit: () async {},
+              home: VaultIdentityScope(
+                name: 'Selected vault',
+                shortId: scenario == 'voting' ? 'A3B6 9B12' : null,
+                child: SharedRequestScreen(
+                  controller: controller,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  walletName: 'Wrong fallback',
+                  presentationService: _PresentationEffects(),
+                  onExit: () async {},
+                ),
               ),
             ),
           ),
         );
         await tester.pump();
+        final link = find.byType(DetailsLink);
+        final details = tester.widget<DetailsLink>(link);
+        expect(
+          details.label,
+          scenario == 'voting'
+              ? ScreenCopy.delegationDetails
+              : ScreenCopy.transactionDetails,
+        );
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          scenario == 'voting' ? findsNothing : findsOneWidget,
+        );
+        expect(tester.getSize(link).height, greaterThanOrEqualTo(44));
         if (scenario == 'voting') {
           expect(find.text('Signing with'), findsNothing);
           final account = tester.widget<DetailRow>(
@@ -179,7 +195,47 @@ void main() {
               (widget) => widget is DetailRow && widget.label == 'Account',
             ),
           );
-          expect(account.value, 'Vault 1');
+          final accountContent = find.byWidget(account.valueContent!);
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('Wrong fallback'),
+            ),
+            findsNothing,
+          );
+          final name = tester.widget<Text>(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('Selected vault'),
+            ),
+          );
+          final networkText = tester.widget<Text>(
+            find.text(ScreenCopy.zcashTestnet),
+          );
+          expect(name.style, networkText.style);
+          expect(account.crossAxisAlignment, WrapCrossAlignment.center);
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('Selected vault'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('A3B6 9B12'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.byType(VaultIdentityValue),
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Hidden vault'), findsNothing);
           final network = tester.widget<DetailRow>(
             find.byWidgetPredicate(
               (widget) => widget is DetailRow && widget.label == 'Network',
@@ -193,14 +249,14 @@ void main() {
 
         if (scenario == 'shielding') {
           expect(find.text('Shield funds'), findsOneWidget);
-          expect(find.text('Transparent'), findsOneWidget);
-          expect(find.text('Shielded'), findsOneWidget);
+          expect(find.text('Mixed'), findsOneWidget);
+          expect(find.text('Ironwood'), findsOneWidget);
           expect(
             find.byKey(const ValueKey('review-pool-direction')),
             findsOneWidget,
           );
-          expect(find.text('Vault 1'), findsOneWidget);
-          expect(find.text('Pools, inputs, outputs, expiry'), findsOneWidget);
+          expect(find.text('Selected vault'), findsOneWidget);
+          expect(find.text('Wrong fallback'), findsNothing);
         }
         await captureDesignSurface(
           tester,
@@ -269,28 +325,29 @@ void main() {
             await tester.tap(row);
             await tester.pumpAndSettle();
             final address = vaultControl(
-              VaultSemanticIds.reviewOutputAddress(index),
+              VaultSemanticIds.reviewOutputAddress(0),
             );
             expect(address, findsOneWidget);
-            final full = tester.widget<VaultChunkedValue>(
+            final full = tester.widget<Text>(
               find.descendant(
                 of: address,
-                matching: find.byType(VaultChunkedValue),
+                matching: find.text(expected.address),
               ),
             );
-            expect(full.value, expected.address);
             expect(full.style?.fontSize, 17);
             expect(
               find.text('Transaction ${index + 1} of 2').hitTestable(),
               findsOneWidget,
             );
-            expect(find.text(ScreenCopy.to).hitTestable(), findsOneWidget);
             final amount = find.byType(AmountHero);
             expect(amount.hitTestable(), findsOneWidget);
             expect(
               tester.widget<AmountHero>(amount).amount,
               formatReviewZecAmount(expected.amountZat),
             );
+            await tester.ensureVisible(find.text(ScreenCopy.to));
+            await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.to).hitTestable(), findsOneWidget);
             expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
             final memo = find.byWidgetPredicate(
               (widget) =>

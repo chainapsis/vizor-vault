@@ -3,11 +3,15 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import subprocess
 import tempfile
 import unittest
+import sys
+from unittest import mock
+import json
 
 
 class JavaPrerequisiteTests(unittest.TestCase):
@@ -18,6 +22,13 @@ class JavaPrerequisiteTests(unittest.TestCase):
         (self.root / "scripts").mkdir()
         (self.root / "app").mkdir()
         shutil.copyfile(Path(__file__).with_name("verify.sh"), self.root / "scripts/verify.sh")
+        for name in ("required-checks.py", "required-checks.json"):
+            shutil.copyfile(Path(__file__).with_name(name), self.root / "scripts" / name)
+        (self.root / ".gitignore").write_text("artifacts/\nbuild-started\n")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture"], cwd=self.root, check=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.marker = self.root / "build-started"
@@ -26,13 +37,19 @@ class JavaPrerequisiteTests(unittest.TestCase):
             "PATH": f"{self.bin}{os.pathsep}{os.defpath}",
             "VAULT_JAVA_TEST_MARKER": str(self.marker),
         }
-        for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"):
+        for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "VAULT_REQUIRED_CHECK_RUN",
+                     "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE"):
             self.env.pop(name, None)
         for name in ("fvm", "python3"):
             self.executable(
                 self.bin / name,
                 '#!/bin/sh\nprintf started > "$VAULT_JAVA_TEST_MARKER"\nexit 42\n',
             )
+        # Reporting is setup, not build work. Let its real CLI run so an early
+        # JDK rejection also has FAILED/NOT_RUN evidence.
+        self.executable(self.bin / "python3", '#!/bin/sh\ncase "$*" in\n'
+                        '*scripts/required-checks.py*) exec ' + shlex.quote(sys.executable) + ' "$@" ;;\n'
+                        '*) printf started > "$VAULT_JAVA_TEST_MARKER"; exit 42 ;;\nesac\n')
 
     @staticmethod
     def executable(path, text):
@@ -59,6 +76,32 @@ class JavaPrerequisiteTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True, check=False,
         )
 
+    def test_e2e_rejects_an_old_jdk_before_build_work(self):
+        self.java("17")
+        result = self.run_lane("android-e2e")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("JDK 21", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_outer_required_check_environment_is_not_inherited(self):
+        outer = self.root / "artifacts/outer-run"
+        outer.mkdir(parents=True)
+        (outer / "run.json").write_text(json.dumps({"root": "/another-checkout", "source": {}}))
+        names = {"VAULT_REQUIRED_CHECK_RUN": str(outer),
+                 "VAULT_REQUIRED_CHECK_BASE": "outer-only-base",
+                 "VAULT_REQUIRED_CHECK_BASELINE": str(outer / "baseline.json")}
+        with mock.patch.dict(os.environ, names):
+            fixture = JavaPrerequisiteTests()
+            fixture.setUp()
+        try:
+            fixture.java("21")
+            result = fixture.run_lane("android")
+            self.assertEqual(result.returncode, 42, result.stderr)
+            for name in names:
+                self.assertNotIn(name, fixture.env)
+        finally:
+            fixture.doCleanups()
+
     def test_old_java_stops_android_and_all_before_build_work(self):
         for version in ("1.8", "17"):
             self.java(version)
@@ -69,6 +112,8 @@ class JavaPrerequisiteTests(unittest.TestCase):
                     self.assertIn("JDK 21", result.stderr)
                     self.assertIn(f"found {version}", result.stderr)
                     self.assertFalse(self.marker.exists())
+                    reports = sorted((self.root / "artifacts/required-checks").glob("*/report.json"))
+                    self.assertTrue(reports, "preflight failure must retain a required-check report")
 
     def test_invalid_java_home_does_not_fall_back_to_path_java(self):
         self.java("21", home=False)
@@ -120,6 +165,35 @@ class JavaPrerequisiteTests(unittest.TestCase):
                 result = self.run_lane(lane)
                 self.assertEqual(result.returncode, 42)
                 self.assertTrue(self.marker.exists())
+
+
+class AndroidJvmInventoryTests(unittest.TestCase):
+    def test_e2e_lane_keeps_shared_anchors_and_requires_variant_tests(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = json.loads((root / "scripts/required-checks.json").read_text())
+        checks = {row["id"]: row for row in registry["checks"]}
+        shared = set(checks["android.jvm.debug"]["anchorSuffixes"])
+        anchors = checks["android.jvm.e2e"]["anchorSuffixes"]
+        self.assertEqual(len(anchors), len(set(anchors)))
+        self.assertTrue(shared <= set(anchors))
+
+        # Compare the registry with the current Kotlin declarations. Only
+        # JUnit XML from the executed Gradle task can establish a pass.
+        expected = set()
+        for path in sorted((root / "app/android/app/src/testE2e/kotlin").rglob("*.kt")):
+            source = path.read_text()
+            annotations = re.findall(r"(?m)^\s*@Test\b", source)
+            if not annotations:
+                continue
+            package = re.search(r"(?m)^package ([\w.]+)", source)
+            self.assertIsNotNone(package, path)
+            self.assertRegex(source, rf"(?m)^class {re.escape(path.stem)}\b")
+            methods = re.findall(r"(?m)^\s*@Test\s+fun\s+(`[^`]+`|\w+)\s*\(\s*\)", source)
+            self.assertEqual(len(methods), len(annotations), path)
+            for method in methods:
+                expected.add(f"e2e:{package[1]}.{path.stem}/" + method.strip("`"))
+        self.assertTrue(expected)
+        self.assertEqual(set(anchors) - shared, expected)
 
 
 if __name__ == "__main__":

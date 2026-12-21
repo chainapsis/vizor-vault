@@ -93,6 +93,8 @@ extension IOSVaultFailure {
 
   var diagnosticReason: String {
     switch self {
+    case .rustStatus(VaultStatusCode.invalidInput): return "invalid-input"
+    case .rustStatus(VaultStatusCode.networkMismatch): return "network-mismatch"
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"
@@ -100,6 +102,7 @@ extension IOSVaultFailure {
     case .phraseInterrupted: return "phrase-interrupted"
     case .screenCaptureActive: return "screen-capture-active"
     case .recoveryScreenshotExposure: return "recovery-screenshot-exposure"
+    case .screenshotTaken: return "screenshot-taken"
     case .unavailable: return "unavailable"
     case .missing, .custodyMissing: return "missing"
     case .corrupt, .custodyCorrupt: return "corrupt"
@@ -113,8 +116,9 @@ extension IOSVaultFailure {
   }
 }
 
-/// One exclusively writable allocation crosses the C boundary and is shared
-/// with the native painter. No secret Data, array or complete phrase is made.
+/// One exclusively writable allocation crosses the C boundary and is borrowed
+/// by the word-display packet builder. No secret Data, array or complete
+/// phrase is made.
 final class IOSPhraseWords {
   private let lock = NSLock()
   private let pointer: UnsafeMutablePointer<UInt8>
@@ -132,12 +136,10 @@ final class IOSPhraseWords {
     let status = write(UnsafeMutableBufferPointer(start: words.pointer, count: 48))
     let result: Result<IOSPhraseWords, IOSVaultFailure>
     if status == 0 {
-      if !(0..<24).allSatisfy({ words.index($0) < 2048 }) { result = .failure(.storage) }
-      else if now() >= deadline { result = .failure(.expired) }
+      if now() >= deadline { result = .failure(.expired) }
       else { result = .success(words) }
-    } else if ![UInt32(1), 2, 4, 5, 7, 9].contains(status) ||
-                !(0..<48).allSatisfy({ words.pointer[$0] == 0 }) { result = .failure(.storage) }
-    else { result = .failure(status == 5 ? .expired : (status == 4 ? .busy : .native)) }
+    } else if !(0..<48).allSatisfy({ words.pointer[$0] == 0 }) { result = .failure(.storage) }
+    else { result = .failure(VaultNativeStatusTable.phraseReadFailure(status)) }
     if case .failure = result { words.eraseLocked() }
     words.lock.unlock()
     return result
@@ -184,16 +186,11 @@ final class IOSPhraseOwner {
 }
 
 enum IOSRecoveryDictionary {
-  static func load() throws -> [String] {
-    let result = vault_custody_dictionary()
+  static func load(_ result: VaultNativeFinishResult = vault_custody_dictionary()) throws -> [String] {
     defer { vault_mobile_free(result.response) }
-    guard result.status == 0, let pointer = result.response.data, (1...20 * 1024).contains(result.response.len),
-          let text = String(bytes: UnsafeBufferPointer(start: pointer, count: result.response.len), encoding: .ascii), text.last == "\n"
+    guard result.status == 0, let pointer = result.response.data,
+          let text = String(bytes: UnsafeBufferPointer(start: pointer, count: result.response.len), encoding: .ascii)
     else { throw IOSVaultFailure.native }
-    let words = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    guard words.count == 2048, Set(words).count == 2048, words == words.sorted(),
-          words.allSatisfy({ (1...8).contains($0.utf8.count) && $0.utf8.allSatisfy { (97...122).contains($0) } })
-    else { throw IOSVaultFailure.native }
-    return words
+    return text.split(separator: "\n").map(String.init)
   }
 }

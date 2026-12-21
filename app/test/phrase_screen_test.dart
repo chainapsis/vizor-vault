@@ -1,210 +1,449 @@
-import 'package:vizor_vault/core/copy/vault_copy.dart';
+import 'dart:async';
 
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/app/storage/vault_problem.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/word_display_contract.dart';
+import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
+import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
-import 'support/vault_semantic_finders.dart';
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/address_fakes.dart';
-import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_operation_actor.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'support/passphrase_fakes.dart';
-import 'retirement_controller_test.dart' show RetirementRig;
-
-import 'package:vizor_vault/app/product_shell.dart';
-import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show DetailsLink;
-import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
-import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'support/vault_semantic_finders.dart';
+import 'support/word_display_actor.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    final geist = FontLoader('Geist')
-      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await geist.load();
-    await icons.load();
+    await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
   });
-  for (final brightness in Brightness.values) {
+
+  for (final (leave, lock, cancelFails, transient) in [
+    (false, false, false, false),
+    (true, false, false, false),
+    (false, true, false, false),
+    (true, false, true, false),
+    (false, false, false, true),
+  ]) {
     testWidgets(
-      'phrase consent scales fully and Details retains its native approval $brightness',
+      'phrase authorization waits for cover release before borrowing; leave=$leave lock=$lock cancelFails=$cancelFails transient=$transient',
       (tester) async {
-        tester.view.physicalSize = const Size(320, 740);
-        tester.view.devicePixelRatio = 1;
-        tester.platformDispatcher.textScaleFactorTestValue = 2;
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         final rig = RetirementRig();
-        addTearDown(rig.dispose);
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        final words = WordDisplayActor();
+        const first = PrivacyCover(1, 1, PrivacyState.open);
+        const next = PrivacyCover(2, 1, PrivacyState.open);
+        credentials.covers.add(first);
+        await privacy.acknowledgeFrame(first);
+        final authorization = Completer<PhraseOutcome>();
+        rig.phrase.onLaunch = () => authorization.future;
+        if (cancelFails) {
+          rig.phrase.onCancel = () async =>
+              throw const NativeFailure('vault_storage');
+        }
         await rig.app.refreshInventory();
         rig.app.selectSection(AppSection.settings);
         rig.app.openPhraseView();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          privacy.dispose();
+          await credentials.dispose();
+          await words.dispose();
+          await rig.dispose();
+        });
         await tester.pumpWidget(
           MaterialApp(
-            theme: buildAppTheme(brightness),
-            home: ProductShell(controller: rig.app),
+            theme: buildAppTheme(Brightness.light),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => PhraseScreen(
+                  controller: rig.app,
+                  accountName: rig.app.accountDisplayName,
+                  preparing: const SizedBox.shrink(),
+                  wordClient: words,
+                ),
+              ),
+            ),
           ),
         );
+        await tester.pump();
+        expect(rig.phrase.launches, hasLength(1));
+        credentials.covers.add(next);
+        authorization.complete(PhraseOutcome.readAuthorized);
+        await tester.pump();
+        expect(privacy.covered, isTrue);
+        final readsWhileCovered = words.requests.length;
+        if (transient) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          privacy.setForeground(false);
+          await tester.pump();
+          expect(rig.phrase.cancellations, isEmpty);
+          expect(words.requests, isEmpty);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          privacy.setForeground(true);
+        }
+        if (leave || lock) {
+          if (leave) {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } else {
+            credentials.covers.add(
+              const PrivacyCover(3, 1, PrivacyState.unavailable),
+            );
+          }
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          }
+          expect(rig.phrase.cancellations, isNotEmpty);
+          expect(rig.phrase.cancellations.toSet(), rig.phrase.launches.toSet());
+          if (cancelFails) {
+            expect(
+              rig.app.storageProblem.kind,
+              VaultProblemKind.cleanupUncertain,
+            );
+          }
+        }
+        if (!lock) await privacy.acknowledgeFrame(next);
         await tester.pumpAndSettle();
-        final heading = find.text(ScreenCopy.recoveryWords);
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(of: heading, matching: find.byType(RichText)),
+        expect(readsWhileCovered, 0);
+        expect(words.reads, hasLength(leave || lock ? 0 : 1));
+        if (!leave && !lock) {
+          words.end(WordDisplayEnd.closed);
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+  }
+
+  for (final (inactive, unknownLifecycle, unmount) in [
+    (false, false, false),
+    (true, false, false),
+    (false, true, false),
+    (false, false, true),
+  ]) {
+    testWidgets(
+      unmount
+          ? 'removing the phrase route retires the published display before the native terminal'
+          : 'phrase initial authentication waits for uncovered foreground; inactive=$inactive unknownLifecycle=$unknownLifecycle',
+      (tester) async {
+        if (unknownLifecycle) {
+          expect(tester.binding.lifecycleState, isNull);
+        } else {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+        final rig = RetirementRig();
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        final words = WordDisplayActor();
+        const cover = PrivacyCover(1, 1, PrivacyState.open);
+        credentials.covers.add(cover);
+        rig.phrase.onLaunch = () async {
+          if (privacy.covered) throw const NativeFailure('vault_inactive');
+          return PhraseOutcome.readAuthorized;
+        };
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        rig.app.openPhraseView();
+        if (inactive) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        }
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          privacy.dispose();
+          await credentials.dispose();
+          await words.dispose();
+          await rig.dispose();
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.android,
+            ),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => PhraseScreen(
+                  controller: rig.app,
+                  accountName: rig.app.accountDisplayName,
+                  preparing: const SizedBox.shrink(),
+                  wordClient: words,
+                ),
+              ),
+            ),
+          ),
         );
-        final size = tester.element(heading).type.title2.fontSize!;
-        expect(paragraph.textScaler.scale(size), size * 2);
-        expect(find.text(ScreenCopy.recoveryWordsConsent), findsOneWidget);
-        final details = find.byType(DetailsLink);
-        expect(details, findsOneWidget);
-        expect(tester.getSize(details).height, greaterThanOrEqualTo(44));
-        final slide = tester.widget<SlideToApprove>(
-          find.byType(SlideToApprove),
-        );
-        final state = tester.state(find.byType(SlideToApprove));
-        await tester.ensureVisible(details);
-        await tester.tap(details);
+        await tester.pump();
+        final launchesWhileCovered = rig.phrase.launches.length;
+        if (inactive) {
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+        }
+        await privacy.acknowledgeFrame(cover);
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
         await tester.pumpAndSettle();
-        expect(find.byType(VaultFloatingSheet), findsOneWidget);
-        expect(find.text(ScreenCopy.phraseViewingDetails), findsOneWidget);
-        expect(rig.phrase.launches, isEmpty);
-        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+        expect(launchesWhileCovered, 0);
+        expect(rig.phrase.launches, hasLength(1));
+        expect(words.reads, hasLength(1));
+        final display = words.delivered!;
+        expect(display.disposed, isFalse);
+        expect(display.word(0), 'fixture');
+        if (unmount) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(words.terminal.isCompleted, isFalse);
+          expect(display.disposed, isTrue);
+          expect(display.word(0), isEmpty);
+        }
+        words.end(WordDisplayEnd.closed);
         await tester.pumpAndSettle();
-        expect(find.byType(VaultFloatingSheet), findsNothing);
-        expect(tester.state(find.byType(SlideToApprove)), same(state));
-        expect(
-          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).binding,
-          slide.binding,
+        expect(display.disposed, isTrue);
+        expect(display.word(0), isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'transient phrase interruption stays on the route and showing again starts fresh authentication',
+    (tester) async {
+      const viewport = (
+        name: 'ios-375-light-1',
+        size: Size(375, 812),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundary = GlobalKey();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final rig = RetirementRig();
+      final words = WordDisplayActor();
+      final freshAuthentication = Completer<PhraseOutcome>();
+      rig.phrase.onLaunch = () async => rig.phrase.launches.length == 1
+          ? PhraseOutcome.readAuthorized
+          : await freshAuthentication.future;
+      addTearDown(() async {
+        await words.dispose();
+        await rig.dispose();
+      });
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      rig.app.openPhraseView();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ListenableBuilder(
+              listenable: rig.app,
+              builder: (_, _) => PhraseScreen(
+                controller: rig.app,
+                accountName: rig.app.accountDisplayName,
+                preparing: const SizedBox.shrink(),
+                wordClient: words,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(rig.phrase.launches, hasLength(1));
+      final firstId = rig.phrase.launches.single;
+      final oldWords = words.delivered!;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(oldWords.disposed, isTrue);
+      words.end(WordDisplayEnd.interrupted);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.phraseView);
+      expect(rig.phrase.launches, [firstId]);
+      expect(words.reads, hasLength(1));
+      if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'phrase-transient-stopped',
+          viewport: viewport,
+          primaryControls: const [],
+          evidence: const {
+            'scope': 'Synthetic interrupted phrase flow after disposal; no phrase or authentication input',
+          },
         );
+      }
+      expect(vaultControl(VaultSemanticIds.phraseApprove), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.phraseClose), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.phraseApprove));
+      await tester.pumpAndSettle();
+      expect(rig.phrase.launches, hasLength(2));
+      expect(rig.phrase.launches.last, isNot(firstId));
+      expect(words.reads, hasLength(1));
+      freshAuthentication.complete(PhraseOutcome.cancelled);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final (platform, brightness, scale) in [
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android])
+      for (final brightness in Brightness.values) (platform, brightness, 1.0),
+    (TargetPlatform.iOS, Brightness.light, 2.0),
+  ]) {
+    testWidgets(
+      'phrase row retains Settings ${platform.name} ${brightness.name} at text scale $scale',
+      (tester) async {
+        final view = (
+          name: '${platform.name}-375-${brightness.name}-$scale',
+          size: const Size(375, 812),
+          textScale: scale,
+          brightness: brightness,
+        );
+        configureCaptureViewport(tester, view, safeArea: true);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        final outcome = Completer<PhraseOutcome>();
+        rig.phrase.onLaunch = () => outcome.future;
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        final boundary = GlobalKey();
+        Widget subject() => MaterialApp(
+          theme: buildAppTheme(brightness, platform: platform),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpWidget(subject());
+        await tester.pumpAndSettle();
+        final entry = vaultControl(VaultSemanticIds.phraseEntry);
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        final entryPosition = tester.getTopLeft(entry);
+        if (scale == 1) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'phrase-origin-settings',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public synthetic Settings, no word display or native authentication',
+            },
+          );
+        }
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
         expect(rig.app.stage, AppStage.phraseView);
-        expect(rig.phrase.launches, isEmpty);
-        await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+        expect(rig.phrase.launches, hasLength(1));
+        expect(find.byType(SlideToApprove), findsNothing);
+        expect(find.byType(EditableText), findsNothing);
+        expect(vaultControl(VaultSemanticIds.screenPhrase), findsOneWidget);
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(tester.getTopLeft(entry), entryPosition);
+        if (scale == 1) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'phrase-pending-settings',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public synthetic pending authorization, no word display or native authentication',
+            },
+          );
+        }
+        await tester.pumpWidget(subject());
+        await tester.pump(const Duration(seconds: 1));
+        expect(rig.phrase.launches, hasLength(1));
+        outcome.complete(PhraseOutcome.cancelled);
         await tester.pumpAndSettle();
         expect(rig.app.stage, AppStage.shell);
-        expect(rig.phrase.launches, isEmpty);
+        expect(rig.app.section, AppSection.settings);
+        expect(rig.app.phraseMessage, isNull);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
-  for (final width in [390.0, 320.0]) {
-    testWidgets(
-      'phrase warning holds consent and has no secret widgets at $width',
-      (tester) async {
-        tester.view.physicalSize = Size(width, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final phrase = RecordingPhraseService();
-        final signer = VaultController(CustodyObservationNative());
-        final app = AppController(
-          signer,
-          passphraseService: PassphraseFake(),
-          phraseService: phrase,
-          vaultService: MemoryVaultService(
-            state: VaultState.locked,
-            profile: 'android-strongbox',
-          ),
-          accountService: RecordingAccountService(),
-          addressService: RecordingAddressService(),
-          sharedSpendService: RecordingSharedSpendService(),
-        );
-        await app.refreshInventory();
-        app.openPhraseView();
-        final accountName = AccountDisplayName.fromLocalInput('Hidden vault');
-        for (final brightness in Brightness.values) {
-          final key = GlobalKey();
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              home: MediaQuery(
-                data: MediaQueryData(
-                  size: Size(width, 844),
-                  textScaler: TextScaler.linear(width == 320 ? 2 : 1),
-                ),
-                child: RepaintBoundary(
-                  key: key,
-                  child: ListenableBuilder(
-                    listenable: app,
-                    builder: (_, _) =>
-                        PhraseScreen(controller: app, accountName: accountName),
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
-          expect(find.text('Secret passphrase'), findsOneWidget);
-          expect(find.text('Hidden vault'), findsNothing);
-          expect(find.byType(VaultShortStatusLayout), findsOneWidget);
-          expect(find.byType(CheckboxListTile), findsNothing);
-          expect(find.text('No one can see your screen'), findsNothing);
-          expect(find.text('Your paper backup is ready'), findsNothing);
-          expect(
-            tester.widget<Text>(find.text('Secret passphrase')).textAlign,
-            TextAlign.center,
-          );
-          expect(find.text('abandon'), findsNothing);
-          expect(find.byType(EditableText), findsNothing);
-          final boundary =
-              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-          await tester.runAsync(() async {
-            final image = await boundary.toImage();
-            final png = await image.toByteData(format: ui.ImageByteFormat.png);
-            const directory = String.fromEnvironment(
-              'VAULT_CAPTURE_DIRECTORY',
-              defaultValue: '../artifacts/phrase-app-ui',
-            );
-            final output = File(
-              '$directory/phrase-warning-${brightness.name}-${width.toInt()}.png',
-            );
-            await output.parent.create(recursive: true);
-            await output.writeAsBytes(png!.buffer.asUint8List());
-            image.dispose();
-          });
-        }
-        expect(find.byType(CheckboxListTile), findsNothing);
-        expect(vaultControl(VaultSemanticIds.phraseClose), findsOneWidget);
-        final slide = find.byType(SlideToApprove);
-        expect(slide.hitTestable(), findsOneWidget);
-        expect(phrase.launches, isEmpty);
-        final gesture = await dragApprovalPastVisualTrack(tester);
-        expect(phrase.launches, isEmpty);
-        await gesture.up();
-        await tester.pumpAndSettle();
-        expect(phrase.launches, hasLength(1));
-        expect(
-          AppCopy.optional(app.phraseMessage),
-          'Secret passphrase hidden.',
-        );
-        expect(app.phraseAcknowledged, isFalse);
-        await tester.pumpWidget(const SizedBox());
-        app.dispose();
-        signer.dispose();
-      },
+
+  testWidgets('phrase handoff Close cancels only its existing native owner', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    final outcome = Completer<PhraseOutcome>();
+    rig.phrase.onLaunch = () => outcome.future;
+    rig.phrase.onCancel = () async {
+      if (!outcome.isCompleted) outcome.complete(PhraseOutcome.cancelled);
+    };
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    rig.app.openPhraseView();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
     );
-  }
+    await tester.pumpAndSettle();
+    final owner = rig.phrase.launches.single;
+    await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+    await tester.pumpAndSettle();
+    expect(rig.phrase.cancellations, [owner]);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.settings);
+    expect(rig.app.busy, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'phrase failure keeps fixed support details collapsed until requested',
@@ -250,11 +489,13 @@ void main() {
             builder: (_, _) => PhraseScreen(
               controller: app,
               accountName: app.accountDisplayName,
+              preparing: SettingsScreen(controller: app),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Nothing was signed.'), findsNothing);
 
       expect(
         find.text(
@@ -275,39 +516,19 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: phrase_unavailable'), findsOneWidget);
+      expect(find.text('phrase_unavailable'), findsOneWidget);
       expect(
         find.text('Phrase diagnostic: protected-attributes / IOS-A03'),
         findsOneWidget,
       );
       expect(find.textContaining('provider-private-code'), findsNothing);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      final approval = find.byType(SlideToApprove);
-      final firstBinding = tester.widget<SlideToApprove>(approval).binding;
-      expect(
-        tester.widget<SlideToApprove>(approval).presentationLabel,
-        'Slide to view',
-      );
-      expect(
-        tester.widget<SlideToApprove>(approval).label,
-        ScreenCopy.slideToViewWords,
-      );
-      final firstAttempt = phrase.launches.single;
-      final retry = await dragApprovalPastVisualTrack(tester);
-      expect(phrase.launches, hasLength(1));
-      await retry.up();
-      await tester.pumpAndSettle();
-      expect(phrase.launches, hasLength(2));
-      expect(phrase.launches.last, isNot(firstAttempt));
-      expect(
-        tester.widget<SlideToApprove>(approval).binding,
-        isNot(firstBinding),
-      );
       expect(app.phraseAcknowledged, isFalse);
       await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
+      expect(phrase.launches, hasLength(1));
     },
   );
 }

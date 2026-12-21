@@ -1,16 +1,20 @@
 // Current develop UI retained for Home states awaiting design.
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_circular_button.dart';
+
+import '../../../core/design/widgets/vault_identity.dart';
+import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/motion/reveal.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../widgets/home_shortcut_cards.dart';
 
 /// The current Home surface while a Vault-only status or notice is shown.
 /// Native admission, privacy and closing remain owned by the caller.
@@ -26,10 +30,7 @@ class HomeStatusContent extends StatelessWidget {
     this.animateEntrance = true,
     this.scanBusy = false,
     this.scrollStorageKey,
-    this.passphraseClose,
-    this.warning,
-    this.admittedWithRisk = false,
-    this.hasNetworkPath = false,
+    this.isTestnet = false,
     this.unavailable,
   });
 
@@ -39,23 +40,15 @@ class HomeStatusContent extends StatelessWidget {
   final VoidCallback? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final VoidCallback? passphraseClose;
+  final bool isTestnet;
   final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
-  final VoidCallback? warning;
-  final bool admittedWithRisk;
-  final bool hasNetworkPath;
   final Widget? unavailable;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final type = context.type;
-    final availableHeight =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.paddingOf(context).vertical;
-    final showsWarning = warning != null && !admittedWithRisk;
-    final compactNotices = availableHeight <= 812 && showsWarning;
     return ColoredBox(
       color: colors.canvas,
       child: Stack(
@@ -78,12 +71,7 @@ class HomeStatusContent extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: bounds.maxHeight),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      compactNotices ? 23 : 39,
-                      24,
-                      16,
-                    ),
+                    padding: EdgeInsets.fromLTRB(24, 39, 24, 16),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -122,6 +110,13 @@ class HomeStatusContent extends StatelessWidget {
                                                 ),
                                               ),
                                             ),
+                                            if (VaultIdentityScope.maybeOf(
+                                                  context,
+                                                )?.shortId
+                                                case final id?) ...[
+                                              const SizedBox(height: 2),
+                                              VaultShortId(value: id),
+                                            ],
                                           ],
                                         ),
                                       ),
@@ -135,106 +130,69 @@ class HomeStatusContent extends StatelessWidget {
                                           scale: .92,
                                           onPressed: onSettings,
                                           builder: (context, pressed) =>
-                                              SizedBox.square(
-                                                dimension: 48,
-                                                child: Center(
-                                                  child: AnimatedContainer(
-                                                    duration: VaultMotion.press,
-                                                    curve: VaultMotion.easeOut,
-                                                    width: 40,
-                                                    height: 40,
-                                                    decoration: BoxDecoration(
-                                                      color: colors.isDark
-                                                          ? (pressed
-                                                                ? colors
-                                                                      .surfacePressed
-                                                                : colors
-                                                                      .surface)
-                                                          : (pressed
-                                                                ? colors.surface
-                                                                : colors
-                                                                      .canvas),
-                                                      shape: BoxShape.circle,
-                                                      boxShadow: colors.isDark
-                                                          ? null
-                                                          : VaultShadows
-                                                                .surface,
-                                                    ),
-                                                    child: Icon(
-                                                      VaultIcons.settings,
-                                                      size: 22,
-                                                      color: colors.ink,
-                                                    ),
-                                                  ),
+                                              VaultCircularButton(
+                                                animated: true,
+                                                decoration: BoxDecoration(
+                                                  color: colors.isDark
+                                                      ? (pressed
+                                                            ? colors
+                                                                  .surfacePressed
+                                                            : colors.surface)
+                                                      : (pressed
+                                                            ? colors.surface
+                                                            : colors.canvas),
+                                                  shape: BoxShape.circle,
+                                                  boxShadow: colors.isDark
+                                                      ? null
+                                                      : VaultShadows.surface,
+                                                ),
+                                                child: Icon(
+                                                  VaultIcons.settings,
+                                                  size: 22,
+                                                  color: colors.ink,
                                                 ),
                                               ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  if (passphraseClose != null)
-                                    Wrap(
-                                      alignment: WrapAlignment.center,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          'Closes when Vault locks.',
-                                          style: type.callout.copyWith(
-                                            color: colors.inkSecondary,
-                                          ),
+                                  if (isTestnet)
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 44,
+                                      ),
+                                      child: Center(
+                                        child: Wrap(
+                                          alignment: WrapAlignment.center,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (isTestnet) const TestnetBadge(),
+                                          ],
                                         ),
-                                        Pressable(
-                                          semanticLabel:
-                                              'Close hidden vault now',
-                                          onPressed: passphraseClose,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 8,
-                                            ),
-                                            child: Text(
-                                              'Close now',
-                                              style: type.callout.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  if (showsWarning) ...[
-                                    const SizedBox(height: 16),
-                                    _NetworkNotice(
-                                      onPressed: warning!,
-                                      hasNetworkPath: hasNetworkPath,
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
-                            SizedBox(
-                              height: compactNotices
-                                  ? 16
-                                  : showsWarning
-                                  ? 24
-                                  : 36,
-                            ),
+                            const SizedBox(height: 36),
                             if (unavailable != null)
                               SizedBox(height: 320, child: unavailable)
                             else
                               ExcludeSemantics(
                                 child: SizedBox(
                                   key: const ValueKey('home-lock-artwork'),
-                                  width: compactNotices ? 186 : 228,
-                                  height: compactNotices ? 234 : 286,
+                                  width: 228,
+                                  height: 286,
                                   child: const CustomPaint(
                                     painter: _FlatLock(),
                                   ),
                                 ),
                               ),
                             if (unavailable == null) ...[
-                              SizedBox(height: compactNotices ? 47 : 71),
+                              SizedBox(height: 71),
                               Reveal(
                                 enabled: animateEntrance,
                                 index: 1,
@@ -244,26 +202,13 @@ class HomeStatusContent extends StatelessWidget {
                                     alignment: Alignment.centerRight,
                                     children: [
                                       VaultButton(
-                                        label: 'Scan request',
+                                        label: scanBusy
+                                            ? 'Preparing scanner…'
+                                            : 'Scan request',
                                         identifier:
                                             VaultSemanticIds.actionScanRequest,
                                         onPressed: onScan,
                                       ),
-                                      if (scanBusy)
-                                        const PositionedDirectional(
-                                          end: 12,
-                                          child: IgnorePointer(
-                                            child: SizedBox.square(
-                                              dimension: 16,
-                                              child: CircularProgressIndicator(
-                                                key: ValueKey(
-                                                  'home-scan-progress',
-                                                ),
-                                                strokeWidth: 2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
                                     ],
                                   ),
                                 ),
@@ -280,7 +225,7 @@ class HomeStatusContent extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
-                                  child: _ActionCard(
+                                  child: HomeStatusShortcutCard(
                                     icon: VaultIcons.qrCode,
                                     label: 'Connect Vizor Wallet',
                                     identifier:
@@ -290,7 +235,7 @@ class HomeStatusContent extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 11),
                                 Expanded(
-                                  child: _ActionCard(
+                                  child: HomeStatusShortcutCard(
                                     icon: VaultIcons.download,
                                     label: 'My address',
                                     identifier:
@@ -315,130 +260,6 @@ class HomeStatusContent extends StatelessWidget {
   }
 }
 
-class _ActionCard extends StatelessWidget {
-  const _ActionCard({
-    required this.icon,
-    required this.label,
-    required this.identifier,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final String identifier;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final enabled = onPressed != null;
-    final foreground = enabled ? c.ink : c.inkSecondary;
-    return Pressable(
-      identifier: identifier,
-      semanticLabel: label,
-      onPressed: onPressed,
-      builder: (context, pressed) => AnimatedContainer(
-        duration: VaultMotion.press,
-        curve: VaultMotion.easeOut,
-        constraints: const BoxConstraints(minHeight: 134),
-        decoration: ShapeDecoration(
-          color: !enabled
-              ? c.surfaceSunken
-              : pressed
-              ? c.surfacePressed
-              : c.surface,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          shadows: enabled ? VaultShadows.raised(c) : null,
-        ),
-        child: Stack(
-          children: [
-            Align(
-              heightFactor: 1,
-              alignment: AlignmentDirectional.bottomStart,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 58, 16, 17),
-                child: Text(
-                  label,
-                  style: context.type.body.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-            PositionedDirectional(
-              top: 14,
-              end: 14,
-              child: Icon(icon, size: 24, color: foreground),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _NetworkNotice extends StatelessWidget {
-  const _NetworkNotice({required this.onPressed, required this.hasNetworkPath});
-  final VoidCallback onPressed;
-  final bool hasNetworkPath;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final title = hasNetworkPath
-        ? 'This phone is connected to a network'
-        : 'Turn off active connections first';
-    const subtitle = 'Turn on Airplane mode before you sign.';
-    return Pressable(
-      identifier: VaultSemanticIds.homeConnectionWarning,
-      semanticLabel: '$title. $subtitle',
-      scale: .98,
-      onPressed: onPressed,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: ShapeDecoration(
-          color: c.warnSoft,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        child: Text.rich(
-          TextSpan(
-            children: [
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: SizedBox.square(
-                    dimension: 8,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: c.warnInk,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              TextSpan(
-                text: title,
-                style: TextStyle(color: c.ink, fontWeight: FontWeight.w600),
-              ),
-              const TextSpan(text: '\n$subtitle'),
-            ],
-            style: context.type.callout.copyWith(color: c.inkSecondary),
-          ),
-          textAlign: TextAlign.center,
-        ),
-      ),
-    );
-  }
-}
-
 /// A static silhouette in the reference model's framing box.
 class _FlatLock extends CustomPainter {
   const _FlatLock();
@@ -448,7 +269,7 @@ class _FlatLock extends CustomPainter {
     canvas.save();
     canvas.scale(size.width / 228, size.height / 286);
     final paint = Paint()
-      ..color = const Color(0xFF929596)
+      ..color = VaultColors.lockShackle
       ..style = PaintingStyle.stroke
       ..strokeWidth = 27;
     final shackle = Path()
@@ -459,7 +280,7 @@ class _FlatLock extends CustomPainter {
     canvas.drawPath(shackle, paint);
     paint
       ..style = PaintingStyle.fill
-      ..color = const Color(0xFF202222);
+      ..color = VaultColors.lockBody;
     final body = Path()
       ..moveTo(16, 135)
       ..lineTo(212, 135)
@@ -471,7 +292,7 @@ class _FlatLock extends CustomPainter {
       ..lineTo(0, 149)
       ..close();
     canvas.drawPath(body, paint);
-    paint.color = const Color(0xFF414444);
+    paint.color = VaultColors.lockEdge;
     canvas.drawPath(
       Path()
         ..moveTo(16, 135)

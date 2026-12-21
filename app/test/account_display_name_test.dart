@@ -1,9 +1,13 @@
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 
 final class MemoryAccountDisplayNameStore implements AccountDisplayNameClient {
   AccountDisplayName? stored;
@@ -43,17 +47,15 @@ Future<void> settle() => Future<void>.delayed(Duration.zero);
 void main() {
   group('AccountDisplayName', () {
     test('empty local input uses the Account 0 labels', () {
-      for (final input in ['', '   ']) {
-        final name = AccountDisplayName.fromLocalInput(input);
-        expect(name, AccountDisplayName.defaultAccount0);
-        expect(name.homeLabel, 'Account 0');
-        expect(name.signingLabel, 'Account 0');
-        expect(name.customLabel, isNull);
-      }
+      final name = AccountDisplayName.fromLocalInput('');
+      expect(name, AccountDisplayName.defaultAccount0);
+      expect(name.homeLabel, 'Account 0');
+      expect(name.signingLabel, 'Account 0');
+      expect(name.customLabel, isNull);
     });
 
-    test('trims and preserves a Korean custom alias for display only', () {
-      final name = AccountDisplayName.fromLocalInput('  로완 금고  ');
+    test('preserves a Korean custom alias for display only', () {
+      final name = AccountDisplayName.fromLocalInput('로완 금고');
 
       expect(name.customLabel, '로완 금고');
       expect(name.homeLabel, '로완 금고');
@@ -61,82 +63,82 @@ void main() {
       expect(name.isDefault, isFalse);
     });
 
-    test('allows 48 single-byte code points and rejects the 49th', () {
-      final accepted = List.filled(48, 'a').join();
-      final rejected = '${accepted}a';
-
-      expect(AccountDisplayName.fromLocalInput(accepted).customLabel, accepted);
-      expect(
-        () => AccountDisplayName.fromLocalInput(rejected),
-        throwsA(isA<FormatException>()),
-      );
-    });
-
-    test(
-      'accepts 128 UTF-8 bytes and rejects the next multibyte character',
-      () {
-        final emojiBoundary = List.filled(32, '😀').join();
-        final emojiOverLimit = '$emojiBoundary😀';
-        final koreanBoundary = List.filled(42, '한').join();
-        final koreanOverLimit = '$koreanBoundary한';
-
-        expect(
-          AccountDisplayName.fromLocalInput(emojiBoundary).customLabel,
-          emojiBoundary,
-        );
-        expect(
-          AccountDisplayName.fromLocalInput(koreanBoundary).customLabel,
-          koreanBoundary,
-        );
-        expect(
-          () => AccountDisplayName.fromLocalInput(emojiOverLimit),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              AccountDisplayName.tooLongFormatError,
-            ),
-          ),
-        );
-        expect(
-          () => AccountDisplayName.fromLocalInput(koreanOverLimit),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              AccountDisplayName.tooLongFormatError,
-            ),
-          ),
-        );
-      },
-    );
-
-    test(
-      'rejects controls, line breaks, and bidi controls before trimming',
-      () {
-        for (final input in [
-          'name\n',
-          '\tname',
-          'name\u007f',
-          'name\u009f',
-          'name\u061c',
-          'name\u200e',
-          'name\u202e',
-          'name\u2066',
-        ]) {
+    final fixture = jsonDecode(
+      File('../fixtures/app/vault_name_policy_v1.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final vector in fixture['vectors'] as List<dynamic>) {
+      test('shared name vector: ${vector['id']}', () {
+        expect(fixture['unicode_version'], '16.0.0');
+        final input = vector['input'] as String;
+        expect(input.characters.length, vector['graphemes']);
+        expect(utf8.encode(input).length, vector['utf8_bytes']);
+        // Preflight must pass every name Rust accepts. Only Rust decides NFC.
+        if (vector['rust_valid'] as bool) {
+          final name = AccountDisplayName.fromLocalInput(input);
+          expect(name.customLabel ?? '', input);
+          expect(CredentialVaultLabel(input, 1).name, input);
+        }
+        final storedLabel = vector['stored_rust_label'] as String?;
+        if (storedLabel != null) {
           expect(
-            () => AccountDisplayName.fromLocalInput(input),
-            throwsA(
-              isA<FormatException>().having(
-                (error) => error.message,
-                'message',
-                'Invalid account display name',
-              ),
-            ),
+            AccountDisplayName.fromStoredName(input).customLabel ?? '',
+            storedLabel,
+          );
+        }
+      });
+    }
+
+    test(
+      'checks byte and character limits and hidden suffixes before display',
+      () {
+        expect(
+          () => AccountDisplayName.fromLocalInput('a' * 21),
+          throwsFormatException,
+        );
+        expect(
+          () => AccountDisplayName.fromLocalInput('q${'\u0301' * 64}'),
+          throwsFormatException,
+        );
+        for (final suffix in ['\u200c', '\u2028', '\ue000', '\u{10ffff}']) {
+          expect(
+            () => AccountDisplayName.fromStoredName('${'a' * 20}$suffix'),
+            throwsFormatException,
           );
         }
       },
     );
+
+    test('leaves NFC decisions to Rust and preserves the submitted text', () {
+      for (final input in ['e\u0301', 'Cafe\u0301', '\u1100\u1161']) {
+        expect(AccountDisplayName.fromLocalInput(input).customLabel, input);
+      }
+    });
+
+    test('rejects controls and malformed UTF-16', () {
+      for (final input in [
+        'name\n',
+        'a\ud800b',
+        'a\udfffb',
+        '\tname',
+        'name\u007f',
+        'name\u009f',
+        'name\u061c',
+        'name\u200e',
+        'name\u202e',
+        'name\u2066',
+      ]) {
+        expect(
+          () => AccountDisplayName.fromLocalInput(input),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              'Invalid account display name',
+            ),
+          ),
+        );
+      }
+    });
   });
 
   group('AccountDisplayNameController', () {
@@ -352,7 +354,7 @@ void main() {
         await controller.saveLocalInput('Stored');
         final savesBefore = store.saveCalls;
 
-        await controller.saveLocalInput('   ');
+        await controller.saveLocalInput('');
 
         expect(store.saveCalls, savesBefore);
         expect(store.clearCalls, 1);

@@ -23,7 +23,9 @@ use zcash_primitives::transaction::{
     txid::{TxIdDigester, to_txid},
 };
 use zcash_protocol::{
-    consensus::{BranchId, Network, NetworkConstants, NetworkUpgrade, Parameters},
+    consensus::{
+        BlockHeight, BranchId, Network, NetworkConstants, NetworkType, NetworkUpgrade, Parameters,
+    },
     memo::{Memo, MemoBytes},
     value::Zatoshis,
 };
@@ -55,8 +57,8 @@ pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow::anyhow!("SDK signer view: {error:?}"))
 }
 
-/// The original synthetic target selects NU7 and is retained as an explicit-height case.
-pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 10_000_000;
+/// The original synthetic target is retained as an explicit-height case.
+pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 4_600_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
 const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
 
@@ -106,6 +108,67 @@ pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result
         BranchId::for_height(&params, target_height.into()) == BranchId::Nu7
             && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu7,
         "synthetic target and expiry must remain inside the standard NU7 era"
+    );
+    Ok(target_height)
+}
+
+/// NU8 activation in the standard network schedule, for admission boundary tests.
+/// This is separate from the synthetic Builder activation below.
+pub fn standard_nu8_activation_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = vault_core::consensus_parameters::network_parameters(network);
+    params
+        .activation_height(NetworkUpgrade::Nu8)
+        .map(u32::from)
+        .context("standard NU8 activation")
+}
+
+/// Synthetic NU8 activation, independent of the published network schedules.
+const SYNTHETIC_NU8_ACTIVATION_HEIGHT: u32 = 20_000_000;
+const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;
+
+/// The standard network schedule plus a synthetic NU8 activation height.
+///
+/// Both networks use the same synthetic NU8 height; earlier upgrade heights stay
+/// standard. This deliberately overrides each network's published NU8 height.
+#[derive(Clone, Copy, Debug)]
+pub struct SyntheticNu8Schedule(pub Network);
+
+impl Parameters for SyntheticNu8Schedule {
+    fn network_type(&self) -> NetworkType {
+        self.0.network_type()
+    }
+
+    fn activation_height(&self, nu: NetworkUpgrade) -> Option<BlockHeight> {
+        match nu {
+            NetworkUpgrade::Nu8 => Some(BlockHeight::from_u32(SYNTHETIC_NU8_ACTIVATION_HEIGHT)),
+            other => self.0.activation_height(other),
+        }
+    }
+}
+
+pub fn synthetic_schedule(network: vault_protocol::NetworkId) -> SyntheticNu8Schedule {
+    SyntheticNu8Schedule(match network {
+        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
+    })
+}
+
+/// Selects a target inside the synthetic NU8 era of [`synthetic_schedule`].
+pub fn synthetic_nu8_target_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = synthetic_schedule(network);
+    let activation = params
+        .activation_height(NetworkUpgrade::Nu8)
+        .context("synthetic NU8 activation")?;
+    let target_height = u32::from(activation)
+        .checked_add(SYNTHETIC_NU8_ACTIVATION_OFFSET)
+        .context("synthetic NU8 target overflow")?;
+    let expiry_height = target_height
+        .checked_add(default_tx_expiry_delta(&params, target_height.into()))
+        .context("synthetic NU8 expiry overflow")?;
+    ensure!(
+        BranchId::for_height(&params, target_height.into()) == BranchId::Nu8
+            && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu8,
+        "synthetic target and expiry must remain inside the synthetic NU8 era"
     );
     Ok(target_height)
 }
@@ -548,6 +611,8 @@ enum FixtureVariant {
 
 struct OrdinaryFixtureValues<'a> {
     ordinal: u8,
+    /// The value of the synthetic note that the transaction spends.
+    input_value: u64,
     external_value: u64,
     change_value: u64,
     memo_text: &'a str,
@@ -563,6 +628,7 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
         vault_protocol::NetworkId::Testnet,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -586,6 +652,7 @@ pub fn build_vault_fixture_for_network(network: vault_protocol::NetworkId) -> Re
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -609,12 +676,35 @@ pub fn build_vault_nu7_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
             fee_zat: None,
         },
         synthetic_nu7_target_height(network)?,
+    )
+}
+
+/// Builds a fresh ordinary native-vault fixture in the synthetic NU8 era.
+pub fn build_vault_nu8_fixture_for_network(
+    network: vault_protocol::NetworkId,
+) -> Result<FixtureBuild> {
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        true,
+        &SYNTHETIC_VAULT_SEED,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal: 0,
+            input_value: INPUT_VALUE,
+            external_value: EXTERNAL_VALUE,
+            change_value: CHANGE_VALUE,
+            memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: None,
+        },
+        synthetic_nu8_target_height(network)?,
     )
 }
 
@@ -630,6 +720,7 @@ pub fn build_vault_fee_fixture_for_network(
     let target = match branch {
         vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network)?,
         vault_core::SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network)?,
+        vault_core::SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network)?,
     };
     let change_value = INPUT_VALUE
         .checked_sub(EXTERNAL_VALUE)
@@ -643,6 +734,7 @@ pub fn build_vault_fee_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -726,12 +818,48 @@ fn build_independent_batch_item_for_seed_and_network_at_height(
         network,
         OrdinaryFixtureValues {
             ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
+            input_value: INPUT_VALUE,
             external_value,
             change_value,
             memo_text: &memo,
             fee_zat: None,
         },
         target_height,
+    )
+}
+
+/// Builds an independent-bundle member as `build_independent_batch_item_for_seed_and_network`
+/// does, but spending a synthetic note of `input_value`, with all but the payment and the fee
+/// returning as change. Only tests of amounts near MAX_MONEY need it.
+pub fn build_independent_batch_item_with_input_for_seed_and_network(
+    seed: &[u8],
+    ordinal: usize,
+    network: vault_protocol::NetworkId,
+    input_value: u64,
+) -> Result<FixtureBuild> {
+    let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
+        .get(ordinal)
+        .context("independent batch fixture ordinal")?;
+    let change_value = input_value
+        .checked_sub(external_value)
+        .and_then(|value| value.checked_sub(FEE_VALUE))
+        .context("independent batch fixture amount conservation")?;
+    let memo = format!("Independent payment {}", ordinal + 1);
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        true,
+        seed,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
+            input_value,
+            external_value,
+            change_value,
+            memo_text: &memo,
+            fee_zat: None,
+        },
+        synthetic_nu6_3_target_height(network)?,
     )
 }
 
@@ -797,6 +925,270 @@ pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
     )
 }
 
+/// Builds the multiple-recipient vault fixture in the synthetic NU8 era.
+pub fn build_multiple_recipient_vault_nu8_fixture_for_seed_and_network(
+    seed: &[u8],
+    recipient_count: usize,
+    network: vault_protocol::NetworkId,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_and_network_at_height(
+        seed,
+        recipient_count,
+        true,
+        network,
+        synthetic_nu8_target_height(network)?,
+    )
+}
+
+/// What funds a [`build_vault_nu7_payment_signer_pczt`] payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentFunding {
+    /// One Ironwood note; the payment returns Ironwood change.
+    IronwoodNote,
+    /// One P2PKH coin at the account's first external key.
+    TransparentCoin,
+}
+
+/// Who a [`build_vault_nu7_payment_signer_pczt`] payment pays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentRecipient {
+    ExternalTransparent,
+    /// The account's second external P2PKH address, with its derivation path.
+    OwnTransparent,
+    ExternalIronwood,
+}
+
+/// Builds the signer view of a canonical-account NU7 payment. It is not proved.
+/// A transparent coin keeps Ironwood change when it pays another wallet and has
+/// none when it pays the account's own address.
+pub fn build_vault_nu7_payment_signer_pczt(
+    network: vault_protocol::NetworkId,
+    funding: PaymentFunding,
+    recipient: PaymentRecipient,
+) -> Result<Vec<u8>> {
+    const INPUT: u64 = 1_000_000;
+    const PAID: u64 = 100_000;
+    let params = synthetic_schedule(network);
+    let coin_type = params.network_type().coin_type();
+    let target_height = synthetic_nu7_target_height(network)?;
+    let account = zip32::AccountId::ZERO;
+    let sender_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_VAULT_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
+    let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
+    let transparent_key =
+        transparent::keys::AccountPrivKey::from_seed(&params, &SYNTHETIC_VAULT_SEED, account)
+            .map_err(|error| anyhow::anyhow!("derive synthetic transparent key: {error:?}"))?
+            .to_account_pubkey();
+    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
+        .context("synthetic seed fingerprint")?
+        .to_bytes();
+    let own_key = |index: u32| -> Result<_> {
+        let public_key = transparent_key
+            .derive_address_pubkey(
+                transparent::keys::TransparentKeyScope::EXTERNAL,
+                transparent::keys::NonHardenedChildIndex::from_index(index)
+                    .context("external address index")?,
+            )
+            .map_err(|error| anyhow::anyhow!("derive synthetic address key: {error:?}"))?;
+        let derivation = transparent::pczt::Bip32Derivation::parse(
+            fingerprint,
+            vec![44 | 1 << 31, coin_type | 1 << 31, 1 << 31, 0, index],
+        )
+        .map_err(|error| anyhow::anyhow!("synthetic derivation path: {error:?}"))?;
+        Ok((public_key, derivation))
+    };
+    let mut rng = StdRng::from_seed([0x7a; 32]);
+    let note = match funding {
+        PaymentFunding::IronwoodNote => {
+            let version = orchard::bundle::BundleVersion::ironwood_v3();
+            let mut builder = orchard::builder::Builder::new(
+                orchard::builder::BundleType::DEFAULT,
+                version,
+                version.default_flags(),
+                orchard::Anchor::empty_tree(),
+            )
+            .expect("the pinned Ironwood bundle configuration is valid");
+            builder
+                .add_output(
+                    None,
+                    sender_fvk.address_at(0u32, orchard::keys::Scope::External),
+                    orchard::value::NoteValue::from_raw(INPUT),
+                    Memo::Empty.encode().into_bytes(),
+                )
+                .context("build synthetic funding note")?;
+            let (bundle, metadata) = builder
+                .build::<i64>(&mut rng)?
+                .context("synthetic funding bundle is non-empty")?;
+            let action = &bundle.actions()[metadata.output_action_index(0).unwrap()];
+            let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+            let ivk = sender_fvk.to_ivk(orchard::keys::Scope::External);
+            let (note, _, _) = try_note_decryption(&domain, &ivk.prepare(), action)
+                .context("decrypt synthetic funding note")?;
+            let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+            let leaf = MerkleHashOrchard::from_cmx(&cmx);
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            tree.append(leaf, Retention::Marked)?;
+            tree.checkpoint(target_height - 1)?;
+            let path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)?
+                .context("synthetic witness exists")?;
+            Some((note, path.root(leaf).into(), path.into()))
+        }
+        PaymentFunding::TransparentCoin => None,
+    };
+    let pays_own_transparent = recipient == PaymentRecipient::OwnTransparent;
+    // A coin that stays in the account's transparent addresses has no shielded part.
+    let has_change = note.is_some() || !pays_own_transparent;
+    let has_ironwood = has_change || recipient == PaymentRecipient::ExternalIronwood;
+    let mut builder = Builder::new(
+        params,
+        target_height.into(),
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: note
+                .as_ref()
+                .map(|(_, anchor, _)| *anchor)
+                .or_else(|| has_ironwood.then(orchard::Anchor::empty_tree)),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    );
+    // ZIP 317 for each shape: two Ironwood actions plus one transparent action,
+    // or the grace minimum for a transparent-only payment.
+    let fee = if has_ironwood { 15_000 } else { 10_000 };
+    let paid = if has_change { PAID } else { INPUT - fee };
+    match note {
+        Some((note, _, path)) => builder
+            .add_ironwood_spend::<zip317::FeeError>(sender_fvk.clone(), note, path)
+            .map_err(|error| anyhow::anyhow!("add synthetic Ironwood spend: {error:?}"))?,
+        None => {
+            let (public_key, _) = own_key(0)?;
+            let script =
+                transparent::address::TransparentAddress::from_pubkey(&public_key).script();
+            builder
+                .add_transparent_p2pkh_input(
+                    public_key,
+                    transparent::bundle::OutPoint::new([0x5c; 32], 0),
+                    transparent::bundle::TxOut::new(Zatoshis::const_from_u64(INPUT), script.into()),
+                )
+                .map_err(|error| anyhow::anyhow!("add synthetic coin: {error}"))?;
+        }
+    }
+    let (own_output_key, own_output_derivation) = own_key(1)?;
+    let transparent_recipient = match recipient {
+        PaymentRecipient::ExternalTransparent => Some(
+            transparent::address::TransparentAddress::PublicKeyHash([7; 20]),
+        ),
+        PaymentRecipient::OwnTransparent => Some(
+            transparent::address::TransparentAddress::from_pubkey(&own_output_key),
+        ),
+        PaymentRecipient::ExternalIronwood => None,
+    };
+    let shielded_recipient = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?,
+    )
+    .address_at(0u32, orchard::keys::Scope::External);
+    match &transparent_recipient {
+        Some(address) => builder
+            .add_transparent_output(address, Zatoshis::const_from_u64(paid))
+            .map_err(|error| anyhow::anyhow!("add transparent output: {error:?}"))?,
+        None => builder
+            .add_ironwood_output::<zip317::FeeError>(
+                Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
+                shielded_recipient,
+                Zatoshis::const_from_u64(paid),
+                MemoBytes::empty(),
+            )
+            .map_err(|error| anyhow::anyhow!("add external Ironwood output: {error:?}"))?,
+    }
+    if has_change {
+        builder
+            .add_ironwood_output::<zip317::FeeError>(
+                Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
+                sender_fvk.address_at(1u32, orchard::keys::Scope::Internal),
+                Zatoshis::const_from_u64(INPUT - paid - fee),
+                MemoBytes::empty(),
+            )
+            .map_err(|error| anyhow::anyhow!("add Ironwood change output: {error:?}"))?;
+    }
+    let PcztResult {
+        pczt_parts,
+        ironwood_meta,
+        ..
+    } = builder
+        .build_for_pczt(&mut rng, &zip317::FeeRule::standard())
+        .map_err(|error| anyhow::anyhow!("build synthetic payment PCZT: {error:?}"))?;
+    let created = Creator::build_from_parts(pczt_parts).context("create payment PCZT")?;
+    let mut pczt = IoFinalizer::new(created)
+        .finalize_io()
+        .map_err(|error| anyhow::anyhow!("finalize payment IO: {error:?}"))?;
+    if funding == PaymentFunding::TransparentCoin || transparent_recipient.is_some() {
+        let (input_key, input_derivation) = own_key(0)?;
+        let mut input_derivation = Some(input_derivation);
+        let mut output_derivation = pays_own_transparent.then_some(own_output_derivation);
+        pczt = Updater::new(pczt)
+            .update_transparent_with(|mut bundle| {
+                if funding == PaymentFunding::TransparentCoin {
+                    bundle.update_input_with(0, |mut input| {
+                        if let Some(derivation) = input_derivation.take() {
+                            input.set_bip32_derivation(input_key.serialize(), derivation);
+                        }
+                        Ok(())
+                    })?;
+                }
+                if let Some(address) = &transparent_recipient {
+                    bundle.update_output_with(0, |mut output| {
+                        if let Some(derivation) = output_derivation.take() {
+                            output.set_bip32_derivation(own_output_key.serialize(), derivation);
+                        }
+                        output.set_user_address(
+                            zcash_keys::address::Address::Transparent(*address).encode(&params),
+                        );
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })
+            .map_err(|error| anyhow::anyhow!("attach transparent metadata: {error:?}"))?
+            .finish();
+    }
+    if recipient == PaymentRecipient::ExternalIronwood {
+        let index = ironwood_meta
+            .output_action_index(0)
+            .context("external Ironwood output action index")?;
+        let address = zcash_keys::address::UnifiedAddress::from_receivers(
+            Some(shielded_recipient),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("an Orchard receiver forms a unified address")
+        .encode(&params);
+        pczt = Updater::new(pczt)
+            .update_ironwood_with(|mut updater| {
+                updater.update_action_with(index, |mut action| {
+                    action.set_output_user_address(address.clone());
+                    Ok(())
+                })
+            })
+            .map_err(|error| anyhow::anyhow!("attach recipient address: {error:?}"))?
+            .finish();
+    }
+    zcash_client_backend::data_api::wallet::redact_pczt_for_signer(
+        &pczt,
+        zcash_client_backend::data_api::wallet::SignerView::Compact,
+    )
+    .serialize()
+    .map_err(|error| anyhow::anyhow!("serialize payment signer PCZT: {error:?}"))
+}
+
 pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
@@ -823,10 +1215,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         (2..=MULTIPLE_RECIPIENT_VALUES.len()).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
     );
-    let params = match network {
-        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
-        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
-    };
+    let params = synthetic_schedule(network);
     let coin_type = params.network_type().coin_type();
     ensure!(
         coin_type
@@ -838,12 +1227,12 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if canonical_vault_account {
-        canonical_vault_ufvk(&params, seed, account)?
+        canonical_vault_ufvk(&params.0, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
@@ -858,18 +1247,28 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     let recipients = (0..recipient_count_u32)
         .map(|offset| {
             let receiver = recipient_fvk.address_at(7u32 + offset, orchard::keys::Scope::External);
-            let encoded =
-                zcash_keys::address::UnifiedAddress::from_receivers(Some(receiver), None, None)
-                    .expect("an Orchard receiver forms a unified address")
-                    .encode(&params);
+            let encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+                Some(receiver),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
             (receiver, encoded)
         })
         .collect::<Vec<_>>();
     let change_recipient = sender_fvk.address_at(1u32, orchard::keys::Scope::Internal);
-    let change_address =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let mut note_rng = StdRng::from_seed([0x6d; 32]);
     let note = {
@@ -973,7 +1372,10 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         .map_err(|error| anyhow::anyhow!("build multiple-recipient PCZT: {error:?}"))?;
     let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        matches!(
+            expected_branch,
+            BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8
+        ),
         "multiple-recipient target must select a supported consensus branch"
     );
     ensure!(
@@ -1078,27 +1480,33 @@ pub(crate) fn canonical_vault_ufvk(
     seed: &[u8],
     account: zip32::AccountId,
 ) -> Result<String> {
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 
     let full = zcash_keys::keys::UnifiedSpendingKey::from_seed(params, seed, account)
         .map_err(|error| anyhow::anyhow!("derive synthetic Vault key: {error:?}"))?
         .to_unified_full_viewing_key();
     let orchard = full.orchard().context("synthetic Vault Orchard key")?;
     let transparent: [u8; 65] = full
-        .transparent()
+        .p2pkh()
         .context("synthetic Vault transparent key")?
         .serialize()
         .try_into()
         .map_err(|_| anyhow::anyhow!("synthetic Vault transparent key length"))?;
-    Ok(Ufvk::try_from_items(vec![
-        Fvk::Orchard(orchard.to_bytes()),
-        Fvk::Sapling(
-            full.sapling()
-                .context("synthetic Vault Sapling key")?
-                .to_bytes(),
-        ),
-        Fvk::P2pkh(transparent),
-    ])?
+    Ok(Ufvk::try_from_items(
+        Revision::R0,
+        vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::Sapling(
+                full.sapling()
+                    .context("synthetic Vault Sapling key")?
+                    .to_bytes(),
+            ),
+            Fvk::P2pkh(transparent),
+        ]
+        .into_iter()
+        .map(Uitem::Data)
+        .collect(),
+    )?
     .encode(&params.network_type()))
 }
 
@@ -1132,15 +1540,13 @@ fn build_for_seed_at_height(
 ) -> Result<FixtureBuild> {
     let OrdinaryFixtureValues {
         ordinal,
+        input_value,
         external_value,
         change_value,
         memo_text,
         fee_zat,
     } = values;
-    let params = match network {
-        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
-        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
-    };
+    let params = synthetic_schedule(network);
     let coin_type = params.network_type().coin_type();
     ensure!(
         coin_type
@@ -1152,22 +1558,27 @@ fn build_for_seed_at_height(
     );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if canonical_vault_account {
-        canonical_vault_ufvk(&params, seed, account)?
+        canonical_vault_ufvk(&params.0, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
 
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
     let sender_address = sender_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
-    let sender_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(sender_address), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let sender_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(sender_address),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let recipient_sk =
         orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
@@ -1183,19 +1594,29 @@ fn build_for_seed_at_height(
         spending_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
     let recipient =
         recipient_fvk.address_at(7 + u32::from(ordinal), orchard::keys::Scope::External);
-    let recipient_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let recipient_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     let change_recipient = if variant == FixtureVariant::NonownedChange {
         recipient_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     } else {
         sender_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     };
-    let change_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     ensure!(
         recipient != sender_address,
         "external recipient must be a distinct account"
@@ -1215,7 +1636,7 @@ fn build_for_seed_at_height(
             .add_output(
                 None,
                 spending_address,
-                orchard::value::NoteValue::from_raw(INPUT_VALUE),
+                orchard::value::NoteValue::from_raw(input_value),
                 Memo::Empty.encode().into_bytes(),
             )
             .context("build synthetic funding note")?;
@@ -1307,7 +1728,10 @@ fn build_for_seed_at_height(
     );
     let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        matches!(
+            expected_branch,
+            BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8
+        ),
         "fixture target must select a supported consensus branch"
     );
     ensure!(
@@ -1513,6 +1937,7 @@ mod tests {
                 network,
                 OrdinaryFixtureValues {
                     ordinal: 0,
+                    input_value: INPUT_VALUE,
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
@@ -1539,15 +1964,28 @@ mod tests {
     }
 
     #[test]
-    fn explicit_height_seam_builds_real_nu7_pczts_for_both_networks() {
+    fn explicit_height_seam_uses_the_synthetic_schedule_for_both_networks() {
         for (network, params) in [
             (vault_protocol::NetworkId::Mainnet, Network::MainNetwork),
             (vault_protocol::NetworkId::Testnet, Network::TestNetwork),
         ] {
+            let expected = if params
+                .activation_height(NetworkUpgrade::Nu8)
+                .is_some_and(|activation| u32::from(activation) <= ORIGINAL_POST_NU7_TARGET_HEIGHT)
+            {
+                BranchId::Nu8
+            } else {
+                BranchId::Nu7
+            };
             assert_eq!(
                 BranchId::for_height(&params, ORIGINAL_POST_NU7_TARGET_HEIGHT.into()),
-                BranchId::Nu7
+                expected
             );
+            let synthetic_branch = BranchId::for_height(
+                &synthetic_schedule(network),
+                ORIGINAL_POST_NU7_TARGET_HEIGHT.into(),
+            );
+            assert_eq!(synthetic_branch, BranchId::Nu7);
             let fixture = build_for_seed_at_height(
                 FixtureVariant::Normal,
                 false,
@@ -1556,6 +1994,7 @@ mod tests {
                 network,
                 OrdinaryFixtureValues {
                     ordinal: 0,
+                    input_value: INPUT_VALUE,
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
@@ -1568,7 +2007,7 @@ mod tests {
             assert_eq!(fixture.target_height, ORIGINAL_POST_NU7_TARGET_HEIGHT);
             assert_eq!(
                 *pczt.global().consensus_branch_id(),
-                u32::from(BranchId::Nu7)
+                u32::from(synthetic_branch)
             );
         }
     }

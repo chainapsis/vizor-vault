@@ -19,9 +19,9 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-INTAKE_REQUEST_SHA256 = "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
-INTAKE_REVIEW_SHA256 = "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549"
-MANIFEST_SHA256 = "d22d9c27d2d2edaca0964ca158b2da71c3634ffa9ff511b67abe37a20b48bb2a"
+INTAKE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
+INTAKE_REVIEW_SHA256 = "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
+MANIFEST_SHA256 = "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 
@@ -49,7 +49,7 @@ def verify_fixture(root):
             raise RuntimeError("Intake carrier changed")
         carrier = json.loads(payload)
         seeds, schedule = carrier["fragments"], carrier["schedule"]
-        if not 1 <= len(seeds) <= 257 or not 1 <= len(schedule) <= 513:
+        if not 1 <= len(seeds) <= 513 or not 1 <= len(schedule) <= 1025:
             raise RuntimeError("Intake carrier allocation bound changed")
         if any(type(i) is not int or not 0 <= i < len(seeds) for i in schedule):
             raise RuntimeError("Intake carrier schedule changed")
@@ -109,15 +109,15 @@ def verify_evidence(value, manifest=None):
         if not isinstance(owner,str) or re.fullmatch(r"[0-9a-f]{64}",owner) is None or owner in seen:
             raise RuntimeError("Intake owner is missing or reused")
         seen.add(owner)
-        count = 104 if recovery else failure["deliveredAttempts"]
-        accepted = 104 if recovery else failure["acceptedAttempts"]
+        count = 105 if recovery else failure["deliveredAttempts"]
+        accepted = 105 if recovery else failure["acceptedAttempts"]
         for key, expected in {"nativeResponses":count,"acceptedAttempts":accepted,
             "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "resource_limit",
-            "uniqueBeforeTerminal":103 if recovery else failure["uniqueBeforeRejection"],
+            "uniqueBeforeTerminal":104 if recovery else failure["uniqueBeforeRejection"],
             "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
             "resourceLimitCopyObserved":not recovery,"reviewMatchedExpected":recovery,
             "authenticationEvents":0}.items(): equal(item[key],expected)
-        equal(item["acceptedCumulativeBytes"], 48_206 if recovery else failure["acceptedCumulativeBytes"])
+        equal(item["acceptedCumulativeBytes"], 48_566 if recovery else failure["acceptedCumulativeBytes"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")

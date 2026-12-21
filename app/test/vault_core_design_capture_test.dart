@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'dart:async';
 
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -8,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/app_version_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -56,14 +57,6 @@ void main() {
               'supportedNetworkUpgrade': 'public upgrade',
             };
           }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': false,
-              'revision': 1,
-              'retryRequired': false,
-            };
-          }
           if (call.method == 'oneTimeAddressVerificationRead') {
             return {'version': 1, 'enabled': false};
           }
@@ -73,7 +66,8 @@ void main() {
           if (call.method == 'selectedWalletSummary') {
             return {'version': 2, 'number': 1, 'count': 1};
           }
-          throw MissingPluginException();
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         }),
   );
   tearDown(
@@ -119,10 +113,6 @@ void main() {
         await app.refreshInventory();
         if (normalBoardState) await app.refreshAccountAvatar();
         if (scene == 'restored-home') {
-          app.setupMetadata = const VaultSetupMetadata(
-            origin: VaultSetupOrigin.restored,
-            month: '2026-10',
-          );
           app.connectionIntroductionPending = true;
         } else if (scene == 'settings' || scene == 'name') {
           app.selectSection(AppSection.settings);
@@ -146,11 +136,13 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(find.text('Testnet'), findsNothing);
+          // The shared host fixture has already confirmed Testnet.
+          expect(find.text('Testnet'), findsOneWidget);
         } else if (scene == 'settings') {
-          expect(find.text('Name and picture'), findsOneWidget);
+          expect(find.text('ABCD EF01'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);
-          expect(find.text('Theme'), findsNothing);
+          expect(find.text('Display'), findsOneWidget);
+          expect(find.text('Theme'), findsOneWidget);
         }
         if (scene == 'name') {
           await tester.tap(vaultControl(VaultSemanticIds.settingsName));
@@ -161,7 +153,7 @@ void main() {
             tester.widget<TextField>(find.byType(TextField)).controller!.text,
             'Travel',
           );
-          expect(find.text('Shown only on this phone.'), findsOneWidget);
+          expect(find.text(ScreenCopy.walletNameVisibility), findsOneWidget);
         }
         if (scene == 'address-result') {
           await app.addresses.start();
@@ -183,10 +175,12 @@ void main() {
         }
         expect(tester.takeException(), isNull);
         if (scene == 'removal') {
-          expect(app.homeWalletName, 'Vault 1');
-          expect(find.text('Vault 1'), findsOneWidget);
+          expect(app.homeWalletName, defaultAccountDisplayName);
+          expect(find.text(defaultAccountDisplayName), findsOneWidget);
           expect(
-            find.text(ScreenCopy.removeWalletDescription('Vault 1')),
+            find.text(
+              ScreenCopy.removeWalletDescription(defaultAccountDisplayName),
+            ),
             findsOneWidget,
           );
           expect(find.text(ScreenCopy.confirmRecoveryWordsFirst), findsNothing);
@@ -215,7 +209,10 @@ void main() {
               viewport: viewport,
               primaryControls: const ['Slide to remove'],
             );
-            await tester.scrollUntilVisible(find.text('Vault 1'), 200);
+            await tester.scrollUntilVisible(
+              find.text(defaultAccountDisplayName),
+              200,
+            );
             await tester.pumpAndSettle();
             expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
             expect(
@@ -332,9 +329,10 @@ void main() {
       final app = AppController(
         signer,
         vaultService: vault,
+
         retirementService: retirement,
         networkService: RemovalNetworkService(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
       );
       addTearDown(() {
         app.dispose();
@@ -364,9 +362,10 @@ void main() {
     final app = AppController(
       signer,
       vaultService: vault,
+
       retirementService: retirement,
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
     );
     addTearDown(() {
       app.dispose();

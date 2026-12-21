@@ -13,104 +13,14 @@ import '../theme/vault_icons.dart';
 import '../accessibility/vault_semantic_ids.dart';
 import 'vault_toast_notice.dart';
 
+part 'vault_toast_anchor.dart';
+part 'vault_toast_navigation.dart';
+
 /// Publishes fixed catalog copy in the current wallet's single toast host.
 VoidCallback? showVaultToast(BuildContext context, Enum code) =>
     context.mounted && (ModalRoute.isCurrentOf(context) ?? true)
     ? _ToastScope.maybeOf(context)?.show(code)
     : null;
-
-enum VaultToastEdge { header, dock }
-
-/// Measures navigation and action bounds without changing their layout.
-class VaultToastAnchor extends StatefulWidget {
-  const VaultToastAnchor({
-    super.key,
-    required this.child,
-    this.edge = VaultToastEdge.header,
-  });
-
-  final Widget child;
-  final VaultToastEdge edge;
-
-  @override
-  State<VaultToastAnchor> createState() => _VaultToastAnchorState();
-}
-
-class _VaultToastAnchorState extends State<VaultToastAnchor> {
-  final _key = GlobalKey();
-  _VaultToastHostState? _host;
-  Route<dynamic>? _route;
-  bool _current = true;
-  bool _scheduled = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final host = _ToastScope.maybeOf(context);
-    if (!identical(host, _host)) _host?.removeAnchor(this);
-    _host = host;
-    _route = ModalRoute.of(context);
-    // Cached Home/Settings sections share one route but only the active section
-    // paints. Its header and Dock alone constrain the transient surface.
-    _current =
-        (ModalRoute.isCurrentOf(context) ?? true) &&
-        TickerMode.valuesOf(context).enabled;
-    _measure();
-  }
-
-  void _measure() {
-    if (_scheduled) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
-      if (!mounted) return;
-      final box = _key.currentContext?.findRenderObject();
-      if (_current && box is RenderBox && box.attached && box.hasSize) {
-        _host?.setAnchor(this, _route, widget.edge, box);
-      } else {
-        _host?.removeAnchor(this);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _host?.removeAnchor(this);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      _MeasureToastAnchor(key: _key, onLayout: _measure, child: widget.child);
-}
-
-class _MeasureToastAnchor extends SingleChildRenderObjectWidget {
-  const _MeasureToastAnchor({
-    super.key,
-    required this.onLayout,
-    required super.child,
-  });
-  final VoidCallback onLayout;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _ToastAnchorBox(onLayout);
-
-  @override
-  void updateRenderObject(BuildContext context, _ToastAnchorBox renderObject) {
-    renderObject.onLayout = onLayout;
-  }
-}
-
-class _ToastAnchorBox extends RenderProxyBox {
-  _ToastAnchorBox(this.onLayout);
-  VoidCallback onLayout;
-  @override
-  void performLayout() {
-    super.performLayout();
-    onLayout();
-  }
-}
 
 class VaultToastHost extends StatefulWidget {
   const VaultToastHost({
@@ -147,8 +57,8 @@ class _VaultToastHostState extends State<VaultToastHost>
   late final _ToastNavigation _navigation = _ToastNavigation(_routeChanged);
   late final AnimationController _motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 350),
-    reverseDuration: const Duration(milliseconds: 200),
+    duration: VaultMotion.toastEnter,
+    reverseDuration: VaultMotion.disclosure,
   );
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _motion,
@@ -264,8 +174,10 @@ class _VaultToastHostState extends State<VaultToastHost>
       _visible = next;
       _leaving = false;
       final reduced = VaultMotion.reduced(context);
-      _motion.duration = Duration(milliseconds: reduced ? 180 : 350);
-      _motion.reverseDuration = Duration(milliseconds: reduced ? 180 : 200);
+      _motion.duration = reduced ? VaultMotion.quick : VaultMotion.toastEnter;
+      _motion.reverseDuration = reduced
+          ? VaultMotion.quick
+          : VaultMotion.disclosure;
       setState(() {});
       unawaited(_enter(next));
     });
@@ -403,88 +315,84 @@ class _VaultToastHostState extends State<VaultToastHost>
         return Stack(
           fit: StackFit.expand,
           children: [
-            NotificationListener<ScrollNotification>(
-              onNotification: (_) {
-                if (_visible != null) _changed();
-                return false;
-              },
-              child: widget.child,
-            ),
+            widget.child,
             if (entry != null)
               Positioned(
                 top: top,
                 left: media.padding.left + 16,
                 right: media.padding.right + 16,
                 child: ClipRect(
-                  child: AnimatedBuilder(
-                    animation: _curve,
-                    builder: (context, child) => Opacity(
-                      opacity: _curve.value,
-                      alwaysIncludeSemantics: true,
-                      child: FractionalTranslation(
-                        translation: VaultMotion.reduced(context)
+                  child: SlideTransition(
+                    position: _curve.drive(
+                      Tween(
+                        begin: VaultMotion.reduced(context)
                             ? Offset.zero
-                            : Offset(0, _curve.value - 1),
-                        child: child,
+                            : const Offset(0, -1),
+                        end: Offset.zero,
                       ),
                     ),
-                    child: Center(
-                      heightFactor: 1,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: 420,
-                          minHeight: 44,
-                        ),
-                        child: Semantics(
-                          key: ValueKey(entry),
-                          identifier: VaultSemanticIds.toast,
-                          liveRegion: true,
-                          container: true,
-                          excludeSemantics: true,
-                          label: entry.notice.text,
-                          onDismiss: () => _hide(entry),
-                          child: GestureDetector(
-                            excludeFromSemantics: true,
-                            onTap: () => _hide(entry),
-                            child: Material(
-                              key: const ValueKey('vault-toast-card'),
-                              color: entry.notice.tone == VaultToastTone.error
-                                  ? context.colors.danger
-                                  : context.colors.ink,
-                              borderRadius: BorderRadius.circular(12),
-                              clipBehavior: Clip.antiAlias,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      entry.notice.tone == VaultToastTone.error
-                                          ? VaultIcons.warnFill
-                                          : VaultIcons.okFill,
-                                      size: 20,
-                                      color: context.colors.canvas,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(
-                                        entry.notice.text,
-                                        maxLines: lines,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.type.callout.copyWith(
-                                          color: context.colors.canvas,
-                                          fontWeight:
-                                              entry.notice.tone ==
-                                                  VaultToastTone.error
-                                              ? FontWeight.w400
-                                              : FontWeight.w500,
+                    child: FadeTransition(
+                      opacity: _curve,
+                      alwaysIncludeSemantics: true,
+                      child: Center(
+                        heightFactor: 1,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: 420,
+                            minHeight: 44,
+                          ),
+                          child: Semantics(
+                            key: ValueKey(entry),
+                            identifier: VaultSemanticIds.toast,
+                            liveRegion: true,
+                            container: true,
+                            excludeSemantics: true,
+                            label: entry.notice.text,
+                            onDismiss: () => _hide(entry),
+                            child: GestureDetector(
+                              excludeFromSemantics: true,
+                              onTap: () => _hide(entry),
+                              child: Material(
+                                key: const ValueKey('vault-toast-card'),
+                                color: entry.notice.tone == VaultToastTone.error
+                                    ? context.colors.danger
+                                    : context.colors.ink,
+                                borderRadius: BorderRadius.circular(12),
+                                clipBehavior: Clip.antiAlias,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        entry.notice.tone ==
+                                                VaultToastTone.error
+                                            ? VaultIcons.warnFill
+                                            : VaultIcons.okFill,
+                                        size: 20,
+                                        color: context.colors.canvas,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          entry.notice.text,
+                                          maxLines: lines,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.type.callout.copyWith(
+                                            color: context.colors.canvas,
+                                            fontWeight:
+                                                entry.notice.tone ==
+                                                    VaultToastTone.error
+                                                ? FontWeight.w400
+                                                : FontWeight.w500,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -500,44 +408,6 @@ class _VaultToastHostState extends State<VaultToastHost>
       },
     ),
   );
-}
-
-class _ToastNavigation extends NavigatorObserver {
-  _ToastNavigation(this.onChanged);
-  final VoidCallback onChanged;
-  final _routes = <Route<dynamic>>[];
-  Route<dynamic>? get current => _routes.lastOrNull;
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _routes.add(route);
-    onChanged();
-  }
-
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _routes.remove(route);
-    onChanged();
-  }
-
-  @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    final top = current;
-    _routes.remove(route);
-    if (top != current) onChanged();
-  }
-
-  @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    final index = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
-    if (index < 0) return;
-    if (newRoute == null) {
-      _routes.removeAt(index);
-    } else {
-      _routes[index] = newRoute;
-    }
-    onChanged();
-  }
 }
 
 class _ToastScope extends InheritedWidget {

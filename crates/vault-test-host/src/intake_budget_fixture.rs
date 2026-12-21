@@ -103,8 +103,8 @@ fn carriers() -> Result<Carriers> {
 
     let recovery = primary_frames(&message, RECOVERY_FRAGMENT_DATA_BYTES)?;
     ensure!(
-        recovery.len() == 106,
-        "ordinary producer recovery no longer has 106 source parts"
+        recovery.len() == 105,
+        "ordinary producer recovery no longer has 105 source parts"
     );
     let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
     let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
@@ -181,8 +181,8 @@ fn non_completing_fountain_frames(
     );
     let expected_fragments = ur_encoder.fragment_count();
     ensure!(
-        expected_fragments == 106,
-        "unique-budget carrier no longer has 106 source parts"
+        expected_fragments == 105,
+        "unique-budget carrier no longer has 105 source parts"
     );
 
     let mut frames = Vec::with_capacity(MAX_UNIQUE_FRAGMENTS + 1);
@@ -403,7 +403,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
                 "frames": "recovery-request/frames.json",
                 "framesSha256": hashes["recovery-request"],
                 "freshReassembler": true,
-                "sourceParts": 106,
+                "sourceParts": 105,
                 "fragmentDataBytes": RECOVERY_FRAGMENT_DATA_BYTES,
                 "producerDerived": true,
                 "qrMRenderable": true,
@@ -558,7 +558,7 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
         ensure!(
             matches!(
                 reassembler.receive(frame, Duration::ZERO)?,
-                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 106 }
+                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 105 }
                     if unique_fragments == index + 1
             ),
             "unique carrier did not remain incomplete at accepted frame {}",
@@ -606,47 +606,4 @@ fn verify_recovery(message: &Message, payload: &[u8], frames: &[String]) -> Resu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn real_producer_carriers_hit_each_exact_budget_and_recover_fresh() {
-        let carriers = carriers().unwrap();
-        verify_carriers(&carriers).unwrap();
-    }
-
-    #[test]
-    fn unique_budget_uses_real_unmodified_non_completing_fountain_parts() {
-        let carriers = carriers().unwrap();
-        assert_eq!(carriers.unique.len(), MAX_UNIQUE_FRAGMENTS + 1);
-        verify_unique_limit(&carriers.unique).unwrap();
-    }
-
-    #[test]
-    fn fixture_output_is_deterministic_and_never_replaces_a_destination() {
-        let root = tempfile::tempdir().unwrap();
-        let first = root.path().join("first");
-        let second = root.path().join("second");
-        write_fixtures(&first).unwrap();
-        write_fixtures(&second).unwrap();
-        for relative in [
-            "manifest.json",
-            "request.cbor",
-            "expected-review.json",
-            "recovery-request/frames.json",
-            "ingest-attempt-limit/frames.json",
-            "cumulative-byte-limit/frames.json",
-            "unique-fragment-limit/frames.json",
-            "decoded-ascii-limit/frames.json",
-        ] {
-            assert_eq!(
-                fs::read(first.join(relative)).unwrap(),
-                fs::read(second.join(relative)).unwrap(),
-                "nondeterministic artifact: {relative}"
-            );
-        }
-        let manifest = fs::read(first.join("manifest.json")).unwrap();
-        assert!(write_fixtures(&first).is_err());
-        assert_eq!(fs::read(first.join("manifest.json")).unwrap(), manifest);
-    }
-}
+mod tests;

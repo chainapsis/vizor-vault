@@ -1,4 +1,4 @@
-//! Exact online test adapter for the native schema-3 payment review JSON contract.
+//! Exact online test adapter for the native schema-1 payment review JSON contract.
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -9,9 +9,10 @@ use vault_core::{
         PoolBalance, ReceiverKind, ReviewPool, SignatureLocation, SpendMemoKind, SpendReview,
         SpendScope,
     },
+    transparent_inputs::TransparentInputScope,
 };
 
-const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
+const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 
 pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec<u8>> {
     ensure!(
@@ -51,7 +52,7 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
             })
         })
         .collect::<Vec<_>>();
-    let value = json!({
+    let mut value = json!({
         "schema_version": review.schema_version,
         "request_id": hex::encode(review.request_id),
         "request_digest": hex::encode(review.request_digest),
@@ -84,10 +85,30 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
             "review_cbor_bytes": review.resource_usage.review_cbor_bytes,
         },
     });
+    value["quantum_safe_inputs"] = Value::Array(
+        review
+            .quantum_safe_inputs
+            .iter()
+            .map(|i| {
+                json!({
+                    "receiver_kind": receiver_kind(i.receiver_kind), "action_index": i.action_index,
+                    "prevout_txid": hex::encode(i.prevout_txid), "prevout_index": i.prevout_index,
+                    "value_zat": i.value_zat, "commitment": hex::encode(i.commitment),
+                    "key_index": i.key_index, "digest": hex::encode(i.digest)
+                })
+            })
+            .collect(),
+    );
+    value["transparent_inputs"] = Value::Array(review.transparent_inputs.iter().map(|i| json!({
+        "action_index": i.action_index, "prevout_txid": hex::encode(i.prevout_txid),
+        "prevout_index": i.prevout_index, "value_zat": i.value_zat, "pubkey": hex::encode(i.pubkey),
+        "scope": match i.scope {TransparentInputScope::External=>"external",TransparentInputScope::Internal=>"internal",TransparentInputScope::Ephemeral=>"ephemeral"},
+        "child_index": i.child_index, "sighash_type": i.sighash_type, "sighash": hex::encode(i.sighash)
+    })).collect());
     let bytes = serde_json::to_vec(&value)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_REVIEW_JSON_BYTES,
-        "schema-3 payment review exceeds platform bound"
+        "schema-1 payment review exceeds platform bound"
     );
     Ok(bytes)
 }
@@ -98,6 +119,7 @@ fn pool(value: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -113,6 +135,7 @@ fn output_role(value: OutputRole) -> &'static str {
         OutputRole::ExternalPayment => "external_payment",
         OutputRole::OwnedExternalPayment => "owned_external_payment",
         OutputRole::OwnedInternal => "owned_internal",
+        OutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -122,6 +145,7 @@ fn address_kind(value: AddressKind) -> &'static str {
         AddressKind::Sapling => "sapling",
         AddressKind::Transparent => "transparent",
         AddressKind::Tex => "tex",
+        AddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -130,6 +154,7 @@ fn receiver_kind(value: ReceiverKind) -> &'static str {
         ReceiverKind::Transparent => "transparent",
         ReceiverKind::Sapling => "sapling",
         ReceiverKind::Orchard => "orchard",
+        ReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 

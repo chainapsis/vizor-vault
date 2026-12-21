@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 
 import 'dart:async';
@@ -14,11 +15,9 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart' show VaultSpace;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -78,7 +77,8 @@ void main() {
           final app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
           );
           await app.refreshInventory();
           final boundary = GlobalKey();
@@ -96,7 +96,15 @@ void main() {
           expect(find.text('Storage could not be checked'), findsOneWidget);
           expect(find.text('Check again'), findsNothing);
           expect(find.text('Remove vault from this phone'), findsNothing);
-          expect(find.byType(VaultActionDock), findsNothing);
+          // The restart guidance has exactly one recovery action dock.
+          expect(find.byType(Dock), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(Dock),
+              matching: vaultControl(VaultSemanticIds.recoverySteps),
+            ),
+            findsOneWidget,
+          );
           final name =
               'storage-restart-${dense ? 'dense' : 'normal'}-${brightness.name}';
           await _capture(
@@ -111,7 +119,7 @@ void main() {
           );
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
-          expect(find.text('Code: APP-I03'), findsOneWidget);
+          expect(find.text('APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);
           await _capture(
             tester,
@@ -130,7 +138,7 @@ void main() {
         ('cancelled', 'Request cancelled', true),
         ('network_mismatch', ScreenCopy.requestVerificationFailed, false),
         ('resource_limit', ScreenCopy.requestSizeRefusal, false),
-        ('unsupported_address', ScreenCopy.saplingRefusal, false),
+        ('unsupported_address', ScreenCopy.saplingNewFundsRefusal, false),
       ]) {
         testWidgets(
           'polish error $code ${dense ? 'dense' : 'normal'}-${brightness.name}',
@@ -243,12 +251,10 @@ void main() {
           );
           await _frames(tester);
           final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
-          final guidance = find.text(ScreenCopy.scanSigningSafety);
           final progress = find.byType(ScanProgressBar);
           final camera = find.byKey(const ValueKey('scan-viewport-square'));
           final cancel = vaultControl(VaultSemanticIds.requestCancel);
           expect(camera, findsOneWidget); // Decorative window ignores taps.
-          expect(guidance, findsOneWidget);
           expect(progress, findsNothing); // No multipart count has arrived.
           final card = find.byKey(const ValueKey('scan-modal-card'));
           final windowInCard = tester
@@ -269,7 +275,6 @@ void main() {
             controller.operationId!,
             uniqueFragments: 1,
             expectedFragments: 9,
-            remainingMs: 120000,
           );
           await _frames(tester);
           expect(
@@ -290,7 +295,7 @@ void main() {
             greaterThanOrEqualTo(tester.getRect(camera).bottom),
           );
           await _capture(tester, boundary, name, 'receiving');
-          service.emitScanReady(controller.operationId!, remainingMs: 120000);
+          service.emitScanReady(controller.operationId!);
           await _frames(tester);
           expect(controller.phase, RequestPhase.verifying);
           expect(tester.widget<ScanProgressBar>(progress).progress, 1);
@@ -345,7 +350,7 @@ void main() {
                 review = repeatIndependentRoundMembers(review, count: 40);
               }
               if (scenario == 'voting') review = service.votingRoundReview(id);
-              return {...review, 'roundCount': 2, 'final_round': false};
+              return {...review};
             },
           )..installChannel();
           final finish = Completer<SharedSpendResponse>();
@@ -377,36 +382,26 @@ void main() {
           await _frames(tester);
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review;
-          final sourceFinder = scenario == 'voting'
-              ? find.byWidgetPredicate(
-                  (widget) => widget is DetailRow && widget.label == 'Account',
-                )
-              : find.byWidgetPredicate(
-                  (widget) =>
-                      widget is DetailRow &&
-                      widget.label == ScreenCopy.signingWith,
-                );
-          final roundFinder = find.text(
-            scenario == 'voting'
-                ? 'Voting power · Round 1 of 2'
-                : 'Request 1 of 2',
-          );
+          final sourceFinder = switch (scenario) {
+            'voting' => find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Account',
+            ),
+            'shielding' => find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Stays in',
+            ),
+            _ => vaultControl(VaultSemanticIds.reviewSource),
+          };
+          final amountFinder = scenario == 'forty'
+              ? find.text('in 40 separate transactions')
+              : find.byKey(const ValueKey('review-action-amount'));
           final source = tester.getRect(sourceFinder);
-          final request = tester.getRect(roundFinder);
+          final amount = tester.getRect(amountFinder);
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (dense) {
             expect(find.byType(AppBar), findsOneWidget);
             expect(
               tester.getSize(find.byType(SlideToApprove)).width,
-              size.width -
-                  2 *
-                      (tester
-                              .widget<ReviewApprovalDock>(
-                                find.byType(ReviewApprovalDock),
-                              )
-                              .foundationAppearance
-                          ? VaultSpace.page
-                          : VaultSpacing.md),
+              size.width - 2 * VaultSpace.page,
             );
             expect(dock.height, lessThan(220));
           }
@@ -448,7 +443,7 @@ void main() {
           expect(controller.review, same(frozen));
           expect(find.byType(SlideToApprove), findsNothing);
           expect(tester.getRect(sourceFinder), source);
-          expect(tester.getRect(roundFinder), request);
+          expect(tester.getRect(amountFinder), amount);
           // The approved pending dock includes its existing explanatory amount
           // line. Its content-driven height differs from the idle slider; the
           // bottom anchor, width and immutable review must remain unchanged.

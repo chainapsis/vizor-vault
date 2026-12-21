@@ -1,93 +1,17 @@
 # Security Policy
 
-Vizor Vault is an offline Zcash signer for Android and iOS. It keeps the
-recovery phrase and spending keys on the phone and signs transactions that
-the Vizor wallet app prepares. The two apps exchange data only
-through QR codes. Vault never syncs, proves or broadcasts transactions.
-
-## Supported versions
-
-Vizor Vault has not been released. Security fixes go to the `develop` branch
-only.
-
-## Reporting a vulnerability
-
-This repository is private. Report a suspected vulnerability privately to the
-maintainers, not in an issue, pull request or review comment. Include the
-affected commit, steps to reproduce and the impact you expect.
-
-Reproduce with the synthetic fixtures in this repository. Never send a real
-recovery phrase, seed or key.
+Report suspected vulnerabilities privately to the maintainers with commit, synthetic reproduction steps, and expected impact. Never send real recovery phrases, seeds, or keys. Security fixes target `develop` ([current contract](docs/SECURITY.md#current-contract)).
 
 ## Threat model
 
-Vault trusts the supported mobile OS and boot chain, its own code and review
-screens, the OS random number generator and the path by which the app was
-first installed. An issue that needs one of these to be compromised first is
-outside this model.
-
-Vault does not trust Vizor, the device Vizor runs on, or any QR code it scans.
-It also does not trust a person who holds the phone but not the vault's PIN or
-password, even when the phone itself is unlocked. A vulnerability is something
-an attacker can cause by controlling one of these, for example by showing Vault
-a crafted signing request or by getting around Vault's own authentication.
+Vault trusts the mobile OS, boot chain, OS CSPRNG, its own code/review UI, and initial install path. Vault does not trust Vizor Wallet, the online host, any scanned QR code, or a physical holder lacking the vault credential.
 
 ## Severity
 
-### Critical
+- **Critical (P0)**: Secret disclosure (phrase/seed/spending key) outside native custody and bounded [Flutter exceptions](docs/SECURITY.md#flutter-credential-entry); signing a transaction different from the reviewed and approved one.
+- **High (P0)**: Bypassing credential/biometric/attempt-budget checks, Testnet authorization, or mandatory refusals (pool policy statuses 27–29, PQ ownership/single-recipient rules); any non-QR channel; test custody reachable in release builds.
+- **Moderate (P1)**: Disclosure of private wallet data (UFVKs, addresses, memos, PCZTs, signatures, precomputed Quantum-Safe receive address) or Sapling proof-generation keys outside an approved signing response.
+- **Low**: Crafted QR DoS/crash without disclosure.
+- **Not a vulnerability**: Compromised OS/keyboard/accessibility service, unlocked-phone access within unauthenticated UI, non-hardware-trusted display, copies inside OS/third-party deps, post-hoc iOS screenshot notice, Airplane Mode non-proof, or deliberate QR display.
 
-- Disclosure of the recovery phrase, seed or a spending key outside Vault's
-  native custody code, for example to the Flutter layer, logs, storage, an
-  export or a QR code.
-- A signature over a transaction other than the one the user reviewed and
-  approved, including a different recipient, amount, fee, network or account.
-
-### High
-
-- Signing without the selected vault's PIN or password and the biometric check
-  required by its native signing policy, showing the recovery phrase without
-  the credential and any enrolled biometric check, or bypassing the shared
-  attempt limit.
-- Signing a request that Vault must refuse: one it cannot fully verify, one
-  that sends Sapling funds to another person's Sapling address, or one that
-  adds funds to Orchard.
-- Any channel other than QR: network, Bluetooth, NFC, USB, deep links, sharing
-  or the clipboard.
-- Test-only custody or test code reachable in a release build.
-
-### Moderate
-
-- Disclosure of private wallet data, such as viewing keys, addresses, memos,
-  transaction contents or signatures, through logs, crash reports, backups,
-  screenshots or storage.
-- Disclosure of the Sapling proof-generation key outside the approved signing
-  response that needs it.
-
-### Low
-
-- A crafted QR code that crashes Vault or blocks it until restart, without
-  disclosing anything.
-
-### Not a vulnerability
-
-- Attacks that need a compromised OS, keyboard or accessibility service.
-- Physical access to an unlocked phone, limited to what Vault shows or does
-  without asking for a vault credential. Getting around Vault's own PIN or
-  password, biometric check or attempt limit stays High.
-- The review appears on the phone's ordinary screen. No hardware-trusted
-  display exists on either platform.
-- Copies of secrets inside dependencies, the OS or the hardware. Vault erases
-  only the buffers it owns.
-- Transient copies that Vizor's QR encoding and decoding leave in freed memory,
-  including those inside the UR library. Vizor already holds the same PCZTs,
-  signatures and Sapling proof keys to prove and broadcast.
-- iOS reports a screenshot only after it is taken.
-- App permissions and Airplane Mode do not prove that the phone is offline.
-- Viewing access that the user grants deliberately by showing the account QR
-  or a Sapling signing response.
-
-## More detail
-
-The full security baseline, including custody, storage, QR bounds and platform
-choices, is in [docs/SECURITY.md](docs/SECURITY.md). Contributors and reviewers
-also follow the Code Review Rules in [AGENTS.md](AGENTS.md).
+Full security baseline: [docs/SECURITY.md](docs/SECURITY.md).

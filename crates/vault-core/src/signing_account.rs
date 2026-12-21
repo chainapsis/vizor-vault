@@ -6,15 +6,13 @@ use transparent::keys::AccountPubKey;
 use vault_protocol::{AccountCommitment, AccountExport, NetworkId};
 
 use crate::{
-    ACCOUNT_INDEX, AccountContext, Error,
+    AccountContext, Error, VaultAccountIndex,
     spend::{
         SpendError, SpendPolicy, SpendScope, ValidatedSpend,
         validate_spend_with_transparent_context,
     },
     transparent_inputs::TransparentAccountContext,
 };
-
-const TEX_CONTEXT_DOMAIN: &[u8] = b"zcash-offline-signer/tex-account/v1";
 
 /// Computes the retained semantic TEX account hash from authoritative account
 /// fields. This value is not a wire message or an admission credential.
@@ -24,7 +22,7 @@ pub fn compute_tex_context_commitment(
     account_commitment: AccountCommitment,
     transparent_account_pubkey: &[u8; 65],
 ) -> Result<[u8; 32], Error> {
-    if account_index != ACCOUNT_INDEX {
+    if VaultAccountIndex::try_from(account_index).is_err() {
         return Err(Error::InvalidAccountContext(
             "TEX context is not for account zero".to_owned(),
         ));
@@ -49,8 +47,7 @@ pub fn compute_tex_context_commitment(
         .bytes(transparent_account_pubkey)
         .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?;
     let mut hash = Sha256::new();
-    hash.update(TEX_CONTEXT_DOMAIN);
-    hash.update([0]);
+    hash.update(vault_protocol::hash_domains::TEX_ACCOUNT);
     hash.update(encoder.into_writer());
     Ok(hash.finalize().into())
 }
@@ -73,7 +70,7 @@ impl SigningAccountContext {
         let transparent_account_pubkey = account.transparent_account_pubkey();
         let transparent = TransparentAccountContext::new(
             &account,
-            export.account_index,
+            account.account_index().value(),
             *export.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
         )

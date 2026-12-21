@@ -19,8 +19,8 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-SOURCE_REQUEST_SHA256 = "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
-MANIFEST_SHA256 = "bcfc7534178fc3131345666936c5a4014ede75f598c3c725d0f575aac3df6094"
+SOURCE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
+MANIFEST_SHA256 = "0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]
@@ -39,7 +39,7 @@ def verify_fixture(root):
     files = {"manifest.json": manifest_bytes}
     for spec in manifest["cases"] + [manifest["recovery"]]:
         name = spec["id"]
-        for field, limit in [("frames", 256 * 1024), ("payload", 72 * 1024), ("expectedReview", 32 * 1024)]:
+        for field, limit in [("frames", 288 * 1024), ("payload", 128 * 1024 + 1), ("expectedReview", 32 * 1024)]:
             relative = spec[field]
             if relative is None:
                 if field != "expectedReview" or spec[field + "Sha256"] is not None:
@@ -55,7 +55,7 @@ def verify_fixture(root):
         frames = carrier["frames"]
         if carrier["schema"] != "seal.byte-boundary-carrier.v1" or carrier["id"] != name or carrier["syntheticOnly"] is not True:
             raise RuntimeError("Byte-boundary carrier shape changed")
-        if not 1 <= len(frames) <= 128 or len(frames) != spec["deliveredAttempts"] or len(set(frames)) != len(frames):
+        if not 1 <= len(frames) <= 256 or len(frames) != spec["deliveredAttempts"] or len(set(frames)) != len(frames):
             raise RuntimeError("Byte-boundary carrier count changed")
         if any(not isinstance(f,str) or not f.isascii() or not 1 <= len(f) <= 4096 for f in frames):
             raise RuntimeError("Byte-boundary text bound changed")

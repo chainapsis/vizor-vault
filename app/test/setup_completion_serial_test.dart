@@ -33,13 +33,13 @@ void main() {
   late RequestCamera requestCamera;
   late RequestCamera addressCamera;
   late AppController app;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
 
   setUp(() {
-    walletSelections = RecordingWalletSelectionEvents();
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
+    walletSelections = vault.sessions;
     recovery = RecordingRecoveryService();
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
@@ -49,11 +49,11 @@ void main() {
     addressCamera = RequestCamera();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: addresses,
       addressCameraService: addressCamera,
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       recoveryService: recovery,
       accountService: account,
       phraseService: phrase,
@@ -191,6 +191,7 @@ void main() {
   for (final (code, message) in [
     ('vault_recovery_interrupted', AppMessage.recoveryInterrupted),
     ('vault_screen_capture_active', AppMessage.recoveryScreenCaptureActive),
+    ('vault_screenshot_taken', AppMessage.recoveryScreenshotTaken),
   ]) {
     test(
       'Welcome restore preserves the factual presentation reason $code',
@@ -413,17 +414,15 @@ void main() {
     expect(app.setupCompletionSerial, 0);
   });
 
-  test(
-    'native inactive setup uses the approved generic interruption notice',
-    () async {
-      await prepareSetup();
-      recovery.onLaunch = () async =>
-          throw const NativeFailure('vault_inactive');
-      await launchRecoveryThroughLock(app, RecoveryMode.create);
-      expect(app.recoveryMessage, AppMessage.setupInterrupted);
-      expect(app.setupCompletionSerial, 0);
-    },
-  );
+  test('native inactive setup uses the approved generic interruption notice', () async {
+    await prepareSetup();
+    // A refused admission has no parent to keep. A refused public action
+    // under transient cover pauses instead (setup_action_transient_cover_test).
+    recovery.onBegin = () async => throw const NativeFailure('vault_inactive');
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
+    expect(app.recoveryMessage, AppMessage.setupInterrupted);
+    expect(app.setupCompletionSerial, 0);
+  });
 
   test('cancelled setup does not emit completion', () async {
     await prepareSetup();

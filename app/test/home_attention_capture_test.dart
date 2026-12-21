@@ -69,7 +69,8 @@ void main() {
           final app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: passphrase,
+
+            passphraseService: passphrase..sessions = vault.sessions,
             networkService: RemovalNetworkService(),
             accountDisplayNameStore: EditorStore(),
             accountAvatarStore: MemoryAvatarStore(),
@@ -102,7 +103,7 @@ void main() {
                 'handle': s.handle,
                 'generation': s.generation,
                 'phase': 'error',
-                'result': {'code': 'unsupported_request'},
+                'result': {'code': 'unsupported_qr'},
               }),
             );
             for (var i = 0; i < 10; i++) {
@@ -247,7 +248,7 @@ void main() {
           if (scene == 'scan-failure') {
             await tester.tap(find.text('Details for support'));
             await tester.pumpAndSettle();
-            expect(find.text('Code: unsupported_request'), findsOneWidget);
+            expect(find.text('Code: unsupported_qr'), findsOneWidget);
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,

@@ -5,10 +5,25 @@
 //! publishing its ciphertext and acknowledging durability are platform responsibilities.
 
 mod attempts;
+mod name;
 mod security_log;
 pub use attempts::{
-    Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
+    Attempt, AttemptBudget, AttemptKind, AttemptReservation, COUNTER_BYTES, Clock, DELAYS_MS,
+    FAILURE_DECAY_MS,
 };
+pub use name::{
+    VAULT_NAME_ADJECTIVES, VAULT_NAME_ARCHETYPES, WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS,
+    is_valid_wallet_name,
+};
+pub use security_log::{
+    ACTIVITY_KINDS, ACTIVITY_MAX_DAY, ACTIVITY_RETENTION_DAYS, ACTIVITY_ROWS, ActivityKind,
+    activity_append, activity_visible,
+};
+
+/// Size of every sealed security log file.
+pub const fn security_log_sealed_bytes() -> usize {
+    security_log::SEALED_BYTES
+}
 
 use argon2::{Algorithm, Argon2, AssociatedData, Block, ParamsBuilder, Version};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag, aead::AeadInOut};
@@ -22,10 +37,7 @@ use vault_core::NetworkId;
 pub const SLOT_COUNT: usize = 5;
 pub const ROOT_RECORD_BYTES: usize = 64;
 pub const SLOT_PLAINTEXT_BYTES: usize = 256;
-pub const WALLET_PRESENTATION_BYTES: usize = 146;
-// Mainnet lower bound: ZIP 205, Sapling deployment. Only the first-scan-block
-// meaning of ZIP 316 §Viewing Key Birthday Height Metadata (PR #1402) is reused.
-pub const MIN_WALLET_START_HEIGHT: u32 = 419_200;
+pub const WALLET_PRESENTATION_BYTES: usize = 141;
 pub const SLOT_METADATA_BYTES: usize = 40;
 pub const SLOT_CIPHERTEXT_BYTES: usize = SLOT_PLAINTEXT_BYTES + 16;
 pub const SLOT_RECORD_BYTES: usize = SLOT_METADATA_BYTES + SLOT_CIPHERTEXT_BYTES;
@@ -99,8 +111,12 @@ pub enum CredentialMethod {
     Password = 2,
 }
 
+pub const PIN_DIGITS: usize = 6;
+pub const PASSWORD_MIN_BYTES: usize = 8;
+pub const PASSWORD_MAX_BYTES: usize = 64;
+
 fn password_is_valid(password: &[u8]) -> bool {
-    (8..=64).contains(&password.len())
+    (PASSWORD_MIN_BYTES..=PASSWORD_MAX_BYTES).contains(&password.len())
         && password.iter().all(|byte| (0x21..=0x7e).contains(byte))
         && password.iter().any(u8::is_ascii_alphabetic)
         && password.iter().any(u8::is_ascii_digit)
@@ -115,7 +131,7 @@ pub struct Passcode {
 impl Passcode {
     /// The caller must erase its input buffer after this intentional native-only copy.
     pub fn from_digits(digits: &[u8]) -> Result<Self, MultiWalletError> {
-        if digits.len() != 6 || !digits.iter().all(u8::is_ascii_digit) {
+        if digits.len() != PIN_DIGITS || !digits.iter().all(u8::is_ascii_digit) {
             return Err(MultiWalletError::InvalidPasscode);
         }
         Ok(Self {
@@ -213,60 +229,9 @@ pub enum SetupOrigin {
     Restored = 2,
 }
 
-/// Private viewing metadata, not authority or a change to the UFVK encoding.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum WalletStart {
-    None,
-    Month(u32),
-    Height(u32),
-}
-
-impl WalletStart {
-    pub fn from_parts(kind: u8, value: u32) -> Result<Self, MultiWalletError> {
-        match (kind, value) {
-            (0, 0) => Ok(Self::None),
-            (1, value) if value >= 201_810 && canonical_month_number(value) => {
-                Ok(Self::Month(value))
-            }
-            (2, value) if value >= MIN_WALLET_START_HEIGHT => Ok(Self::Height(value)),
-            _ => Err(MultiWalletError::InvalidDocument),
-        }
-    }
-
-    pub fn parts(self) -> (u8, u32) {
-        match self {
-            Self::None => (0, 0),
-            Self::Month(value) => (1, value),
-            Self::Height(value) => (2, value),
-        }
-    }
-
-    pub fn validate_for(
-        self,
-        origin: SetupOrigin,
-        setup_month: Option<&str>,
-    ) -> Result<(), MultiWalletError> {
-        if setup_month.is_some_and(|month| month_number(month).is_none()) {
-            return Err(MultiWalletError::InvalidDocument);
-        }
-        let (kind, value) = self.parts();
-        Self::from_parts(kind, value)?;
-        if self == Self::None {
-            return Ok(());
-        }
-        if origin != SetupOrigin::Restored {
-            return Err(MultiWalletError::InvalidDocument);
-        }
-        if let Self::Month(start) = self {
-            let setup = setup_month
-                .and_then(month_number)
-                .ok_or(MultiWalletError::InvalidDocument)?;
-            if start > setup {
-                return Err(MultiWalletError::InvalidDocument);
-            }
-        }
-        Ok(())
-    }
+/// Whether a setup month has the stored form, `YYYY-MM`.
+pub fn is_setup_month(month: &str) -> bool {
+    month_number(month).is_some()
 }
 
 fn canonical_month_number(month: u32) -> bool {
@@ -292,7 +257,7 @@ impl WalletPlaintext {
         name: &str,
         avatar: u8,
     ) -> Result<Self, MultiWalletError> {
-        if name.len() > 128 || name.chars().any(char::is_control) || avatar > 15 {
+        if !is_valid_wallet_name(name) || avatar > 15 {
             return Err(MultiWalletError::InvalidDocument);
         }
         let mut value = Self(zero_box());
@@ -306,45 +271,16 @@ impl WalletPlaintext {
     }
     fn presentation(&self) -> Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>> {
         let mut bytes = zero_box();
-        bytes.copy_from_slice(&self.0[32..178]);
+        bytes.copy_from_slice(&self.0[32..173]);
         bytes
     }
 
-    pub fn wallet_start(&self) -> WalletStart {
-        WalletStart::from_parts(
-            self.0[173],
-            u32::from_be_bytes(self.0[174..178].try_into().expect("fixed start value")),
-        )
-        .expect("validated wallet start")
-    }
-
-    pub fn set_wallet_start(&mut self, choice: WalletStart) -> Result<(), MultiWalletError> {
-        let origin = match self.0[164] {
-            0 => SetupOrigin::Unknown,
-            1 => SetupOrigin::Created,
-            2 => SetupOrigin::Restored,
-            _ => return Err(MultiWalletError::InvalidDocument),
-        };
-        let month = if self.0[165] == 1 {
-            Some(
-                std::str::from_utf8(&self.0[166..173])
-                    .map_err(|_| MultiWalletError::InvalidDocument)?,
-            )
-        } else {
-            None
-        };
-        choice.validate_for(origin, month)?;
-        let (kind, value) = choice.parts();
-        self.0[173] = kind;
-        self.0[174..178].copy_from_slice(&value.to_be_bytes());
-        Ok(())
-    }
     pub fn name(&self) -> &str {
         let len = u16::from_be_bytes([self.0[32], self.0[33]]) as usize;
         std::str::from_utf8(&self.0[34..34 + len]).expect("validated wallet name")
     }
     fn set_presentation(&mut self, name: &str, avatar: u8) -> Result<(), MultiWalletError> {
-        if name.len() > 128 || name.chars().any(char::is_control) || avatar > 15 {
+        if !is_valid_wallet_name(name) || avatar > 15 {
             return Err(MultiWalletError::InvalidDocument);
         }
         self.0[32..162].fill(0);
@@ -372,7 +308,9 @@ impl WalletPlaintext {
         {
             return Err(MultiWalletError::InvalidDocument);
         }
-        self.wallet_start().validate_for(origin, month)?;
+        if self.0[173..178].iter().any(|byte| *byte != 0) {
+            return Err(MultiWalletError::InvalidDocument);
+        }
         self.0[164] = origin as u8;
         self.0[165..173].fill(0);
         if let Some(bytes) = bytes {
@@ -386,27 +324,24 @@ impl WalletPlaintext {
             return Err(MultiWalletError::InvalidDocument);
         }
         let len = u16::from_be_bytes([bytes[32], bytes[33]]) as usize;
-        if len > 128
+        if len > WALLET_NAME_MAX_BYTES
             || bytes[34 + len..162].iter().any(|b| *b != 0)
             || bytes[162] > 15
             || bytes[163] != 1
             || bytes[164] > 2
             || bytes[165] > 1
-            || bytes[178..].iter().any(|b| *b != 0)
+            || bytes[173..].iter().any(|b| *b != 0)
         {
             return Err(MultiWalletError::InvalidDocument);
         }
         let name = std::str::from_utf8(&bytes[34..34 + len])
             .map_err(|_| MultiWalletError::InvalidDocument)?;
-        if name.chars().any(char::is_control) {
-            return Err(MultiWalletError::InvalidDocument);
-        }
+        let name = name::stored_wallet_name(name).ok_or(MultiWalletError::InvalidDocument)?;
         let mut value = Self(zero_box());
         value.0.copy_from_slice(bytes);
-        let choice = WalletStart::from_parts(
-            bytes[173],
-            u32::from_be_bytes(bytes[174..178].try_into().expect("fixed start value")),
-        )?;
+        if name.len() != len {
+            value.set_presentation(name, bytes[162])?;
+        }
         let origin = match bytes[164] {
             0 => SetupOrigin::Unknown,
             1 => SetupOrigin::Created,
@@ -422,7 +357,6 @@ impl WalletPlaintext {
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             value.set_setup(origin, Some(month))?;
         }
-        value.set_wallet_start(choice)?;
         Ok(value)
     }
     pub fn into_material(self, network: NetworkId) -> Result<VaultMaterial, MultiWalletError> {
@@ -541,27 +475,31 @@ impl SelectedWallet {
     pub fn occupied_count(&self) -> u8 {
         self.occupied_count
     }
-
-    /// Resolved from the validated, entropy-free public selection snapshot.
-    pub fn wallet_start_height(&self) -> Option<u32> {
-        let bytes = self.presentation();
-        let origin = match bytes[132] {
-            1 => SetupOrigin::Created,
-            2 => SetupOrigin::Restored,
-            _ => SetupOrigin::Unknown,
-        };
-        let month = (bytes[133] == 1)
-            .then(|| std::str::from_utf8(&bytes[134..141]).ok())
-            .flatten();
-        let start = WalletStart::from_parts(
-            bytes[141],
-            u32::from_be_bytes(bytes[142..146].try_into().ok()?),
-        )
-        .ok()?;
-        crate::wallet_start::effective_height(origin, month, start)
-    }
     pub fn presentation(&self) -> &[u8; WALLET_PRESENTATION_BYTES] {
         &self.presentation
+    }
+    /// Validated stored presentation name; empty slots have no local alias.
+    pub fn account_display_name(&self) -> Option<&str> {
+        let len = usize::from(u16::from_be_bytes(
+            self.presentation[..2]
+                .try_into()
+                .expect("fixed name length"),
+        ));
+        let name =
+            std::str::from_utf8(&self.presentation[2..2 + len]).expect("validated stored name");
+        (!name.is_empty()).then_some(name)
+    }
+    /// The account QR bounds the NFC name independently of local presentation.
+    pub fn account_qr_name(&self) -> Option<&str> {
+        self.account_display_name().and_then(name::account_qr_name)
+    }
+    /// Returns only a stable persona label, never the native activity/name key.
+    /// No seed read, hidden record, metadata write or RNG is needed for disclosure.
+    pub fn derived_account_qr_name(
+        &self,
+        fingerprint: &[u8; 32],
+    ) -> Result<String, MultiWalletError> {
+        name::derived_account_qr_name(&self.activity_key, fingerprint)
     }
     pub fn selection(&self) -> WalletSelection {
         self.selection

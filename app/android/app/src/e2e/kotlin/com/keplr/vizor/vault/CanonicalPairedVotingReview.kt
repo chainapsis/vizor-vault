@@ -36,17 +36,18 @@ internal data class CanonicalPairedVotingFacts(
             network: String,
         ): CanonicalPairedVotingFacts {
             val count = requireNotNull(profile.votingMembers) { "not_a_voting_profile" }
-            val binding = root["review_binding"] as? String
-                ?: throw IllegalArgumentException("missing_native_review_binding")
-            require(validSigningRoundReview(root, binding) { network }) { "invalid_native_voting_review" }
-            require(root["purpose"] == "voting_delegation" && root["final_round"] == true &&
-                (root["round_index"] as Number).toLong() == 0L &&
-                (root["first_ordinal"] as Number).toLong() == 0L &&
-                (root["end_ordinal"] as Number).toLong() == count.toLong()) { "wrong_voting_profile" }
+            val facts = requireNotNull(signingRoundReviewFacts(root)) { "invalid_native_voting_review" }
+            require(root["network"] == network) { "wrong_native_voting_network" }
+            require(root["purpose"] == "voting_delegation" && facts.memberCount == count) { "wrong_voting_profile" }
+            // Rust re-reads the review strictly before export; this harness
+            // only requires the complete member list in its declared order.
             val content = root.getValue("content") as Map<*, *>
-            val members = (content["members"] as List<*>).map {
-                (it as Map<*, *>)["review"] as Map<*, *>
+            val envelopes = (content["members"] as List<*>).map { it as Map<*, *> }
+            require(envelopes.size == count &&
+                envelopes.withIndex().all { (index, member) -> (member["ordinal"] as? Number)?.toLong() == index.toLong() }) {
+                "invalid_native_voting_review"
             }
+            val members = envelopes.map { it["review"] as Map<*, *> }
             val digests = members.map { it["request_digest"] as String }
             require(digests.toSet().size == count) { "duplicate_voting_member" }
             return CanonicalPairedVotingFacts(

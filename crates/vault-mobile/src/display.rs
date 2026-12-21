@@ -12,18 +12,28 @@ use vault_protocol::{
 use zeroize::{Zeroize, Zeroizing};
 
 // Presentation JSON is a local native/Dart contract, independent of the
-// versionless QR body. Only the account receipt advances to schema 2 here.
+// versionless QR body.
 const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
-const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
+const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 1;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
-pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+pub(crate) use vault_protocol::ResponseLimit;
+use vault_protocol::signing_limits::COARSER_PIECE_BYTES;
+pub(crate) use vault_protocol::signing_limits::{
+    MAX_RESPONSE_METADATA_BYTES, MAX_SIDE, ORDINARY_RESPONSE as SIGNING_ROUND_RESPONSE_LIMIT,
+    PQ_RESPONSE as BONSAI_RESPONSE_LIMIT, RESPONSE_FRAGMENT_BYTES as SPEND_RESPONSE_FRAGMENT_BYTES,
+};
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
-    SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
-const MAX_SIDE: usize = 117;
+pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
+    let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
+    let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
+    let pq = BONSAI_RESPONSE_LIMIT.frames;
+    let larger = if primary > pq { primary } else { pq };
+    if larger > coarse { larger } else { coarse }
+};
+const _: () =
+    assert!(MAX_PLAYBACK_FRAMES <= vault_protocol::MAX_SIGNING_RESPONSE_SOURCE_PARTS as usize);
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
 #[derive(Serialize)]
@@ -34,9 +44,12 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    wallet_start_height: Option<u32>,
     frames: Vec<QrFrame>,
     coarser_frames: [Vec<QrFrame>; 2],
+    /// Present, and true, only when the QR carries Quantum storage keys (key 23),
+    /// so an account QR without them keeps its exact display.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    quantum_storage: bool,
 }
 
 #[derive(Serialize)]
@@ -44,6 +57,26 @@ struct AccountDisplay {
 struct QrFrame {
     size: usize,
     modules: String,
+}
+
+// Own the QR library's returned module allocation until its final use.
+struct QrColors(Vec<Color>);
+
+impl Drop for QrColors {
+    fn drop(&mut self) {
+        for index in 0..self.0.capacity() {
+            // SAFETY: This guard exclusively owns the live Vec allocation.
+            // Every slot through capacity is valid, aligned writable storage.
+            // qrcode 0.14.1 Color is a Copy enum with no resources or Drop;
+            // writing Light initializes spare slots and erases populated ones
+            // without reading uninitialized values. Vec releases storage once
+            // after this guard returns.
+            unsafe { self.0.as_mut_ptr().add(index).write_volatile(Color::Light) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+        tests::observe_colors(self.0.as_ptr(), self.0.capacity());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,14 +94,16 @@ struct SigningRoundResponseDisplay {
     kind: &'static str,
     protocol_version: u8,
     operation_id: String,
-    round_index: u32,
-    round_digest: String,
+    request_digest: String,
     aggregate_review_hash: String,
-    accepted_prefix_digest: String,
     item_count: usize,
     canonical_bytes: usize,
     frame_count: usize,
     max_side: usize,
+    /// The schedule of the slots after the primary cycle. Native code and Dart only look
+    /// slots up in it; Rust alone derives it.
+    coarser_frame_counts: Vec<usize>,
+    repair_frame_count: usize,
 }
 
 pub(crate) struct SigningRoundQrFrame {
@@ -76,25 +111,30 @@ pub(crate) struct SigningRoundQrFrame {
     pub(crate) modules: Zeroizing<Vec<u8>>,
 }
 
+/// My address: one disclosure with both receive addresses of the selected vault.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ReceiveAddressDisplay<'a> {
     ok: bool,
     kind: &'static str,
     network: &'static str,
     address: &'a str,
     frame: QrFrame,
+    /// Kept apart so that it is never shown as the Orchard address.
+    quantum_safe: QuantumSafeAddressDisplay<'a>,
+}
+
+#[derive(Serialize)]
+struct QuantumSafeAddressDisplay<'a> {
+    address: &'a str,
+    frame: QrFrame,
 }
 
 pub(super) fn receive_address_display(
     address: &str,
+    quantum_safe: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
-    let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
-    let size = qr.width();
-    if size > MAX_SIDE {
-        return Err(StableError::TransportLimit);
-    }
     serialize_json(&ReceiveAddressDisplay {
         ok: true,
         kind: "receiveAddress",
@@ -103,14 +143,29 @@ pub(super) fn receive_address_display(
             NetworkId::Testnet => "testnet",
         },
         address,
-        frame: QrFrame {
-            size,
-            modules: qr
-                .into_colors()
-                .into_iter()
-                .map(|color| if color == Color::Dark { '1' } else { '0' })
-                .collect(),
+        frame: address_frame(address)?,
+        quantum_safe: QuantumSafeAddressDisplay {
+            address: quantum_safe,
+            frame: address_frame(quantum_safe)?,
         },
+    })
+}
+
+fn address_frame(address: &str) -> Result<QrFrame, StableError> {
+    let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)?;
+    let size = qr.width();
+    let colors = QrColors(qr.into_colors());
+    if size > MAX_SIDE {
+        return Err(StableError::TransportLimit);
+    }
+    Ok(QrFrame {
+        size,
+        modules: colors
+            .0
+            .iter()
+            .map(|color| if *color == Color::Dark { '1' } else { '0' })
+            .collect(),
     })
 }
 
@@ -133,6 +188,13 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
 /// canonical bytes stay outside Dart; callers receive bounded metadata and QR
 /// modules only.
 pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+    account_bytes_display_for_network(bytes, selected_network())
+}
+
+fn account_bytes_display_for_network(
+    bytes: &[u8],
+    network: NetworkId,
+) -> Result<Vec<u8>, StableError> {
     if bytes.is_empty() || bytes.len() > MAX_ACCOUNT_BYTES {
         return Err(StableError::InputTooLarge);
     }
@@ -148,35 +210,34 @@ pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    SigningAccountContext::from_account_export(account).map_err(|_| StableError::InvalidAccount)?;
-    account_message_display(&message, account, bytes)
-}
-
-fn account_message_display(
-    message: &Message,
-    account: &vault_protocol::AccountExport,
-    bytes: &[u8],
-) -> Result<Vec<u8>, StableError> {
-    if account.network != selected_network() {
+    let account_index = SigningAccountContext::from_account_export(account)
+        .map_err(|_| StableError::InvalidAccount)?
+        .account_context()
+        .account_index()
+        .value();
+    let quantum_storage = account.pq_keys.is_some();
+    if account.network != network {
         return Err(StableError::WrongNetwork);
     }
-    let canonical = Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?);
-    if account.account_index != 0 || canonical.as_slice() != bytes {
+    let canonical = message
+        .encode_sensitive()
+        .map_err(|_| StableError::InvalidAccount)?;
+    if canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
-    let [frames, medium_frames, coarse_frames] = account_density_frames(message, bytes.len())?;
+    let [frames, medium_frames, coarse_frames] = account_density_frames(&message, bytes.len())?;
     let display = AccountDisplay {
         ok: true,
         kind: "account",
         protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-        network: match selected_network() {
+        network: match network {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
         },
-        account_index: account.account_index,
-        wallet_start_height: account.wallet_start_height,
+        account_index,
         frames,
         coarser_frames: [medium_frames, coarse_frames],
+        quantum_storage,
     };
     bounded_output(&display)
 }
@@ -215,146 +276,304 @@ fn account_density_frames(
     ])
 }
 
-fn signing_round_encoder(
-    response: &SigningRoundResponse,
-) -> Result<UrFragmentEncoder, StableError> {
-    let encoder =
-        UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
-            .map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
-        return Err(StableError::TransportLimit);
-    }
-    Ok(encoder)
+/// Draws a UR in uppercase, which a QR code stores in fewer modules. Scanners read it in
+/// lowercase.
+fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)
+}
+
+// Use exactly the version selection used by QrCode::with_error_correction_level.
+// This accounts for mixed numeric/alphanumeric segments without constructing
+// error correction blocks, masking candidates or any module matrix.
+fn response_side(fragment: &str) -> Result<usize, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    let bits = qrcode::bits::encode_auto(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)?;
+    let width = bits.version().width();
+    drop(Zeroizing::new(bits.into_bytes()));
+    usize::try_from(width)
+        .ok()
+        .filter(|side| (21..=MAX_SIDE).contains(side))
+        .ok_or(StableError::TransportLimit)
 }
 
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
+    let qr = ur_qr_code(fragment)?;
     let side = qr.width();
+    let colors = QrColors(qr.into_colors());
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    let modules = qr
-        .into_colors()
-        .into_iter()
-        .map(|color| if color == Color::Dark { b'1' } else { b'0' })
-        .collect();
-    Ok(SigningRoundQrFrame {
-        side,
-        modules: Zeroizing::new(modules),
-    })
+    let mut modules = Zeroizing::new(vec![0; (side * side).div_ceil(8)]);
+    for (index, color) in colors.0.iter().enumerate() {
+        if *color == Color::Dark {
+            modules[index / 8] |= 0x80 >> (index % 8);
+        }
+    }
+    Ok(SigningRoundQrFrame { side, modules })
 }
 
-pub(crate) fn signing_round_response_geometry(
+/// Scoped to one immutable response. The encoder owns a zeroizing CBOR
+/// payload. Replacing the density drops it, and no matrix is retained.
+pub(crate) struct ResponseEncoder {
+    piece_size: usize,
+    encoder: UrFragmentEncoder,
+    repair: Zeroizing<Vec<u32>>,
+}
+
+impl ResponseEncoder {
+    pub(crate) fn new(
+        response: &SigningRoundResponse,
+        canonical_bytes: usize,
+        piece_size: usize,
+    ) -> Result<Self, StableError> {
+        let encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
+            .map_err(|_| StableError::TransportLimit)?;
+        let repair = if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES {
+            encoder
+                .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
+                .map_err(|_| StableError::TransportLimit)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            piece_size,
+            encoder,
+            repair: Zeroizing::new(repair),
+        })
+    }
+
+    pub(crate) fn geometry(
+        &self,
+        canonical_bytes: usize,
+        limit: ResponseLimit,
+    ) -> Result<SigningRoundResponseGeometry, StableError> {
+        if canonical_bytes > limit.bytes || self.piece_size != SPEND_RESPONSE_FRAGMENT_BYTES {
+            return Err(StableError::TransportLimit);
+        }
+        let encoder = &self.encoder;
+        let fragment_count = encoder.fragment_count();
+        if fragment_count > limit.frames {
+            return Err(StableError::TransportLimit);
+        }
+        let mut max_side = 0usize;
+        let mut qr_payload_bytes = 0usize;
+        for sequence in 1..=fragment_count {
+            let fragment = Zeroizing::new(
+                encoder
+                    .fragment_with_sequence(sequence as u32)
+                    .map_err(|_| StableError::TransportLimit)?,
+            );
+            let side = response_side(&fragment)?;
+            max_side = max_side.max(side);
+            qr_payload_bytes = qr_payload_bytes
+                .checked_add((side * side).div_ceil(8))
+                .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
+                .ok_or(StableError::TransportLimit)?;
+        }
+        // A repair frame's text grows only with its sequence number, so the one with the largest
+        // is the widest that playback shows.
+        let widest = self
+            .repair
+            .iter()
+            .copied()
+            .max()
+            .filter(|sequence| *sequence as usize > fragment_count);
+        if let Some(sequence) = widest {
+            let fragment = Zeroizing::new(
+                encoder
+                    .fragment_with_sequence(sequence)
+                    .map_err(|_| StableError::TransportLimit)?,
+            );
+            max_side = max_side.max(response_side(&fragment)?);
+        }
+        // Diagnostic sum only. Round presentation retains one derived frame at a
+        // time, unlike eager response families.
+        Ok(SigningRoundResponseGeometry {
+            canonical_bytes,
+            fragment_count,
+            max_side,
+            qr_payload_bytes,
+        })
+    }
+}
+
+#[cfg(test)]
+fn signing_round_response_geometry(
     response: &SigningRoundResponse,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical = response
+    let size = response
         .encode_sensitive()
-        .map_err(|_| StableError::TransportLimit)?;
-    let canonical_bytes = canonical.len();
-    drop(canonical);
-    let mut encoder = signing_round_encoder(response)?;
-    let fragment_count = encoder.fragment_count();
-    let mut max_side = 0usize;
-    let mut qr_payload_bytes = 0usize;
-    for _ in 0..fragment_count {
-        let fragment = Zeroizing::new(
-            encoder
-                .next_fragment()
-                .map_err(|_| StableError::TransportLimit)?,
-        );
-        let frame = signing_round_qr_frame(&fragment)?;
-        max_side = max_side.max(frame.side);
-        qr_payload_bytes = qr_payload_bytes
-            .checked_add(frame.modules.len())
-            .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
-            .ok_or(StableError::TransportLimit)?;
-        drop(frame);
-        drop(fragment);
-    }
-    drop(encoder);
-    // Diagnostic sum only. Round presentation retains one derived frame at a
-    // time, unlike eager response families.
-    Ok(SigningRoundResponseGeometry {
-        canonical_bytes,
-        fragment_count,
-        max_side,
-        qr_payload_bytes,
-    })
+        .map_err(|_| StableError::TransportLimit)?
+        .len();
+    ResponseEncoder::new(response, size, SPEND_RESPONSE_FRAGMENT_BYTES)?
+        .geometry(size, response.limit())
 }
 
 pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
         protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         operation_id: hex::encode(response.operation_id().as_bytes()),
-        round_index: response.round_index(),
-        round_digest: hex::encode(response.round_digest().as_bytes()),
+        request_digest: hex::encode(response.round_digest().as_bytes()),
         aggregate_review_hash: hex::encode(response.aggregate_review_hash().as_bytes()),
-        accepted_prefix_digest: hex::encode(response.accepted_prefix_digest().as_bytes()),
         item_count: response.children().len(),
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
         max_side: geometry.max_side,
+        coarser_frame_counts: schedule.coarser_frame_counts().collect(),
+        repair_frame_count: schedule.repair_frame_count(),
     };
-    let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
+    let bytes = bounded_output_with_limit(&display, MAX_RESPONSE_METADATA_BYTES)?;
     Ok(Zeroizing::new(bytes))
 }
 
-/// Maps an indexed display slot to its cycle without changing the primary
-/// cycle's indices or the response handle. Equal-sized single cycles are omitted.
-pub(crate) fn signing_round_response_slot(
-    canonical_bytes: usize,
-    mut index: usize,
-) -> Option<(usize, usize, usize)> {
-    let mut previous_count = 0;
-    for piece_size in [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100] {
-        let count = canonical_bytes.div_ceil(piece_size);
-        if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
-            break;
+/// Which frame each display slot of a response shows: the primary cycle, the coarser
+/// cycles, then the primary playback's repair tail. It follows from the canonical size
+/// alone. Rust derives it here once; the metadata carries the coarser cycle lengths and the
+/// tail length, so Dart only looks slots up and native code passes them on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResponseSchedule {
+    primary: usize,
+    /// Piece size and frame count of each coarser cycle, in display order.
+    coarser: [(usize, usize); COARSER_PIECE_BYTES.len()],
+    coarser_len: usize,
+    repair_budget: usize,
+    repair_frames: usize,
+}
+
+impl ResponseSchedule {
+    /// Charge every offered cycle, even when only the primary plays. The
+    /// protocol accounts for repeated originals and unique repairs together.
+    pub(crate) fn new(canonical_bytes: usize) -> Result<Self, StableError> {
+        let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
+        let (mut coarser, mut coarser_len, mut previous) =
+            ([(0, 0); COARSER_PIECE_BYTES.len()], 0, primary);
+        for piece_size in COARSER_PIECE_BYTES {
+            let count = canonical_bytes.div_ceil(piece_size);
+            if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
+                break;
+            }
+            if count > previous {
+                coarser[coarser_len] = (piece_size, count);
+                coarser_len += 1;
+                previous = count;
+            }
         }
-        if count > previous_count {
+        let counts = coarser.map(|(_, count)| count);
+        let repair_budget =
+            vault_protocol::signing_response_repair_budget(primary, &counts[..coarser_len])
+                .map_err(|_| StableError::TransportLimit)?;
+        Ok(Self {
+            primary,
+            coarser,
+            coarser_len,
+            repair_budget,
+            repair_frames: vault_protocol::repair_tail_len(primary, repair_budget),
+        })
+    }
+
+    pub(crate) fn coarser_frame_counts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.coarser[..self.coarser_len]
+            .iter()
+            .map(|(_, count)| *count)
+    }
+
+    pub(crate) const fn repair_frame_count(&self) -> usize {
+        self.repair_frames
+    }
+
+    /// The unique repair frames that the primary playback may show.
+    const fn repair_budget(&self) -> usize {
+        self.repair_budget
+    }
+
+    /// Maps an indexed display slot to its piece size, its cycle's length and the frame's
+    /// position in that cycle's playback, without changing the primary cycle's indices or the
+    /// response handle. The primary playback continues after the cycles with the encoder's
+    /// repair tail, at positions from the primary frame count; the coarser cycles have none.
+    pub(crate) fn slot(&self, mut index: usize) -> Option<(usize, usize, usize)> {
+        let cycles = std::iter::once((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary))
+            .chain(self.coarser[..self.coarser_len].iter().copied());
+        for (piece_size, count) in cycles {
             if index < count {
                 return Some((piece_size, count, index));
             }
             index -= count;
-            previous_count = count;
         }
+        (index < self.repair_frames).then_some((
+            SPEND_RESPONSE_FRAGMENT_BYTES,
+            self.primary,
+            self.primary + index,
+        ))
     }
-    None
 }
 
-pub(crate) fn signing_round_response_frame(
+pub(crate) fn signing_round_response_slot(
+    canonical_bytes: usize,
+    index: usize,
+) -> Option<(usize, usize, usize)> {
+    ResponseSchedule::new(canonical_bytes).ok()?.slot(index)
+}
+
+#[cfg(test)]
+fn signing_round_response_frame(
     response: &SigningRoundResponse,
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let (piece_size, count, index) = signing_round_response_slot(expected.canonical_bytes, index)
-        .ok_or(StableError::InvalidInput)?;
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
-        .map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() != count {
-        return Err(StableError::TransportLimit);
-    }
-    for current in 0..=index {
+    ResponseEncoder::frame(&std::sync::Mutex::new(None), response, expected, index)
+}
+
+impl ResponseEncoder {
+    pub(crate) fn frame(
+        cache: &std::sync::Mutex<Option<Self>>,
+        response: &SigningRoundResponse,
+        expected: SigningRoundResponseGeometry,
+        index: usize,
+    ) -> Result<SigningRoundQrFrame, StableError> {
+        let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
+        let (piece_size, count, position) =
+            schedule.slot(index).ok_or(StableError::InvalidInput)?;
+        let mut cached = cache.lock().map_err(|_| StableError::TransportLimit)?;
+        if cached
+            .as_ref()
+            .is_none_or(|entry| entry.piece_size != piece_size)
+        {
+            *cached = None;
+            *cached = Some(Self::new(response, expected.canonical_bytes, piece_size)?);
+        }
+        let entry = cached.as_ref().ok_or(StableError::TransportLimit)?;
+        let encoder = &entry.encoder;
+        if encoder.fragment_count() != count {
+            return Err(StableError::TransportLimit);
+        }
+        let sequence = match position.checked_sub(count) {
+            None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
+            Some(repair) => *entry
+                .repair
+                .get(repair)
+                .ok_or(StableError::TransportLimit)?,
+        };
         let fragment = Zeroizing::new(
             encoder
-                .next_fragment()
+                .fragment_with_sequence(sequence)
                 .map_err(|_| StableError::TransportLimit)?,
         );
-        if current == index {
-            let frame = signing_round_qr_frame(&fragment)?;
-            if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
-                return Err(StableError::TransportLimit);
-            }
-            return Ok(frame);
+        drop(cached);
+        let frame = signing_round_qr_frame(&fragment)?;
+        if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
+            return Err(StableError::TransportLimit);
         }
+        Ok(frame)
     }
-    Err(StableError::TransportLimit)
 }
 
 fn qr_frames_from_encoder(
@@ -371,18 +590,18 @@ fn qr_frames_from_encoder(
                     .next_fragment()
                     .map_err(|_| StableError::TransportLimit)?,
             );
-            let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-                .map_err(|_| StableError::TransportLimit)?;
+            let qr = ur_qr_code(&frame)?;
             let size = qr.width();
+            let colors = QrColors(qr.into_colors());
             if size > MAX_SIDE {
                 return Err(StableError::TransportLimit);
             }
             Ok(QrFrame {
                 size,
-                modules: qr
-                    .into_colors()
-                    .into_iter()
-                    .map(|color| if color == Color::Dark { '1' } else { '0' })
+                modules: colors
+                    .0
+                    .iter()
+                    .map(|color| if *color == Color::Dark { '1' } else { '0' })
                     .collect(),
             })
         })
@@ -393,478 +612,61 @@ fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
     bounded_output_with_limit(display, MAX_DISPLAY_BYTES)
 }
 
+// A fixed-capacity display writer owns partial JSON until it transfers the
+// successful output. A limit/error cannot grow or abandon an earlier buffer.
+struct DisplayJsonWriter {
+    bytes: Zeroizing<Vec<u8>>,
+    limit: usize,
+    overflow: bool,
+}
+
+impl std::io::Write for DisplayJsonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit - self.bytes.len() {
+            self.overflow = true;
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for DisplayJsonWriter {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+        tests::observe_json(self.bytes.as_ptr(), self.bytes.capacity());
+    }
+}
+
 fn bounded_output_with_limit(
     display: &impl Serialize,
     max_bytes: usize,
 ) -> Result<Vec<u8>, StableError> {
-    let mut output = serialize_json(display)?;
-    if output.len() > max_bytes {
-        output.zeroize();
-        return Err(StableError::TransportLimit);
+    let mut writer = DisplayJsonWriter {
+        bytes: Zeroizing::new(Vec::with_capacity(max_bytes)),
+        limit: max_bytes,
+        overflow: false,
+    };
+    if serde_json::to_writer(&mut writer, display).is_err() {
+        return Err(if writer.overflow {
+            StableError::TransportLimit
+        } else {
+            StableError::InternalError
+        });
     }
-    Ok(output)
+    Ok(std::mem::take(&mut *writer.bytes))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use sha2::{Digest, Sha256};
-    use vault_store::signing_round_capacity_fixture::{
-        SigningRoundCapacityShape, signing_round_capacity_fixture,
-    };
-    use vault_store::{
-        native_vault::VaultDraft, native_vault::WORD_COUNT, passphrase::NativePassphrase,
-    };
+mod limits_tests;
 
-    const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+#[cfg(test)]
+mod producer_tests;
 
-    fn public_account_message(network: NetworkId, height: Option<u32>) -> Message {
-        let mut words = [0; WORD_COUNT];
-        words[23] = 102;
-        let material = VaultDraft::restore_for_network(&words, network)
-            .unwrap()
-            .complete_restore()
-            .unwrap();
-        Message::AccountExport(
-            material
-                .account_export()
-                .unwrap()
-                .with_wallet_start_height(height)
-                .unwrap(),
-        )
-    }
-
-    #[test]
-    fn response_slots_span_three_bounded_cycles() {
-        // Largest response accepted by the primary frame cap.
-        let bytes = SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
-        for (start, size, count) in [(0, 400, 32), (32, 200, 64), (96, 100, 128)] {
-            assert_eq!(
-                signing_round_response_slot(bytes, start),
-                Some((size, count, 0))
-            );
-            assert_eq!(
-                signing_round_response_slot(bytes, start + count - 1),
-                Some((size, count, count - 1))
-            );
-        }
-        assert_eq!(signing_round_response_slot(bytes, 224), None);
-    }
-
-    #[test]
-    fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
-        for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 6_882, 18),
-            (SigningRoundCapacityShape::HighIndices, 6_978, 18),
-            (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
-        ] {
-            let fixture = signing_round_capacity_fixture(shape);
-            let geometry = signing_round_response_geometry(&fixture.response).unwrap();
-            assert_eq!(geometry.canonical_bytes, expected_bytes);
-            assert_eq!(geometry.fragment_count, expected_frames);
-            assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
-            assert!(geometry.max_side <= MAX_SIDE);
-            assert!(geometry.qr_payload_bytes <= geometry.fragment_count * MAX_SIDE * MAX_SIDE);
-
-            let metadata = signing_round_response_display(&fixture.response, geometry).unwrap();
-            let metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
-            assert_eq!(
-                metadata["frameCount"].as_u64(),
-                Some(expected_frames as u64)
-            );
-            assert!(metadata.get("frames").is_none());
-
-            let mut total_module_bytes = 0;
-            for index in 0..geometry.fragment_count {
-                let first =
-                    signing_round_response_frame(&fixture.response, geometry, index).unwrap();
-                let second =
-                    signing_round_response_frame(&fixture.response, geometry, index).unwrap();
-                assert_eq!(first.side, second.side);
-                assert_eq!(first.modules.as_slice(), second.modules.as_slice());
-                assert_eq!(first.modules.len(), first.side * first.side);
-                total_module_bytes += first.modules.len();
-                assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
-            }
-            assert_eq!(
-                geometry.qr_payload_bytes,
-                total_module_bytes + geometry.fragment_count * std::mem::size_of::<QrFrame>()
-            );
-        }
-    }
-
-    #[test]
-    fn selected_network_display_accepts_and_labels_derived_export() {
-        let _process_owner = crate::global_c_abi_test_guard();
-        let encoded = public_account_message(selected_network(), None)
-            .encode()
-            .unwrap();
-        let display = account_display(&hex::encode(encoded)).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
-        assert_eq!(
-            value["network"],
-            match selected_network() {
-                NetworkId::Mainnet => "mainnet",
-                NetworkId::Testnet => "testnet",
-            }
-        );
-    }
-
-    #[test]
-    #[ignore = "writes public Orchard+Sapling+transparent account QR measurements"]
-    fn export_public_account_qr_artifacts() {
-        let output = std::path::PathBuf::from(
-            std::env::var_os("VAULT_SAPLING_ACCOUNT_QR_ARTIFACT_DIRECTORY")
-                .expect("VAULT_SAPLING_ACCOUNT_QR_ARTIFACT_DIRECTORY"),
-        );
-        std::fs::create_dir(&output).expect("artifact destination must be fresh");
-        let mut measurements = Vec::new();
-
-        for (name, network, wallet_start_height) in [
-            ("mainnet", NetworkId::Mainnet, None),
-            (
-                "mainnet-wallet-start-419200",
-                NetworkId::Mainnet,
-                Some(419200),
-            ),
-            ("testnet", NetworkId::Testnet, None),
-        ] {
-            let message = public_account_message(network, wallet_start_height);
-            let bytes = message.encode().unwrap();
-            let Message::AccountExport(account) = &message else {
-                unreachable!()
-            };
-            let levels = account_density_frames(&message, bytes.len()).unwrap();
-            let qr_sides = levels
-                .iter()
-                .map(|frames| frames.iter().map(|frame| frame.size).collect::<Vec<_>>())
-                .collect::<Vec<_>>();
-            let maximum_side = qr_sides.iter().flatten().copied().max().unwrap();
-            let piece_bytes = ACCOUNT_DENSITY_FRAME_COUNTS.map(|count| bytes.len().div_ceil(count));
-            let [frames, medium_frames, coarse_frames] = levels;
-            let display = bounded_output(&AccountDisplay {
-                ok: true,
-                kind: "account",
-                protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-                network: match network {
-                    NetworkId::Mainnet => "mainnet",
-                    NetworkId::Testnet => "testnet",
-                },
-                account_index: account.account_index,
-                wallet_start_height: account.wallet_start_height,
-                frames,
-                coarser_frames: [medium_frames, coarse_frames],
-            })
-            .unwrap();
-            assert!(display.len() <= MAX_DISPLAY_BYTES);
-            std::fs::write(output.join(format!("{name}-account.cbor")), &bytes).unwrap();
-            std::fs::write(
-                output.join(format!("{name}-account-display.json")),
-                &display,
-            )
-            .unwrap();
-            measurements.push(serde_json::json!({
-                "name": name,
-                "network": match network {
-                    NetworkId::Mainnet => "mainnet",
-                    NetworkId::Testnet => "testnet",
-                },
-                "walletStartHeight": wallet_start_height,
-                "canonicalUfvk": account.canonical_ufvk.as_str(),
-                "canonicalCborHex": hex::encode(&bytes),
-                "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
-                "canonicalBytes": bytes.len(),
-                "displayBytes": display.len(),
-                "frameCounts": ACCOUNT_DENSITY_FRAME_COUNTS,
-                "pieceBytes": piece_bytes,
-                "qrSides": qr_sides,
-                "maximumSide": maximum_side,
-            }));
-        }
-
-        std::fs::write(
-            output.join("public-account-vectors.json"),
-            serde_json::to_vec_pretty(&measurements).unwrap(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
-        let _process_owner = crate::global_c_abi_test_guard();
-        let message = public_account_message(selected_network(), None);
-        let encoded = message.encode().unwrap();
-        let display = account_display(&hex::encode(&encoded)).unwrap();
-        assert!(display.len() <= MAX_DISPLAY_BYTES);
-        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
-        assert_eq!(value["kind"], "account");
-        assert_eq!(value["protocolVersion"], 2);
-        assert!(value.get("walletStartHeight").is_some());
-        assert!(value["walletStartHeight"].is_null());
-        assert_eq!(
-            value["network"],
-            match selected_network() {
-                NetworkId::Mainnet => "mainnet",
-                NetworkId::Testnet => "testnet",
-            },
-        );
-        let levels = std::iter::once(value["frames"].as_array().unwrap())
-            .chain(
-                value["coarserFrames"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|frames| frames.as_array().unwrap()),
-            )
-            .collect::<Vec<_>>();
-        for (level, (&expected_count, frames)) in
-            ACCOUNT_DENSITY_FRAME_COUNTS.iter().zip(levels).enumerate()
-        {
-            assert_eq!(frames.len(), expected_count, "density {level}");
-            let piece_size = encoded.len().div_ceil(expected_count);
-            let mut encoder =
-                UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
-            assert_eq!(encoder.fragment_count(), expected_count);
-            for frame in frames {
-                let qr = QrCode::with_error_correction_level(
-                    encoder.next_fragment().unwrap().as_bytes(),
-                    EcLevel::M,
-                )
-                .unwrap();
-                assert!(qr.width() <= MAX_SIDE);
-                assert_eq!(frame["size"], qr.width());
-                let modules = frame["modules"].as_str().unwrap();
-                assert_eq!(modules.len(), qr.width() * qr.width());
-                assert!(
-                    qr.into_colors()
-                        .iter()
-                        .zip(modules.bytes())
-                        .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
-        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 400);
-        assert_eq!(ACCOUNT_DENSITY_FRAME_COUNTS, [2, 4, 8]);
-        assert_eq!(MAX_ACCOUNT_FRAMES, 8);
-
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let message = public_account_message(network, None);
-            let bytes = message.encode().unwrap();
-            assert_eq!(
-                hex::encode(Sha256::digest(&bytes)),
-                match network {
-                    NetworkId::Mainnet => {
-                        "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
-                    }
-                    NetworkId::Testnet => {
-                        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
-                    }
-                },
-                "public Orchard+Sapling+transparent account vector changed",
-            );
-            let levels = account_density_frames(&message, bytes.len()).unwrap();
-            for ((frames, expected_count), expected_side_order) in
-                levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS).zip(0..)
-            {
-                assert_eq!(frames.len(), expected_count);
-                assert!(frames.iter().all(|frame| {
-                    frame.size <= MAX_SIDE && frame.modules.len() == frame.size * frame.size
-                }));
-                if expected_side_order > 0 {
-                    assert!(frames[0].size < levels[expected_side_order - 1][0].size);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn wallet_start_hints_fit_all_account_density_cycles() {
-        let _guard = crate::global_c_abi_test_guard();
-        let mut words = [0u16; WORD_COUNT];
-        words[23] = 102;
-        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
-            .unwrap()
-            .complete_restore()
-            .unwrap();
-        for height in [
-            None,
-            Some(419200),
-            Some(1643200),
-            Some(3493200),
-            Some(u32::MAX),
-        ] {
-            let account = material
-                .account_export()
-                .unwrap()
-                .with_wallet_start_height(height)
-                .unwrap();
-            let message = Message::AccountExport(account);
-            let bytes = message.encode().unwrap();
-            if height == Some(419200) {
-                assert_eq!(
-                    hex::encode(Sha256::digest(&bytes)),
-                    "6fe6329c989a48db282fdd7403ac4ae5b0246af3e650e9ff9449a32eece3f16b",
-                    "public wallet-start account vector changed",
-                );
-            }
-            let levels = account_density_frames(&message, bytes.len()).unwrap();
-            for (frames, expected_count) in levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS) {
-                assert_eq!(frames.len(), expected_count);
-                assert!(frames.iter().all(|frame| frame.size <= MAX_SIDE));
-            }
-            if let Some(output) = std::env::var_os("VAULT_WALLET_START_DISPLAY_DIRECTORY") {
-                let stem = height.map_or_else(|| "none".to_owned(), |v| v.to_string());
-                let output = std::path::PathBuf::from(output);
-                std::fs::create_dir_all(&output).unwrap();
-                std::fs::write(output.join(format!("{stem}.cbor")), bytes).unwrap();
-            }
-        }
-
-        let account = material
-            .account_export()
-            .unwrap()
-            .with_wallet_start_height(Some(419200))
-            .unwrap()
-            .with_display_name(Some("n".repeat(64)))
-            .unwrap();
-        let message = Message::AccountExport(account.clone());
-        let bytes = message.encode().unwrap();
-        let [frames, medium_frames, coarse_frames] =
-            account_density_frames(&message, bytes.len()).unwrap();
-        let density_measurements = [&frames, &medium_frames, &coarse_frames]
-            .into_iter()
-            .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
-            .map(|(level, frame_count)| {
-                serde_json::json!({
-                    "pieceBytes": bytes.len().div_ceil(frame_count),
-                    "frameCount": level.len(),
-                    "qrMaxSide": level.iter().map(|frame| frame.size).max().unwrap(),
-                })
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            [frames.len(), medium_frames.len(), coarse_frames.len()],
-            ACCOUNT_DENSITY_FRAME_COUNTS,
-        );
-        let display = bounded_output(&AccountDisplay {
-            ok: true,
-            kind: "account",
-            protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-            network: "mainnet",
-            account_index: account.account_index,
-            wallet_start_height: account.wallet_start_height,
-            frames,
-            coarser_frames: [medium_frames, coarse_frames],
-        })
-        .unwrap();
-        assert!(display.len() <= MAX_DISPLAY_BYTES);
-        if let Some(output) = std::env::var_os("VAULT_MAX_ACCOUNT_DISPLAY_MEASUREMENT_PATH") {
-            let artifact = serde_json::json!({
-                "network": "mainnet",
-                "displayNameBytes": 64,
-                "walletStartHeight": 419200,
-                "canonicalCborHex": hex::encode(&bytes),
-                "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
-                "canonicalBytes": bytes.len(),
-                "densities": density_measurements,
-                "displayJsonBytes": display.len(),
-            });
-            std::fs::write(output, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();
-        }
-    }
-
-    #[test]
-    fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_networks() {
-        let passphrase = NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).unwrap();
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let mut words = [0; WORD_COUNT];
-            words[23] = 102;
-            let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-
-            let material = draft.complete_restore().unwrap();
-
-            let base = material.account_export().unwrap();
-            let hidden = material
-                .account_export_with_passphrase(&passphrase)
-                .unwrap();
-            let messages = [Message::AccountExport(base), Message::AccountExport(hidden)];
-
-            for message in messages {
-                let before = message.encode().unwrap();
-                let Message::AccountExport(account) = &message else {
-                    unreachable!()
-                };
-                let before_commitment = account.account_commitment;
-                assert_eq!(
-                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), &before)
-                        .unwrap()
-                        .encode()
-                        .unwrap(),
-                    before
-                );
-                assert_eq!(account_qr_frames(&message).unwrap().len(), 2);
-                assert_eq!(message.encode().unwrap(), before);
-                let Message::AccountExport(account) = &message else {
-                    unreachable!()
-                };
-                let after_commitment = account.account_commitment;
-                assert_eq!(after_commitment, before_commitment);
-            }
-        }
-    }
-
-    #[test]
-    fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
-        let _process_owner = crate::global_c_abi_test_guard();
-        assert!(account_display("").is_err());
-        assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
-        let Message::AccountExport(account) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
-        else {
-            panic!()
-        };
-        assert!(
-            vault_protocol::AccountExport::new(
-                selected_network(),
-                1,
-                account.seed_fingerprint,
-                account.canonical_ufvk.clone(),
-            )
-            .is_err()
-        );
-        for (network, ufvk) in [
-            (
-                if selected_network() == NetworkId::Mainnet {
-                    NetworkId::Testnet
-                } else {
-                    NetworkId::Mainnet
-                },
-                account.canonical_ufvk.clone(),
-            ),
-            (selected_network(), "invalid".to_owned()),
-        ] {
-            let candidate =
-                vault_protocol::AccountExport::new(network, 0, account.seed_fingerprint, ufvk)
-                    .unwrap();
-            assert!(
-                account_display(&hex::encode(
-                    Message::AccountExport(candidate).encode().unwrap()
-                ))
-                .is_err()
-            );
-        }
-        let request = include_bytes!("../../../fixtures/native-vault/request.cbor");
-        assert!(account_display(&hex::encode(request)).is_err());
-        let mut trailing = ACCOUNT.to_vec();
-        trailing.push(0);
-        assert!(account_display(&hex::encode(trailing)).is_err());
-        assert!(matches!(
-            account_display(&hex::encode(ACCOUNT)),
-            Err(StableError::InvalidAccount) | Err(StableError::WrongNetwork)
-        ));
-    }
-}
+#[cfg(test)]
+mod tests;

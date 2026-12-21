@@ -1,0 +1,520 @@
+package com.keplr.vizor.vault
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+internal data class WalletCommit(val outcome: Int, val waitMs: Long, val result: Int?) {
+    val changed: Boolean get() = result == WalletSettlementResult.COMMITTED_CHANGED
+    /** Anything other than an explicit unchanged byte may have replaced the document. */
+    val riskedWrite: Boolean get() = result != WalletSettlementResult.UNCHANGED
+    fun failure(): VaultFailure =
+        if (outcome != 0) walletRefusal(outcome, waitMs) else VaultFailure(VaultFailureCode.STORAGE)
+    fun requireSuccess() {
+        if (outcome != 0 || (result != WalletSettlementResult.UNCHANGED &&
+                result != WalletSettlementResult.COMMITTED_CHANGED)) throw failure()
+    }
+}
+/**
+ * Existing-wallet reads and credential actions on the same storage owner as creation.
+ * Only the shared root and mutation steps are available to the concrete store.
+ */
+internal sealed class MultiWalletOperations(
+    protected val owner: AndroidVaultStorageGate.Owner,
+    protected val keys: MultiWalletRootKeys,
+    private val native: VaultNativeAccess,
+    protected val wallet: WalletNativeClient,
+    protected val clock: () -> ByteArray,
+    private val ensureStorage: () -> Boolean,
+    private val selectionAdmission: SessionSelection,
+    private val onClearedFailures: () -> Unit = {},
+    private val rustAuthorizedRead: Boolean = false,
+) : VaultProtectedStore {
+    protected fun acquireUse(): AndroidVaultStorageGate.Use {
+        if (!ensureStorage()) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        return selectionAdmission.admit({ owner.acquireUse() }, { it.close() })
+    }
+    protected fun observeCustody(): Pair<Int, Int> = WalletCustody.observe(wallet, keys)
+    protected fun hasCustodyUncertainty(): Boolean = WalletCustody.uncertain(wallet, keys)
+    private fun validateRoot(root: ByteArray) {
+        wallet.call(8, *WalletPackets.validateRoot(root, clock())).use { reply ->
+            if (reply.outcome != 0) throw walletRefusal(reply)
+        }
+    }
+    protected fun commitStaged(token: ByteArray, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): WalletCommit {
+        lifetime.requireActive(ticket)
+        if (!owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
+        return wallet.call(33, *WalletPackets.commit(token)).use { reply ->
+            WalletCommit(
+                reply.outcome, reply.waitMs,
+                if (reply.extra.size == 1) reply.extra[0].toInt() and 255 else null,
+            )
+        }
+    }
+    protected fun readRootRecord(): ByteArray = wallet.call(36, *WalletPackets.readRootRecord()).use { reply ->
+        if (reply.outcome != 0 || reply.extra.size != VaultLimits.WALLET_ROOT_RECORD_BYTES) {
+            throw walletRefusal(reply)
+        }
+        reply.extra.copyOf()
+    }
+    protected fun selectedSession(): ByteArray = wallet.call(15, *WalletPackets.session()).use { reply ->
+        if (reply.outcome != 0 || reply.extra.size != 8 ||
+            reply.extra.all { it == 0.toByte() }) throw walletRefusal(reply)
+        reply.extra.copyOf()
+    }
+    private fun requireKey(profile: AndroidVaultProfile): VaultWrappingKey {
+        val key = keys.load(AndroidVaultStorageForm.bound(profile, VaultNetwork.MAINNET))
+        if (!WalletRootKeyAdmission.accepts(profile, key.observation)) throw VaultFailure(
+            VaultFailureCode.UNAVAILABLE
+        )
+        return key
+    }
+    protected fun prepareRootRead(bytes: ByteArray? = null): Pair<Cipher, WalletRootEnvelope> {
+        val owned = bytes ?: readRootRecord()
+        val envelope = try {
+            WalletRootEnvelope.parse(owned)
+        } finally {
+            owned.fill(0)
+        }
+        try {
+            return rootCipher(envelope) to envelope
+        } catch (failure: Exception) {
+            envelope.close()
+            throw failure
+        }
+    }
+    private fun rootCipher(envelope: WalletRootEnvelope): Cipher {
+        val key = requireKey(envelope.profile)
+        return Cipher.getInstance("AES/GCM/NoPadding")
+            .apply { init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv)) }
+    }
+    protected fun rootAfterKeyAccess(
+        @Suppress("UNUSED_PARAMETER") authenticated: Cipher?,
+        cipher: Cipher,
+        envelope: WalletRootEnvelope
+    ): ByteArray {
+        cipher.updateAAD(WalletRootEnvelope.aad(envelope.profile))
+        val root = try {
+            cipher.doFinal(envelope.ciphertext)
+        } catch (failure: Exception) {
+            throw VaultFailure(protectedCustodyFailureCode(failure))
+        }
+        var transferred = false
+        try {
+            if (root.size != 64) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+            validateRoot(root)
+            transferred = true
+            return root
+        } finally {
+            if (!transferred) root.fill(0)
+        }
+    }
+    protected fun cancelPreparedMutation(token: ByteArray): Boolean =
+        wallet.cancelChange(token) == WalletSettlementResult.UNCHANGED
+    protected fun acknowledge(
+        handle: ByteArray,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket
+    ): WalletReply {
+        while (true) {
+            lifetime.requireActive(ticket)
+            val empty = ByteArray(0)
+            val reply = wallet.call(4, *WalletPackets.acknowledge(handle))
+            if (reply.outcome == 0) {
+                var transferred = false
+                try {
+                    onClearedFailures()
+                    transferred = true
+                    return reply
+                } finally {
+                    if (!transferred) reply.close()
+                }
+            }
+            if (reply.outcome != 7) return reply
+            reply.close()
+            Thread.sleep(10)
+        }
+    }
+    private fun readOperation(body: (ByteArray) -> ByteArray): VaultProtectedRead {
+        val use = acquireUse()
+        try {
+            val (cipher, envelope) = prepareRootRead()
+            return object : VaultProtectedRead {
+                override val cipher = cipher
+                private val closed = AtomicBoolean(false)
+                override fun finish(
+                    authenticated: Cipher?,
+                    lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket
+                ): ByteArray {
+                    if (!closed.compareAndSet(
+                            false,
+                            true
+                        )
+                    ) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    lifetime.requireActive(ticket)
+                    val root = rootAfterKeyAccess(authenticated, cipher, envelope)
+                    try {
+                        if (!owner.isCurrent || !lifetime.isActive(ticket))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
+                        return bodyWithLifetime(root, lifetime, ticket, body)
+                    } finally {
+                        root.fill(0)
+                    }
+                }
+                override fun close() {
+                    closed.set(true)
+                    envelope.close()
+                    use.close()
+                }
+            }
+        } catch (failure: Exception) {
+            use.close()
+            throw failure
+        }
+    }
+    private fun bodyWithLifetime(
+        root: ByteArray,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+        body: (ByteArray) -> ByteArray
+    ): ByteArray {
+        lifetime.requireActive(ticket)
+        val result = body(root)
+        if (!owner.isCurrent || !lifetime.isActive(ticket)) {
+            result.fill(0)
+            lifetime.requireActive(ticket)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        return result
+    }
+    private fun selectedRead(
+        readIntent: ByteArray = ByteArray(0),
+        body: (ByteArray) -> ByteArray
+    ): VaultProtectedRead =
+        readOperation { root ->
+            wallet.call(5, *WalletPackets.selectedRead(root, readIntent)).use { selected ->
+                if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
+                if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                body(selected.extra)
+            }
+        }
+    private fun selectedAuthorizedRead(
+        purpose: Byte,
+        operation: ByteArray,
+        verificationOnly: Boolean = false,
+        deferWords: Boolean = false,
+        body: (ByteArray, ByteArray?) -> ByteArray,
+    ): VaultWordRead {
+        if ((!verificationOnly && purpose !in setOf(1.toByte(), 2.toByte(), 3.toByte(), 4.toByte(), 6.toByte())) ||
+            (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
+            operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        val use = acquireUse()
+        var ownedIntent: ByteArray? = null
+        var ownedSession: ByteArray? = null
+        try {
+            val intent = (if (verificationOnly) operation.copyOf() else byteArrayOf(purpose) + operation)
+                .also { ownedIntent = it }
+            val session = selectedSession().also { ownedSession = it }
+            val (cipher, envelope) = prepareRootRead()
+            return object : VaultWordRead {
+                override val cipher = cipher
+                override val usesRustAuthorizedRead: Boolean
+                    // Purpose six still needs the grant for custody QR rendering.
+                    // acceptGrant releases it in finally after that consumer returns.
+                    get() = rustAuthorizedRead && !verificationOnly && !deferWords &&
+                        purpose != AndroidPqReveal.ACCOUNT_QR.purpose
+                private val closed = AtomicBoolean(false)
+                private val running = AtomicBoolean(false)
+                private val wordGrant = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+                override fun acceptAuthorizedRead(
+                    nativeTicket: Long,
+                    lifetime: AndroidVaultLifetime,
+                    androidTicket: AndroidVaultLifetime.Ticket,
+                ): ByteArray {
+                    if (closed.get() || !running.compareAndSet(false, true))
+                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                    var ownedRoot: ByteArray? = null
+                    try {
+                        lifetime.requireActive(androidTicket)
+                        val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
+                        ownedRoot = openedRoot
+                        lifetime.requireActive(androidTicket)
+                        val record = AuthorizedReadRelay().read(
+                            nativeTicket, openedRoot, intent.copyOf(), android.os.SystemClock.elapsedRealtime(),
+                        )
+                        return record.use { res ->
+                            if (native.validate(res.bytes) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                            lifetime.requireActive(androidTicket)
+                            body(res.bytes, null)
+                        }.also { closed.set(true) }
+                    } finally {
+                        ownedRoot?.fill(0)
+                        running.set(false)
+                    }
+                }
+                override fun acceptGrant(
+                    grant: ByteArray,
+                    lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): ByteArray {
+                    var mustRelease = grant.size == 32 && grant.any { it != 0.toByte() }
+                    try {
+                        if (closed.get() || !running.compareAndSet(false, true))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
+                        var ownedRoot: ByteArray? = null
+                        try {
+                            lifetime.requireActive(ticket)
+                            if (verificationOnly) return ByteArray(0)
+                            if (grant.size != 32 || grant.all { it == 0.toByte() })
+                                throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+                            if (deferWords) {
+                                val copy = grant.copyOf()
+                                if (!wordGrant.compareAndSet(null, copy)) {
+                                    copy.fill(0)
+                                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                                }
+                                mustRelease = false
+                                return ByteArray(0)
+                            }
+                            val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
+                            ownedRoot = openedRoot
+                            lifetime.requireActive(ticket)
+                            val reply = wallet.call(
+                                5, *WalletPackets.authorizedRead(openedRoot, intent, grant),
+                            )
+                            if (purpose != AndroidPqReveal.ACCOUNT_QR.purpose) mustRelease = false
+                            return reply.use { selected ->
+                                if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
+                                if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                                lifetime.requireActive(ticket)
+                                body(selected.extra, null)
+                            }.also { closed.set(true) }
+                        } finally {
+                            ownedRoot?.fill(0)
+                            running.set(false)
+                        }
+                    } finally {
+                        if (mustRelease) {
+                            runCatching { wallet.release(grant) }
+                            grant.fill(0)
+                        }
+                    }
+                }
+                override fun releaseGrant(grant: ByteArray): Boolean = wallet.release(grant)
+                override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    if (!deferWords || closed.get() || !running.compareAndSet(false, true))
+                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                    var grant: ByteArray? = null
+                    var root: ByteArray? = null
+                    try {
+                        grant = wordGrant.getAndSet(null) ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        lifetime.requireActive(ticket)
+                        val current = selectedSession()
+                        try { if (!session.contentEquals(current)) throw VaultFailure(VaultFailureCode.CANCELLED) }
+                        finally { current.fill(0) }
+                        root = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
+                        lifetime.requireActive(ticket)
+                        return wallet.call(
+                            5, *WalletPackets.authorizedRead(root, intent, checkNotNull(grant)),
+                        ).use { selected ->
+                            grant?.fill(0); grant = null
+                            if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
+                            if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                            lifetime.requireActive(ticket)
+                            body(selected.extra, null)
+                        }
+                    } finally {
+                        root?.fill(0)
+                        val unused = grant
+                        if (unused != null) try {
+                            if (!wallet.release(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
+                        } finally { unused.fill(0) }
+                        running.set(false)
+                    }
+                }
+                override fun finish(
+                    authenticated: Cipher?,
+                    lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): ByteArray = throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+                override fun close() {
+                    closed.set(true)
+                    val unused = wordGrant.getAndSet(null)
+                    try {
+                        if (unused != null && !wallet.release(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
+                    } finally {
+                        unused?.fill(0); intent.fill(0); session.fill(0); envelope.close(); use.close()
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            ownedIntent?.fill(0)
+            ownedSession?.fill(0)
+            use.close()
+            throw failure
+        }
+    }
+    final override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(8, lease, verificationOnly = true) { _, _ ->
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+    final override fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(9, token, verificationOnly = true) { _, _ ->
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+    final override fun preparePhraseReveal(handle: ByteArray) =
+        selectedAuthorizedRead(4, handle, deferWords = true) { payload, _ ->
+            val packet = native.revealPhrase(handle, payload)
+            var transferred = false
+            try {
+                if (packet.size != 52) throw VaultFailure(VaultFailureCode.NATIVE)
+                AndroidPhraseWords.validate(packet)
+                // The word-display packet builder borrows this exact
+                // status-prefixed packet from the coordinator until its
+                // existing close/retirement path.
+                transferred = true
+                packet
+            } finally {
+                if (!transferred) packet.fill(0)
+            }
+        }
+    final override fun prepareRoundSigning(
+        lease: ByteArray,
+        beforeFinish: () -> Unit,
+    ) = selectedAuthorizedRead(3, lease) { payload, _ ->
+        direct(payload) {
+            beforeFinish()
+            val packet = native.roundFinish(lease, it)
+            try {
+                val status = if (packet.size >= 4) packet.packetReader().int else null
+                // A request refusal keeps its cause, which the round reports to Flutter.
+                // At finish, 3 can mean a changed authorized identity; 11 means a
+                // network mismatch. Both end viewing after this fresh protected read.
+                if (status in vaultRequestRefusalStatuses) {
+                    throw nativeStatusFailure(checkNotNull(status), invalidatesViewing = status in roundInvalidatingRefusals)
+                }
+            } catch (failure: Exception) {
+                packet.fill(0)
+                throw failure
+            }
+            roundFinishPayload(packet)
+        }
+    }
+    // Purpose 6: the same, for the account QR with Quantum-Safe keys.
+    final override fun preparePqAccountQr(operation: ByteArray, onAuthorized: () -> Unit): VaultSelectedAuthorization =
+        selectedAuthorizedRead(AndroidPqReveal.ACCOUNT_QR.purpose, operation) { payload, _ ->
+            onAuthorized()
+            direct(payload) { AccountReveal.consumeDisplay(native.pqAccountQr(it), ::pqDisplayFailure) }
+        }
+    final override fun prepareNetworkEntry(token: ByteArray) =
+        selectedRead(readIntent = token) {
+            val status = native.networkPrepare(token, it)
+            if (status != 0) throw VaultFailure(networkEntryFailure(status))
+            ByteArray(0)
+        }
+    final override fun preparePassphraseOpen(token: ByteArray) = selectedRead(readIntent = token) { payload ->
+        direct(payload) {
+            val status = native.passphrasePrepare(token, it)
+            if (status != 0) throw VaultFailure(passphrasePrepareFailure(status))
+            ByteArray(0)
+        }
+    }
+    /** Native ROOT_READ effect for the Rust credential owner. Profile is non-null only for fresh setup. */
+    internal fun credentialRoot(profile: AndroidVaultProfile?): ByteArray {
+        if (!ensureStorage()) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        val use = acquireUse()
+        try {
+            if (profile == null) {
+                val (cipher, envelope) = prepareRootRead()
+                try { return rootAfterKeyAccess(null, cipher, envelope) }
+                finally { envelope.close() }
+            }
+            var (state, _) = observeCustody()
+            if (state == WalletOrphanCode.INTERRUPTED_SETUP) {
+                requirePendingSetupKey(keys)
+                keys.deleteFixed()
+                keys.requireAbsent()
+                state = WalletOrphanCode.ABSENT
+            }
+            return when (state) {
+                WalletOrphanCode.ROOT_ONLY, WalletOrphanCode.BOTH -> {
+                    val (cipher, envelope) = prepareRootRead(readRootRecord())
+                    try {
+                        val root = rootAfterKeyAccess(null, cipher, envelope)
+                        try {
+                            val (_, flags) = observeCustody()
+                            if ((flags and WalletObserveFlag.DOCUMENT) == 0) {
+                                wallet.call(1, *WalletPackets.finishRoot(root)).use { reply ->
+                                    if (reply.outcome != 0) throw walletRefusal(reply)
+                                }
+                            }
+                            root.copyOf()
+                        } finally { root.fill(0) }
+                    } finally { envelope.close() }
+                }
+                WalletOrphanCode.ABSENT, WalletOrphanCode.PREPARE_ONLY -> {
+                    keys.requireAbsent()
+                    val generated = wallet.call(
+                        0, *WalletPackets.generate(WalletRootFact.ABSENT.toByte()),
+                    )
+                    try {
+                        if (generated.outcome != 0 || generated.extra.size != 64)
+                            throw walletRefusal(generated)
+                        val key = keys.generate(profile)
+                        if (!WalletRootKeyAdmission.accepts(profile, key.observation)) {
+                            keys.deleteCreated(key)
+                            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                        }
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                            .apply { init(Cipher.ENCRYPT_MODE, key.key) }
+                        val root = generated.extra
+                        cipher.updateAAD(WalletRootEnvelope.aad(profile))
+                        val encrypted = cipher.doFinal(root)
+                        try {
+                            WalletRootEnvelope(profile, cipher.iv.copyOf(), encrypted.copyOf()).use { wrapped ->
+                                val record = wrapped.encode()
+                                try {
+                                    val storeId = root.copyOfRange(16, 32)
+                                    try {
+                                        wallet.call(35, *WalletPackets.rootRecord(record, storeId)).use { reply ->
+                                            if (reply.outcome != 0) throw walletRefusal(reply)
+                                        }
+                                    } finally { storeId.fill(0) }
+                                } finally { record.fill(0) }
+                            }
+                            wallet.call(1, *WalletPackets.finishRoot(root)).use { reply ->
+                                if (reply.outcome != 0) throw walletRefusal(reply)
+                            }
+                            root.copyOf()
+                        } finally { encrypted.fill(0) }
+                    } finally { generated.close() }
+                }
+                WalletOrphanCode.CORRUPT -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                WalletOrphanCode.CUSTODY_MISSING, WalletOrphanCode.DOCUMENT_ONLY ->
+                    throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
+                else -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+            }
+        } finally {
+            use.close()
+        }
+    }
+    private fun <T> direct(payload: ByteArray, body: (ByteBuffer) -> T): T {
+        val buffer = ByteBuffer.allocateDirect(payload.size)
+        return try {
+            buffer.put(payload).flip()
+            body(buffer)
+        } finally {
+            buffer.clear()
+            repeat(buffer.capacity()) { buffer.put(0) }
+            buffer.clear()
+        }
+    }
+    private fun roundFinishPayload(packet: ByteArray): ByteArray = try {
+        if (packet.size < 4 || packet.size > 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = packet.packetReader().int
+        if (status != 0) throw VaultFailure(roundFinishFailure(status))
+        packet.copyOfRange(4, packet.size)
+    } finally {
+        packet.fill(0)
+    }
+}

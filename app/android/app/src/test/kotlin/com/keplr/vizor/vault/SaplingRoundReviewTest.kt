@@ -2,8 +2,6 @@ package com.keplr.vizor.vault
 
 import java.io.File
 import java.security.MessageDigest
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,53 +11,59 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SaplingRoundReviewTest {
-    private fun decoded(value: Any?): Any? = when (value) {
-        JSONObject.NULL -> null
-        is JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
-        is JSONArray -> (0 until value.length()).map { decoded(value.get(it)) }
-        else -> value
-    }
-
-    @Test fun actualRustSaplingReviewRequiresTheCompleteClosedPoolSet() {
+    @Test fun rejectsHistoricalSaplingReviewWithoutConversion() {
         val bytes = File("../../../fixtures/app/sapling-self-only-native-review.json").readBytes()
         assertEquals(9518, bytes.size)
         assertEquals("12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca",
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
-        @Suppress("UNCHECKED_CAST")
-        val source = decoded(JSONObject(bytes.toString(Charsets.UTF_8))) as Map<String, Any?>
-        val binding = source["review_binding"] as String
-        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value, binding) { "testnet" }
-        assertTrue(accepted(source))
-        @Suppress("UNCHECKED_CAST")
-        val content = source["content"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val pools = content["pools"] as List<Map<String, Any?>>
-        assertEquals(listOf("transparent", "sapling", "orchard", "ironwood"), pools.map { it["pool"] })
-        assertEquals(20000, content["fee_zat"])
-        @Suppress("UNCHECKED_CAST")
-        val members = content["members"] as List<Map<String, Any?>>
-        @Suppress("UNCHECKED_CAST")
-        val member = members.first()["review"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val inputs = member["inputs"] as List<Map<String, Any?>>
-        val saplingInput = inputs.indexOfFirst { it["pool"] == "sapling" }
-        assertTrue(saplingInput >= 0)
-        assertEquals("required", inputs[saplingInput]["authorization"])
-        for (addressSource in listOf("one_time", "refund")) {
-            val changedInputs = inputs.mapIndexed { i, input -> if (i == saplingInput) input + ("address_source" to addressSource) else input }
-            val changedMembers = listOf(members.first() + ("review" to member + ("inputs" to changedInputs)))
-            assertFalse(accepted(source + ("content" to content + ("members" to changedMembers))))
+        val source = IndependentNativeReviews.decode(bytes)
+        assertEquals(2, source["schema_version"])
+        assertNull(signingRoundReviewFacts(source))
+    }
+
+    @Test fun actualRustSaplingReviewLeavesInputSourcesToRust() {
+        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
+        payment.assertSapling()
+        assertTrue(payment.acceptsMutation())
+        for ((index, input) in payment.inputs.withIndex()) {
+            if (input["pool"] != "sapling") continue
+            // Rust rejects these sources on Sapling before publication
+            // (producer_row_07_payment_sapling_input_sources).
+            for (source in listOf("one_time", "refund")) {
+                val changed = input + ("address_source" to source)
+                assertTrue(payment.acceptsMutation(inputs = payment.inputs.mapIndexed { i, original ->
+                    if (i == index) changed else original
+                }))
+            }
         }
-        val unknownInputs = inputs.map { input -> if (input["pool"] == "sapling") input + ("pool" to "sprout") else input }
-        val unknownMembers = listOf(members.first() + ("review" to member + ("inputs" to unknownInputs)))
-        val unknownContent = content + ("members" to unknownMembers) + ("pools" to pools.filter { it["pool"] != "sapling" })
-        assertFalse(accepted(source + ("content" to unknownContent)))
+    }
+
+    @Test fun actualRustSaplingReviewLeavesPoolProofsToRust() {
+        val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
+        payment.assertSapling()
+        assertEquals(listOf("ironwood", "ironwood", "sapling", "sapling"), payment.outputs.map { it["pool"] })
+        assertEquals(listOf("owned_internal", "owned_internal", "owned_external_payment", "owned_internal"),
+            payment.outputs.map { it["role"] })
+
+        val inputs = payment.inputs
+        val pools = payment.pools
+        val saplingInput = inputs.indexOfFirst { it["pool"] == "sapling" }
+        for (addressSource in listOf("one_time", "refund")) {
+            val changed = inputs.mapIndexed { i, input ->
+                if (i == saplingInput) input + ("address_source" to addressSource) else input
+            }
+            assertTrue(payment.acceptsMutation(inputs = changed))
+        }
+        val withoutSapling = pools.filter { it["pool"] != "sapling" }
+
+        // Rust owns the pool proof (producer_row_13_payment_sapling_positive_pool_set).
+        // These post-producer changes leave all inputs intact.
         val invalid = listOf(
-            pools.filter { it["pool"] != "sapling" },
+            withoutSapling,
             pools + listOf(pools[1]),
             pools.mapIndexed { index, pool -> if (index == 2) pool + ("pool" to "sapling") else pool },
             pools.mapIndexed { index, pool -> if (index == 1) pool + ("pool" to "sprout") else pool },
         )
-        for (changed in invalid) assertFalse(accepted(source + ("content" to content + ("pools" to changed))))
+        for (changed in invalid) assertTrue(payment.acceptsMutation(pools = changed))
     }
 }

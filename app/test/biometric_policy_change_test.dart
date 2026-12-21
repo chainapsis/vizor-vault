@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,9 +16,9 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/biometric_policy_change.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_outcome.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -36,10 +37,7 @@ void main() {
     return rig;
   }
 
-  AccountDisplay display() => AccountDisplay.fromNative(
-    fixture(),
-    lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-  );
+  AccountDisplay display() => AccountDisplay.fromNative(fixture());
 
   test(
     'only the fixed native and normalized names become terminal notices',
@@ -171,6 +169,59 @@ void main() {
     expect(rig.request.starts, [id]);
   });
 
+  testWidgets('account notice stays clear of the hinge without retrying', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800);
+    addTearDown(tester.view.reset);
+    final rig = await opened();
+    rig.account.onReveal = () async =>
+        throw const NativeFailure('vault_biometric_policy_changed_fingerprint');
+    rig.app.openAccountReveal();
+    rig.app.acknowledgeAccount(true);
+    await rig.app.revealAccount();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: AccountScreen(controller: rig.app),
+      ),
+    );
+
+    final back = vaultControl(VaultSemanticIds.actionBack);
+    final close = vaultControl(VaultSemanticIds.actionClose);
+    final message = find.text(
+      biometricPolicyChangeText(BiometricPolicyChange.fingerprint),
+    );
+    for (final (x, left, right) in [
+      (420.0, 0.0, 420.0),
+      (360.0, 384.0, 864.0),
+    ]) {
+      tester.view.displayFeatures = [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(x, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      await tester.pumpAndSettle();
+      for (final target in [back, find.text('Notice'), message, close]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(left));
+        expect(rect.right, lessThanOrEqualTo(right));
+      }
+      expect(back.hitTestable(), findsOneWidget);
+      expect(close.hitTestable(), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.accountExportApprove), findsNothing);
+      expect(find.byType(QrFramePlayer), findsNothing);
+    }
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.account.reveals, hasLength(1));
+  });
+
   testWidgets('ended account action has one notice and next Settings reloads', (
     tester,
   ) async {
@@ -240,7 +291,7 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSigning),
         matching: find.text('PIN'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(rig.app.accountDisplay, isNull);
     final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
@@ -269,7 +320,6 @@ void main() {
         final epoch = rig.app.walletPresentationEpoch;
         final reveal = rig.app.revealAccount();
         rig.app.onLifecycle(AppLifecycleState.inactive);
-        rig.app.onLifecycle(AppLifecycleState.paused);
         expect(rig.app.walletPresentationEpoch, epoch);
         final value = cancel ? null : display();
         if (cancel) {

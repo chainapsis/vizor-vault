@@ -26,7 +26,7 @@ internal class E2EByteBoundaryInput private constructor(
             val manifest = JSONObject(read(assets, "manifest.json", 16 * 1024).toString(Charsets.UTF_8))
             check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1" && manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("sourceRequestSha256") == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500")
+            check(manifest.getString("sourceRequestSha256") == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee")
             val cases = manifest.getJSONArray("cases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == caseIds)
             val recovery = id.endsWith("-recovery")
@@ -34,16 +34,16 @@ internal class E2EByteBoundaryInput private constructor(
                 (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("id") == id }
             val name = if (recovery) "recovery-request" else id
             check(expected.getString("frames") == "$name/frames.json")
-            val bytes = read(assets, "$name/frames.json", 256 * 1024)
+            val bytes = read(assets, "$name/frames.json", 288 * 1024)
             check(sha256(bytes) == expected.getString("framesSha256"))
             val carrier = JSONObject(bytes.toString(Charsets.UTF_8))
             check(carrier.getString("schema") == "seal.byte-boundary-carrier.v1" && carrier.getBoolean("syntheticOnly"))
             check(carrier.getString("id") == name && carrier.getInt("sourceParts") == expected.getInt("sourceParts"))
             check(carrier.getInt("fragmentDataBytes") == if (recovery) 200 else 1024)
             val array = carrier.getJSONArray("frames")
-            check(array.length() in 1..128 && array.length() == expected.getInt("deliveredAttempts"))
+            check(array.length() in 1..ResponseLimits.requestSourceParts && array.length() == expected.getInt("deliveredAttempts"))
             val frames = List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..4096 && frame.all { it.code < 128 } && CameraFramePolicy.fragmentError(frame) == null)
+                check(frame.length in 1..4096 && frame.all { it.code < 128 } && E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
             check(frames.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
             check(frames.sumOf(String::length) == expected.getInt("cumulativeFrameBytes"))

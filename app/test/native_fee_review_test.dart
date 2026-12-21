@@ -3,23 +3,24 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
-import 'package:vizor_vault/core/review/review_format.dart' show formatZat;
+import 'package:vizor_vault/core/review/spend_review.dart' show SpendNetwork;
 
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
-import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 
 import 'support/design_capture.dart';
+import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
+import 'support/product_review_harness.dart';
+import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show AddressBlock, DetailRow;
 
 const _root = '../fixtures/app/native_fee_reviews';
 const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
@@ -54,15 +55,39 @@ NativeSpendReview _spend(Map<String, dynamic> value) =>
 NativeSigningRoundReview _round(Map<String, dynamic> value) =>
     NativeSigningRoundReview.fromNative(
       value,
-      expectedBinding: value['review_binding'] as String,
+      expectedBinding: sharedSpendFixtureHandle,
     );
+
+// Keep the original fee and terminal change facts. Only the standalone
+// spend is a live decoder input. The round is a synthetic display projection.
+Map<String, dynamic> _feeRound(String name) {
+  final retained = _source(name, 'round-review.json');
+  final content = retained['content'] as Map<String, dynamic>;
+  final original = (content['members'] as List).single as Map;
+  final member = original['review'] as Map<String, dynamic>;
+  final round = signingRoundReviewFixture(
+    member['request_id'] as String,
+    member,
+  );
+  final projected = round['content'] as Map<String, dynamic>;
+  final envelope = (projected['members'] as List).single as Map;
+  expect(envelope['ordinal'], original['global_ordinal']);
+  envelope['change_index_unusual'] = original['change_index_unusual'];
+  round['content'] = {
+    ...content,
+    'presentation': projected['presentation'],
+    'members': [envelope],
+  };
+  // Start each mutation from a successfully decoded, single-member review.
+  expect(_round(round).members, hasLength(1));
+  return round;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  // Unmodified Builder PCZTs and native owner/serializer outputs. The producer
-  // verifies signatures against the original PCZTs; these adapter tests verify
-  // presentation acceptance, not native cryptography or physical custody.
+  // Verify the retained Builder PCZTs and standalone reviews separately
+  // from the current presentation envelope.
   final provenance =
       jsonDecode(File('$_root/provenance.json').readAsStringSync()) as List;
   for (final record in provenance.cast<Map<String, dynamic>>()) {
@@ -74,7 +99,20 @@ void main() {
       expect(pczt.take(4), ascii.encode('PCZT'));
 
       final direct = _spend(_source(name, 'spend-review.json')).review;
-      final round = _round(_source(name, 'round-review.json'));
+      final retired = _source(name, 'round-review.json');
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          retired,
+          expectedBinding: retired['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      final source = _feeRound(name);
+      final round = _round(source);
+      expect(
+        () => _round({...source, 'review_binding': '00' * 32}),
+        throwsFormatException,
+      );
       final member = round.members.single.review.review;
       for (final review in [direct, member]) {
         expect(review.consensusBranchId, record['branch']);
@@ -128,24 +166,21 @@ void main() {
     }
   });
 
-  test('payment aggregate requires the exact any-member boolean', () {
-    for (final bad in [null, 0, 1, 'false', true]) {
-      final source = _source('nu7-standard', 'round-review.json');
+  test('payment aggregate requires a boolean fee flag', () {
+    for (final bad in [null, 0, 1, 'false']) {
+      final source = _feeRound('nu7-standard');
       (source['content'] as Map)['fee_above_standard'] = bad;
       expect(() => _round(source), throwsFormatException);
     }
-    final missing = _source('nu7-standard', 'round-review.json');
+    final missing = _feeRound('nu7-standard');
     (missing['content'] as Map).remove('fee_above_standard');
     expect(() => _round(missing), throwsFormatException);
-    final masked = _source('nu7-high', 'round-review.json');
-    (masked['content'] as Map)['fee_above_standard'] = false;
-    expect(() => _round(masked), throwsFormatException);
   });
 
   test(
     'payment aggregate uses terminal flags instead of member candidates',
     () {
-      final source = _source('nu7-standard', 'round-review.json');
+      final source = _feeRound('nu7-standard');
       final content = source['content'] as Map;
       final member = (content['members'] as List).single as Map;
       final memberReview = member['review'] as Map;
@@ -163,25 +198,22 @@ void main() {
       expect(parsed.members.single.changeIndexUnusual, isTrue);
       expect(parsed.changeIndexUnusual, isTrue);
 
-      member['change_index_unusual'] = false;
-      expect(() => _round(source), throwsFormatException);
-
       for (final bad in [null, 0, 1, 'false', <Object>[]]) {
-        final invalid = _source('nu7-standard', 'round-review.json');
+        final invalid = _feeRound('nu7-standard');
         (invalid['content'] as Map)['change_index_unusual'] = bad;
         expect(() => _round(invalid), throwsFormatException);
       }
-      final missing = _source('nu7-standard', 'round-review.json');
+      final missing = _feeRound('nu7-standard');
       (missing['content'] as Map).remove('change_index_unusual');
       expect(() => _round(missing), throwsFormatException);
 
-      final missingMember = _source('nu7-standard', 'round-review.json');
+      final missingMember = _feeRound('nu7-standard');
       final missingEnvelope =
           ((missingMember['content'] as Map)['members'] as List).single as Map;
       missingEnvelope.remove('change_index_unusual');
       expect(() => _round(missingMember), throwsFormatException);
       for (final bad in [null, 0, 1, 'false', <Object>[]]) {
-        final invalid = _source('nu7-standard', 'round-review.json');
+        final invalid = _feeRound('nu7-standard');
         final envelope =
             ((invalid['content'] as Map)['members'] as List).single as Map;
         envelope['change_index_unusual'] = bad;
@@ -192,253 +224,74 @@ void main() {
 
   test('payment member requires its native boolean fee flag', () {
     for (final bad in [null, 0, 1, 'false']) {
-      final source = _source('nu7-standard', 'round-review.json');
+      final source = _feeRound('nu7-standard');
       final member = ((source['content'] as Map)['members'] as List).single;
       (member['review'] as Map)['fee_above_standard'] = bad;
       expect(() => _round(source), throwsFormatException);
     }
   });
 
-  test('actual NU7 reviews still reject unknown and ill-typed branches', () {
-    for (final branch in [
-      null,
-      0,
-      -1,
-      0xffffffff,
-      0x77190ad9.toDouble(),
-      true,
-    ]) {
+  test('actual NU7 reviews still reject ill-typed branches', () {
+    for (final branch in [null, -1, 0x77190ad9.toDouble(), true]) {
       final direct = _source('nu7-standard', 'spend-review.json');
       direct['consensus_branch_id'] = branch;
       expect(() => _spend(direct), throwsFormatException);
-      final round = _source('nu7-standard', 'round-review.json');
+      final round = _feeRound('nu7-standard');
       final member = ((round['content'] as Map)['members'] as List).single;
       (member['review'] as Map)['consensus_branch_id'] = branch;
       expect(() => _round(round), throwsFormatException);
     }
   });
 
-  testWidgets('round details use terminal unusual-change context only', (
-    tester,
-  ) async {
-    final source = _source('nu7-standard', 'round-review.json');
-    final content = source['content'] as Map;
-    final envelope = (content['members'] as List).single as Map;
-    final member = envelope['review'] as Map;
-    member['change_index_unusual'] = true;
-    envelope['change_index_unusual'] = false;
-    content['change_index_unusual'] = false;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SigningRoundReviewBody(review: _round(source)),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-
-    envelope['change_index_unusual'] = true;
-    content['change_index_unusual'] = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SigningRoundReviewBody(review: _round(source)),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-  });
-
-  if (_canvasFinalCapture) {
-    for (final viewport in _feeCaptureViewports) {
-      testWidgets('captures native unusual-change warning ${viewport.name}', (
+  for (final viewport in _feeCaptureViewports) {
+    {
+      testWidgets('native high-fee warning once below fee ${viewport.name}', (
         tester,
       ) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
-        final source = _source('nu7-standard', 'spend-review.json');
-        source['change_index_unusual'] = true;
-        final review = _spend(source).review;
-        expect(review.changeIndexUnusual, isTrue);
         final boundary = GlobalKey();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(viewport.brightness),
-            home: RepaintBoundary(
-              key: boundary,
-              child: Scaffold(
-                body: SafeArea(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: SpendReviewDetails(
-                      review: review,
-                      outputs: verifiedSpendOutputs(
-                        review,
-                        AccountDisplayName.defaultAccount0,
-                      ),
-                      singleSendAccountLabel:
-                          AccountDisplayName.defaultAccount0.signingLabel,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+        await pumpProductReview(
+          tester,
+          _feeRound('nu7-high'),
+          brightness: viewport.brightness,
+          boundary: boundary,
         );
         await tester.pumpAndSettle();
-        expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-        await tester.ensureVisible(find.byType(ChangeIndexUnusualWarning));
-        await tester.pumpAndSettle();
+        expect(find.byType(NetworkFeeWarning), findsOneWidget);
+        expect(find.text(ScreenCopy.feeAboveStandardWarning), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byType(NetworkFeeWarning)).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(find.text('Tx fee')).dy),
+        );
+        expect(tester.takeException(), isNull);
+        if (viewport.textScale > 1) {
+          await tester.ensureVisible(find.byType(NetworkFeeWarning));
+          await tester.pumpAndSettle();
+        }
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
-          scenario: 'unusual-change-address-warning',
+          scenario: 'fee-warning',
           viewport: viewport,
           primaryControls: const [],
           evidence: const {
-            'producer_case': 'nu7-standard',
-            'native_review_flag': 'change_index_unusual=true',
-            'rendering_dart_file':
-                'app/lib/features/signing/review/spend_review_details.dart',
-            'native_request_admission': 'not_run',
-            'native_signing': 'not_run',
+            'producer_case': 'nu7-high',
+            'capture': 'fee warning visible; large text scrolled to fee',
           },
         );
       });
     }
   }
-
-  for (final viewport in _feeCaptureViewports) {
-    for (final isRound in [false, true]) {
-      testWidgets(
-        'native high-fee warning once below fee ${viewport.name} round=$isRound',
-        (tester) async {
-          configureCaptureViewport(tester, viewport, safeArea: true);
-          final direct = _spend(_source('nu7-high', 'spend-review.json'))
-              .review;
-          final round = _round(_source('nu7-high', 'round-review.json'));
-          final boundary = GlobalKey();
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(viewport.brightness),
-              home: RepaintBoundary(
-                key: boundary,
-                child: Scaffold(
-                  body: SafeArea(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
-                      child: SigningIntentReview(
-                        amountZat: direct.externalPaymentZat,
-                        action: ScreenCopy.youSend,
-                        accountName: AccountDisplayName.defaultAccount0,
-                        review: isRound ? null : direct,
-                        roundReview: isRound ? round : null,
-                        detailsContent: isRound
-                            ? SigningRoundReviewBody(review: round)
-                            : SpendReviewBody(review: direct),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(find.byType(NetworkFeeWarning), findsOneWidget);
-          expect(find.text(ScreenCopy.feeAboveStandardWarning), findsOneWidget);
-          expect(
-            tester.getTopLeft(find.byType(NetworkFeeWarning)).dy,
-            greaterThanOrEqualTo(
-              tester.getBottomLeft(find.text(ScreenCopy.networkFee)).dy,
-            ),
-          );
-          expect(tester.takeException(), isNull);
-          if (viewport.textScale > 1) {
-            await tester.ensureVisible(find.byType(NetworkFeeWarning));
-            await tester.pumpAndSettle();
-          }
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: isRound ? 'fee-warning-round' : 'fee-warning-single',
-            viewport: viewport,
-            primaryControls: const [],
-            evidence: const {
-              'producer_case': 'nu7-high',
-              'capture': 'fee warning visible; large text scrolled to fee',
-            },
-          );
-        },
-      );
-    }
-  }
   for (final name in ['nu7-low', 'nu7-standard']) {
     testWidgets('native $name does not show the fee warning', (tester) async {
       configureCaptureViewport(tester, captureViewports[1], safeArea: true);
-      final review = _spend(_source(name, 'spend-review.json')).review;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SafeArea(
-              child: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: review.externalPaymentZat,
-                  action: ScreenCopy.youSend,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  review: review,
-                  detailsContent: SpendReviewBody(review: review),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      await pumpProductReview(tester, _feeRound(name));
       await tester.pumpAndSettle();
       expect(find.byType(NetworkFeeWarning), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
 
-  for (final surface in ['spend', 'spend-no-summary-fee', 'round']) {
-    testWidgets('$surface details show one warning per surface', (
-      tester,
-    ) async {
-      configureCaptureViewport(tester, captureViewports[1], safeArea: true);
-      final spend = _spend(_source('nu7-high', 'spend-review.json')).review;
-      final round = _round(
-        repeatIndependentRoundMembers(
-          _source('nu7-high', 'round-review.json'),
-          count: 2,
-        ),
-      );
-      final Widget body = switch (surface) {
-        'spend' => SpendReviewBody(review: spend),
-        'spend-no-summary-fee' => SpendReviewBody(
-          review: spend,
-          showFee: false,
-        ),
-        _ => SigningRoundReviewBody(review: round),
-      };
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(body: SingleChildScrollView(child: body)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(NetworkFeeWarning), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
   for (final (size, textScale, brightness) in [
     (const Size(390, 844), 1.0, Brightness.light),
     (const Size(390, 844), 1.0, Brightness.dark),
@@ -447,10 +300,14 @@ void main() {
     testWidgets(
       'round discloses batch totals, addresses and memo bytes at $size/$brightness',
       (tester) async {
-        await tester.binding.setSurfaceSize(size);
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        configureCaptureViewport(tester, (
+          name: 'batch',
+          size: size,
+          textScale: textScale,
+          brightness: brightness,
+        ), safeArea: true);
         final source = repeatIndependentRoundMembers(
-          _source('nu7-standard', 'round-review.json'),
+          _feeRound('nu7-standard'),
           count: 3,
         );
         final content = source['content'] as Map;
@@ -463,125 +320,52 @@ void main() {
             .firstWhere((output) => output['role'] == 'external_payment');
         external['memo_kind'] = 'arbitrary';
         external['memo_hex'] = 'f5${'00' * 511}';
+        // The native fixture stays on mainnet even under a testnet signer.
+        expect(reviewFields['network'], 'mainnet');
         final round = _round(source);
-        final semantics = tester.ensureSemantics();
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(textScaler: TextScaler.linear(textScale)),
-                child: child!,
+        expect(round.network, SpendNetwork.mainnet);
+        await pumpProductReview(tester, source, brightness: brightness);
+        expect(
+          tester
+              .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+              .amountZat,
+          round.presentation.headlineZat,
+        );
+        String? row(String label) => tester
+            .widget<DetailRow>(
+              find.byWidgetPredicate(
+                (widget) => widget is DetailRow && widget.label == label,
               ),
-              home: Scaffold(
-                body: SingleChildScrollView(
-                  child: SigningIntentReview(
-                    amountZat: round.paymentOutputZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    roundReview: round,
-                    detailsContent: SigningRoundReviewBody(review: round),
-                  ),
-                ),
-              ),
-            ),
+            )
+            .value;
+        expect(row('Total fees'), round.network.amount(round.feeZat));
+        expect(
+          row('Total leaving'),
+          round.network.amount(round.totalLeavingZat),
+        );
+        for (final (index, member) in round.members.indexed) {
+          final summary = vaultControl(
+            VaultSemanticIds.reviewOutputSummary(index),
           );
-          expect(find.text(ScreenCopy.transactionCount(3)), findsOneWidget);
-          expect(find.text(ScreenCopy.networkFee), findsOneWidget);
-          expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
-          final headline = find.byType(CurrentReviewActionAmount);
-          expect(headline, findsOneWidget);
-          expect(
-            tester.widget<CurrentReviewActionAmount>(headline).amountZat,
-            round.paymentOutputZat,
-          );
-          final cards = tester
-              .widgetList<VerifiedRecipient>(find.byType(VerifiedRecipient))
-              .toList();
-          final outputs = round.members
-              .expand((member) => member.review.review.payments)
-              .toList();
-          expect(
-            cards.map((card) => card.output.address),
-            outputs.map((out) => out.address),
-          );
-          expect(
-            cards.map((card) => card.output.poolLabel),
-            everyElement(isNotNull),
-          );
-          final amounts = tester
-              .widgetList<VaultAmountText>(find.byType(VaultAmountText))
-              .map((text) => text.amount);
-          expect(amounts.where((value) => value == round.feeZat), hasLength(1));
-          expect(
-            amounts.where((value) => value == round.totalLeavingZat),
-            hasLength(1),
-          );
-          for (final (index, output) in outputs.indexed) {
-            final card = find.byType(VerifiedRecipient).at(index);
-            expect(card, findsOneWidget);
-            expect(
-              find.descendant(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (widget) =>
-                      widget is VaultChunkedValue &&
-                      widget.value == output.address,
-                ),
-              ),
-              findsOneWidget,
-            );
-          }
-          final semanticHeadline = tester.getSemantics(
-            find.byKey(const ValueKey('review-action-amount')),
-          );
-          expect(
-            semanticHeadline.label,
-            contains(formatZat(round.paymentOutputZat)),
-          );
-          expect(find.text(ScreenCopy.memoDataDetails), findsOneWidget);
-          final details = find.text(ScreenCopy.transactionDetails);
-          await tester.ensureVisible(details);
-          await tester.tap(details);
+          await tester.ensureVisible(summary);
+          await tester.tap(summary);
           await tester.pumpAndSettle();
-          final sheet = find.byType(BottomSheet);
-          expect(sheet, findsOneWidget);
+          final payment = member.review.review.payments.single;
           expect(
-            find.descendant(
-              of: sheet,
-              matching: find.text(ScreenCopy.transactionOf(1, 3)),
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is AddressBlock && widget.address == payment.address,
             ),
             findsOneWidget,
           );
-          final technical = find
-              .descendant(
-                of: sheet,
-                matching: find.byKey(
-                  const ValueKey('review-technical-details'),
-                ),
-              )
-              .first;
-          await tester.ensureVisible(technical);
-          await tester.tap(technical);
-          await tester.pumpAndSettle();
           expect(
-            find.descendant(
-              of: sheet,
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is ReviewMemoBytes &&
-                    widget.rawHex == outputs.first.memo!.hex,
-                skipOffstage: false,
-              ),
-              skipOffstage: false,
-            ),
-            findsWidgets,
+            find.text(ScreenCopy.memoDataDetails),
+            index == 0 ? findsOneWidget : findsNothing,
           );
-          expect(tester.takeException(), isNull);
-        } finally {
-          semantics.dispose();
+          await tester.tap(find.text('Back to summary'));
+          await tester.pumpAndSettle();
         }
+        expect(tester.takeException(), isNull);
       },
     );
   }

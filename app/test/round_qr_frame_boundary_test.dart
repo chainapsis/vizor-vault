@@ -1,8 +1,11 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/features/signing/response/shared_response_frame_source.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
@@ -40,6 +43,7 @@ void main() {
     Uint8List modules, {
     int size = 21,
   }) => codec.encodeSuccessEnvelope({
+    'context': fixtureWalletContext().fields,
     'version': 1,
     'id': id,
     'displayId': descriptor.displayId,
@@ -49,18 +53,18 @@ void main() {
     'modules': modules,
   });
 
-  test('round ASCII buffer is owned in place and erased on close', () {
-    final bytes = Uint8List.fromList(List.filled(117 * 117, 49));
+  test('round packed buffer is owned in place and erased on close', () {
+    final bytes = Uint8List.fromList(List.filled(1712, 128));
     final frame = QrFrame.fromNativeBytes(117, bytes);
     expect(frame.size, 117);
     expect(frame.isDark(116, 116), isTrue);
-    expect(bytes.every((value) => value == 1), isTrue);
+    expect(bytes.every((value) => value == 128), isTrue);
     frame.close();
     expect(bytes.every((value) => value == 0), isTrue);
     expect(frame.isDark(116, 116), isFalse);
   });
 
-  test('invalid round shape and partially decoded ASCII erase the buffer', () {
+  test('invalid round shape and partially decoded packed erase the buffer', () {
     for (final size in [20, 22, 121, 21.0, null]) {
       final bytes = Uint8List.fromList(List.filled(441, 49));
       expect(
@@ -71,7 +75,7 @@ void main() {
     }
     for (final bytes in [
       Uint8List.fromList(List.filled(440, 49)),
-      Uint8List.fromList(List.filled(441, 49))..[220] = 50,
+      Uint8List.fromList(List.filled(56, 128))..[55] = 129,
       Uint8List.fromList(List.filled(441, 1)),
     ]) {
       expect(
@@ -98,7 +102,6 @@ void main() {
     'round channel requires bytes and exact four-field frame request',
     () async {
       final descriptor = await response();
-      expect(descriptor.isSigningRound, isTrue);
       final frame = await service.responseFrame(id, descriptor, 1);
       frame.close();
       expect(service.channelCalls.last.arguments, {
@@ -126,12 +129,14 @@ void main() {
         final descriptor = await response();
         final envelope = frameEnvelope(
           descriptor,
-          Uint8List.fromList(List.filled(21 * 21, 49)),
+          Uint8List.fromList(List.filled(56, 128)),
         );
         messenger.setMockMessageHandler(channel.name, (message) async {
           final call = codec.decodeMethodCall(message);
           expect(call.method, 'sharedSpendResponseFrame');
           expect(call.arguments, {
+            'contextKind': 'base',
+            'contextGeneration': '1',
             'version': 1,
             'id': id,
             'displayId': descriptor.displayId,
@@ -152,14 +157,14 @@ void main() {
             (codec.decodeEnvelope(envelope.asUnmodifiableView())
                     as Map)['modules']
                 as Uint8List;
-        expect(original.every((value) => value == 49), isTrue);
+        expect(original.every((value) => value == 128), isTrue);
       },
     );
   }
 
   test('malformed read-only round bytes keep their typed failure', () async {
     final descriptor = await response();
-    final modules = Uint8List.fromList(List.filled(21 * 21, 49))..[220] = 50;
+    final modules = Uint8List.fromList(List.filled(56, 128))..[55] = 129;
     final envelope = frameEnvelope(descriptor, modules);
     messenger.setMockMessageHandler(
       channel.name,
@@ -184,15 +189,15 @@ void main() {
     final original =
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
-    expect(original[220], 50);
-    expect(original.where((value) => value == 49), hasLength(440));
+    expect(original[55], 129);
+    expect(original.where((value) => value == 128), hasLength(55));
   });
 
   test('oversized read-only round bytes fail before ownership', () async {
     final descriptor = await response();
     final envelope = frameEnvelope(
       descriptor,
-      Uint8List.fromList(List.filled(121 * 121, 49)),
+      Uint8List.fromList(List.filled(121 * 121, 128)),
       size: 121,
     );
     messenger.setMockMessageHandler(
@@ -218,14 +223,14 @@ void main() {
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
     expect(original, hasLength(121 * 121));
-    expect(original.every((value) => value == 49), isTrue);
+    expect(original.every((value) => value == 128), isTrue);
   });
 
   test('late read-only round frame is owned and erased after close', () async {
     final descriptor = await response();
     final envelope = frameEnvelope(
       descriptor,
-      Uint8List.fromList(List.filled(21 * 21, 49)),
+      Uint8List.fromList(List.filled(56, 128)),
     );
     final reply = Completer<ByteData?>();
     messenger.setMockMessageHandler(channel.name, (_) => reply.future);
@@ -252,7 +257,7 @@ void main() {
     final original =
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
-    expect(original.every((value) => value == 49), isTrue);
+    expect(original.every((value) => value == 128), isTrue);
   });
 
   test(
@@ -279,22 +284,19 @@ void main() {
     },
   );
 
-  test(
-    'round descriptor accepts thirty-two frames and rejects thirty-three',
-    () async {
-      for (final count in [1, 12, 13, 32, 33]) {
-        service.transformReply = (method, reply) =>
-            method == 'finishSharedSpend'
-            ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
-            : reply;
-        if (count <= 32) {
-          expect((await response()).frameCount, count);
-        } else {
-          await expectLater(response(), throwsA(isA<NativeFailure>()));
-        }
+  test('round descriptor enforces the primary frame ceiling', () async {
+    const limit = ResponseLimits.maximumFrames;
+    for (final count in [1, 12, 13, 32, limit, limit + 1]) {
+      service.transformReply = (method, reply) => method == 'finishSharedSpend'
+          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          : reply;
+      if (count <= limit) {
+        expect((await response()).frameCount, count);
+      } else {
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
       }
-    },
-  );
+    }
+  });
 
   test('lazy round source keeps caller-owned frames and erases a closed late reply', () async {
     service.presentationFrame = {'size': 21, 'modules': '1' * 441};
@@ -339,9 +341,61 @@ void main() {
   });
 
   test(
+    'late retired frame erases only its own buffer and preserves the successor',
+    () async {
+      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+      final original = await response();
+      final late = await service.responseFrame(id, original, 1);
+      final oldSource = SharedResponseFrameSource(
+        service: service,
+        response: original,
+      );
+      final started = Completer<void>();
+      final held = Completer<SharedSpendResponseFrame>();
+      service.frameRequests.clear();
+      service.onResponseFrame = (owner, descriptor, index) {
+        expect(owner, id);
+        expect(identical(descriptor, original), isTrue);
+        expect(index, 1);
+        started.complete();
+        return held.future;
+      };
+      final pending = oldSource.load(1);
+      final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
+      await started.future;
+      oldSource.close();
+      service.onResponseFrame = null;
+      final successor = await response(owner: other);
+      final currentSource = SharedResponseFrameSource(
+        service: service,
+        response: successor,
+      );
+      final current = await currentSource.load(0);
+      held.complete(late);
+      await rejected;
+
+      expect(service.frameRequests, [
+        (id: id, displayId: original.displayId, index: 1),
+        (id: other, displayId: successor.displayId, index: 0),
+      ]);
+      expect(late.frame.isClosed, isTrue);
+      expect(late.frame.isDark(0, 0), isFalse);
+      expect(oldSource.isClosed, isTrue);
+      expect(currentSource.isClosed, isFalse);
+      expect(current.isClosed, isFalse);
+      expect(current.isDark(0, 0), isTrue);
+      currentSource.close();
+      expect(current.isClosed, isTrue);
+      expect(service.cancellations, isEmpty);
+    },
+  );
+
+  test(
     'round event decoding uses one bounded codec independently of registration',
     () async {
-      final platform = PlatformSigningRoundClient();
+      final platform = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+      );
       final received = <SharedSpendEvent>[];
       final errors = <Object>[];
       final subscription = platform.events.listen(
@@ -360,11 +414,7 @@ void main() {
                 'kind': 'sharedSpend',
                 'id': owner,
                 'phase': 'scanProgress',
-                'result': {
-                  'uniqueFragments': 512,
-                  'expectedFragments': 180,
-                  'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-                },
+                'result': {'uniqueFragments': 512, 'expectedFragments': 180},
               }),
             ),
             (_) {},
@@ -387,14 +437,10 @@ void main() {
       'kind': 'sharedSpend',
       'id': id,
       'phase': 'scanProgress',
-      'result': {
-        'uniqueFragments': unique,
-        'expectedFragments': expected,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-      },
+      'result': {'uniqueFragments': unique, 'expectedFragments': expected},
     };
-    const unique = 512;
-    const expected = 180;
+    const unique = ResponseLimits.requestUniqueFragments;
+    const expected = ResponseLimits.requestSourceParts;
     expect(
       SharedSpendEvent.fromNative(event(unique, expected)),
       isA<SharedSpendScanProgress>(),
@@ -414,8 +460,15 @@ void main() {
     () async {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
-        if (method == 'finishSharedSpend') value['frameCount'] = 32;
-        if (method == 'sharedSpendResponseFrame') value['count'] = 32;
+        if (method == 'finishSharedSpend') {
+          value['frameCount'] = ResponseLimits.maximumFrames;
+          value['repairFrameCount'] =
+              ResponseLimits.maximumResponseSlots -
+              ResponseLimits.maximumFrames;
+        }
+        if (method == 'sharedSpendResponseFrame') {
+          value['count'] = ResponseLimits.maximumFrames;
+        }
         return value;
       };
       final descriptor = await response();
@@ -423,11 +476,25 @@ void main() {
         service: service,
         response: descriptor,
       );
-      for (final index in [0, 16, 31]) {
-        (await source.load(index)).close();
+      expect(
+        source.repairFrameCount,
+        ResponseLimits.maximumResponseSlots - ResponseLimits.maximumFrames,
+      );
+      const positions = [
+        0,
+        109,
+        218,
+        219,
+        ResponseLimits.maximumResponseSlots - 1,
+      ];
+      for (final position in positions) {
+        (await source.load(position)).close();
       }
-      await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
+      await expectLater(
+        source.load(ResponseLimits.maximumResponseSlots),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(service.frameRequests.map((call) => call.index), positions);
       source.close();
     },
   );

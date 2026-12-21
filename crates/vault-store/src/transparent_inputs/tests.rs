@@ -13,6 +13,48 @@ fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
     )
 }
 
+fn signature_wire_bytes(two: bool) -> Vec<u8> {
+    let (_, pczt, _, _) = fixture();
+    let mut wire = transparent_wire(&pczt).unwrap();
+    wire.inputs[0].partial_signatures.clear();
+    wire.inputs[0]
+        .partial_signatures
+        .insert([2; 33], vec![0x5a; 127].into());
+    if two {
+        wire.inputs[0]
+            .partial_signatures
+            .insert([3; 33], vec![0x6c; 129].into());
+    }
+    postcard::to_allocvec(&wire).unwrap()
+}
+
+#[test]
+fn transparent_wire_owners_clear_on_success() {
+    let bytes = signature_wire_bytes(false);
+    let probe = crate::zeroize_probe::Probe::begin(false);
+    let wire = decode_transparent_wire(bytes).unwrap();
+    assert_eq!(wire.inputs[0].partial_signatures.len(), 1);
+    drop(wire);
+    let observed = probe.finish();
+    observed.assert_cleared(crate::zeroize_probe::Kind::Signature, 1);
+    observed.assert_cleared(crate::zeroize_probe::Kind::Postcard, 1);
+}
+
+#[test]
+fn transparent_wire_owners_clear_on_partial_map_decode_error() {
+    let mut bytes = signature_wire_bytes(true);
+    let second = bytes
+        .windows(129)
+        .position(|value| value == [0x6c; 129])
+        .unwrap();
+    bytes.truncate(second + 64);
+    let probe = crate::zeroize_probe::Probe::begin(false);
+    assert!(decode_transparent_wire(bytes).is_err());
+    let observed = probe.finish();
+    observed.assert_cleared(crate::zeroize_probe::Kind::Signature, 1);
+    observed.assert_cleared(crate::zeroize_probe::Kind::Postcard, 1);
+}
+
 #[test]
 fn high_internal_change_index_keeps_verified_change_and_signs_once() {
     let (network, payment, ordinary, context) = fixture();
@@ -80,19 +122,26 @@ fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_conte
             .unwrap();
         let foreign_account = foreign_vault.account_export().unwrap();
         let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();
-        let substituted = TransparentAccountContext::new(
+        // A valid key from another account must fail even with our fingerprint.
+        assert!(matches!(
+            TransparentAccountContext::new(
+                &ordinary,
+                account.account_index,
+                *account.seed_fingerprint.as_bytes(),
+                foreign_ordinary.transparent_account_pubkey(),
+            ),
+            Err(TransparentInputError::AccountMismatch)
+        ));
+        // A fingerprint is a derivation hint. Only the seed can confirm it.
+        let wrong_origin = TransparentAccountContext::new(
             &ordinary,
             account.account_index,
             *foreign_account.seed_fingerprint.as_bytes(),
-            foreign_ordinary.transparent_account_pubkey(),
+            ordinary.transparent_account_pubkey(),
         )
         .unwrap();
         assert_eq!(
-            substituted.account_commitment(),
-            ordinary.account_commitment()
-        );
-        assert_eq!(
-            verify_selected_seed(&substituted, &ordinary, &seed),
+            verify_selected_seed(&wrong_origin, &ordinary, &seed),
             Err(TransparentInputError::SeedMismatch)
         );
         assert_eq!(

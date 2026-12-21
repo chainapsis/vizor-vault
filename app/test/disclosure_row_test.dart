@@ -8,6 +8,8 @@ import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 Widget host(
   Widget child, {
   Brightness brightness = Brightness.light,
@@ -50,7 +52,6 @@ void main() {
           final tile = tester.widget<VaultDisclosureRow>(
             find.byType(VaultDisclosureRow),
           );
-          expect(find.byType(ExpansionTile), findsNothing);
           expect(find.byType(VaultRowPress), findsOneWidget);
           expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
           expect(
@@ -97,8 +98,8 @@ void main() {
           expect(
             answer.color,
             brightness == Brightness.dark
-                ? AppColors.darkSecondary
-                : AppColors.lightSecondary,
+                ? VaultColors.dark.inkSecondary
+                : VaultColors.light.inkSecondary,
           );
           final body = tester.getRect(find.text('An answer'));
           final row = tester.getRect(find.byType(VaultDisclosureRow));

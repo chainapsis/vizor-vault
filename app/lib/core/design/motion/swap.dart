@@ -15,7 +15,7 @@ class Swap extends StatelessWidget {
   const Swap({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 240),
+    this.duration = VaultMotion.swap,
     this.rise = 0,
     this.scale = 1,
     this.alignment = Alignment.center,
@@ -96,7 +96,7 @@ class Roll extends StatefulWidget {
     super.key,
     required this.value,
     this.style,
-    this.duration = const Duration(milliseconds: 260),
+    this.duration = VaultMotion.base,
   });
 
   final int value;

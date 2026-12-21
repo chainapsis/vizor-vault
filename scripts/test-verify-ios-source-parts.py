@@ -37,10 +37,8 @@ def write_frozen_root(root, files):
         "schema": "vizor.vault-protocol-fixtures.v1",
         "protocolNamespace": "vv",
         "urTypes": {
-            "account": "vv-account", "signRequest": "vv-sign-request",
-            "signResponse": "vv-sign-response", "roundRequest": "vv-round-request",
-            "roundResponse": "vv-round-response", "batchRequest": "vv-batch-request",
-            "batchResponse": "vv-batch-response",
+            "account": "vv-account", "roundRequest": "vv-round-request",
+            "roundResponse": "vv-round-response",
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
@@ -72,23 +70,20 @@ def progress(handle, unique, expected):
     return {
         "ok": True, "handle": handle, "status": "incomplete",
         "uniqueFragments": unique, "expectedFragments": expected,
-        "lifetime": {"kind": "untimed"},
+
     }
 
 
 def owner(case, handle, identifier, expected, review):
-    first = {"uniqueFragments": 1, "expectedFragments": expected,
-             "lifetime": {"kind": "untimed"}}
-    last = {"uniqueFragments": expected - 1, "expectedFragments": expected,
-            "lifetime": {"kind": "untimed"}}
+    first = {"uniqueFragments": 1, "expectedFragments": expected}
+    last = {"uniqueFragments": expected - 1, "expectedFragments": expected}
     return {
         "case": case, "handle": handle, "id": identifier, "eventCount": expected + 2,
         "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "closedReply": 1},
         "firstProgress": first, "lastProgress": last,
-        "scanReady": {"handle": handle, "lifetime": {"kind": "untimed"}},
+        "scanReady": {"handle": handle},
         "review": {"matchedOracle": True, "operationId": review["operationId"],
-                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"]),
-                   "lifetime": {"kind": "untimed"}},
+                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"])},
         "error": None, "terminalReply": {"version": 1, "id": identifier, "status": "closed"}, "terminal": True,
     }
 
@@ -101,24 +96,22 @@ def evidence(manifest, review):
                 "renderEvents": 1, "runtimeEvents": 0, "approveCalls": 0,
                 "finishCalls": 0, "generatedResponses": 0}
     deltas = {"protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
-              "renderEvents": 0, "runtimeEvents": 271, "approveCalls": 0,
+              "renderEvents": 0, "runtimeEvents": 343, "approveCalls": 0,
               "finishCalls": 0, "generatedResponses": 0}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     captures, owners, intakes, handoffs, exits = [], [], [], [], []
-    for index, (case, count) in enumerate((("at-source-limit", 180),
-                                         ("over-source-limit", 181), ("recovery-request", 87))):
+    for index, (case, count) in enumerate((("at-source-limit", 256),
+                                         ("over-source-limit", 257), ("recovery-request", 83))):
         accepted = index != 1
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
         auth = baseline["authenticationEvents"]
-        lifetime = {"kind": "untimed"}
         candidate = {"version": 1, "id": identifier, "handle": neutral[index],
-                     "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
+                     "generation": index + 1, "phase": "candidate", "result": {}}
         raw = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
-               "expectedFragments": count if accepted else 0, "lifetimeKind": 2 if accepted else 0,
-               "remainingMs": 0,
+               "expectedFragments": count if accepted else 0,
                "protectedReads": reads, "authenticationEvents": auth}
         intake = {"case": case, "neutralHandle": neutral[index],
                   "neutralResponses": [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}],
@@ -152,7 +145,7 @@ def evidence(manifest, review):
             intake["adoptionReply"] = {"version": 1, "id": identifier, "handle": neutral[index],
                 "generation": index + 1, "selection": "request", "requestState": "scanning",
                 "session": {"version": 1, "id": identifier, "handle": handle, "phase": "scanning",
-                            "lifetime": lifetime, "stagedFinalCandidate": False},
+                            "stagedFinalCandidate": False, "signingRound": True},
                 "progress": {"uniqueFragments": 1, "expectedFragments": count}}
             record.update({"hiddenAdoptionObserved": True, "selection": "request",
                 "terminalCapture": False, "selectedHandle": handle, "selectedAckObserved": True,
@@ -217,6 +210,10 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 destination.mkdir(parents=True)
                 if create_request_frames:
                     (destination / "frames.json").write_text("public request frames")
+            elif "preseeded-e2e-wallet-fixture" in arguments:
+                destination = Path(arguments[-1])
+                destination.mkdir(parents=True)
+                (destination / "manifest.json").write_text("public wallet fixture")
             elif "package_signing_round_app_e2e" in arguments:
                 if create_signing_round:
                     destination = Path(arguments[-1])
@@ -294,7 +291,25 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             self.assertEqual(
                 (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
                 b"request")
-            self.assertEqual(commands, [])
+            self.assertEqual(commands, [[
+                "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                "preseeded-e2e-wallet-fixture", str(packaged / "preseeded-wallet"),
+            ]])
+
+    def test_retired_sign_and_batch_types_are_rejected_before_packaging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            staged.mkdir()
+            write_frozen_root(staged, {})
+            path = staged / "protocol-v1-manifest.json"
+            current = json.loads(path.read_text())
+            for key, name in [("signRequest", "vv-sign-request"), ("batchResponse", "vv-batch-response")]:
+                value = copy.deepcopy(current)
+                value["urTypes"][key] = name
+                path.write_text(json.dumps(value))
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "manifest identity"):
+                    self.run_packaging(root / "build", staged_root=staged)
 
     def test_frozen_request_input_digest_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix="source-part-frozen-bad-") as temporary:
@@ -315,7 +330,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             self.assertTrue((packaged / "receive-qr-decoded.json").is_file())
             self.assertTrue((packaged / "review.json").is_file())
             self.assertTrue((packaged / "manifest.json").is_file())
-            self.assertTrue((packaged / "shared-spend-v2-review.json").is_file())
+            self.assertFalse((packaged / "shared-spend-v2-review.json").exists())
             self.assertFalse((packaged / "passphrase-hidden").exists())
             self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
 
@@ -334,12 +349,17 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             )
             self.assertFalse((packaged / "passphrase-hidden").exists())
             self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
+            self.assertEqual((packaged / "preseeded-wallet/manifest.json").read_text(),
+                             "public wallet fixture")
             signing_commands = [
                 command for command in commands
                 if "package_signing_round_app_e2e" in command
             ]
             self.assertEqual(len(signing_commands), 1)
             self.assertIn("--offline", signing_commands[0])
+            request_commands = [cmd for cmd in commands if "vault-request-qr-fixture" in cmd]
+            self.assertEqual(len(request_commands), 1)
+            self.assertIn("--offline", request_commands[0])
             self.assertEqual(signing_commands[0][-2], "--")
 
     def test_signing_round_mode_still_requires_generated_corpus(self):
@@ -411,7 +431,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                  "source-part-boundary-fixtures", fixture],
                 cwd=ROOT, check=True, capture_output=True, text=True, timeout=300,
             )
-            expected, _ = LANE["validate_fixture_root"](ROOT / "fixtures/source-part-boundary")
+            expected, _ = LANE["validate_fixture_root"](ROOT / "fixtures/hash-domains-v1/source-part-boundary")
             manifest, _ = LANE["validate_fixture_root"](fixture)
             self.assertEqual(manifest, expected)
             inventory = sorted(str(path.relative_to(fixture)) for path in fixture.rglob("*") if path.is_file())
@@ -419,12 +439,12 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 "manifest.json", "request.cbor", "expected-review-oracle.json",
                 *(record["frames"] for record in expected["cases"]),
             ]))
-            current_account = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor").read_bytes()
             self.assertEqual(hashlib.sha256(current_account).hexdigest(), expected["sourceAccountExportSha256"])
             request = (fixture / "request.cbor").read_bytes()
-            self.assertEqual(len(request), 68925)
+            self.assertEqual(len(request), 66025)
             self.assertEqual(hashlib.sha256(request).hexdigest(), expected["requestSha256"])
-            for record, count in zip(expected["cases"], (180, 181, 87)):
+            for record, count in zip(expected["cases"], (256, 257, 83)):
                 raw = (fixture / record["frames"]).read_bytes()
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), record["framesSha256"])
                 carrier = json.loads(raw)
@@ -448,16 +468,24 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-source-parts-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        # This verifier pins the historical O+T corpus. Current account
-        # generation is tested independently below; never redefine old evidence.
-        shutil.copytree(ROOT / "fixtures/source-part-boundary", cls.fixture)
+        shutil.copytree(ROOT / "fixtures/hash-domains-v1/source-part-boundary", cls.fixture)
         cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
         cls.generated.cleanup()
 
-    def test_frozen_fixture_and_complete_evidence_are_accepted(self):
+    def test_source_part_projection_uses_wire_id_only_at_root(self):
+        self.assertEqual(self.review["network"], 2)
+        self.assertEqual({item["network"] for item in self.review["members"]}, {"testnet"})
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        projection = source.split("private static func projectReview(", 1)[1].split(
+            "private static func canonicalJSON", 1)[0]
+        self.assertIn('precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)', projection)
+        self.assertIn('"network": IOSVaultNetwork.testnet.rawValue', projection)
+        self.assertIn('"network": value["network"]!', projection)
+
+    def test_current_fixture_and_complete_evidence_are_accepted(self):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
 
     def test_terminal_before_hidden_and_root_acknowledgement_is_rejected(self):
@@ -488,12 +516,12 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_adapter_records_source_part_native_completions_before_emit(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
         self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
-        handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
-            "var hasPrivateAccountDisplay", 1,
+        handler = bridge.split("func handleSigningRoundEvent", 1)[1].split(
+            "private func completeUnifiedSelectedCleanup", 1,
         )[0]
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
 
@@ -531,7 +559,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_prefix_replay_wrong_fixture_and_missing_cleanup_are_rejected(self):
         self.assert_mutation_rejected(lambda value: value["captures"][0]["responses"].insert(
-            0, progress(value["captures"][0]["handle"], 1, 180)))
+            0, progress(value["captures"][0]["handle"], 1, 256)))
         for field, invalid in (("firstFragmentReinjected", True), ("selectedTailFirstOrdinal", 1),
                                ("rootReleased", False), ("captureFactsClosed", False),
                                ("stopConfirmed", False)):
@@ -551,31 +579,31 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("uniqueFragments", True))
         self.assert_mutation_rejected(lambda value: value["owners"][2].__setitem__("id", value["owners"][0]["id"]))
 
-    def test_expiry_reordering_and_zero_action_mutations_are_rejected(self):
+    def test_obsolete_metadata_reordering_and_zero_action_mutations_are_rejected(self):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 1))
-        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"]["lifetime"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"].__setitem__("lifetime", {"remainingMs": 0}))
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0]["logicalLifecycleOrder"].reverse())
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedTailCount", 1))
         self.assert_mutation_rejected(lambda value: value["homeExits"][1].__setitem__("additionalProtectedReads", 1))
         self.assert_mutation_rejected(lambda value: value["sharedSpendRenderEvents"].append({"rendered": True}))
 
     def test_test_only_native_observers_preserve_real_value_and_queue(self):
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         block = bridge.split("adoptRoundNative:", 1)[1].split("prepareRoundHandle:", 1)[0]
         main = block.split("DispatchQueue.main.async {", 1)[1]
         guard = "#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)"
         self.assertIn(guard, main)
-        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)"),
-                        main.index("completion(value ?? nil)"))
+        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(ticket: ticket, result: value)"),
+                        main.index("completion(value)"))
         event = bridge.split('event: { [unowned self] value in', 1)[1].split('})', 1)[0]
         self.assertIn(guard, event)
-        self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('invokeMethod("unifiedScanEvent", arguments: value)'))
+        self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('sendScanEvent(.unifiedScanEvent, arguments: value)'))
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
         self.assertIn("sourcePartBoundary.recordNativeAdoption(token: token, result: result)", source)
         self.assertIn('"status": Int(result.status)', source)
         self.assertIn("guard let sourcePartBoundary else { return }", source)
         self.assertIn("frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)", source)
-        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)", source)
+        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: self.admission)", source)
         self.assertNotIn("let sourcePartInput = admission.purpose", source)
         self.assertIn("recordSourcePartNeutralCompletion(response)", source)
 
@@ -672,7 +700,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
                 self.assert_mutation_rejected(lambda value: value["intakes"][index]["rootReleaseReply"].__setitem__("id", "f" * 64))
 
     def test_over_limit_root_observer_is_inside_native_success_before_flutter_reply(self):
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         block = bridge.split('case "acknowledgeUnifiedScanCancelledHidden":', 1)[1].split('    case "', 1)[0]
         native = block.index("unifiedScans.acknowledgeCancelledHidden(request)")
         succeeded = block.index("case .success(let value):")
@@ -685,7 +713,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(replied, failed)
         self.assertIn("#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)", block[succeeded:observed])
 
-    def test_each_channel_lifetime_is_strictly_default_off_untimed(self):
+    def test_each_channel_rejects_obsolete_display_policy_fields(self):
         paths = [
             lambda v: (v["intakes"][0]["candidateEvent"]["result"], "lifetime"),
             lambda v: (v["intakes"][0]["adoptionReply"]["session"], "lifetime"),
@@ -703,15 +731,14 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             for lifetime in invalid:
                 with self.subTest(position=position, lifetime=lifetime):
                     self.assert_mutation_rejected(lambda value: locate(value)[0].__setitem__(locate(value)[1], copy.deepcopy(lifetime)))
-        self.assert_mutation_rejected(lambda value: value["owners"][0]["review"].pop("lifetime"))
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("lifetimeKind", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][2]["nativeAdoption"].__setitem__("remainingMs", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][1]["nativeAdoption"].__setitem__("lifetimeKind", 2))
 
     def test_terminal_observer_runs_after_real_cleanup_before_reply_and_flushes_actual_root_ack(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
-        block = bridge.split('case "terminateSigningOperation":', 1)[1].split('case "acknowledgeSharedSpendHidden":', 1)[0]
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
+        block = bridge.split('case "terminateSigningOperation":', 1)[1].split('result(FlutterMethodNotImplemented)', 1)[0]
         block = block.split("signingRounds.terminate(id: id)", 1)[1]
         self.assertLess(block.index("completeUnifiedSelectedCleanup"), block.index("if closed {"))
         self.assertLess(block.index("if closed {"), block.index("recordSourcePartSigningRoundTermination(value)"))
@@ -720,7 +747,9 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         hook = source.split("static func recordSourcePartSigningRoundTermination", 1)[1].split("static func", 1)[0]
         self.assertIn("guard let sourcePartBoundary else { return }", hook)
         self.assertIn("sourcePartBoundary.recordTermination(response)", hook)
-        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge)
+        host = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        purpose = (ROOT / "app/ios/Runner/NativeBridge+Purpose.swift").read_text()
+        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge + host + purpose)
         self.assertIn("sourcePartBoundary.recordTermination(response)", source)
         hook = source.split("static func recordSourcePartRootAcknowledgement", 1)[1].split("static func", 1)[0]
         self.assertLess(hook.index("recordRootAcknowledgement(response)"), hook.index("sourcePartRootAcknowledged()"))
@@ -729,7 +758,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(release.index("unifiedScans.acknowledgePresentation(command)"), release.index("recordSourcePartRootAcknowledgement(value)"))
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
-        message = "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
+        message = "This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request."
         controller = (ROOT / "app/lib/features/signing/state/shared_request_controller.dart").read_text()
         catalog = (ROOT / "app/lib/core/copy/controller_copy.dart").read_text()
         self.assertRegex(
@@ -747,7 +776,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             r"ControllerMessageCode\.requestResourceLimit\s*=>\s*'"
             + re.escape(message) + r"'",
         )
-        ui_message = "Return to your wallet app to prepare a new request."
+        ui_message = "Return to Vizor Wallet to prepare a new request."
         self.assertTrue(message.endswith(ui_message))
         self.assertIn(
             f'wait("{ui_message}")',
@@ -864,6 +893,58 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         finally:
             if remove_artifacts:
                 artifacts.rmdir()
+
+
+class IOSScreenshotShieldE2EGuardTests(unittest.TestCase):
+    """The shield may be absent only where Release/Profile cannot compile."""
+
+    GUARD = "#if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))"
+
+    def test_scene_attaches_the_shield_outside_only_the_simulator_e2e_condition(self):
+        lines = (ROOT / "app/ios/Runner/SceneDelegate.swift").read_text().splitlines()
+        calls = [index for index, line in enumerate(lines)
+                 if re.search(r"\bscreenshotShield\.(setEnabled|reassert)\(", line)]
+        self.assertEqual([lines[index].strip() for index in calls],
+                         ["screenshotShield.setEnabled(true)", "screenshotShield.reassert()"])
+        for index in calls:
+            self.assertEqual(lines[index - 1].strip(), self.GUARD)
+            self.assertEqual(lines[index + 1].strip(), "#endif")
+        self.assertNotIn("#else", "\n".join(lines[calls[0] - 1:calls[0] + 2]))
+
+    def test_no_runner_source_disables_the_shield_another_way(self):
+        shield = (ROOT / "app/ios/Runner/IOSScreenshotShield.swift").read_text()
+        self.assertIn("static let isNativeBlankingEnabled = true", shield)
+        runner = sorted((ROOT / "app/ios/Runner").glob("*.swift"))
+        # An empty or moved source set must fail rather than pass every negative check.
+        self.assertIn(ROOT / "app/ios/Runner/IOSScreenshotShield.swift", runner)
+        for path in runner:
+            source = path.read_text()
+            with self.subTest(path=path.name):
+                self.assertNotRegex(source, r"screenshotShield\.setEnabled\(\s*false")
+                self.assertNotRegex(source, r"blankingEnabled:\s*false")
+                self.assertNotRegex(source, r"isNativeBlankingEnabled\s*=\s*false")
+
+    def test_only_debug_configurations_can_define_debug_or_e2e(self):
+        project = (ROOT / "app/ios/Runner.xcodeproj/project.pbxproj").read_text()
+        configurations = re.findall(
+            r"isa = XCBuildConfiguration;\s*buildSettings = \{(.*?)\n\t\t\t\};\s*name = (\w+);",
+            project, re.S)
+        self.assertTrue(configurations)
+        self.assertEqual({name for _, name in configurations}, {"Debug", "Profile", "Release"})
+        # VAULT_APP_TEST_CONDITIONS is injected only by the E2E xcodebuild command.
+        self.assertNotRegex(project, r"\bVAULT_APP_TEST_CONDITIONS\s*=")
+        self.assertNotRegex(project, r"\bVAULT_APP_E2E\b(?!\s*=\s*AppE2E/)")
+        for settings, name in configurations:
+            conditions = re.findall(r"SWIFT_ACTIVE_COMPILATION_CONDITIONS = ([^;]*);", settings)
+            with self.subTest(configuration=name):
+                if name == "Debug":
+                    continue
+                self.assertEqual(conditions, [])
+                self.assertNotIn("VAULT_APP_TEST_CONDITIONS", settings.replace(
+                    "$(VAULT_E2E_ENTITLEMENTS_$(VAULT_APP_TEST_CONDITIONS))", ""))
+        scheme = (ROOT / "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme").read_text()
+        self.assertIn("<ProfileAction buildConfiguration='Profile'", scheme)
+        self.assertIn("<ArchiveAction buildConfiguration='Release'", scheme)
 
 
 if __name__ == "__main__":

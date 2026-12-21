@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use vault_protocol::logical_manifest::{LogicalOperationId, LogicalSigningManifest};
+use vault_protocol::{logical_manifest::LogicalOperationId, signing_round::SigningRoundRequest};
 
 use vault_test_host::signing_round_verification_fixture::{
     InjectedFailure, TOTAL_FILE_COUNT, compare_trees_by_static_contract, expected_relative_paths,
@@ -49,7 +49,7 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
     copy_tree(&destination, &binding);
     let review_path = binding.join("testnet/base-ordinary-ironwood/rounds/000-review.json");
     let mut review: Value = serde_json::from_slice(&fs::read(&review_path).unwrap()).unwrap();
-    review["projectedPrefixDigest"] = Value::String("00".repeat(32));
+    review["aggregateReviewBinding"] = Value::String("00".repeat(32));
     fs::write(&review_path, serde_json::to_vec_pretty(&review).unwrap()).unwrap();
     refresh_integrity(&binding);
     verify_generated_tree_integrity(&binding).unwrap();
@@ -98,23 +98,21 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
             .contains("case semantic fields")
     );
 
-    let manifest = temp.path().join("semantic-manifest-corruption");
-    copy_tree(&destination, &manifest);
-    let manifest_path = manifest.join("testnet/base-ordinary-ironwood/manifest.cbor");
-    let original = LogicalSigningManifest::decode(&fs::read(&manifest_path).unwrap()).unwrap();
-    let altered = LogicalSigningManifest::new(
+    let identity = temp.path().join("semantic-request-corruption");
+    copy_tree(&destination, &identity);
+    let request_path = identity.join("testnet/base-ordinary-ironwood/rounds/000-request.cbor");
+    let original = SigningRoundRequest::decode(&fs::read(&request_path).unwrap()).unwrap();
+    let altered = SigningRoundRequest::new(
         LogicalOperationId::new([0x5a; 32]),
         original.network(),
         original.account_commitment(),
         original.children().to_vec(),
-        original.rounds().to_vec(),
-        original.edges().to_vec(),
     )
     .unwrap();
-    fs::write(&manifest_path, altered.encode().unwrap()).unwrap();
-    refresh_integrity(&manifest);
-    verify_generated_tree_integrity(&manifest).unwrap();
-    assert!(verify_tree(&manifest).is_err());
+    fs::write(&request_path, altered.encode().unwrap()).unwrap();
+    refresh_integrity(&identity);
+    verify_generated_tree_integrity(&identity).unwrap();
+    assert!(verify_tree(&identity).is_err());
 }
 
 #[test]
@@ -154,13 +152,14 @@ fn temporary_capture_refuses_existing_destination_and_cleans_late_failure() {
 }
 
 #[test]
-fn frozen_capture_replay_requires_the_authorized_consumer_tree() {
+fn retired_capture_is_refused_and_fresh_independent_capture_verifies() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
-    verify_tree(&root).unwrap();
+    assert!(verify_tree(&root).is_err());
     let temp = tempfile::tempdir().unwrap();
     let fresh = temp.path().join("fresh");
     generate_to_absent_destination(&fresh, InjectedFailure::None).unwrap();
-    compare_trees_by_static_contract(&root, &fresh).unwrap();
+    verify_tree(&fresh).unwrap();
+    assert!(compare_trees_by_static_contract(&root, &fresh).is_err());
 }
 
 fn copy_tree(source: &Path, destination: &Path) {
@@ -201,7 +200,7 @@ fn corrupt_first_signature(root: &Path) {
     let path = root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor");
     let mut bytes = fs::read(&path).unwrap();
     let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
-    let signature = response.children()[0].signatures()[0].signature;
+    let signature = response.children()[0].signatures()[0].signature.as_ref();
     let offset = bytes
         .windows(signature.len())
         .position(|window| window == signature)

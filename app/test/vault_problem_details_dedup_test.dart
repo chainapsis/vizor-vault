@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
@@ -24,6 +25,7 @@ NativeSupportDiagnostic diagnostic({
 Future<void> openDetails(WidgetTester tester, VaultProblem problem) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: buildAppTheme(Brightness.light),
       home: Scaffold(
         body: SingleChildScrollView(
           child: VaultProblemDetails(problem: problem),
@@ -31,7 +33,7 @@ Future<void> openDetails(WidgetTester tester, VaultProblem problem) async {
       ),
     ),
   );
-  expect(find.textContaining('Code:'), findsNothing);
+  expect(find.text('Support code'), findsNothing);
   expect(find.textContaining('status:'), findsNothing);
   await tester.tap(find.text('Details for support'));
   await tester.pumpAndSettle();
@@ -71,8 +73,10 @@ void main() {
         entryInspectionDiagnostic: diagnostic(),
       ),
     );
-    expect(find.text('Version: 0.1.0 (2026102084)'), findsOneWidget);
-    expect(find.text('Network: Mainnet'), findsOneWidget);
+    expect(find.text('0.1.0 (2026102084)'), findsOneWidget);
+    expect(find.text('Mainnet'), findsOneWidget);
+    expect(find.text('Network'), findsOneWidget);
+    expect(find.text('App version'), findsOneWidget);
   });
 
   for (final (phase, reason, field, value, label) in [
@@ -247,7 +251,7 @@ void main() {
       'vault_denied',
       VaultInspectionCode.channelUnavailable.wireId,
     ]) {
-      expect(find.text('Code: $code'), findsOneWidget);
+      expect(find.text(code), findsOneWidget);
     }
     expect(
       find.text('Diagnostic: signing-protected-read / auth-failed'),

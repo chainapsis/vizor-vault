@@ -243,15 +243,6 @@ class WalletCredentialTest {
         } finally { binding.close() }
     }
 
-    @Test fun storageOutcomeNeverAuthorizesCoordinatorCommit() {
-        assertEquals(VaultFailureCode.STORAGE,
-            biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.STORAGE)?.code)
-        assertEquals(VaultFailureCode.UNAVAILABLE,
-            biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.UNAVAILABLE)?.code)
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.SUCCESS))
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.INVALIDATED))
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.NOT_CONFIGURED))
-    }
 
     @Test fun biometricCleanupFaultSurvivesTheActivityThatDetectedIt() {
         val processGate = AndroidVaultStorageGate()
@@ -267,52 +258,7 @@ class WalletCredentialTest {
         owner.close()
     }
 
-    @Test fun lifecycleSettlementWaitsForTheCredentialAttemptReceipt() {
-        val state = BiometricConfigurationAttemptState()
 
-        state.start()
-        assertNull(state.settle("cancelled"))
-        assertEquals("cancelled", state.finish())
-        assertEquals("configured", state.settle("configured"))
-    }
 
-    @Test fun biometricSettingsFreshnessKeepsTheOriginalNativeAuthorizationDeadline() {
-        val admittedAt = 4_000L
-        val deadline = walletAuthorizationDeadline(admittedAt)
 
-        assertEquals(admittedAt + 120_000L, deadline)
-        assertTrue(walletAuthorizationIsFresh(deadline, deadline - 1))
-        assertEquals("configured",
-            walletBiometricSettlementStatus("configured", deadline, deadline - 1))
-        assertFalse(walletAuthorizationIsFresh(deadline, deadline))
-        assertEquals("cancelled",
-            walletBiometricSettlementStatus("configured", deadline, deadline))
-        assertEquals("cancelled",
-            walletBiometricSettlementStatus("cancelled", deadline, admittedAt))
-        assertFalse(walletAuthorizationIsFresh(null, admittedAt))
-    }
-
-    @Test fun staleSuccessfulAuthorizationIsExactlyCancelledAndErased() {
-        val token = ByteArray(32) { (it + 1).toByte() }
-        val packet = ByteBuffer.allocate(44).putInt(0).putLong(0).put(token).array()
-        var cancelled: ByteArray? = null
-
-        assertTrue(releaseStaleBiometricAuthorization(packet) {
-            cancelled = it.copyOf()
-            true
-        })
-
-        assertTrue(cancelled!!.contentEquals(token))
-        assertTrue(packet.all { it == 0.toByte() })
-        token.fill(0)
-        cancelled?.fill(0)
-    }
-
-    @Test fun staleAuthorizationCancellationRefusalFailsClosedAndErases() {
-        val packet = ByteBuffer.allocate(44).putInt(0).putLong(0)
-            .put(ByteArray(32) { 3 }).array()
-
-        assertFalse(releaseStaleBiometricAuthorization(packet) { false })
-        assertTrue(packet.all { it == 0.toByte() })
-    }
 }

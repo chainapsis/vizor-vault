@@ -31,6 +31,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vault-rust-clean-") as directory:
         clean = Path(directory)
         environment = dict(os.environ)
+        environment.pop("PYTHONOPTIMIZE", None)
         environment["CARGO_TARGET_DIR"] = str(clean / "target")
         (clean / "artifacts").mkdir(exist_ok=True)
         commands = [
@@ -42,12 +43,12 @@ def main():
             ["cargo", "build", "--locked", "-p", "vault-mobile"],
             ["cargo", "run", "--locked", "-p", "vault-test-host", "--bin",
              "package_signing_round_app_e2e", "--", str(clean / "artifacts/round-fixtures")],
-            ["python3", "scripts/check-mobile-abi.py", "--target-dir", str(clean / "target"),
+            ["python3", "-E", "scripts/check-mobile-abi.py", "--target-dir", str(clean / "target"),
              "--round-fixtures", str(clean / "artifacts/round-fixtures")],
-            ["python3", "scripts/check-mobile-address.py"],
-            ["python3", "scripts/check-mobile-phrase.py"],
-            ["python3", "scripts/check-mobile-boundary.py"],
-            ["python3", "scripts/check-signer-boundary.py"],
+            ["python3", "-E", "scripts/check-mobile-address.py"],
+            ["python3", "-E", "scripts/check-mobile-phrase.py"],
+            ["python3", "-E", "scripts/check-mobile-boundary.py"],
+            ["python3", "-E", "scripts/check-signer-boundary.py"],
         ]
         for name in files:
             source = ROOT / name

@@ -1,31 +1,31 @@
 {
   "files": {
     "account-export.cbor": {
-      "bytes": 385,
+      "bytes": 593,
       "path": "../../native-vault/account-export.cbor",
-      "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+      "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
     },
     "receive-addresses.json": {
       "bytes": 1478,
       "path": "../../native-vault/receive-addresses.json",
-      "sha256": "f3b14f76c13b3c13c0d52420fc6b7725acde9641d4f78dd8fe36ca8e0d0cdd44"
+      "sha256": "edf3e5b4f568274713b0414fc82854db48f8467c95c72eaf4201e752e1904177"
     },
     "request-frames.json": {
-      "bytes": 3474,
+      "bytes": 4079,
       "path": "../../native-vault/request-frames.json",
-      "sha256": "d20f710523fb25777eea2ce533bc183ce276870df44ec07b1dd71da21cbc2521"
+      "sha256": "60233170b84b7295ac6f6816e242a60b42f4dfc21a6553148f01a1b50c1860e5"
     },
     "request.cbor": {
-      "bytes": 1458,
+      "bytes": 1720,
       "path": "../../native-vault/request.cbor",
-      "sha256": "67cf0e2470f399a8c4a9dca62c93eadd528b36a9672a946279e7da8d39484a55"
+      "sha256": "e83830d0c3e107a5a98ce07d8f9cf36b587ba824ffe3dad4b42cbd85f55fed23"
     }
   },
   "historical_fixture": true,
   "historical_manifest": {
     "bytes": 1320,
     "path": "../../native-vault/manifest.json",
-    "sha256": "22df2e7b26881247b6b326cea3671678e28a3e850be675af2a90dfc99de52f06"
+    "sha256": "94b57867ffcc75b6d8150cd8672c08782830753c7160f248089943757823bba7"
   },
   "network": "testnet",
   "schema": "seal.native-vault-network-fixture.v2",

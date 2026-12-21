@@ -2,8 +2,6 @@ import '../native/unified_scan_client.dart' show UnifiedScanPurpose;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/theme/app_theme.dart';
-
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -14,6 +12,7 @@ import '../widgets/shared_scan_layout.dart';
 import '../../signing/state/shared_request_controller.dart';
 import '../state/unified_scan_controller.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/tokens.dart';
 
 final class UnifiedScanScreen extends StatelessWidget {
   const UnifiedScanScreen({
@@ -22,6 +21,8 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.onExit,
     this.cameraBuilder,
     this.selectedController,
+    this.addressCheckScope,
+    this.connectionStatus,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
   });
@@ -30,6 +31,8 @@ final class UnifiedScanScreen extends StatelessWidget {
   final Future<void> Function() onExit;
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
+  final String? addressCheckScope;
+  final String? connectionStatus;
   final String cancelIdentifier;
   final Future<void> Function()? onOpenApplicationSettings;
 
@@ -43,6 +46,19 @@ final class UnifiedScanScreen extends StatelessWidget {
       }
       if (controller.covered) {
         return const Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
+      }
+      if (addressCheckScope case final scope?) {
+        return SharedScanPresentation(
+          connectionStatus: connectionStatus,
+          addressViewfinder: true,
+          contextLabel: scope,
+          title: ScreenCopy.checkReceiveAddress,
+          verifying: true,
+          camera: const _IdleCamera(),
+          message: ScreenCopy.checkingAddress,
+          cancelIdentifier: VaultSemanticIds.actionCancel,
+          onCancel: onExit,
+        );
       }
       final id = controller.operationId;
       final handle = controller.scanHandle;
@@ -66,6 +82,7 @@ final class UnifiedScanScreen extends StatelessWidget {
           ControllerMessageCode.cameraPermissionRequired;
       final cameraRetry = isScanPermissionNotice(controller.message?.code);
       return SharedScanPresentation(
+        connectionStatus: connectionStatus,
         permissionPending: controller.phase == UnifiedScanPhase.permission,
         permissionRequired: cameraRetry,
         cameraDenied: permissionDenied,
@@ -123,30 +140,28 @@ final class UnifiedScanScreen extends StatelessWidget {
     }
     final id = selected.operationId;
     final handle = selected.stableScanHandle;
-    final receiving = id != null && handle != null;
-    final verifying = selected.phase == RequestPhase.verifying;
-    final estimate = selected.expectedFragments == 0
+    // A close still draining past its deadline says so, as the direct request
+    // screen does; the owner stays hidden until the real cleanup reply.
+    final delayed = selected.cleanupDelayed;
+    final receiving = !delayed && id != null && handle != null;
+    final verifying = !delayed && selected.phase == RequestPhase.verifying;
+    final estimate = delayed || selected.expectedFragments == 0
         ? null
         : (selected.uniqueFragments / selected.expectedFragments).clamp(
             0.0,
             0.95,
           );
-    final message = verifying
+    final message = delayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? 'Checking request…'
         : estimate == null
         ? 'Point your camera at the request'
         : 'Receiving request… ${(estimate * 100).floor()}% estimated';
-    final roundIndex = selected.visibleRoundIndex;
-    final roundCount = selected.visibleRoundCount;
-    final contextLabel =
-        roundIndex != null &&
-            roundCount != null &&
-            roundCount > 1 &&
-            roundIndex < roundCount
-        ? 'Request ${roundIndex + 1} of $roundCount'
-        : null;
     return SharedScanPresentation(
+      connectionStatus: connectionStatus,
       requestViewfinder: true,
+      viewfinderNotice: delayed,
       camera: receiving
           ? _EntryCamera(
               handle: handle,
@@ -156,7 +171,6 @@ final class UnifiedScanScreen extends StatelessWidget {
             )
           : const _IdleCamera(),
       message: message,
-      contextLabel: contextLabel,
       progress: estimate,
       fragmentCounts: estimate == null
           ? null
@@ -167,14 +181,14 @@ final class UnifiedScanScreen extends StatelessWidget {
       verifying: verifying,
       cancelIdentifier: cancelIdentifier,
       onCancel: onExit,
-      cancelEnabled: selected.phase != RequestPhase.closing,
+      cancelEnabled: !delayed && selected.phase != RequestPhase.closing,
     );
   }
 }
 
-const _entryCameraPlaceholder = ColoredBox(
-  key: ValueKey('scan-entry-camera-placeholder'),
-  color: AppColors.darkGround,
+final _entryCameraPlaceholder = ColoredBox(
+  key: const ValueKey('scan-entry-camera-placeholder'),
+  color: VaultColors.dark.canvas,
 );
 
 class _IdleCamera extends StatelessWidget {
@@ -183,7 +197,7 @@ class _IdleCamera extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       VaultPageTransition.entryCompleteOf(context)
-      ? const ColoredBox(color: AppColors.darkBase)
+      ? ColoredBox(color: VaultColors.dark.surface)
       : _entryCameraPlaceholder;
 }
 

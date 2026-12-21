@@ -7,13 +7,13 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
@@ -25,6 +25,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/receive_address_fixture.dart';
 import 'support/address_fakes.dart';
 import 'support/button_semantics_audit.dart';
 import 'support/connection_state_fake.dart';
@@ -50,10 +51,11 @@ class _ConnectionClient extends ConnectionFake {
 AccountDisplay _receive() => AccountDisplay.fromReceiveAddress({
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
   'frame': {'size': 21, 'modules': '1' * 441},
-}, lifetime: const UntimedQrLifetime());
+});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,8 +72,8 @@ void main() {
       'account-failure',
       'receive',
       'receive-failure',
-      'phrase-consent',
-      'phrase-details',
+      'phrase-failure',
+      'phrase-handoff',
       'device-guide',
       'exposure-guide',
       'retirement',
@@ -101,6 +103,7 @@ void main() {
           ..result = observation;
         final connections = ConnectionStateController(connectionClient);
         final rig = RetirementRig(connections: connections);
+        Completer<PhraseOutcome>? phraseOutcome;
         connections.onLifecycle(AppLifecycleState.resumed);
         final presentation = _Presentation();
         addTearDown(() async {
@@ -124,10 +127,7 @@ void main() {
             if (scene == 'account-failure') {
               throw const NativeFailure('vault_unavailable');
             }
-            return AccountDisplay.fromNative(
-              fixture(),
-              lifetime: const UntimedQrLifetime(),
-            );
+            return AccountDisplay.fromNative(fixture());
           };
           rig.app.openAccountReveal();
           if (scene != 'account-consent') {
@@ -157,6 +157,19 @@ void main() {
             ),
           );
         } else if (scene.startsWith('phrase')) {
+          if (scene == 'phrase-handoff') {
+            final pending = Completer<PhraseOutcome>();
+            phraseOutcome = pending;
+            rig.phrase.onLaunch = () => pending.future;
+            rig.phrase.onCancel = () async {
+              if (!pending.isCompleted) {
+                pending.complete(PhraseOutcome.cancelled);
+              }
+            };
+          } else {
+            rig.phrase.onLaunch = () =>
+                Future.error(const NativeFailure('vault_unavailable'));
+          }
           rig.app.selectSection(AppSection.settings);
           rig.app.openPhraseView();
         } else if (scene.endsWith('guide')) {
@@ -180,10 +193,17 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (scene == 'phrase-details') {
-          await tester.ensureVisible(find.byType(DetailsLink));
-          await tester.tap(find.byType(DetailsLink));
-          await tester.pumpAndSettle();
+        if (scene.startsWith('phrase')) {
+          expect(rig.app.stage, AppStage.phraseView);
+          expect(rig.phrase.launches, hasLength(1));
+          expect(
+            vaultControl(VaultSemanticIds.phraseClose).hitTestable(),
+            findsOneWidget,
+          );
+          expect(rig.app.phraseBusy, scene == 'phrase-handoff');
+          if (scene == 'phrase-failure') {
+            expect(find.text(ScreenCopy.viewingStopped), findsOneWidget);
+          }
         }
         if (scene.startsWith('online-sheet')) {
           ConnectionSignalPanel.debugDisableMotion = true;
@@ -218,10 +238,8 @@ void main() {
             );
           }
           if (scene == 'home' || scene == 'hidden-home') {
-            expect(
-              find.text('Close now').hitTestable(),
-              scene == 'hidden-home' ? findsOneWidget : findsNothing,
-            );
+            expect(find.text('Close now').hitTestable(), findsNothing);
+            expect(find.text('Hidden vault').hitTestable(), findsNothing);
           }
           await expectIndependentControls(
             tester,
@@ -229,6 +247,12 @@ void main() {
           );
         } finally {
           pendingCheck?.complete(observation);
+          if (phraseOutcome != null && !phraseOutcome.isCompleted) {
+            await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+            await tester.pumpAndSettle();
+            expect(rig.phrase.cancellations, [rig.phrase.launches.single]);
+            expect(rig.app.stage, AppStage.shell);
+          }
           await tester.pumpAndSettle();
         }
         expect(tester.takeException(), isNull);

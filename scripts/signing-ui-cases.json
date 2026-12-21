@@ -10,39 +10,42 @@
       "id": "android-ordinary-completion",
       "platform": "android",
       "flow": "ordinary",
+      "preseededWallet": false,
       "implemented": true,
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [{
         "id": "ordinary", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
         "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
-        "forbiddenArguments": ["signingRoundProfile"], "completion": "Done then locked Home"
+        "forbiddenArguments": ["signingRoundProfile", "preseededWallet"], "completion": "Done then locked Home"
       }],
       "requiresOriginalPcztVerification": true
     },
     {
       "id": "android-batch-completion",
       "platform": "android", "flow": "batch", "implemented": true,
+      "preseededWallet": true,
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [{
-        "id": "continuation", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
-        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "continuation", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
-        "forbiddenArguments": [], "completion": "final-round Done then locked Home"
+        "id": "independent", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "independent", "-e", "preseededWallet", "true", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
+        "forbiddenArguments": [], "completion": "Done then locked Home after each request"
       }],
       "requiresOriginalPcztVerification": true
     },
     {
       "id": "android-voting-completion",
       "platform": "android", "flow": "voting", "implemented": true,
+      "preseededWallet": true,
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [
         {
           "id": "voting-single", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
-          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-single", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-single", "-e", "preseededWallet", "true", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
           "forbiddenArguments": [], "completion": "Done then locked Home"
         },
         {
           "id": "voting-multi", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
-          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-multi", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-multi", "-e", "preseededWallet", "true", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
           "forbiddenArguments": [], "completion": "Done then locked Home"
         }
       ],
@@ -51,6 +54,7 @@
     {
       "id": "ios-ordinary-completion",
       "platform": "ios", "flow": "ordinary", "implemented": true,
+      "preseededWallet": false,
       "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
       "invocations": [{
         "id": "ordinary", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundOrdinaryDone",
@@ -62,17 +66,19 @@
     {
       "id": "ios-batch-completion",
       "platform": "ios", "flow": "batch", "implemented": true,
+      "preseededWallet": true,
       "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
       "invocations": [{
-        "id": "continuation", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
-        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation"],
-        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "final-round Done then locked Home"
+        "id": "independent", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundIndependentRequests",
+        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundIndependentRequests"],
+        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home after each request"
       }],
       "requiresOriginalPcztVerification": true
     },
     {
       "id": "ios-voting-completion",
       "platform": "ios", "flow": "voting", "implemented": true,
+      "preseededWallet": true,
       "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
       "invocations": [
         {
@@ -86,6 +92,30 @@
           "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
         }
       ],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "android-pq16-completion",
+      "platform": "android", "flow": "pq16", "implemented": true,
+      "preseededWallet": true,
+      "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+      "invocations": [{
+        "id": "pq16", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "pq16", "-e", "preseededWallet", "true", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
+        "forbiddenArguments": [], "completion": "Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "ios-pq16-completion",
+      "platform": "ios", "flow": "pq16", "implemented": true,
+      "preseededWallet": true,
+      "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
+      "invocations": [{
+        "id": "pq16", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundPq16Done",
+        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundPq16Done"],
+        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
+      }],
       "requiresOriginalPcztVerification": true
     }
   ]

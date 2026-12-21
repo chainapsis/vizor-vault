@@ -5,6 +5,9 @@ import android.graphics.Rect
 import zxingcpp.BarcodeReader
 
 /** Decodes the expected public native matrix, never a displayed screenshot. */
+internal fun fixtureLowercaseUr(text: String): String =
+    if (text.startsWith("UR:")) text.lowercase(java.util.Locale.ROOT) else text
+
 internal object ExpectedQrMatrixDecoder {
     fun validate(size: Int, modules: String) {
         check(size in 21..177 && modules.length == size * size)
@@ -13,8 +16,9 @@ internal object ExpectedQrMatrixDecoder {
     }
 
     fun requireUr(decoded: String): String {
-        check(decoded.startsWith("ur:"))
-        return decoded
+        val fragment = fixtureLowercaseUr(decoded)
+        check(fragment.startsWith("ur:"))
+        return fragment
     }
 
     fun decode(size: Int, modules: String): String {

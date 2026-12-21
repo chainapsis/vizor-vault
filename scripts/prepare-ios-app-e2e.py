@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _frozen_inputs(root_value):
+    if not root_value.strip():
+        raise RuntimeError("Protocol-v1 staged root is empty")
     root = Path(root_value)
     root_info = root.lstat()
     if not stat.S_ISDIR(root_info.st_mode) or root.is_symlink():
@@ -37,12 +39,8 @@ def _frozen_inputs(root_value):
             or not isinstance(ur_types, dict)
             or ur_types != {
                 "account": f"{namespace}-account",
-                "signRequest": f"{namespace}-sign-request",
-                "signResponse": f"{namespace}-sign-response",
                 "roundRequest": f"{namespace}-round-request",
                 "roundResponse": f"{namespace}-round-response",
-                "batchRequest": f"{namespace}-batch-request",
-                "batchResponse": f"{namespace}-batch-response",
             }):
         raise RuntimeError("Protocol-v1 staged manifest identity changed")
     files = manifest.get("files")
@@ -105,11 +103,12 @@ def _copy_frozen_tree(root, indexed, relative, destination):
 
 
 output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "vault-app-e2e"
-enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
-if enabled:
-    assert os.environ["CONFIGURATION"] == "Debug"
-    assert os.environ["PLATFORM_NAME"] == "iphonesimulator"
-    assert os.environ["PRODUCT_BUNDLE_IDENTIFIER"] == "com.keplr.vizor.vault.e2e"
+conditions = os.environ.get("VAULT_APP_TEST_CONDITIONS", "")
+enabled = conditions == "VAULT_APP_E2E"
+if conditions and (not enabled or os.environ.get("CONFIGURATION") != "Debug"
+                   or os.environ.get("PLATFORM_NAME") != "iphonesimulator"
+                   or os.environ.get("PRODUCT_BUNDLE_IDENTIFIER") != "com.keplr.vizor.vault.e2e"):
+    raise RuntimeError("Fixtures require the isolated Debug simulator app")
 if output.is_symlink():
     raise RuntimeError("Test fixture output must not be a symlink")
 if output.exists():
@@ -120,11 +119,11 @@ if enabled:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "vault-app-e2e-qr"
     frozen = (_frozen_inputs(os.environ["VAULT_PROTOCOL_V1_STAGED_ROOT"])
-              if os.environ.get("VAULT_PROTOCOL_V1_STAGED_ROOT") else None)
+              if "VAULT_PROTOCOL_V1_STAGED_ROOT" in os.environ else None)
     if frozen:
         frozen_root, runtime_inputs, frozen_index = frozen
     else:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
                         "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
         host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                                   check=True, capture_output=True, text=True).stdout.strip()
@@ -146,11 +145,10 @@ if enabled:
         shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
-    shutil.copyfile(
-        ROOT / "fixtures/mobile/spend-v2-review.json",
-        output / "shared-spend-v2-review.json",
-    )
     if corpus_mode == "signing-round-v1":
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                        "preseeded-e2e-wallet-fixture", str(output / "preseeded-wallet")],
+                       cwd=ROOT, check=True)
         if frozen:
             round_root = runtime_inputs.get("signingRound")
             if round_root != "runtime-inputs/signing-round-v1":

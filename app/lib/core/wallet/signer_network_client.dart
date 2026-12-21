@@ -4,6 +4,9 @@ import '../native/native_client.dart';
 import 'wallet_selection_controller.dart';
 import '../native/native_outcome.dart';
 import '../native/native_support_diagnostic.dart';
+import '../native/credential_operation_client.dart';
+import '../native/credential_operation_contract.dart';
+import '../native/credential_operation_start.dart';
 
 /// A process-only display/validation mirror. Native code owns policy.
 final class RuntimeNetworkState {
@@ -46,7 +49,8 @@ abstract interface class SignerNetworkClient {
 }
 
 final class PlatformSignerNetworkClient implements SignerNetworkClient {
-  static const _channel = PlatformCapabilityClient.channel;
+  PlatformSignerNetworkClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
   @override
   Future<RuntimeNetworkState> refresh() async {
     await verifyNativeSignerNetwork();
@@ -60,13 +64,22 @@ final class PlatformSignerNetworkClient implements SignerNetworkClient {
       throw const NativeFailure('vault_network_mismatch');
     }
     try {
-      final reply = await _channel.invokeMethod<Object?>('networkSwitch', {
-        'version': 2,
-        'session': WalletSelectionController.parse(
-          session ?? WalletSelectionController.latest,
-        ),
-        'target': target,
-      });
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.networkSwitch,
+        'networkSwitch',
+        {
+          'version': 2,
+          'session': WalletSelectionController.parse(
+            session ?? WalletSelectionController.latest,
+          ),
+          'target': target,
+        },
+      );
+      if (receipt.outcome != CredentialOutcome.completed) {
+        throw const NativeFailure('vault_cancelled');
+      }
+      final reply = credentialPurposeValue(receipt);
       RuntimeNetworkState result;
       try {
         result = RuntimeNetworkState.parse(reply);

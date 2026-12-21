@@ -1,16 +1,18 @@
+import '../qr/response_limits.dart';
 import 'review_memo.dart';
-import 'supported_consensus_branches.dart';
 
-const int _schemaVersion = 2;
-const int _roundMemberSchemaVersion = 3;
-const int _maximumMoney = 2100000000000000;
+part 'spend_codes.dart';
+
+const int _standaloneSchemaVersion = 2;
+const int _roundMemberSchemaVersion = 1;
+const int _maximumMoney = ResponseLimits.maximumMoney;
 const int _maximumUint32 = 0xffffffff;
-const int _maximumSignerPcztBytes = 64 * 1024;
-const int _maximumReviewCborBytes = 64 * 1024;
-const int _maximumActionsPerPool = 64;
-const int _maximumTotalActions = 128;
-const int _maximumRequiredSignatures = 64;
-const int _maximumReviewItems = 128;
+const int _maximumSignerPcztBytes = ResponseLimits.maximumSignerPcztBytes;
+const int _maximumReviewCborBytes = ResponseLimits.maximumReviewCborBytes;
+const int _maximumActionsPerPool = ResponseLimits.maximumActionsPerPool;
+const int _maximumTotalActions = ResponseLimits.maximumTotalActions;
+const int _maximumRequiredSignatures = ResponseLimits.maximumRequiredSignatures;
+const int _maximumReviewItems = ResponseLimits.maximumReviewItems;
 
 enum SpendNetwork { mainnet, testnet }
 
@@ -29,11 +31,27 @@ enum SpendInputAuthorization { required, preauthorizedDummy }
 /// Native-verified address derivation purpose, not an economic refund claim.
 enum SpendInputAddressSource { standard, oneTime, refund }
 
-enum SpendOutputRole { externalPayment, ownedExternalPayment, ownedInternal }
+enum SpendOutputRole {
+  externalPayment,
+  ownedExternalPayment,
+  ownedInternal,
 
-enum SpendAddressKind { unified, sapling, transparent, tex }
+  /// A Quantum-Safe output that names this account's receiving key. Native
+  /// signing proves the key; the value still counts as leaving.
+  claimedOwnPayment,
+}
 
-enum SpendReceiverKind { transparent, sapling, orchard }
+extension SpendOutputRolePayee on SpendOutputRole {
+  /// A recipient payment: external, or a Quantum-Safe payment claimed as this
+  /// vault's, which only signing proves and which still counts as leaving.
+  bool get paysRecipient =>
+      this == SpendOutputRole.externalPayment ||
+      this == SpendOutputRole.claimedOwnPayment;
+}
+
+enum SpendAddressKind { unified, sapling, transparent, tex, quantumSafe }
+
+enum SpendReceiverKind { transparent, sapling, orchard, quantumSafe }
 
 sealed class SpendScope {
   const SpendScope();
@@ -150,6 +168,27 @@ final class SpendTransparentInput {
   final List<int> sighash;
 }
 
+/// Public review facts for a Quantum-Safe coin. Rust owns origin and digest verification.
+final class QuantumSafeInput {
+  const QuantumSafeInput._({
+    required this.actionIndex,
+    required this.prevoutTxid,
+    required this.prevoutIndex,
+    required this.valueZat,
+    required this.commitment,
+    required this.keyIndex,
+    required this.digest,
+  });
+
+  final int actionIndex;
+  final List<int> prevoutTxid;
+  final int prevoutIndex;
+  final int valueZat;
+  final List<int> commitment;
+  final int keyIndex;
+  final List<int> digest;
+}
+
 final class SpendOutput {
   const SpendOutput._({
     required this.pool,
@@ -197,13 +236,15 @@ final class SpendPoolBalance {
   final int netZat;
 }
 
+enum SpendSignaturePool { transparent, sapling, orchard, ironwood, quantumSafe }
+
 final class SpendSignatureLocation {
   const SpendSignatureLocation._({
     required this.pool,
     required this.actionIndex,
   });
 
-  final SpendPool pool;
+  final SpendSignaturePool pool;
   final int actionIndex;
 }
 
@@ -228,8 +269,12 @@ final class SpendResourceUsage {
   final int reviewCborBytes;
 }
 
-/// Immutable presentation adapter for normalized schema-2 verified facts.
+/// Immutable presentation adapter for normalized standalone and round member facts.
 ///
+/// Rust builds these facts from the parsed transaction and rereads its JSON
+/// against them, so this adapter decodes shape and bounds only. It does not
+/// recompute action counts, balances, payment totals or signature sets; the
+/// generated display fixtures pin the presented values to the Rust model.
 /// Passing these checks does not authenticate the review or authorize signing.
 /// Native code remains responsible for cryptographic validation and approval
 /// binding. [fromVerifiedFacts] consumes an in-memory normalized map whose byte
@@ -240,9 +285,9 @@ final class SpendReview {
     try {
       final schemaVersion = _uint(
         value['schema_version'],
-        _roundMemberSchemaVersion,
+        _standaloneSchemaVersion,
       );
-      if (schemaVersion != _schemaVersion &&
+      if (schemaVersion != _standaloneSchemaVersion &&
           schemaVersion != _roundMemberSchemaVersion) {
         throw const FormatException();
       }
@@ -255,19 +300,16 @@ final class SpendReview {
 
       final requestId = _bytes(value['request_id'], 32);
       final requestDigest = _bytes(value['request_digest'], 32);
-      final network = _network(value['network']);
+      final network = decodeSpendNetwork(value['network']);
       final accountCommitment = _bytes(value['account_commitment'], 32);
-      final transactionVersion = _uint(value['transaction_version'], 6);
-      if (transactionVersion != 5 && transactionVersion != 6) {
+      final transactionVersion = _uint(value['transaction_version'], 7);
+      if (transactionVersion < 5) {
         throw const FormatException();
       }
       final consensusBranchId = _uint(
         value['consensus_branch_id'],
         _maximumUint32,
       );
-      if (!supportedConsensusBranches.contains(consensusBranchId)) {
-        throw const FormatException();
-      }
       final expiryHeight = _uint(value['expiry_height'], _maximumUint32);
       final effectHash = _bytes(value['effect_hash'], 32);
       final shieldedSighash = _bytes(value['shielded_sighash'], 32);
@@ -276,20 +318,22 @@ final class SpendReview {
         value['inputs'],
         _maximumTotalActions,
       ).map(_input).toList(growable: false);
+      final quantumSafeInputs = schemaVersion == _roundMemberSchemaVersion
+          ? _boundedList(
+              value['quantum_safe_inputs'],
+              ResponseLimits.maximumPqInputs,
+            ).map(_coinInput)
+          : const <QuantumSafeInput>[];
       final transparentInputs = schemaVersion == _roundMemberSchemaVersion
           ? _boundedList(
               value['transparent_inputs'],
               _maximumTotalActions,
             ).map(_transparentInput).toList(growable: false)
           : const <SpendTransparentInput>[];
-      final outputs = _boundedList(value['outputs'], _maximumTotalActions)
-          .map(
-            (value) => _output(
-              value,
-              allowOwnedTransparent: schemaVersion == _roundMemberSchemaVersion,
-            ),
-          )
-          .toList(growable: false);
+      final outputs = _boundedList(
+        value['outputs'],
+        _maximumTotalActions,
+      ).map(_output).toList(growable: false);
       final opaqueZeroOutputs = _boundedList(
         value['opaque_zero_outputs'],
         2,
@@ -341,22 +385,6 @@ final class SpendReview {
         shieldedSighash: shieldedSighash,
       );
 
-      _validateTopology(
-        inputs: inputs,
-        transparentInputs: transparentInputs,
-        outputs: outputs,
-        opaqueZeroOutputs: opaqueZeroOutputs,
-        poolBalances: poolBalances,
-        requiredSignatures: requiredSignatures,
-        actionCounts: actionCounts,
-        resourceUsage: resourceUsage,
-        transactionVersion: transactionVersion,
-        feeZat: feeZat,
-        externalPaymentZat: externalPaymentZat,
-        externalDebitZat: externalDebitZat,
-        scope: scope,
-      );
-
       final frozenOutputs = List<SpendOutput>.unmodifiable(outputs);
       return SpendReview._(
         schemaVersion: schemaVersion,
@@ -371,6 +399,9 @@ final class SpendReview {
         effectHash: effectHash,
         shieldedSighash: shieldedSighash,
         inputs: List<SpendInput>.unmodifiable(inputs),
+        quantumSafeInputs: List<QuantumSafeInput>.unmodifiable(
+          quantumSafeInputs,
+        ),
         transparentInputs: List<SpendTransparentInput>.unmodifiable(
           transparentInputs,
         ),
@@ -393,9 +424,7 @@ final class SpendReview {
         resourceUsage: resourceUsage,
         payments: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
-            (output) =>
-                output.role == SpendOutputRole.externalPayment ||
-                output.role == SpendOutputRole.ownedExternalPayment,
+            (output) => output.role != SpendOutputRole.ownedInternal,
           ),
         ),
         internalOutputs: List<SpendOutput>.unmodifiable(
@@ -424,6 +453,7 @@ final class SpendReview {
     required this.effectHash,
     required this.shieldedSighash,
     required this.inputs,
+    required this.quantumSafeInputs,
     required this.transparentInputs,
     required this.outputs,
     required this.opaqueZeroOutputs,
@@ -471,6 +501,7 @@ final class SpendReview {
   };
   static const _roundMemberTopLevelKeys = {
     ..._topLevelKeys,
+    'quantum_safe_inputs',
     'transparent_inputs',
   };
 
@@ -486,7 +517,11 @@ final class SpendReview {
   final List<int> effectHash;
   final List<int> shieldedSighash;
   final List<SpendInput> inputs;
+  final List<QuantumSafeInput> quantumSafeInputs;
   final List<SpendTransparentInput> transparentInputs;
+  bool get isCoinFundedV7 =>
+      transactionVersion == 7 &&
+      (quantumSafeInputs.isNotEmpty || transparentInputs.isNotEmpty);
   final List<SpendOutput> outputs;
   final List<SpendOpaqueZeroOutput> opaqueZeroOutputs;
   final List<SpendPoolBalance> poolBalances;
@@ -504,7 +539,7 @@ final class SpendReview {
   final List<SpendOutput> internalOutputs;
 
   bool get hasSaplingSpends => requiredSignatures.any(
-    (signature) => signature.pool == SpendPool.sapling,
+    (signature) => signature.pool == SpendSignaturePool.sapling,
   );
 
   /// Owned zero Sapling padding stays in the facts and details, not the
@@ -527,19 +562,9 @@ final class SpendReview {
         (output) => output.pool == SpendPool.transparent,
       );
 
-  /// The reviewed payment or self-move has a positive Ironwood destination
-  /// and moves net value out of Sapling and into Ironwood.
-  bool get movesSaplingToIronwood =>
-      hasSaplingSpends &&
-      poolBalances.any(
-        (balance) => balance.pool == SpendPool.sapling && balance.netZat > 0,
-      ) &&
-      poolBalances.any(
-        (balance) => balance.pool == SpendPool.ironwood && balance.netZat < 0,
-      ) &&
-      (isShieldedSaplingMove ? outputs : paymentDestinations).any(
-        (output) => output.pool == SpendPool.ironwood && output.amountZat > 0,
-      );
+  /// Count nonzero pool balances within a transaction, never across a batch.
+  bool get movesBetweenPools =>
+      poolBalances.where((balance) => balance.netZat != 0).length > 1;
 
   /// The verified net value added across the supported shielded pools.
   ///
@@ -614,29 +639,44 @@ SpendInput _input(Object? value) {
     'authorization',
     'address_source',
   });
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool == SpendPool.transparent) {
-    throw const FormatException();
-  }
-  final amount = _uint(map['value_zat'], _maximumMoney);
-  final authorization = _inputAuthorization(map['authorization']);
-  final addressSource = _inputAddressSource(map['address_source']);
-  if (addressSource != SpendInputAddressSource.standard &&
-      pool != SpendPool.ironwood) {
-    throw const FormatException();
-  }
-  if (authorization == SpendInputAuthorization.preauthorizedDummy &&
-      (amount != 0 || addressSource != SpendInputAddressSource.standard)) {
     throw const FormatException();
   }
   return SpendInput._(
     pool: pool,
     actionIndex: _uint(map['action_index'], _maximumUint32),
-    valueZat: amount,
+    valueZat: _uint(map['value_zat'], _maximumMoney),
     nullifier: _bytes(map['nullifier'], 32),
     randomizedKey: _bytes(map['randomized_key'], 32),
-    authorization: authorization,
-    addressSource: addressSource,
+    authorization: _inputAuthorization(map['authorization']),
+    addressSource: _inputAddressSource(map['address_source']),
+  );
+}
+
+QuantumSafeInput _coinInput(Object? value) {
+  final row = _object(value);
+  _requireKeys(row, const {
+    'receiver_kind',
+    'action_index',
+    'prevout_txid',
+    'prevout_index',
+    'value_zat',
+    'commitment',
+    'key_index',
+    'digest',
+  });
+  if (_receiverKind(row['receiver_kind']) != SpendReceiverKind.quantumSafe) {
+    throw const FormatException();
+  }
+  return QuantumSafeInput._(
+    actionIndex: _uint(row['action_index'], _maximumUint32),
+    prevoutTxid: _bytes(row['prevout_txid'], 32),
+    prevoutIndex: _uint(row['prevout_index'], _maximumUint32),
+    valueZat: _uint(row['value_zat'], _maximumMoney),
+    commitment: _bytes(row['commitment'], 32),
+    keyIndex: _uint(row['key_index'], _maximumUint32),
+    digest: _bytes(row['digest'], 32),
   );
 }
 
@@ -653,12 +693,7 @@ SpendTransparentInput _transparentInput(Object? value) {
     'sighash_type',
     'sighash',
   });
-  final scope = switch (map['scope']) {
-    'external' => SpendTransparentInputScope.external,
-    'internal' => SpendTransparentInputScope.internal,
-    'ephemeral' => SpendTransparentInputScope.ephemeral,
-    _ => throw const FormatException(),
-  };
+  final scope = _transparentScope(map['scope']);
   return SpendTransparentInput._(
     actionIndex: _uint(map['action_index'], _maximumUint32),
     prevoutTxid: _bytes(map['prevout_txid'], 32),
@@ -672,7 +707,7 @@ SpendTransparentInput _transparentInput(Object? value) {
   );
 }
 
-SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
+SpendOutput _output(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {
     'pool',
@@ -686,7 +721,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
     'memo',
     'memo_kind',
   });
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   final role = _outputRole(map['role']);
   final addressKind = _addressKind(map['address_kind']);
@@ -694,7 +729,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   final address = map['address'];
   if (address is! String ||
       address.isEmpty ||
-      address.length > 512 ||
+      address.length > ResponseLimits.maximumReviewAddressBytes ||
       address.codeUnits.any((codeUnit) => codeUnit < 0x21 || codeUnit > 0x7e)) {
     throw const FormatException();
   }
@@ -702,39 +737,14 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   final receiverLength = switch (receiverKind) {
     SpendReceiverKind.transparent => const {23, 25},
     SpendReceiverKind.sapling || SpendReceiverKind.orchard => const {43},
+    SpendReceiverKind.quantumSafe => const {32},
   };
   final receiver = _bytesOneOf(map['receiver'], receiverLength);
-  final expectedReceiver = switch (pool) {
-    SpendPool.transparent => SpendReceiverKind.transparent,
-    SpendPool.orchard || SpendPool.ironwood => SpendReceiverKind.orchard,
-    SpendPool.sapling => SpendReceiverKind.sapling,
-  };
-  final addressKindMatchesPool = switch (pool) {
-    SpendPool.transparent =>
-      addressKind == SpendAddressKind.transparent ||
-          (allowOwnedTransparent && addressKind == SpendAddressKind.tex),
-    SpendPool.orchard ||
-    SpendPool.ironwood => addressKind == SpendAddressKind.unified,
-    SpendPool.sapling =>
-      addressKind == SpendAddressKind.sapling ||
-          addressKind == SpendAddressKind.unified,
-  };
-  final roleMatchesPool = switch (pool) {
-    SpendPool.transparent =>
-      role == SpendOutputRole.externalPayment ||
-          (allowOwnedTransparent &&
-              (role == SpendOutputRole.ownedExternalPayment ||
-                  role == SpendOutputRole.ownedInternal)),
-    SpendPool.orchard || SpendPool.ironwood => true,
-    SpendPool.sapling =>
-      role == SpendOutputRole.ownedExternalPayment ||
-          role == SpendOutputRole.ownedInternal,
-  };
+  // Rust builds role, address kind and receiver kind from the parsed
+  // transaction and checks them on readback. A zero transparent output has no
+  // presentation and stays refused here.
   final amount = _uint(map['amount_zat'], _maximumMoney);
-  if (receiverKind != expectedReceiver ||
-      !addressKindMatchesPool ||
-      !roleMatchesPool ||
-      (amount == 0 && pool == SpendPool.transparent)) {
+  if (amount == 0 && pool == SpendPool.transparent) {
     throw const FormatException();
   }
 
@@ -776,7 +786,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
 SpendOpaqueZeroOutput _opaqueZeroOutput(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'count'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
     throw const FormatException();
   }
@@ -792,7 +802,7 @@ SpendPoolBalance _poolBalance(Object? value) {
   final output = _uint(map['output_zat'], _maximumMoney);
   final net = _signed(map['net_zat'], _maximumMoney);
   if (net != input - output) throw const FormatException();
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   return SpendPoolBalance._(
     pool: pool,
@@ -805,12 +815,8 @@ SpendPoolBalance _poolBalance(Object? value) {
 SpendSignatureLocation _signatureLocation(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index'});
-  final pool = _pool(map['pool']);
-  if (!_allowedReviewPools.contains(pool)) {
-    throw const FormatException();
-  }
   return SpendSignatureLocation._(
-    pool: pool,
+    pool: _signaturePool(map['pool']),
     actionIndex: _uint(map['action_index'], _maximumUint32),
   );
 }
@@ -818,7 +824,7 @@ SpendSignatureLocation _signatureLocation(Object? value) {
 SpendActionCount _actionCount(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'actions'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   final maximum = switch (pool) {
     SpendPool.sapling ||
@@ -915,7 +921,7 @@ SpendScope _scope(
 DeferredAnchorUpdate _anchorUpdate(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index', 'nullifier'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
     throw const FormatException();
   }
@@ -924,263 +930,6 @@ DeferredAnchorUpdate _anchorUpdate(Object? value) {
     actionIndex: _uint(map['action_index'], _maximumUint32),
     nullifier: _bytes(map['nullifier'], 32),
   );
-}
-
-void _validateTopology({
-  required List<SpendInput> inputs,
-  required List<SpendTransparentInput> transparentInputs,
-  required List<SpendOutput> outputs,
-  required List<SpendOpaqueZeroOutput> opaqueZeroOutputs,
-  required List<SpendPoolBalance> poolBalances,
-  required List<SpendSignatureLocation> requiredSignatures,
-  required List<SpendActionCount> actionCounts,
-  required SpendResourceUsage resourceUsage,
-  required int transactionVersion,
-  required int feeZat,
-  required int externalPaymentZat,
-  required int externalDebitZat,
-  required SpendScope scope,
-}) {
-  final countByPool = <SpendPool, int>{};
-  for (final count in actionCounts) {
-    if (countByPool.containsKey(count.pool)) {
-      throw const FormatException();
-    }
-    countByPool[count.pool] = count.actions;
-  }
-  final hasSapling = countByPool.containsKey(SpendPool.sapling);
-  final requiredPools = <SpendPool>{
-    ..._reviewPools,
-    if (hasSapling) SpendPool.sapling,
-  };
-  if (countByPool.length != requiredPools.length ||
-      !countByPool.keys.toSet().containsAll(requiredPools) ||
-      (hasSapling && countByPool[SpendPool.sapling] == 0)) {
-    throw const FormatException();
-  }
-  final totalActions = countByPool.values.fold(0, (sum, count) => sum + count);
-  final saplingInputs = inputs
-      .where((input) => input.pool == SpendPool.sapling)
-      .length;
-  final shieldedInputs =
-      countByPool[SpendPool.orchard]! +
-      countByPool[SpendPool.ironwood]! +
-      saplingInputs;
-  if (totalActions > _maximumTotalActions ||
-      inputs.length != shieldedInputs ||
-      (hasSapling && saplingInputs == 0) ||
-      inputs.where((input) => input.pool == SpendPool.orchard).length !=
-          countByPool[SpendPool.orchard] ||
-      inputs.where((input) => input.pool == SpendPool.ironwood).length !=
-          countByPool[SpendPool.ironwood] ||
-      transparentInputs.length > countByPool[SpendPool.transparent]! ||
-      resourceUsage.totalActions != totalActions) {
-    throw const FormatException();
-  }
-  if (transactionVersion == 5 &&
-      (scope is DependentSpendScope || countByPool[SpendPool.ironwood] != 0)) {
-    throw const FormatException();
-  }
-
-  final inputIdentities = <String>{};
-  final inputNullifiers = <String>{};
-  final requiredInputIdentities = <String>{};
-  final requiredAnchorIdentities = <String>{};
-  final inputTotals = {for (final pool in requiredPools) pool: 0};
-  for (final input in inputs) {
-    final count = countByPool[input.pool];
-    final identity = _locationIdentity(input.pool, input.actionIndex);
-    if (count == null ||
-        input.actionIndex >= count ||
-        !inputIdentities.add(identity) ||
-        !inputNullifiers.add(
-          '${input.pool.index}:${_hexBytes(input.nullifier)}',
-        )) {
-      throw const FormatException();
-    }
-    inputTotals[input.pool] = inputTotals[input.pool]! + input.valueZat;
-    if (inputTotals[input.pool]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    if (input.authorization == SpendInputAuthorization.required) {
-      requiredInputIdentities.add(identity);
-      requiredAnchorIdentities.add(
-        _anchorIdentity(input.pool, input.actionIndex, input.nullifier),
-      );
-    }
-  }
-  for (final input in transparentInputs) {
-    final count = countByPool[SpendPool.transparent]!;
-    final identity = _locationIdentity(
-      SpendPool.transparent,
-      input.actionIndex,
-    );
-    if (input.actionIndex >= count ||
-        !inputIdentities.add(identity) ||
-        input.valueZat == 0) {
-      throw const FormatException();
-    }
-    inputTotals[SpendPool.transparent] =
-        inputTotals[SpendPool.transparent]! + input.valueZat;
-    if (inputTotals[SpendPool.transparent]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    requiredInputIdentities.add(identity);
-  }
-
-  final signatureIdentities = <String>{};
-  for (final location in requiredSignatures) {
-    final count = countByPool[location.pool];
-    if (count == null ||
-        location.actionIndex >= count ||
-        !signatureIdentities.add(
-          _locationIdentity(location.pool, location.actionIndex),
-        )) {
-      throw const FormatException();
-    }
-  }
-  if (!_sameSet(signatureIdentities, requiredInputIdentities) ||
-      resourceUsage.requiredSignatures != requiredSignatures.length) {
-    throw const FormatException();
-  }
-
-  if (scope case DependentSpendScope scope) {
-    final allowed = scope.allowedAnchorUpdates
-        .map(
-          (update) => _anchorIdentity(
-            update.pool,
-            update.actionIndex,
-            update.nullifier,
-          ),
-        )
-        .toSet();
-    if (!_sameSet(allowed, requiredAnchorIdentities)) {
-      throw const FormatException();
-    }
-  }
-
-  final outputTotals = {for (final pool in requiredPools) pool: 0};
-  final outputIdentities = <String>{};
-  final outputCounts = {for (final pool in requiredPools) pool: 0};
-  var computedExternalPayment = 0;
-  var nonownedExternalPayment = 0;
-  for (final output in outputs) {
-    final actionCount = countByPool[output.pool];
-    if (actionCount == null) throw const FormatException();
-    final outputBound = actionCount;
-    if (output.actionIndex >= outputBound ||
-        !outputIdentities.add(
-          _locationIdentity(output.pool, output.actionIndex),
-        )) {
-      throw const FormatException();
-    }
-    outputCounts[output.pool] = outputCounts[output.pool]! + 1;
-    if (outputCounts[output.pool]! > outputBound) throw const FormatException();
-    outputTotals[output.pool] = outputTotals[output.pool]! + output.amountZat;
-    if (outputTotals[output.pool]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    if (output.role == SpendOutputRole.externalPayment ||
-        output.role == SpendOutputRole.ownedExternalPayment) {
-      computedExternalPayment += output.amountZat;
-    }
-    if (output.role == SpendOutputRole.externalPayment) {
-      nonownedExternalPayment += output.amountZat;
-    }
-  }
-  for (final opaque in opaqueZeroOutputs) {
-    final actionCount = countByPool[opaque.pool];
-    if (actionCount == null ||
-        outputCounts[opaque.pool]! + opaque.count > actionCount) {
-      throw const FormatException();
-    }
-  }
-  if (computedExternalPayment > _maximumMoney ||
-      nonownedExternalPayment > _maximumMoney ||
-      computedExternalPayment != externalPaymentZat ||
-      nonownedExternalPayment + feeZat != externalDebitZat) {
-    throw const FormatException();
-  }
-
-  if (hasSapling) {
-    // This count bounds the projection only. Native verification establishes
-    // each opaque counterpart's same-Action ownership and memo predicates.
-    final positiveRequiredOrchardInputs = inputs
-        .where(
-          (input) =>
-              input.pool == SpendPool.orchard &&
-              input.valueZat > 0 &&
-              input.authorization == SpendInputAuthorization.required,
-        )
-        .length;
-    final saplingCount = countByPool[SpendPool.sapling]!;
-    final saplingOutputs = outputCounts[SpendPool.sapling]!;
-    final maxSapling = saplingInputs > saplingOutputs
-        ? saplingInputs
-        : saplingOutputs;
-    for (var index = 0; index < saplingInputs; index++) {
-      if (!inputIdentities.contains(
-        _locationIdentity(SpendPool.sapling, index),
-      )) {
-        throw const FormatException();
-      }
-    }
-    for (var index = 0; index < saplingOutputs; index++) {
-      if (!outputIdentities.contains(
-        _locationIdentity(SpendPool.sapling, index),
-      )) {
-        throw const FormatException();
-      }
-    }
-    if (maxSapling != saplingCount ||
-        inputTotals[SpendPool.sapling]! == 0 ||
-        outputTotals[SpendPool.sapling]! > inputTotals[SpendPool.sapling]! ||
-        opaqueZeroOutputs.any(
-          (opaque) =>
-              opaque.pool != SpendPool.orchard ||
-              opaque.count > positiveRequiredOrchardInputs,
-        ) ||
-        outputs.any(
-          (output) =>
-              output.addressKind == SpendAddressKind.tex ||
-              (output.role == SpendOutputRole.externalPayment &&
-                  (output.pool == SpendPool.sapling ||
-                      output.pool == SpendPool.orchard ||
-                      (output.pool == SpendPool.ironwood &&
-                          output.amountZat == 0))),
-        )) {
-      throw const FormatException();
-    }
-  }
-
-  final balances = <SpendPool, SpendPoolBalance>{};
-  for (final balance in poolBalances) {
-    if (balances.containsKey(balance.pool) ||
-        balance.inputZat != inputTotals[balance.pool] ||
-        balance.outputZat != outputTotals[balance.pool] ||
-        (balance.pool == SpendPool.orchard && balance.netZat < 0)) {
-      throw const FormatException();
-    }
-    balances[balance.pool] = balance;
-  }
-  if (balances.length != requiredPools.length) {
-    throw const FormatException();
-  }
-  final totalInput = balances.values.fold(
-    0,
-    (sum, item) => sum + item.inputZat,
-  );
-  final totalOutput = balances.values.fold(
-    0,
-    (sum, item) => sum + item.outputZat,
-  );
-  final totalNet = balances.values.fold(0, (sum, item) => sum + item.netZat);
-  if (totalInput > _maximumMoney ||
-      totalOutput > _maximumMoney ||
-      totalInput != totalOutput + feeZat ||
-      totalNet != feeZat) {
-    throw const FormatException();
-  }
 }
 
 Map<String, dynamic> _object(Object? value) {
@@ -1238,67 +987,6 @@ List<int> _bytesOneOf(Object? value, Set<int> lengths) {
   }
   return List<int>.unmodifiable(value.cast<int>());
 }
-
-SpendNetwork _network(Object? value) => switch (value) {
-  'mainnet' => SpendNetwork.mainnet,
-  'testnet' => SpendNetwork.testnet,
-  _ => throw const FormatException(),
-};
-
-SpendPool _pool(Object? value) => switch (value) {
-  'transparent' => SpendPool.transparent,
-  'sapling' => SpendPool.sapling,
-  'orchard' => SpendPool.orchard,
-  'ironwood' => SpendPool.ironwood,
-  _ => throw const FormatException(),
-};
-
-SpendInputAddressSource _inputAddressSource(Object? value) => switch (value) {
-  'standard' => SpendInputAddressSource.standard,
-  'one_time' => SpendInputAddressSource.oneTime,
-  'refund' => SpendInputAddressSource.refund,
-  _ => throw const FormatException(),
-};
-
-SpendInputAuthorization _inputAuthorization(Object? value) => switch (value) {
-  'required' => SpendInputAuthorization.required,
-  'preauthorized_dummy' => SpendInputAuthorization.preauthorizedDummy,
-  _ => throw const FormatException(),
-};
-
-SpendOutputRole _outputRole(Object? value) => switch (value) {
-  'external_payment' => SpendOutputRole.externalPayment,
-  'owned_external_payment' => SpendOutputRole.ownedExternalPayment,
-  'owned_internal' => SpendOutputRole.ownedInternal,
-  _ => throw const FormatException(),
-};
-
-SpendAddressKind _addressKind(Object? value) => switch (value) {
-  'unified' => SpendAddressKind.unified,
-  'sapling' => SpendAddressKind.sapling,
-  'transparent' => SpendAddressKind.transparent,
-  'tex' => SpendAddressKind.tex,
-  _ => throw const FormatException(),
-};
-
-SpendReceiverKind _receiverKind(Object? value) => switch (value) {
-  'transparent' => SpendReceiverKind.transparent,
-  'sapling' => SpendReceiverKind.sapling,
-  'orchard' => SpendReceiverKind.orchard,
-  _ => throw const FormatException(),
-};
-
-String _locationIdentity(SpendPool pool, int actionIndex) =>
-    '${pool.index}:$actionIndex';
-
-String _anchorIdentity(SpendPool pool, int actionIndex, List<int> nullifier) =>
-    '${_locationIdentity(pool, actionIndex)}:${_hexBytes(nullifier)}';
-
-String _hexBytes(List<int> bytes) =>
-    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-
-bool _sameSet(Set<String> left, Set<String> right) =>
-    left.length == right.length && left.containsAll(right);
 
 bool _sameBytes(List<int> left, List<int> right) {
   if (left.length != right.length) return false;

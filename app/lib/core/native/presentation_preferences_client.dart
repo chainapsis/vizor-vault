@@ -16,40 +16,6 @@ enum PresentationNetwork {
   final int wireValue;
 }
 
-abstract interface class PresentationActivityClient {
-  Future<void> noteUserActivity();
-}
-
-/// Native monotonic time and logical owners remain authoritative.
-final class PlatformPresentationActivityClient
-    implements PresentationActivityClient {
-  const PlatformPresentationActivityClient();
-
-  static const _channel = PlatformCapabilityClient.channel;
-
-  @override
-  Future<void> noteUserActivity() async {
-    try {
-      final reply = await _channel.invokeMethod<Object?>(
-        'notePresentationActivity',
-        const {'version': 1},
-      );
-      if (reply is! Map ||
-          reply.length != 2 ||
-          !reply.keys.every(const {'version', 'status'}.contains) ||
-          reply['version'] is! int ||
-          reply['version'] != 1 ||
-          reply['status'] != 'noted') {
-        throw const NativeFailure('invalid_presentation_response');
-      }
-    } on PlatformException {
-      throw const NativeFailure('vault_unavailable');
-    } on MissingPluginException {
-      throw const NativeFailure('vault_unavailable');
-    }
-  }
-}
-
 /// Reads and writes the display-only name owned by the current native vault.
 ///
 /// Native storage is authoritative. This adapter intentionally keeps no cache
@@ -153,15 +119,12 @@ final class PlatformAccountDisplayNameClient
     try {
       return await _channel.invokeMethod<Object?>(method, arguments);
     } on PlatformException catch (error) {
-      throw NativeFailure(
-        const {
-              'vault_storage',
-              'vault_busy',
-              'vault_inactive',
-            }.contains(error.code)
-            ? error.code
-            : 'presentation_unavailable',
-      );
+      throw NativeFailure(switch (error.code) {
+        'vault_storage' || 'vault_busy' || 'vault_inactive' => error.code,
+        // Rust's vault-name rule refused the name on either platform.
+        'vault_invalid_input' => 'invalid_account_display_name',
+        _ => 'presentation_unavailable',
+      });
     } catch (_) {
       throw const NativeFailure('presentation_unavailable');
     }
@@ -213,8 +176,8 @@ final class PlatformAccountDisplayNameClient
 
   AccountDisplayName _parseName(String value) {
     try {
-      final name = AccountDisplayName.fromLocalInput(value);
-      if (name.customLabel != value) {
+      final name = AccountDisplayName.fromStoredName(value);
+      if (name.isDefault) {
         throw const NativeFailure('invalid_presentation_response');
       }
       return name;

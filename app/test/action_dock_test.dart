@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
@@ -9,20 +13,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/phrase_fakes.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -46,15 +53,15 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final (scenario, label, compactLabel) in const [
-      ('account', 'Show account QR', null),
-      ('phrase', 'Slide to view secret passphrase', 'View secret passphrase'),
-      ('address', 'Close', null),
-      ('request', 'Cancel scan', null),
-      ('preparation', 'Check this phone', null),
-      ('protection', 'Continue', null),
-      ('removal', 'Slide to remove', 'Remove vault'),
-      ('storage', 'Check again', null),
+    for (final (scenario, label) in const [
+      ('account', 'Show QR'),
+      ('phrase-failure', 'Close'),
+      ('address', 'Close'),
+      ('request', 'Cancel scan'),
+      ('preparation', 'Check this phone'),
+      ('protection', 'Continue'),
+      ('removal', 'Slide to remove'),
+      ('storage', 'Check again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
         tester,
@@ -68,6 +75,9 @@ void main() {
         final native = CustodyObservationNative();
         final signer = VaultController(native);
         final accounts = RecordingAccountService();
+        final phrase = RecordingPhraseService()
+          ..onLaunch = () =>
+              Future.error(const NativeFailure('vault_unavailable'));
         final requests = RecordingSharedSpendService()..installChannel();
         addTearDown(requests.dispose);
         final app = AppController(
@@ -84,6 +94,7 @@ void main() {
                 : RecoveryProfile.androidStrongBox.wireId,
           ),
           accountService: accounts,
+          phraseService: phrase,
           sharedSpendService: requests,
           requestCameraService: RequestCamera(),
         );
@@ -95,7 +106,7 @@ void main() {
         switch (scenario) {
           case 'account':
             app.openAccountReveal();
-          case 'phrase':
+          case 'phrase-failure':
             app.openPhraseView();
           case 'address':
             app.openAddressCheck();
@@ -133,10 +144,13 @@ void main() {
               'removal',
               'address',
               'storage',
+              'phrase-failure',
             }.contains(scenario);
         final primary = scenario == 'account'
             ? vaultControl(VaultSemanticIds.accountExportApprove)
-            : const {'phrase', 'removal'}.contains(scenario)
+            : scenario == 'phrase-failure'
+            ? vaultControl(VaultSemanticIds.phraseClose)
+            : scenario == 'removal'
             ? find.byType(SlideToApprove)
             : scenario == 'address'
             ? vaultControl(VaultSemanticIds.actionPageClose)
@@ -161,9 +175,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = usesFoundationDock
-            ? find.byType(foundation.Dock)
-            : find.byType(VaultActionDock);
+        final dock = find.byType(foundation.Dock);
         expect(
           find.ancestor(of: primary, matching: dock),
           scenario == 'request' ? findsNothing : findsOneWidget,
@@ -180,6 +192,8 @@ void main() {
           greaterThanOrEqualTo(
             scenario == 'request'
                 ? 44
+                : scenario == 'phrase-failure'
+                ? VaultSizing.primaryAction
                 : usesFoundationDock && scenario != 'removal'
                 ? 50
                 : 56,
@@ -189,27 +203,57 @@ void main() {
           expect(
             tester.getRect(dock).center.dy,
             greaterThan(viewport.size.height * .75),
-            reason:
-                'The full dock includes the separate dense-layout cancel row.',
           );
           expect(
             viewport.size.height - before.bottom,
             greaterThanOrEqualTo(24),
           );
-          final lowerAction = scenario == 'storage'
-              ? vaultControl(VaultSemanticIds.recoverySteps)
-              : find.byKey(const ValueKey('review-cancel-request'));
+          final lowerAction = switch (scenario) {
+            'account' => vaultControl(
+              VaultSemanticIds.accountExportShieldedOnly,
+            ),
+            'storage' => vaultControl(VaultSemanticIds.recoverySteps),
+            _ => primary,
+          };
+          if (scenario == 'account') {
+            // Reveal only what is needed for the whole action to be tappable.
+            await Scrollable.ensureVisible(
+              tester.element(lowerAction),
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            );
+            await tester.pumpAndSettle();
+            expect(lowerAction.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(viewport.size.height - 24),
+            );
+          }
+          // Both rectangles must describe the same scroll position.
+          final current = tester.getRect(primary);
           final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
               : tester.getRect(lowerAction);
           final lowest =
-              lowerActionRect != null && lowerActionRect.bottom > before.bottom
+              lowerActionRect != null && lowerActionRect.bottom > current.bottom
               ? lowerActionRect
-              : before;
-          if (lowest != before) {
-            expect(lowest.top, greaterThanOrEqualTo(before.bottom));
+              : current;
+          if (lowest != current) {
+            expect(lowest.top, greaterThanOrEqualTo(current.bottom));
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
+          if (scenario == 'account') {
+            final caption = find.text('You can add Quantum-Safe keys later.');
+            expect(
+              tester.getRect(lowerAction).contains(tester.getCenter(caption)),
+              isTrue,
+            );
+            expect(
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(current.top),
+            );
+            await tester.ensureVisible(primary);
+            await tester.pumpAndSettle();
+          }
         }
         if (scenario == 'request') {
           expect(
@@ -239,34 +283,118 @@ void main() {
         }
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
-        if (scenario == 'account' || scenario == 'phrase') {
-          expect(find.byType(CheckboxListTile), findsNothing);
-          if (scenario == 'phrase') {
-            expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
-          } else {
-            expect(
-              tester
-                  .widget<foundation_button.VaultButton>(
-                    vaultControlAncestor<foundation_button.VaultButton>(
-                      VaultSemanticIds.accountExportApprove,
-                    ),
-                  )
-                  .onPressed,
-              isNotNull,
-            );
-          }
+        if (scenario == 'account') {
+          expect(tester.getSemantics(primary).label, label);
+          expect(
+            tester
+                .widget<foundation_button.VaultButton>(
+                  vaultControlAncestor<foundation_button.VaultButton>(
+                    VaultSemanticIds.accountExportApprove,
+                  ),
+                )
+                .onPressed,
+            isNotNull,
+          );
           expect(accounts.reveals, isEmpty);
         }
-        if (compactLabel != null) {
+        if (scenario == 'removal') {
           final slide = tester.widget<SlideToApprove>(primary);
           expect(slide.label, label);
-          expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
           expect(find.text(label).hitTestable(), findsOneWidget);
         }
+        if (scenario == 'phrase-failure') {
+          expect(app.stage, AppStage.phraseView);
+          expect(app.phraseBusy, isFalse);
+          expect(find.byType(SlideToApprove), findsNothing);
+          expect(vaultControl(VaultSemanticIds.phraseApprove), findsNothing);
+          final close = tester.widget<foundation_button.VaultButton>(
+            vaultControlAncestor<foundation_button.VaultButton>(
+              VaultSemanticIds.phraseClose,
+            ),
+          );
+          expect(close.label, label);
+          expect(tester.widget<Semantics>(primary).properties.label, label);
+          expect(
+            find
+                .descendant(of: primary, matching: find.text(label))
+                .hitTestable(),
+            findsOneWidget,
+          );
+          expect(close.kind, foundation_button.VaultButtonKind.primary);
+          expect(close.onPressed, isNotNull);
+          expect(phrase.launches, hasLength(1));
+          expect(accounts.reveals, isEmpty);
+          await tester.tap(primary);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.shell);
+          expect(primary, findsNothing);
+          expect(phrase.launches, hasLength(1));
+          expect(phrase.cancellations, isEmpty);
+        }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();
+        await tester.pumpWidget(const SizedBox.shrink());
+        PadlockPreload.debugReset();
       });
     }
+    testWidgets(
+      'phrase native handoff Close stays reachable at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final signer = VaultController(CustodyObservationNative());
+        final outcome = Completer<PhraseOutcome>();
+        final phrase = RecordingPhraseService();
+        phrase.onLaunch = () => outcome.future;
+        phrase.onCancel = () async {
+          if (!outcome.isCompleted) {
+            outcome.complete(PhraseOutcome.cancelled);
+          }
+        };
+        final app = AppController(
+          signer,
+          phraseService: phrase,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        app.openPhraseView();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: ProductShell(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.phraseView);
+        expect(app.phraseBusy, isTrue);
+        expect(phrase.launches, hasLength(1));
+        expect(find.byType(SlideToApprove), findsNothing);
+        expect(find.byType(foundation.Dock), findsNothing);
+        final close = vaultControl(VaultSemanticIds.phraseClose);
+        expect(close.hitTestable(), findsOneWidget);
+        final before = tester.getRect(close);
+        expect(before.height, greaterThanOrEqualTo(44));
+        expect(before.top, greaterThanOrEqualTo(tester.view.padding.top));
+        expect(before.right, lessThanOrEqualTo(viewport.size.width));
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getRect(close), before);
+        expect(phrase.launches, hasLength(1));
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(phrase.cancellations, [phrase.launches.single]);
+        expect(app.stage, AppStage.shell);
+        expect(app.busy, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 }

@@ -15,7 +15,7 @@ fn signature(action_index: u32, fill: u8) -> ActionSignature {
     ActionSignature {
         pool: PoolId::Orchard,
         action_index,
-        signature: [fill; 64],
+        signature: [fill; 64].into(),
     }
 }
 
@@ -31,32 +31,21 @@ fn signing_response(signatures: Vec<ActionSignature>) -> SigningResponse {
 }
 
 pub(super) fn round_request(request: SigningRequest) -> Message {
-    use crate::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use crate::logical_manifest::LogicalOperationId;
     use crate::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([5; 32]),
-        request.network,
-        request.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            request.request_id,
-            request.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
+    let operation_id = LogicalOperationId::new([5; 32]);
     Message::SigningRoundRequest(Box::new(
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-            .unwrap(),
+        SigningRoundRequest::new(
+            operation_id,
+            request.network,
+            request.account_commitment,
+            vec![SigningRoundRequestChild::new(0, request)],
+        )
+        .unwrap(),
     ))
 }
 pub(super) fn round_response(signatures: Vec<ActionSignature>) -> Message {
-    use crate::signing_round::{
-        AcceptedPrefixDigest, SigningRoundResponse, SigningRoundResponseItem,
-    };
+    use crate::signing_round::{SigningRoundResponse, SigningRoundResponseItem};
     let Message::SigningRoundRequest(request) = round_request(
         SigningRequest::new(
             RequestId([1; 32]),
@@ -72,7 +61,6 @@ pub(super) fn round_response(signatures: Vec<ActionSignature>) -> Message {
         SigningRoundResponse::new(
             &request,
             ReviewHash([4; 32]),
-            AcceptedPrefixDigest::new([5; 32]),
             vec![SigningRoundResponseItem::new(signatures)],
         )
         .unwrap(),

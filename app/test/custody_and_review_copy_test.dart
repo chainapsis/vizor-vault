@@ -36,7 +36,42 @@ void main() {
     }
   });
 
+  test('public facts form one sentence with at most one pool disclosure', () {
+    const cases = {
+      (0, false, false): null,
+      (0, false, true): 'Amounts moving between pools are public.',
+      (0, true, false): 'Transparent addresses and amounts are public.',
+      (0, true, true): 'Transparent addresses and amounts, along with amounts moving between pools, are public.',
+      (1, false, false): 'The recipient’s address and amount are public.',
+      (1, false, true): 'The recipient’s address and amount, along with amounts moving between pools, are public.',
+      (1, true, false): 'Transparent addresses and amounts for this vault and 1 recipient are public.',
+      (1, true, true): 'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public.',
+      (2, false, false):
+          'The addresses and amounts for 2 recipients are public.',
+      (2, false, true): 'The addresses and amounts for 2 recipients, along with amounts moving between pools, are public.',
+      (2, true, false): 'Transparent addresses and amounts for this vault and 2 recipients are public.',
+      (2, true, true): 'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+    };
+    for (final entry in cases.entries) {
+      final (count, transparent, moves) = entry.key;
+      expect(
+        ScreenCopy.reviewDisclosure(
+          publicCount: count,
+          multipleRecipients: count > 1,
+          transparentFunds: transparent,
+          movesBetweenPools: moves,
+        ),
+        entry.value,
+        reason: entry.key.toString(),
+      );
+    }
+  });
+
   test('approved conditional copy remains exact', () {
+    expect(
+      AppCopy.message(AppMessage.phraseInterrupted),
+      'Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.',
+    );
     expect(
       AppCopy.message(AppMessage.removalUnconfirmed),
       'Vault removal could not be confirmed. Check this vault before trying again.',
@@ -45,13 +80,10 @@ void main() {
       AppCopy.message(AppMessage.phraseUnavailable),
       'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     );
-    expect(
-      ScreenCopy.signedResponseExpiredBody,
-      'This response is no longer available on this phone. Start a new request in your wallet app.',
-    );
+
     expect(
       ScreenCopy.wrongNetworkCause,
-      'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.',
+      'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.',
     );
     expect(
       ScreenCopy.wrongAddressNetworkBody,
@@ -61,9 +93,7 @@ void main() {
 
   test('expiry and verified output labels use approved presentation', () {
     expect(ScreenCopy.expiryLabel(0), 'Expiry');
-    expect(ScreenCopy.expiryValue(0), 'No expiry');
     expect(ScreenCopy.expiryLabel(42), 'Expires at block');
-    expect(ScreenCopy.expiryValue(42), '42');
     expect(ScreenCopy.movedWithinWallet, 'Moved within your wallet');
     expect(ScreenCopy.texAddress, 'TEX address');
   });

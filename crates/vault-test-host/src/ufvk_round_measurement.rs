@@ -32,15 +32,13 @@ use vault_core::{
     signing_round_verification::SigningRoundLimits, spend::SpendPolicy, spend::SpendScope,
 };
 use vault_protocol::{
-    AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER,
-    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
+    AccountExport, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
-    MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
-    SigningResponse, UrFragmentEncoder, UrReassembler,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    MAX_SIGNING_TOTAL_PCZT_BYTES, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId,
+    SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
+    logical_manifest::LogicalOperationId,
+    signing_limits::{ORDINARY_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus, SigningRoundResponseReassembler,
@@ -67,9 +65,7 @@ use vault_core::spend::ReviewPool;
 #[cfg(test)]
 use vault_protocol::ActionSignature;
 #[cfg(test)]
-use vault_protocol::signing_round::{
-    AcceptedPrefixDigest, SigningRoundResponse, SigningRoundResponseItem,
-};
+use vault_protocol::signing_round::{SigningRoundResponse, SigningRoundResponseItem};
 
 const TARGET_MEMBERS: usize = 40;
 const TARGET_SIGNATURES: usize = 96;
@@ -167,10 +163,9 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
     );
-    // The canonical 40/96 mainnet measurement is 201 bytes above the common
-    // envelope limit when rebuilt with longer Testnet unified addresses. Keep
-    // the same builder and 3/2-signature distribution, dropping only the last
-    // two-signature member so the request remains a valid production envelope.
+    // Keep the established 39/94 source-part carrier and its 3/2-signature
+    // distribution. The independent 40/96 positive control is tested separately;
+    // this carrier is a transport boundary, not the maximum supported shape.
     const MEMBERS: usize = TARGET_MEMBERS - 1;
     const SIGNATURES: usize = TARGET_SIGNATURES - 2;
     let counts = (0..MEMBERS)
@@ -183,7 +178,7 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         counts,
         MEMBERS,
         SIGNATURES,
-        Some("40/96 Testnet encoding exceeds the common envelope limit".to_owned()),
+        Some("fixed 39/94 source-part transport carrier".to_owned()),
     )?;
     let review_oracle = source_part_review_oracle(&pairing, &shape)?;
     Ok(PublicSourcePartRound {
@@ -201,7 +196,7 @@ fn source_part_review_oracle(
 ) -> Result<serde_json::Value> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -209,32 +204,20 @@ fn source_part_review_oracle(
     )
     .map_err(|error| anyhow::anyhow!("core round admission: {error:?}"))?;
     let projection = prepared
-        .response_projection(FRAGMENT_DATA_BYTES)
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
-    let children = shape.request.children();
-    let first_ordinal = children
-        .first()
-        .context("source-part round is empty")?
-        .global_ordinal();
-    let end_ordinal = children
-        .last()
-        .and_then(|child| child.global_ordinal().checked_add(1))
-        .context("source-part round ordinal overflow")?;
     let members = prepared
         .member_reviews()
         .zip(prepared.member_review_hashes())
-        .map(|((global_ordinal, member), (hash_ordinal, review_hash))| {
-            ensure!(
-                global_ordinal == hash_ordinal,
-                "source-part review order changed"
-            );
+        .map(|((ordinal, member), (hash_ordinal, review_hash))| {
+            ensure!(ordinal == hash_ordinal, "source-part review order changed");
             let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
                 member
             else {
                 anyhow::bail!("source-part round contains a non-payment member")
             };
             Ok(json!({
-                "globalOrdinal": global_ordinal,
+                "ordinal": ordinal,
                 "requestId": hex::encode(review.request_id),
                 "requestDigest": hex::encode(review.request_digest),
                 "reviewHash": hex::encode(review_hash.as_bytes()),
@@ -250,7 +233,7 @@ fn source_part_review_oracle(
                         vault_core::spend::ReviewPool::Transparent => PoolId::Transparent,
                         vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
                         vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
-                        vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
+                        vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,vault_core::spend::ReviewPool::QuantumSafe => PoolId::QuantumSafe,
                     }),
                     "actionIndex": signature.action_index,
                 })).collect::<Vec<_>>(),
@@ -259,17 +242,13 @@ fn source_part_review_oracle(
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "schema": "seal.signing-round-review-oracle.v1",
-        "profile": "signing_round_v1",
+        "profile": "signing_request",
         "purpose": "payment",
         "operationId": hex::encode(shape.request.operation_id().as_bytes()),
-        "manifestDigest": hex::encode(shape.request.manifest_digest().as_bytes()),
-        "roundIndex": shape.request.round_index(),
-        "roundCount": prepared.round_count(),
-        "firstOrdinal": first_ordinal,
-        "endOrdinal": end_ordinal,
-        "expectedPrefixDigest": shape.request.expected_prefix_digest().map(|value| hex::encode(value.as_bytes())),
-        "projectedPrefixDigest": hex::encode(prepared.projected_prefix_digest()),
-        "finalRound": prepared.final_round(),
+        "requestDigest": hex::encode(shape.request.round_digest().as_bytes()),
+        "network": shape.request.network() as u8,
+        "accountCommitment": hex::encode(shape.request.account_commitment().as_bytes()),
+        "memberCount": shape.request.children().len(),
         "reviewBinding": hex::encode(prepared.review().binding().as_bytes()),
         "projectedResponse": {
             "canonicalBytes": projection.canonical_bytes(),
@@ -300,6 +279,7 @@ fn pool_name(pool: PoolId) -> &'static str {
         PoolId::Sapling => "sapling",
         PoolId::Orchard => "orchard",
         PoolId::Ironwood => "ironwood",
+        PoolId::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -476,30 +456,13 @@ fn build_shape_from_variants(
         .map(|member| member.signer.len())
         .sum::<usize>();
     ensure!(
-        combined_pczt_bytes <= MAX_PCZT_BYTES,
+        combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES,
         "combined PCZT bytes exceed protocol limit"
     );
-    let children = members
-        .iter()
-        .enumerate()
-        .map(|(index, member)| {
-            LogicalManifestChild::new(
-                index as u32,
-                member.request.request_id,
-                member.request.request_digest,
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         operation_id(name),
         pairing.network,
         pairing.account_commitment,
-        children,
-        vec![LogicalManifestRound::new(0, 0, members.len() as u32)],
-        vec![],
-    )?;
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         members
             .iter()
             .enumerate()
@@ -510,12 +473,12 @@ fn build_shape_from_variants(
     )?;
     let request_bytes = request.encode()?;
     ensure!(
-        request_bytes.len() <= MAX_ENVELOPE_BYTES,
+        request_bytes.len() <= MAX_SIGNING_ENVELOPE_BYTES,
         "request envelope exceeds protocol limit"
     );
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -523,11 +486,11 @@ fn build_shape_from_variants(
     )
     .map_err(|error| anyhow::anyhow!("core round admission: {error:?}"))?;
     let projection = prepared
-        .response_projection(FRAGMENT_DATA_BYTES)
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
     ensure!(
-        projection.fragment_count() <= 32,
-        "projected response exceeds 32 primary frames"
+        projection.fragment_count() <= ORDINARY_RESPONSE.frames,
+        "projected response exceeds the primary frame cap"
     );
     let (frames, source_frames, redundant_frames) = request_frames(&request)?;
     let actual_signatures = members
@@ -583,7 +546,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         7u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::External,
     );
-    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None)
+    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None, None, None)
         .context("form recipient unified address")?
         .encode(&params);
     // Eight three-spend members turn the builder's otherwise padded third
@@ -597,7 +560,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     );
     let second_recipient_address = boundary_payment
         .then(|| {
-            UnifiedAddress::from_receivers(Some(second_recipient), None, None)
+            UnifiedAddress::from_receivers(Some(second_recipient), None, None, None, None)
                 .context("form second recipient unified address")
                 .map(|address| address.encode(&params))
         })
@@ -606,7 +569,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         1u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::Internal,
     );
-    let change_address = UnifiedAddress::from_receivers(Some(change), None, None)
+    let change_address = UnifiedAddress::from_receivers(Some(change), None, None, None, None)
         .context("form change unified address")?
         .encode(&params);
     let target_height = synthetic_nu6_3_target_height(network)?;
@@ -964,7 +927,7 @@ pub fn verify_response_capture(
     );
     let pairing = read_pairing(root)?;
     let shape_root = root.join(shape_name);
-    let request_bytes = read_bounded(&shape_root.join("request.cbor"), MAX_ENVELOPE_BYTES)?;
+    let request_bytes = read_bounded(&shape_root.join("request.cbor"), MAX_SIGNING_ENVELOPE_BYTES)?;
     let request = SigningRoundRequest::decode(&request_bytes)?;
     let originals_metadata: Vec<OriginalMetadata> = serde_json::from_slice(&read_bounded(
         &shape_root.join("originals.json"),
@@ -978,7 +941,7 @@ pub fn verify_response_capture(
     let response_bytes = reassemble_response(&frames)?;
     let context = SigningAccountContext::from_account_export(&pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -1002,7 +965,7 @@ pub fn verify_response_capture(
         .enumerate()
     {
         ensure!(
-            request_child.global_ordinal() == index as u32 && original_metadata.ordinal == index,
+            request_child.ordinal() == index as u32 && original_metadata.ordinal == index,
             "response/original order mismatch"
         );
         ensure!(
@@ -1077,7 +1040,7 @@ fn verify_original_application(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
                 signature.action_index as usize,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|error| anyhow::anyhow!("apply response signature: {error:?}"))?;
     }
@@ -1118,7 +1081,7 @@ fn build_signed_test_response(
 ) -> Result<SigningRoundResponse> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -1126,7 +1089,6 @@ fn build_signed_test_response(
     )
     .map_err(|error| anyhow::anyhow!("prepare test response: {error:?}"))?;
     let aggregate = vault_protocol::ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let review_hashes = prepared.member_review_hashes().collect::<Vec<_>>();
     let required = prepared
         .member_reviews()
@@ -1186,7 +1148,7 @@ fn build_signed_test_response(
                 Ok(ActionSignature {
                     pool: PoolId::Ironwood,
                     action_index: *action_index,
-                    signature,
+                    signature: signature.into(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1202,7 +1164,6 @@ fn build_signed_test_response(
     Ok(SigningRoundResponse::new(
         &shape.request,
         aggregate,
-        prefix,
         children,
     )?)
 }
@@ -1250,15 +1211,7 @@ fn operation_id(name: &str) -> LogicalOperationId {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        MAX_SIGNING_ROUND_MEMBERS,
-        4096,
-        MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-        8 * 1024 * 1024,
-        8 * 1024 * 1024,
-        MAX_SIGNING_ROUND_MEMBERS,
-    )
-    .expect("nonzero protocol limits")
+    SigningRoundLimits::for_signing_request().expect("nonzero protocol limits")
 }
 
 fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
@@ -1301,241 +1254,4 @@ fn write_private(path: PathBuf, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    use vault_protocol::{
-        Message, UrFragmentEncoder,
-        signing_round::{SigningRoundResponse, SigningRoundResponseItem},
-    };
-
-    use super::*;
-    use crate::fixture::SYNTHETIC_VAULT_SEED;
-
-    fn public_mainnet_pairing() -> AccountExport {
-        let mut words = [0_u16; 24];
-        words[23] = 102;
-        let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
-
-        draft.complete_restore().unwrap().account_export().unwrap()
-    }
-
-    fn response_frames(response: &SigningRoundResponse) -> Vec<String> {
-        let mut encoder = UrFragmentEncoder::for_signing_round_response(response, 400).unwrap();
-        (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracle() {
-        let source = public_testnet_source_part_round().unwrap();
-        assert_eq!(source.pairing.network, NetworkId::Testnet);
-        assert_eq!(source.pairing.account_index, 0);
-        assert_eq!(
-            hex::encode(source.pairing.account_commitment.as_bytes()),
-            "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
-        );
-        assert_eq!(source.member_count, 39);
-        assert_eq!(source.required_signatures, 94);
-        let oracle = source.review_oracle.as_object().unwrap();
-        assert_eq!(oracle["schema"], "seal.signing-round-review-oracle.v1");
-        assert_eq!(oracle["profile"], "signing_round_v1");
-        assert_eq!(oracle["purpose"], "payment");
-        assert_eq!(oracle["roundIndex"], 0);
-        assert_eq!(oracle["roundCount"], 1);
-        assert_eq!(oracle["firstOrdinal"], 0);
-        assert_eq!(oracle["endOrdinal"], 39);
-        let members = oracle["members"].as_array().unwrap();
-        assert_eq!(members.len(), 39);
-        assert_eq!(
-            members
-                .iter()
-                .map(|member| member["requiredSignatures"].as_array().unwrap().len())
-                .sum::<usize>(),
-            94
-        );
-        assert!(members.iter().all(|member| {
-            member["network"] == "testnet"
-                && member["accountCommitment"]
-                    == "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
-                && member["requiredSignatures"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|signature| signature["pool"] == "ironwood")
-        }));
-
-        let counts = (0..TARGET_MEMBERS)
-            .map(|index| if index < 16 { 3 } else { 2 })
-            .collect::<Vec<_>>();
-        let exact = build_shape(
-            &source.pairing,
-            "source-part-exact",
-            TARGET_MEMBERS,
-            counts,
-            TARGET_MEMBERS,
-            TARGET_SIGNATURES,
-            None,
-        );
-        let exact = exact.unwrap();
-        assert_eq!(exact.metadata.actual_members, 40);
-        assert_eq!(exact.metadata.actual_signatures, 96);
-        assert_eq!(exact.metadata.request_bytes, 70_439);
-        assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
-        assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
-        let error = build_shape(
-            &source.pairing,
-            "source-part-over-budget",
-            TARGET_MEMBERS + 1,
-            (0..TARGET_MEMBERS + 1)
-                .map(|index| if index < 16 { 3 } else { 2 })
-                .collect(),
-            TARGET_MEMBERS + 1,
-            TARGET_SIGNATURES + 2,
-            None,
-        )
-        .err()
-        .expect("41/98 Testnet shape must exceed the unchanged request budget");
-        assert_eq!(
-            format!("{error:#}"),
-            "combined PCZT bytes exceed protocol limit"
-        );
-    }
-
-    #[test]
-    fn exact_shapes_use_ufvk_only_and_verify_actual_signatures() {
-        let pairing = public_mainnet_pairing();
-        let generated = generate(pairing.clone()).unwrap();
-        assert_eq!(generated.target.metadata.actual_members, 40);
-        assert_eq!(generated.target.metadata.actual_signatures, 96);
-        assert!(generated.target.metadata.exact_requested_shape);
-        assert!(generated.target.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
-        assert!(generated.target.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
-        assert_eq!(
-            generated.target.metadata.response_projected_primary_frames,
-            18
-        );
-        assert_eq!(generated.comparative.metadata.actual_members, 8);
-        assert_eq!(generated.comparative.metadata.actual_signatures, 24);
-
-        let temp = tempfile::tempdir().unwrap();
-        let measurement = temp.path().join("measurement");
-        write_measurement(&generated, &measurement).unwrap();
-        let frames_path = temp.path().join("response-frames.json");
-        for (name, shape, signatures) in [
-            ("target", &generated.target, 96),
-            ("comparative", &generated.comparative, 24),
-        ] {
-            let response =
-                build_signed_test_response(shape, &pairing, &SYNTHETIC_VAULT_SEED).unwrap();
-            fs::write(
-                &frames_path,
-                serde_json::to_vec(&response_frames(&response)).unwrap(),
-            )
-            .unwrap();
-            let receipt = verify_response_capture(&measurement, name, &frames_path).unwrap();
-            assert_eq!(receipt.actual_signatures, signatures);
-        }
-
-        let response =
-            build_signed_test_response(&generated.comparative, &pairing, &SYNTHETIC_VAULT_SEED)
-                .unwrap();
-
-        let wrong_children = response
-            .children()
-            .iter()
-            .enumerate()
-            .map(|(index, child)| {
-                let mut signatures = child.signatures().to_vec();
-                if index == 0 {
-                    signatures[0].signature[0] ^= 1;
-                }
-                SigningRoundResponseItem::new(signatures)
-            })
-            .collect::<Vec<_>>();
-        let wrong = SigningRoundResponse::new(
-            &generated.comparative.request,
-            response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
-            wrong_children,
-        )
-        .unwrap();
-        fs::write(
-            &frames_path,
-            serde_json::to_vec(&response_frames(&wrong)).unwrap(),
-        )
-        .unwrap();
-        assert!(verify_response_capture(&measurement, "comparative", &frames_path).is_err());
-
-        let mut reordered = response
-            .children()
-            .iter()
-            .map(|child| SigningRoundResponseItem::new(child.signatures().to_vec()))
-            .collect::<Vec<_>>();
-        reordered.swap(0, 1);
-        let reordered = SigningRoundResponse::new(
-            &generated.comparative.request,
-            response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
-            reordered,
-        )
-        .unwrap();
-        fs::write(
-            &frames_path,
-            serde_json::to_vec(&response_frames(&reordered)).unwrap(),
-        )
-        .unwrap();
-        assert!(verify_response_capture(&measurement, "comparative", &frames_path).is_err());
-        let missing = response
-            .children()
-            .iter()
-            .take(response.children().len() - 1)
-            .map(|child| SigningRoundResponseItem::new(child.signatures().to_vec()))
-            .collect();
-        assert!(
-            SigningRoundResponse::new(
-                &generated.comparative.request,
-                response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
-                missing,
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn private_account_input_rejects_network_permissions_and_corruption() {
-        let pairing = public_mainnet_pairing();
-        let bytes = Message::AccountExport(pairing).encode().unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("pairing.cbor");
-        fs::write(&path, &bytes).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_ok());
-        assert!(read_private_account_export(&path, NetworkId::Testnet).is_err());
-
-        let raw_path = temp.path().join("account.ufvk");
-        fs::write(
-            &raw_path,
-            public_mainnet_pairing().canonical_ufvk.as_bytes(),
-        )
-        .unwrap();
-        fs::set_permissions(&raw_path, fs::Permissions::from_mode(0o600)).unwrap();
-        let raw = read_private_account_export(&raw_path, NetworkId::Mainnet).unwrap();
-        assert_eq!(
-            raw.account_commitment,
-            public_mainnet_pairing().account_commitment
-        );
-        assert_eq!(raw.account_index, 0);
-
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_err());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let mut corrupted = bytes;
-        let last = corrupted.len() - 1;
-        corrupted[last] ^= 1;
-        fs::write(&path, corrupted).unwrap();
-        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_err());
-    }
-}
+mod tests;

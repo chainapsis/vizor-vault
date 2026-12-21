@@ -17,8 +17,10 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_core::AccountContext;
 use vault_protocol::{
-    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
-    Message, ReceiveStatus, UrMessageType, UrReassembler,
+    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus,
+    UrMessageType, UrReassembler,
+    signing_limits::ORDINARY_RESPONSE,
     signing_round::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
@@ -26,7 +28,6 @@ use vault_protocol::{
 };
 
 const USAGE: &str = "usage: decode_signing_round_app_qr <account|request|response> <decoded-frames.json> <fresh-output.cbor>";
-const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -51,6 +52,25 @@ impl Kind {
             Self::Request => "request",
             Self::Response => "response",
         }
+    }
+
+    fn primary_limits(self) -> (usize, usize) {
+        match self {
+            Kind::Account => (MAX_FRAGMENT_COUNT as usize, MAX_CUMULATIVE_UR_BYTES),
+            Kind::Request => (
+                MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+            ),
+            Kind::Response => (
+                ORDINARY_RESPONSE.frames,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+            ),
+        }
+    }
+
+    fn max_json_bytes(self) -> usize {
+        let (parts, bytes) = self.primary_limits();
+        bytes + parts * 4 + 2
     }
 
     fn ur_type(self) -> UrMessageType {
@@ -84,7 +104,7 @@ fn run() -> Result<()> {
     ensure!(arguments.next().is_none(), USAGE);
 
     let kind = Kind::parse(&kind)?;
-    let frames = read_frames(Path::new(&frames_path))?;
+    let frames = read_frames(kind, Path::new(&frames_path))?;
     let canonical = decode_to_path(kind, &frames, &output)?;
     println!(
         "{}",
@@ -100,8 +120,8 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn read_frames(path: &Path) -> Result<Vec<String>> {
-    let json = read_bounded(path, MAX_FRAMES_JSON_BYTES)?;
+fn read_frames(kind: Kind, path: &Path) -> Result<Vec<String>> {
+    let json = read_bounded(path, kind.max_json_bytes())?;
     serde_json::from_slice(&json).context("parse decoded frames JSON")
 }
 
@@ -165,8 +185,9 @@ fn decode_to_path(kind: Kind, frames: &[String], output: &Path) -> Result<Vec<u8
 
 fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
     ensure!(!frames.is_empty(), "decoded frames are empty");
+    let (parts, bytes) = kind.primary_limits();
     ensure!(
-        frames.len() <= MAX_FRAGMENT_COUNT as usize,
+        frames.len() <= parts,
         "decoded primary cycle has too many frames"
     );
     let mut cumulative = 0usize;
@@ -179,7 +200,7 @@ fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
             .checked_add(frame.len())
             .context("decoded frame byte count overflow")?;
         ensure!(
-            cumulative <= MAX_CUMULATIVE_UR_BYTES,
+            cumulative <= bytes,
             "decoded frame bytes exceed the cumulative limit"
         );
         let prefix = format!("ur:{}/", kind.ur_type().as_str());
@@ -294,137 +315,5 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vault_protocol::{
-        UrFragmentEncoder,
-        signing_round::{SigningRoundRequest, SigningRoundResponse},
-    };
-
-    fn case_fixture(case: &str, name: &str) -> Vec<u8> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
-        let projected =
-            vault_test_host::signing_round_verification_fixture::load_captured_case(&root, case)
-                .unwrap();
-        match name {
-            "account-export.cbor" => projected.account_export,
-            "rounds/000-request.cbor" => projected.rounds[0].request.clone(),
-            "rounds/000-response.cbor" => projected.rounds[0].response.clone(),
-            _ => panic!("unsupported public decoder fixture"),
-        }
-    }
-
-    fn fixture(name: &str) -> Vec<u8> {
-        case_fixture("base-ordinary-ironwood", &format!("rounds/{name}"))
-    }
-
-    fn account_frames(case: &str) -> Vec<String> {
-        let message = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
-            &case_fixture(case, "account-export.cbor"),
-        )
-        .unwrap();
-        let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
-        (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
-            .collect()
-    }
-
-    fn request_frames() -> Vec<String> {
-        let request = SigningRoundRequest::decode(&fixture("000-request.cbor")).unwrap();
-        let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
-        (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
-            .collect()
-    }
-
-    fn response_frames() -> Vec<String> {
-        let response = SigningRoundResponse::decode(&fixture("000-response.cbor")).unwrap();
-        let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 200).unwrap();
-        (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn actual_accepted_account_request_and_response_round_trip_to_fresh_canonical_outputs() {
-        let directory = tempfile::tempdir().unwrap();
-        for (kind, frames, expected_name, output_name) in [
-            (
-                Kind::Request,
-                request_frames(),
-                "000-request.cbor",
-                "request.cbor",
-            ),
-            (
-                Kind::Response,
-                response_frames(),
-                "000-response.cbor",
-                "response.cbor",
-            ),
-        ] {
-            let canonical = decode_primary_cycle(kind, &frames).unwrap();
-            assert_eq!(canonical, fixture(expected_name));
-            let output = directory.path().join(output_name);
-            decode_to_path(kind, &frames, &output).unwrap();
-            assert_eq!(fs::read(output).unwrap(), fixture(expected_name));
-        }
-
-        for case in [
-            "base-ordinary-ironwood",
-            "nfkd-hidden-owned-transparent-two-round",
-        ] {
-            let frames = account_frames(case);
-            let expected = case_fixture(case, "account-export.cbor");
-            assert_eq!(
-                decode_primary_cycle(Kind::Account, &frames).unwrap(),
-                expected
-            );
-            let output = directory.path().join(format!("{case}-account.cbor"));
-            decode_to_path(Kind::Account, &frames, &output).unwrap();
-            assert_eq!(fs::read(output).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn invalid_cycles_never_publish_and_existing_outputs_are_not_overwritten() {
-        let valid_request = request_frames();
-        let valid_response = response_frames();
-        let valid_account = account_frames("base-ordinary-ironwood");
-        let mut duplicate = valid_request.clone();
-        duplicate.insert(1, duplicate[0].clone());
-        let mut incomplete = valid_request.clone();
-        incomplete.pop();
-        let mut trailing = valid_request.clone();
-        trailing.push(valid_request[0].clone());
-        let cases = [
-            (Kind::Request, duplicate),
-            (Kind::Request, incomplete),
-            (Kind::Request, trailing),
-            (Kind::Request, valid_response),
-            (Kind::Request, valid_account.clone()),
-            (Kind::Account, valid_request.clone()),
-            (Kind::Response, valid_request.clone()),
-            (Kind::Response, vec!["not-a-ur-frame".to_owned()]),
-        ];
-        let directory = tempfile::tempdir().unwrap();
-        for (index, (kind, frames)) in cases.into_iter().enumerate() {
-            let output = directory.path().join(format!("invalid-{index}.cbor"));
-            assert!(decode_to_path(kind, &frames, &output).is_err());
-            assert!(!output.exists());
-        }
-
-        let output = directory.path().join("existing.cbor");
-        fs::write(&output, b"sentinel").unwrap();
-        let canonical = decode_primary_cycle(Kind::Request, &valid_request).unwrap();
-        assert!(write_new(&output, &canonical).is_err());
-        assert_eq!(fs::read(output).unwrap(), b"sentinel");
-
-        let malformed = directory.path().join("malformed.json");
-        fs::write(&malformed, b"not-json").unwrap();
-        assert!(read_frames(&malformed).is_err());
-        let oversized = directory.path().join("oversized.json");
-        fs::write(&oversized, vec![b' '; MAX_FRAMES_JSON_BYTES + 1]).unwrap();
-        assert!(read_frames(&oversized).is_err());
-    }
-}
+#[path = "decode_signing_round_app_qr/tests.rs"]
+mod tests;

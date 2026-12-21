@@ -1,5 +1,6 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/model_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -74,7 +75,7 @@ void main() {
           Future.error(const NativeFailure('vault_network_mismatch'));
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(app.dispose);
@@ -95,17 +96,11 @@ void main() {
     // Structural presentation checks only; actual QR account bytes are verified
     // independently in the native original-PCZT lane.
     final source = currentAccountDisplayFixture();
-    final account = AccountDisplay.fromNative(
-      source,
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    final account = AccountDisplay.fromNative(source);
     account.close();
     source['network'] = foreignNetwork;
     expect(
-      () => AccountDisplay.fromNative(
-        source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      () => AccountDisplay.fromNative(source),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -154,11 +149,19 @@ void main() {
     },
   );
 
-  testWidgets('Home omits Testnet chrome for a fixture', (tester) async {
+  testWidgets('Home shows the selected Testnet status for a fixture', (
+    tester,
+  ) async {
     final signer = VaultController(CustodyObservationNative());
-    addTearDown(signer.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Startup may have briefly mounted Prepare and started public advice.
+      await tester.pump(const Duration(milliseconds: 1500));
+      signer.dispose();
+    });
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
@@ -169,7 +172,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'testnet');
-    expect(find.text('Testnet'), findsNothing);
+    expect(find.text('Testnet'), findsOneWidget);
     expect(find.text('Zcash mainnet'), findsNothing);
   });
 }

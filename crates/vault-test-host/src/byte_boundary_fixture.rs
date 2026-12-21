@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::spend::{SpendPolicy, SpendReview, SpendScope};
 use vault_protocol::{
-    Error, MAX_ENVELOPE_BYTES,
+    Error, MAX_SIGNING_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES, Message,
     NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
@@ -29,7 +29,7 @@ use crate::{
 const PCZT_LIMIT: usize = 64 * 1024;
 const BOUNDARY_FRAGMENT_BYTES: usize = 1024;
 const RECOVERY_FRAGMENT_BYTES: usize = 200;
-const MAX_CARRIER_JSON_BYTES: usize = 256 * 1024;
+const MAX_CARRIER_JSON_BYTES: usize = 288 * 1024;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 const MAX_METADATA_ITEM_BYTES: usize = 1024;
 
@@ -122,8 +122,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let mut over_pczt = boundary_pczt.clone();
     over_pczt.push(0);
     let over_pczt_payload = raw_round_request_envelope(&source_validated.request, &over_pczt);
-    let at_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES);
-    let over_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES + 1);
+    let at_envelope = raw_structural_envelope(MAX_SIGNING_ENVELOPE_BYTES);
+    let over_envelope = raw_structural_envelope(MAX_SIGNING_ENVELOPE_BYTES + 1);
 
     let carriers = [
         Carrier {
@@ -168,7 +168,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             expected_packet_category: "resource_limit",
             protocol_terminal: Some(format!(
                 "{:?}",
-                Error::ClaimedMessageLength((MAX_ENVELOPE_BYTES + 1) as u32)
+                Error::ClaimedMessageLength((MAX_SIGNING_ENVELOPE_BYTES + 1) as u32)
             )),
             expected_review: None,
             source_relation: "synthetic incomplete sign-request map one byte above the cap",
@@ -203,7 +203,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "sourcePcztSha256": digest_hex(source_request.pczt()),
         "limits": {
             "pcztBytes": PCZT_LIMIT,
-            "envelopeBytes": MAX_ENVELOPE_BYTES,
+            "envelopeBytes": MAX_SIGNING_ENVELOPE_BYTES,
             "fragmentDataBytes": BOUNDARY_FRAGMENT_BYTES,
             "sourceParts": MAX_FRAGMENT_COUNT,
             "fragmentTextBytes": MAX_UR_FRAGMENT_BYTES,
@@ -326,7 +326,7 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         crate::round_fixture::single_request(source.clone()).expect("public source request");
     let mut encoder = minicbor::Encoder::new(Vec::new());
     encoder
-        .map(8)
+        .map(4)
         .unwrap()
         .u8(2)
         .unwrap()
@@ -339,18 +339,6 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         .u8(4)
         .unwrap()
         .bytes(round.account_commitment().as_bytes())
-        .unwrap()
-        .u8(5)
-        .unwrap()
-        .bytes(round.manifest_digest().as_bytes())
-        .unwrap()
-        .u8(6)
-        .unwrap()
-        .bytes(&round.manifest().unwrap().encode().unwrap())
-        .unwrap()
-        .u8(7)
-        .unwrap()
-        .u32(0)
         .unwrap()
         .u8(9)
         .unwrap()
@@ -373,10 +361,6 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         .u8(4)
         .unwrap()
         .bytes(source.request_digest.as_bytes())
-        .unwrap()
-        .u8(10)
-        .unwrap()
-        .bytes(round.round_digest().as_bytes())
         .unwrap();
     encoder.into_writer()
 }
@@ -417,7 +401,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     }))?;
     ensure!(
         frame_bytes.len() <= MAX_CARRIER_JSON_BYTES,
-        "{} carrier exceeds 256 KiB",
+        "{} carrier exceeds 288 KiB",
         carrier.id
     );
     let frames_path = format!("{}/frames.json", carrier.id);
@@ -520,148 +504,4 @@ fn digest_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::*;
-
-    #[test]
-    fn generated_fixture_pins_exact_boundaries_and_economic_review() {
-        let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("fixture");
-        write_fixtures(&destination).unwrap();
-
-        let manifest: Value =
-            serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap()).unwrap();
-        let cases = manifest["cases"].as_array().unwrap();
-        assert_eq!(
-            cases
-                .iter()
-                .map(|case| case["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            [
-                "pczt-at-limit",
-                "pczt-over-limit",
-                "envelope-at-limit",
-                "envelope-over-limit",
-            ]
-        );
-        assert_eq!(cases[0]["pcztBytes"], PCZT_LIMIT);
-        assert_eq!(cases[1]["pcztBytes"], PCZT_LIMIT + 1);
-        assert_eq!(cases[2]["payloadBytes"], MAX_ENVELOPE_BYTES);
-        assert_eq!(cases[3]["payloadBytes"], MAX_ENVELOPE_BYTES + 1);
-        assert_eq!(cases[0]["expectedTerminal"], "preflightComplete");
-        assert_eq!(cases[1]["expectedTerminal"], "resource_limit");
-        assert_eq!(cases[2]["expectedTerminal"], "invalid_input");
-        assert_eq!(cases[3]["expectedTerminal"], "resource_limit");
-        assert_eq!(
-            manifest["recovery"]["sourceRelation"],
-            "exact unchanged test-immediate-17 producer request"
-        );
-
-        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap(),
-        )
-        .unwrap() else {
-            panic!("boundary request is not a sign-request")
-        };
-        let boundary = round.children()[0].request();
-        assert_eq!(boundary.pczt().len(), PCZT_LIMIT);
-        assert_eq!(
-            fs::read(destination.join("recovery-request/payload.cbor")).unwrap(),
-            NativeImmediateCase::TestnetSeventeen.request_bytes()
-        );
-        assert_ne!(
-            fs::read(destination.join("pczt-at-limit/expected-review.json")).unwrap(),
-            fs::read(destination.join("recovery-request/expected-review.json")).unwrap()
-        );
-    }
-
-    #[test]
-    fn generation_is_deterministic_and_never_replaces_a_destination() {
-        let root = tempfile::tempdir().unwrap();
-        let first = root.path().join("first");
-        let second = root.path().join("second");
-        write_fixtures(&first).unwrap();
-        write_fixtures(&second).unwrap();
-        let first_snapshot = snapshot(&first);
-        assert_eq!(first_snapshot, snapshot(&second));
-        assert!(write_fixtures(&first).is_err());
-        assert_eq!(first_snapshot, snapshot(&first));
-    }
-
-    #[test]
-    fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
-        let source = NativeImmediateCase::TestnetSeventeen;
-        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            source.request_bytes(),
-        )
-        .unwrap() else {
-            panic!("Immediate source request is not a sign-request")
-        };
-        let request = round.children()[0].request();
-        let boundary = exact_boundary_pczt(request.pczt()).unwrap();
-        let mut oversized = boundary;
-        oversized.push(0);
-        let oversized_frames = frames_for_raw_envelope(
-            &raw_round_request_envelope(request, &oversized),
-            BOUNDARY_FRAGMENT_BYTES,
-        )
-        .unwrap();
-        let recovery_frames =
-            frames_for_raw_envelope(source.request_bytes(), RECOVERY_FRAGMENT_BYTES).unwrap();
-        let mut owner = UrReassembler::new_for(UrMessageType::RoundRequest);
-        let mut terminal = None;
-        for (index, frame) in oversized_frames.iter().enumerate() {
-            match owner.receive(frame, Duration::from_millis(index as u64)) {
-                Ok(ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. }) => {}
-                other => {
-                    terminal = Some(other);
-                    break;
-                }
-            }
-        }
-        assert_eq!(
-            terminal.unwrap().unwrap_err(),
-            Error::PcztTooLarge(PCZT_LIMIT + 1)
-        );
-        for (index, frame) in recovery_frames.iter().enumerate() {
-            let result = owner
-                .receive(
-                    frame,
-                    Duration::from_millis(oversized_frames.len() as u64 + index as u64 + 1),
-                )
-                .unwrap();
-            if index + 1 == recovery_frames.len() {
-                assert!(matches!(
-                    result,
-                    ReceiveStatus::Complete(ref message)
-                        if message.encode().unwrap() == source.request_bytes()
-                ));
-            } else {
-                assert!(matches!(result, ReceiveStatus::Incomplete { .. }));
-            }
-        }
-    }
-
-    fn snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
-        let mut pending = vec![root.to_path_buf()];
-        let mut files = BTreeMap::new();
-        while let Some(directory) = pending.pop() {
-            for entry in fs::read_dir(&directory).unwrap() {
-                let entry = entry.unwrap();
-                if entry.file_type().unwrap().is_dir() {
-                    pending.push(entry.path());
-                } else {
-                    files.insert(
-                        entry.path().strip_prefix(root).unwrap().to_path_buf(),
-                        fs::read(entry.path()).unwrap(),
-                    );
-                }
-            }
-        }
-        files
-    }
-}
+mod tests;

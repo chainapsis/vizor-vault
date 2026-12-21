@@ -196,7 +196,7 @@ void main() {
               ),
             )
             .kind,
-        foundation.VaultButtonKind.secondary,
+        foundation.VaultButtonKind.primary,
       );
       await capture('request-wrong-network', [ScreenCopy.close]);
       await tester.tap(vaultControl(VaultSemanticIds.actionCloseRequest));
@@ -216,7 +216,7 @@ void main() {
       );
       expect(find.text(ScreenCopy.backToHome), findsNothing);
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      expect(find.byTooltip(ScreenCopy.close), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(
         vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
         findsOneWidget,
@@ -225,6 +225,7 @@ void main() {
         find.byType(VaultSheetContents),
       );
       expect(header.closeLabel, ScreenCopy.close);
+      expect(header.closeIdentifier, VaultSemanticIds.requestCancel);
       expect(header.onClose, isNotNull);
       await capture('request-camera-permission', [
         ScreenCopy.openSettings,
@@ -268,8 +269,9 @@ void main() {
         ..installChannel();
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         retirementService: retirement,
         sharedSpendService: shared,
         requestCameraService: _Camera(),
@@ -311,9 +313,9 @@ void main() {
       // Exercise an Immediate response through the production decoder/controller.
       await app.requests.start();
       final id = shared.starts.single;
-      shared.emitScanReady(id, remainingMs: 120000);
+      shared.emitScanReady(id);
       await tester.pump();
-      await shared.emitReview(id, remainingMs: 120000);
+      await shared.emitReview(id);
       await tester.pump();
       expect(app.requests.phase, RequestPhase.reviewing);
       await tester.runAsync(app.requests.approve);
@@ -324,12 +326,10 @@ void main() {
         controllerMessageText(
           SharedRequestController.unconfirmedResponseMessage,
         ),
-        'Check your wallet app before signing this transaction again.',
+        'Check Vizor Wallet before signing this transaction again.',
       );
       expect(
-        find.text(
-          'Check your wallet app before signing this transaction again.',
-        ),
+        find.text('Check Vizor Wallet before signing this transaction again.'),
         findsOneWidget,
       );
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
@@ -338,7 +338,7 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.textContaining('this payment again'), findsNothing);
       await capture('migration-home', ['Close']);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(app.pendingHomeAttention, isNull);
       expect(app.requests.hasUnconfirmedResponse, isTrue);
@@ -441,7 +441,7 @@ void main() {
         });
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {
@@ -483,8 +483,8 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: IOS-A04'), findsOneWidget);
-      await tester.ensureVisible(find.text('Code: IOS-A04'));
+      expect(find.text('IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('IOS-A04'));
       await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
@@ -494,7 +494,7 @@ void main() {
         primaryControls: ['Details for support'],
         devicePixelRatio: 3,
       );
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
       await tester.pumpAndSettle();
@@ -512,8 +512,8 @@ void main() {
         vaultControl(VaultSemanticIds.reviewSupportDetails).hitTestable(),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Code: IOS-A04'), findsOneWidget);
-      await tester.ensureVisible(find.text('Code: IOS-A04'));
+      expect(find.text('IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('IOS-A04'));
       await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
@@ -566,7 +566,7 @@ void main() {
     );
     await app.requests.start();
     final id = shared.starts.single;
-    shared.emitScanReady(id, remainingMs: 120000);
+    shared.emitScanReady(id);
     await tester.pump();
     expect(app.requests.phase, RequestPhase.reviewing);
 
@@ -600,8 +600,9 @@ void main() {
     final semantics = tester.ensureSemantics();
     try {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
                 VaultProblemKind.unavailable,
@@ -615,7 +616,7 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('Code:')), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: APP-I01'), findsOneWidget);
+      expect(find.text('APP-I01'), findsOneWidget);
     } finally {
       semantics.dispose();
     }
@@ -643,6 +644,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
             child: VaultProblemDetails(
@@ -664,7 +666,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
+    expect(find.text('vault_custody_corrupt'), findsOneWidget);
     expect(
       find.text('Phrase diagnostic: protected-attributes / viewing-internal'),
       findsOneWidget,
@@ -676,7 +678,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Code: APP-I05'), findsOneWidget);
+    expect(find.text('APP-I05'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -690,6 +692,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
@@ -706,7 +709,7 @@ void main() {
       expect(find.textContaining('protected-read'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: vault_denied'), findsOneWidget);
+      expect(find.text('vault_denied'), findsOneWidget);
       expect(
         find.text('Vault inspection diagnostic: protected-read / auth-failed'),
         findsOneWidget,
@@ -718,8 +721,9 @@ void main() {
     'authenticated entry code alone enables collapsed support details',
     (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
                 VaultProblemKind.unavailable,
@@ -733,7 +737,7 @@ void main() {
       expect(find.textContaining('IOS-K03'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
-      expect(find.text('Code: IOS-K03'), findsOneWidget);
+      expect(find.text('IOS-K03'), findsOneWidget);
     },
   );
 
@@ -760,7 +764,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);
     expect(find.text('Mainnet'), findsNothing);
-    expect(find.text('Testnet'), findsNothing);
+    expect(find.text('Testnet'), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsTestnet))
+          .properties
+          .enabled,
+      isFalse,
+    );
     expect(
       tester
           .widget<Semantics>(vaultControl(VaultSemanticIds.phraseEntry))

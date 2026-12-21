@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 double contrast(Color a, Color b) {
   final l1 = a.computeLuminance();
@@ -45,6 +47,9 @@ void main() {
   for (final brightness in Brightness.values) {
     test('$brightness reading and primary actions meet text contrast', () {
       final theme = buildAppTheme(brightness);
+      final colors = theme.extension<VaultTheme>()!.colors;
+      expect(theme.colorScheme.error, colors.danger);
+      expect(theme.colorScheme.tertiary, colors.ok);
       for (final background in [
         theme.scaffoldBackgroundColor,
         theme.colorScheme.surface,
@@ -68,8 +73,8 @@ void main() {
         expect(
           contrast(
             brightness == Brightness.dark
-                ? AppColors.warning
-                : AppColors.lightWarning,
+                ? VaultColors.dark.warnInk
+                : VaultColors.light.warnInk,
             background,
           ),
           greaterThanOrEqualTo(3),
@@ -85,8 +90,8 @@ void main() {
       '$brightness enabled outlined controls use their outline role',
       (tester) async {
         final expected = brightness == Brightness.dark
-            ? AppColors.darkControlOutline
-            : AppColors.lightControlOutline;
+            ? VaultColors.dark.inkTertiary
+            : VaultColors.light.inkTertiary;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -134,8 +139,8 @@ void main() {
       expect(
         offOutline,
         brightness == Brightness.dark
-            ? AppColors.darkControlOutline
-            : AppColors.lightControlOutline,
+            ? VaultColors.dark.inkTertiary
+            : VaultColors.light.inkTertiary,
       );
       expect(offThumb, offOutline);
       expect(switchTheme.trackColor!.resolve({WidgetState.selected}), isNull);
@@ -165,11 +170,13 @@ void main() {
     expect(
       artwork,
       unorderedEquals([
-        'assets/brand/vault_mark_metal.png',
-        'assets/brand/knob_ring_metal.png',
-        'assets/brand/vizor_wallet_helmet.png',
-        'assets/brand/vizor_shield.png',
+        'assets/brand/vault_mark_metal.webp',
+        'assets/brand/knob_ring_metal.webp',
+        'assets/brand/vizor_wallet_helmet.webp',
+        'assets/brand/vizor_shield.webp',
         'assets/marks/vault-lock.webp',
+        'assets/icons/pin-delete-ios-light.png',
+        'assets/icons/pin-delete-ios-dark.png',
         for (final avatar in AccountAvatar.values) avatar.assetPath,
       ]),
     );

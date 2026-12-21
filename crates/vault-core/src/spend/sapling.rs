@@ -1,7 +1,8 @@
 //! Keyless Sapling input, change and payment facts.
 
 use super::*;
-use crate::sapling_key_slot::SaplingKeySlot;
+use crate::inline_key_slot::SaplingKeySlot;
+use pasta_curves::group::ff::PrimeField;
 use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};
 
@@ -169,6 +170,15 @@ pub(super) fn analyze(
                 let dummy = value == 0
                     && spend.spend_auth_sig().is_some()
                     && spend.proof_generation_key().is_some();
+                if !dummy
+                    && spend
+                        .alpha()
+                        .is_some_and(|alpha| alpha.to_repr() == [0; 32])
+                {
+                    return Err(SpendError::InvalidCommitment(
+                        "zero spend randomizer".to_owned(),
+                    ));
+                }
                 let authorization = if dummy {
                     spend.verify_nullifier(None).map_err(|_| invalid())?;
                     spend.verify_rk(None).map_err(|_| invalid())?;
@@ -294,8 +304,8 @@ pub(super) fn analyze(
                         return Err(invalid());
                     }
                 }
-                let display_address =
-                    ZcashAddress::Sapling(recipient).encode(&network_params(policy.network));
+                let display_address = ZcashAddress::Sapling(Box::new(recipient))
+                    .encode(&network_params(policy.network));
                 if let Some(encoded) = output.user_address() {
                     crate::validate_review_address_input(encoded).map_err(|error| match error {
                         crate::ReviewAddressInputError::ResourceLimit => {
@@ -309,7 +319,7 @@ pub(super) fn analyze(
                         .ok_or_else(invalid)?;
                     let agrees = decoded.encode(&network_params(policy.network)) == *encoded
                         && match decoded {
-                            ZcashAddress::Sapling(address) => address == recipient,
+                            ZcashAddress::Sapling(address) => *address == recipient,
                             ZcashAddress::Unified(address) => address.sapling() == Some(&recipient),
                             _ => false,
                         };

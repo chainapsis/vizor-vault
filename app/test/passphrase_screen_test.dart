@@ -17,6 +17,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  // Vault and passphrase fixtures share the native session stream; UI expectations stay unchanged.
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   testWidgets(
@@ -28,6 +29,7 @@ void main() {
         signer,
         passphraseService: native,
         vaultService: MemoryVaultService(
+          sessions: native.sessions,
           state: VaultState.locked,
           profile: 'android-strongbox',
         ),
@@ -53,15 +55,15 @@ void main() {
       final entry = vaultControl(VaultSemanticIds.passphraseEntry);
       await tester.ensureVisible(entry);
       expect(
-        find.descendant(of: entry, matching: find.text('Close hidden vault')),
+        find.descendant(of: entry, matching: find.text('Open with extra word')),
         findsOneWidget,
       );
-      expect(find.text('Hidden vault'), findsOneWidget);
+      expect(find.text('Hidden vault'), findsNothing);
       app.onLifecycle(AppLifecycleState.paused);
       native.selected = WalletContextKind.base;
       app.onLifecycle(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(find.text('Open hidden vault'), findsOneWidget);
+      expect(find.text('Open with extra word'), findsOneWidget);
       expect(
         find.descendant(of: entry, matching: find.text('Open')),
         findsNothing,
@@ -76,6 +78,7 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final native = PassphraseFake()..selected = WalletContextKind.unavailable;
       final vault = MemoryVaultService(
+        sessions: native.sessions,
         state: VaultState.locked,
         profile: 'android-strongbox',
       );
@@ -84,6 +87,7 @@ void main() {
         signer,
         passphraseService: native,
         vaultService: vault,
+
         accountService: RecordingAccountService(),
         addressService: RecordingAddressService(),
         sharedSpendService: RecordingSharedSpendService(),
@@ -151,6 +155,7 @@ void main() {
             signer,
             passphraseService: native,
             vaultService: MemoryVaultService(
+              sessions: native.sessions,
               state: VaultState.locked,
               profile: 'android-strongbox',
             ),
@@ -172,7 +177,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final label = derived ? 'Close hidden vault' : 'Open hidden vault';
+          const label = 'Open with extra word';
           final control = vaultControl(VaultSemanticIds.passphraseEntry);
           await Scrollable.ensureVisible(
             tester.element(control),
@@ -196,6 +201,9 @@ void main() {
           await tester.tap(control);
           await tester.pumpAndSettle();
           if (derived) {
+            expect(find.text('Return'), findsOneWidget);
+            await tester.tap(find.text('Return'));
+            await tester.pumpAndSettle();
             expect(find.byType(EditableText), findsNothing);
             expect(find.byType(BottomSheet), findsNothing);
             expect(find.text('Close now'), findsNothing);

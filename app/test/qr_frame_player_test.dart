@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -45,18 +46,6 @@ Widget _host(
           ),
         ],
       ),
-    ),
-  ),
-);
-
-Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
-  theme: buildAppTheme(brightness),
-  themeAnimationDuration: Duration.zero,
-  home: MediaQuery.withClampedTextScaling(
-    minScaleFactor: scale,
-    maxScaleFactor: scale,
-    child: const Scaffold(
-      body: Center(child: QrTimeLeftPill(remaining: Duration(seconds: 125))),
     ),
   ),
 );
@@ -133,35 +122,223 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
-  testWidgets('timed QR caption wraps at full scale in a narrow pill', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-          child: const Center(
-            child: SizedBox(
-              width: 200,
-              child: QrTimeLeftPill(remaining: Duration(seconds: 119)),
+  for (final direction in TextDirection.values) {
+    for (final scale in [1.0, 1.5, 2.0]) {
+      testWidgets('expanded QR gap follows TextButton.icon $direction/$scale', (
+        t,
+      ) async {
+        const referenceIcon = ValueKey('reference-icon');
+        const referenceLabel = ValueKey('reference-label');
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Directionality(
+                textDirection: direction,
+                child: Scaffold(
+                  body: Column(
+                    children: [
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {},
+                        icon: const SizedBox.square(
+                          key: referenceIcon,
+                          dimension: 24,
+                        ),
+                        label: const Text('Reference', key: referenceLabel),
+                      ),
+                      QrPlaybackControls(
+                        part: '1 of 3',
+                        playing: false,
+                        onTogglePlaying: () {},
+                        onNext: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        double gap(Finder icon, Finder label) {
+          final iconRect = t.getRect(icon), labelRect = t.getRect(label);
+          return direction == TextDirection.ltr
+              ? labelRect.left - iconRect.right
+              : iconRect.left - labelRect.right;
+        }
+
+        final actualGap = gap(
+          find.descendant(of: _playPause, matching: find.byType(VaultIcon)),
+          find.descendant(of: _playPause, matching: find.text('Play')),
+        );
+        expect(
+          actualGap,
+          closeTo(
+            gap(find.byKey(referenceIcon), find.byKey(referenceLabel)),
+            .01,
+          ),
+        );
+        expect(actualGap, closeTo(8 - 4 * (scale - 1), .01));
+        expect(t.getSize(_playPause).height, greaterThanOrEqualTo(48));
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final playing in [false, true]) {
+    testWidgets(
+      'named QR controls have no long-press tooltip; playing=$playing',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(_responseHost(playing: playing));
+          await tester.pumpAndSettle();
+          final label = playing ? ScreenCopy.pauseQr : ScreenCopy.playQr;
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          final pointer = await tester.startGesture(
+            tester.getCenter(_playPause),
+          );
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(Tooltip), findsNothing);
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          await pointer.cancel();
+          if (!playing) {
+            expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
+          }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
+  testWidgets(
+    'account control group stays fixed across digit and play changes',
+    (tester) async {
+      final frames = _frames(12);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 327,
+                child: QrFramePlayer(
+                  frames: frames,
+                  isClosed: () => false,
+                  label: 'Public account fixture',
+                  accountPlayback: true,
+                  scanHelpOpen: true,
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    final caption = find.text('Closes in 1:59');
-    expect(caption, findsOneWidget);
-    expect(tester.getSize(caption).height, greaterThan(32));
-    expect(tester.getSize(caption).width, lessThanOrEqualTo(162));
-    expect(
-      tester.getSemantics(find.byKey(const ValueKey('qr-time-left'))).value,
-      'Closes in 1:59',
-    );
-    semantics.dispose();
-  });
+      );
+      await tester.pump();
+      final previous = find.byKey(const ValueKey('qr-frame-previous'));
+      final next = find.byKey(const ValueKey('qr-frame-next'));
+      final toggle = find.byKey(const ValueKey('qr-frame-play-pause'));
+      final previousRect = tester.getRect(previous),
+          nextRect = tester.getRect(next);
+      final right = tester.getRect(find.text('Part 1 of 12')).right;
+      for (var index = 2; index <= 12; index++) {
+        await tester.tap(next);
+        await tester.pump();
+        expect(tester.getRect(previous), previousRect);
+        expect(tester.getRect(next), nextRect);
+        expect(tester.getRect(find.text('Part $index of 12')).right, right);
+      }
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(tester.getRect(previous), previousRect);
+      expect(tester.getRect(next), nextRect);
+      expect(tester.getRect(find.text('Part 12 of 12')).right, right);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'QrFramePlayer wraps Previous from frame 1 to last and Next from last to frame 1',
+    (tester) async {
+      final frames = _frames(3);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 327,
+                child: QrFramePlayer(
+                  frames: frames,
+                  isClosed: () => false,
+                  label: 'Public account fixture',
+                  accountPlayback: true,
+                  scanHelpOpen: true,
+                  semanticsIdentifierForPosition:
+                      VaultSemanticIds.qrAccountFrame,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+
+      final previous = find.bySemanticsIdentifier(
+        VaultSemanticIds.qrPreviousFrame,
+      );
+      final next = find.bySemanticsIdentifier(VaultSemanticIds.qrNextFrame);
+
+      await tester.tap(previous);
+      await tester.pump();
+      expect(find.text('Part 3 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(3)),
+        findsOneWidget,
+      );
+
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+
+      await tester.tap(next);
+      await tester.pump();
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 3 of 3'), findsOneWidget);
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('account frame accessibility bounds match the visible QR plate', (
     tester,
@@ -231,6 +408,13 @@ void main() {
       final accountInset = await firstBlackPixel(21, 20, side: 318);
       final accountModuleWidth = (318 - 2 * accountInset) / 21;
       expect(accountInset + 20, greaterThanOrEqualTo(4 * accountModuleWidth));
+      for (final side in [240, 295]) {
+        for (final modules in [21, 73, 97, 117]) {
+          final inset = await firstBlackPixel(modules, 16, side: side);
+          final step = (side - 2 * inset) / modules;
+          expect(inset + 16, greaterThanOrEqualTo(4 * step));
+        }
+      }
       expect(await firstBlackPixel(85, 0), greaterThan(0));
       final inset = await firstBlackPixel(21, 28);
       final moduleWidth = (244 - 2 * inset) / 21;
@@ -239,41 +423,6 @@ void main() {
   );
 
   setUpAll(loadCaptureFonts);
-
-  testWidgets('time-left pill uses a flat surface and readable type', (
-    tester,
-  ) async {
-    for (final (brightness, card, heading) in const [
-      (Brightness.light, AppColors.lightBase, AppColors.lightHeading),
-      (Brightness.dark, AppColors.darkBase, AppColors.darkHeading),
-    ]) {
-      await tester.pumpWidget(_pillHost(brightness));
-
-      final pill = find.byKey(const ValueKey('qr-time-left'));
-      final decoration = tester.widget<DecoratedBox>(
-        find.descendant(of: pill, matching: find.byType(DecoratedBox)),
-      );
-      final box = decoration.decoration as BoxDecoration;
-      final label = tester.widget<Text>(find.text('Closes in 2:05'));
-      final clock = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.clock));
-
-      expect(tester.getSize(pill).height, 32);
-      expect(box.color, card);
-      expect(box.border, isNull);
-      expect(box.boxShadow, isNull);
-      expect(label.style?.fontSize, 17);
-      expect(label.style?.fontWeight, FontWeight.w500);
-      expect(label.style?.color, heading);
-      expect(clock.color, heading);
-    }
-
-    await tester.pumpWidget(_pillHost(Brightness.light, scale: 2));
-    expect(
-      tester.getSize(find.byKey(const ValueKey('qr-time-left'))).height,
-      greaterThan(32),
-    );
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets(
     'animated QR image keeps an exact frame label separate from text',
@@ -290,7 +439,7 @@ void main() {
 
         void expectPosition(int index) {
           final label =
-              'Signed response QR frame $index of 3. Scan with your wallet app.';
+              'Signed response QR frame $index of 3. Scan with Vizor Wallet.';
           expect(find.bySemanticsLabel(label), findsOneWidget);
           final frame = find.bySemanticsIdentifier(
             VaultSemanticIds.qrResponseFrame(index),
@@ -307,21 +456,12 @@ void main() {
         }
 
         expectPosition(1);
-        expect(
-          find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          findsOneWidget,
-        );
-        final pauseAction = find.descendant(
-          of: find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          matching: find.bySemanticsLabel('Pause QR'),
-        );
-        expect(
-          tester
-              .getSemantics(pauseAction)
-              .getSemanticsData()
-              .hasAction(SemanticsAction.tap),
-          isTrue,
-        );
+        final pause = find.bySemanticsIdentifier(VaultSemanticIds.qrPause);
+        expect(pause, findsOneWidget);
+        final pauseData = tester.getSemantics(pause).getSemanticsData();
+        expect(pauseData.label, 'Pause QR');
+        expect(pauseData.flagsCollection.isButton, isTrue);
+        expect(pauseData.hasAction(SemanticsAction.tap), isTrue);
         expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
         expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 500));
@@ -330,7 +470,7 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(1)),
           findsNothing,
         );
-        await tester.tap(pauseAction);
+        await tester.tap(pause);
         await tester.pump();
         expect(find.text('Play'), findsOneWidget);
         expect(
@@ -419,6 +559,40 @@ void main() {
     _expectBarUnderPlate(tester, side: 300);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'single-frame QR survives former deadlines until its exact owner closes',
+    (tester) async {
+      final frames = _frames(1);
+      addTearDown(frames.single.close);
+      final semantics = tester.ensureSemantics();
+      var closed = false;
+      try {
+        await tester.pumpWidget(_host(frames, isClosed: () => closed));
+        final frame = find.bySemanticsIdentifier(
+          VaultSemanticIds.qrResponseFrame(1),
+        );
+        expect(frame, findsOneWidget);
+        await tester.pump(const Duration(days: 1));
+        expect(_plate, findsOneWidget);
+        expect(frame, findsOneWidget);
+        expect(find.textContaining('Closes in'), findsNothing);
+        expect(
+          (tester.widget<CustomPaint>(_plate).painter! as QrMatrixPainter)
+              .frame,
+          same(frames.single),
+        );
+        closed = true;
+        await tester.pumpWidget(_host(frames, isClosed: () => closed));
+        expect(_plate, findsNothing);
+        expect(frame, findsNothing);
+        expect(find.byKey(const ValueKey('qr-plate-square')), findsOneWidget);
+      } finally {
+        semantics.dispose();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
 
   testWidgets('a closed single-frame owner leaves an unlabelled plate', (
     tester,

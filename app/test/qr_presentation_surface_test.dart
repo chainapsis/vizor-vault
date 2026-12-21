@@ -17,6 +17,39 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  for (final role in ['account', 'response']) {
+    testWidgets('$role QR stays acquired without touch beyond 120 seconds', (
+      tester,
+    ) async {
+      final service = _RecordingQrPresentationService();
+      await tester.pumpWidget(_app(service: service, id: role));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 121));
+      expect(_privateQr(), findsOneWidget);
+      expect(service.beginIds, [role]);
+      expect(service.endIds, isEmpty);
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      await tester.pumpAndSettle();
+      expect(service.endIds, [role]);
+    });
+
+    testWidgets(
+      '$role QR releases on background after 120 seconds without touch',
+      (tester) async {
+        final service = _RecordingQrPresentationService();
+        await tester.pumpWidget(_app(service: service, id: role));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 121));
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(_privateQr(), findsNothing);
+        expect(service.endIds, [role]);
+      },
+    );
+  }
+
   testWidgets('account role opts out of brightness while response opts in', (
     tester,
   ) async {

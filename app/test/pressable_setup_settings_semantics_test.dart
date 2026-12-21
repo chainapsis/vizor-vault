@@ -22,7 +22,7 @@ import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_outcome_screens.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -124,12 +124,8 @@ void main() {
       SetupBackupIntroductionScreen(onShowWords: _action, onBack: _action),
     ),
     (
-      'backup introduction biometric reminder',
-      SetupBackupIntroductionScreen(
-        onShowWords: _action,
-        onBack: _action,
-        showBiometricReminder: true,
-      ),
+      'backup introduction exposes its primary action without the retired reminder',
+      SetupBackupIntroductionScreen(onShowWords: _action, onBack: _action),
     ),
     ('backup exhausted', SetupBackupExhaustedScreen(onShowWords: _action)),
     (
@@ -382,6 +378,7 @@ void main() {
           initial: variant == 'read failure' ? null : settings,
           initialReadFailed: variant == 'read failure',
           onChanged: (_) {},
+          onOpenUnlockMethod: () async {},
         ),
       );
       await expectIndependentControls(
@@ -415,6 +412,21 @@ void main() {
       },
     );
   }
+
+  testWidgets('compact name editor clears the Save dock', (tester) async {
+    final rig = await _opened(tester);
+    await _mount(tester, WalletNamePage(controller: rig.app));
+    tester.view.physicalSize = const Size(360, 667);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(TextField)).bottom,
+      lessThan(tester.getRect(find.text('Save')).top),
+    );
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+  });
 
   for (final failedAvatar in [false, true]) {
     testWidgets(

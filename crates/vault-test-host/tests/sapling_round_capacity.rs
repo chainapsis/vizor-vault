@@ -1,4 +1,4 @@
-//! Genuine public producer coverage of the 96-signature preapproval boundary.
+//! Genuine public producer coverage of a 96-signature round with both Sapling scopes.
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
 use pczt::{
     Pczt,
@@ -12,13 +12,11 @@ use transparent::{
 };
 use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
-    signing_round_verification::prepare_round_zero, spend::SpendPolicy,
+    signing_round_verification::prepare_request, spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, RequestId, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -39,7 +37,7 @@ fn transparent_child(ufvk: &str, tag: u8) -> Pczt {
     let params = Network::TestNetwork;
     let full = UnifiedFullViewingKey::decode(&params, ufvk).unwrap();
     let public = full
-        .transparent()
+        .p2pkh()
         .unwrap()
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
         .unwrap();
@@ -150,24 +148,14 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         .collect();
     let compact_bytes: usize = children.iter().map(|c| c.pczt().len()).sum();
     assert!(
-        compact_bytes <= 64 * 1024,
+        compact_bytes <= vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES,
         "actual combined Compact bytes {compact_bytes}"
     );
-    let manifest = LogicalSigningManifest::new(
+
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x61; 32]),
         network,
         export.account_commitment,
-        children
-            .iter()
-            .enumerate()
-            .map(|(i, c)| LogicalManifestChild::new(i as u32, c.request_id, c.request_digest))
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, 3)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         children
             .into_iter()
             .enumerate()
@@ -179,13 +167,14 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         SigningRoundRequest::decode(&request.encode().unwrap()).unwrap(),
         request
     );
-    let limits = SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap();
+    use vault_protocol::signing_limits as policy;
+    let limits = SigningRoundLimits::for_signing_request().unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(SpendPolicy::provisional(network), request.clone(), limits)
+        .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
         .unwrap();
     assert_eq!(prepared.review().fee_zat(), 510_000);
     assert_eq!(prepared.review().total_leaving_zat(), 510_000);
-    let projections: Vec<_> = [400, 200, 100]
+    let projections: Vec<_> = [600, 200, 100]
         .into_iter()
         .map(|piece| (piece, prepared.response_projection(piece).unwrap()))
         .collect();
@@ -213,7 +202,11 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
             SaplingProofKeyScope::Internal
         ]
     );
-    for ((piece, projection), cap) in projections.into_iter().zip([32, 64, 128]) {
+    for ((piece, projection), cap) in
+        projections
+            .into_iter()
+            .zip([policy::ORDINARY_RESPONSE.frames, 128, 128])
+    {
         assert_eq!(
             projection.canonical_bytes(),
             completed.canonical_response().len()
@@ -223,7 +216,7 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         assert_eq!(projection.fragment_count(), encoder.fragment_count());
         assert!(encoder.fragment_count() <= cap);
     }
-    let verified = prepare_round_zero(&account, SpendPolicy::provisional(network), request, limits)
+    let verified = prepare_request(&account, SpendPolicy::provisional(network), request, limits)
         .unwrap()
         .verify_response(completed.canonical_response())
         .unwrap();

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -19,11 +20,11 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-budgets.py"))
 
 def response_progress(handle, unique, expected):
     return {"ok": True, "handle": handle, "status": "incomplete",
-            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+            "uniqueFragments": unique, "expectedFragments": expected}
 
 
 def event_progress(unique, expected):
-    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+    return {"uniqueFragments": unique, "expectedFragments": expected}
 
 
 def review_owner(case, handle, identifier, review):
@@ -31,12 +32,12 @@ def review_owner(case, handle, identifier, review):
     binding["handle"] = handle
     return {
         "case": case, "phase": "recovery", "handle": handle, "id": identifier,
-        "eventCount": 106, "phaseCounts": {"scanProgress": 103, "scanReady": 1, "review": 1, "revoked": 1},
-        "firstProgress": event_progress(1, 104), "lastProgress": event_progress(103, 104),
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
-        "error": None, "revoked": {}, "nativeCompletions": 104, "cameraEmissions": 104,
-        "firstResponse": response_progress(handle, 1, 104),
+        "eventCount": 107, "phaseCounts": {"scanProgress": 104, "scanReady": 1, "review": 1, "revoked": 1},
+        "firstProgress": event_progress(1, 105), "lastProgress": event_progress(104, 105),
+        "scanReady": {"handle": handle},
+        "review": {"review": copy.deepcopy(review), "binding": binding},
+        "error": None, "revoked": {"cause": "capture"}, "nativeCompletions": 105, "cameraEmissions": 105,
+        "firstResponse": response_progress(handle, 1, 105),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
         "terminalResponse": None, "terminal": True,
     }
@@ -70,8 +71,9 @@ def evidence(manifest, review):
                    review_owner(case[0], handles[index * 2 + 1], "b" * 64, review)]
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
                 "renderEvents": 1, "runtimeEvents": 0}
+    # The app reports the sum of the owners' event counts; never hardcode it here.
     deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-              "renderEvents": 0, "runtimeEvents": 1452}
+              "renderEvents": 0, "runtimeEvents": sum(owner["eventCount"] for owner in owners)}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     recovery_handles = handles[1::2]
@@ -97,12 +99,10 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-intake-budgets-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        shutil.copytree(ROOT / "fixtures/intake-budget-boundary", cls.fixture)
-        cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
-        cls.current = Path(cls.generated.name) / "current"
         subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
-                        "intake-budget-fixtures", cls.current], cwd=ROOT, check=True,
+                        "intake-budget-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
+        cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
@@ -112,19 +112,23 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
 
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
-        raw = (self.current / "manifest.json").read_bytes()
+        raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "c571704d5ea7c16615e859b72fa76c0b4205b7f78dfdb7b5ea78e00a112b5339")
+                         "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864")
         manifest = json.loads(raw)
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 2097152,
-            "decodedAsciiBytes": 4096, "ingestAttempts": 2048, "uniqueFragments": 512})
-        request = (self.current / "request.cbor").read_bytes()
+        self.assertEqual(manifest["recovery"]["sourceParts"], 105)
+        self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],
+                         ["IngestAttemptLimit", "CumulativeByteLimit", "UniqueFragmentLimit",
+                          "UrFragmentTooLarge(4097)"])
+        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
+            "decodedAsciiBytes": 4096, "ingestAttempts": 1024, "uniqueFragments": 512})
+        request = (self.fixture / "request.cbor").read_bytes()
         self.assertEqual((len(request), hashlib.sha256(request).hexdigest()),
                          (manifest["requestBytes"], manifest["requestSha256"]))
-        review = (self.current / "expected-review.json").read_bytes()
+        review = (self.fixture / "expected-review.json").read_bytes()
         self.assertEqual(hashlib.sha256(review).hexdigest(), manifest["expectedReviewSha256"])
         for record in [*manifest["failureCases"], manifest["recovery"]]:
-            frames = (self.current / record["frames"]).read_bytes()
+            frames = (self.fixture / record["frames"]).read_bytes()
             self.assertEqual(hashlib.sha256(frames).hexdigest(), record["framesSha256"])
 
     def test_adapter_uses_bounded_aggregates_outside_global_capture_arrays(self):
@@ -134,6 +138,49 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         self.assertIn("var lastResponse: [String: Any]?", source)
         self.assertIn("var terminalResponse: [String: Any]?", source)
         self.assertNotIn('"responses": responses', source[source.index("private final class IntakeBudgetContext"):source.index("static let keychain")])
+
+    def test_runtime_event_aggregate_is_the_owner_sum_the_app_reports(self):
+        value = evidence(self.manifest, self.review)
+        owner_sum = sum(owner["eventCount"] for owner in value["owners"])
+        self.assertEqual(LANE["expected_runtime_events"](), owner_sum)
+        self.assertEqual(value["deltas"]["runtimeEvents"], owner_sum)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
+
+    def test_runtime_event_aggregate_drift_is_rejected(self):
+        for delta in (-1, 1, 1452 - 2737):
+            value = evidence(self.manifest, self.review)
+            value["deltas"]["runtimeEvents"] += delta
+            value["totals"]["runtimeEvents"] += delta
+            with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected intake-budget custody or terminal counts"):
+                LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_revoked_causes_are_the_ones_the_app_emits_and_flutter_parses(self):
+        causes = LANE["ios_revocation_causes"]()
+        self.assertEqual(causes, {"capture", "other"})
+        dart = (ROOT / "app/lib/features/signing/native/signing_round_client.dart").read_text()
+        enum = re.search(r"enum SharedSpendRevocationCause \{([^}]*)\}", dart).group(1)
+        self.assertEqual(causes, set(re.findall(r"[a-z]\w*", enum)))
+        for cause in causes:
+            self.assertIn(f"'{cause}' => SharedSpendRevocationCause.", dart)
+
+    def test_every_emitted_revocation_cause_is_accepted(self):
+        for cause in sorted(LANE["ios_revocation_causes"]()):
+            value = evidence(self.manifest, self.review)
+            for owner in value["owners"][1::2]:
+                owner["revoked"] = {"cause": cause}
+            with self.subTest(cause=cause):
+                LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_revoked_shape_drift_is_rejected(self):
+        # iOS always sends exactly one known cause; Android's empty map is not an iOS shape.
+        for bad in ({}, None, "capture", {"cause": "unknown"}, {"cause": None},
+                    {"cause": 1}, {"cause": "capture", "extra": True}, {"reason": "capture"}):
+            for index in range(4):
+                value = evidence(self.manifest, self.review)
+                value["owners"][1::2][index]["revoked"] = bad
+                with self.subTest(revoked=bad, owner=index), self.assertRaises(RuntimeError):
+                    LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_native_resource_terminal_must_not_emit_after_owner_invalidation(self):
         value = evidence(self.manifest, self.review)

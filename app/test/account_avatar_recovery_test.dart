@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -52,6 +53,7 @@ const _views = <CaptureViewport>[
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  WalletSelectionController.observe('0100000000000000');
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -109,14 +111,6 @@ void main() {
               'name': 'Public fixture',
               'build': 'avatar',
               'supportedNetworkUpgrade': 'public upgrade',
-            };
-          }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': false,
-              'revision': 1,
-              'retryRequired': false,
             };
           }
           throw MissingPluginException(call.method);
@@ -181,7 +175,12 @@ void main() {
             boundaryKey: boundary,
             scenario: 'avatar-${error ?? 'none'}-$state',
             viewport: view,
-            primaryControls: const ['Save'],
+            primaryControls: [
+              app.accountAvatars.available ||
+                      app.accountAvatars.replacementRequired
+                  ? 'Save'
+                  : 'Try again',
+            ],
             devicePixelRatio: 3,
             evidence: {
               'source': _source,
@@ -195,6 +194,15 @@ void main() {
         await snapshot('opened');
         if (error == 'vault_busy') {
           expect(find.text(ScreenCopy.profileImageReadFailed), findsOneWidget);
+          expect(find.text('Save'), findsNothing);
+          expect(find.text('Try again'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.settingsNameSave),
+              matching: find.text('Try again'),
+            ),
+            findsOneWidget,
+          );
           final firstPicture = vaultControl(
             VaultSemanticIds.settingsProfileImageOption('01'),
           );
@@ -211,6 +219,8 @@ void main() {
           await t.pump();
           await t.pumpAndSettle();
           expect(app.accountAvatars.available, isTrue);
+          expect(find.text('Try again'), findsNothing);
+          expect(find.text('Save'), findsOneWidget);
         } else if (error != null) {
           expect(
             find.text(ScreenCopy.replaceUnavailableProfileMetadata),

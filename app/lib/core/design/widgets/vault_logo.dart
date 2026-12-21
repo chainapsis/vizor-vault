@@ -64,7 +64,7 @@ class VaultLogoMetal extends StatelessWidget {
 
   /// The mark's shape, ready for the shader (red: distance from the edge,
   /// green: the shape).
-  static const String texture = 'assets/brand/vault_mark_metal.png';
+  static const String texture = 'assets/brand/vault_mark_metal.webp';
 
   @override
   Widget build(BuildContext context) =>
@@ -207,7 +207,7 @@ class WalletAppIcon extends StatelessWidget {
           ),
         ),
         child: Image.asset(
-          'assets/brand/vizor_wallet_helmet.png',
+          'assets/brand/vizor_wallet_helmet.webp',
           width: points,
           height: points,
           filterQuality: FilterQuality.medium,
@@ -252,7 +252,7 @@ class SymbolTile extends StatelessWidget {
 /// The Vizor shield: the family's mark, the helmet on its crimson shield.
 /// A signature at the foot of Welcome, saying whose app this is.
 ///
-/// A picture, not drawn (`assets/brand/vizor_shield.png`, 240 px, from the
+/// A picture, not drawn (`assets/brand/vizor_shield.webp`, 240 px, from the
 /// designer's `vizor-shield.png`), so keep it at or under 80pt.
 class VizorShield extends StatelessWidget {
   const VizorShield({super.key, this.size = LogoSize.m});
@@ -264,7 +264,7 @@ class VizorShield extends StatelessWidget {
     final points = size.points;
     // The logo above it already names the app; this adds no words.
     return Image.asset(
-      'assets/brand/vizor_shield.png',
+      'assets/brand/vizor_shield.webp',
       width: points,
       height: points,
       filterQuality: FilterQuality.medium,
@@ -281,6 +281,12 @@ abstract final class _AppIcon {
 /// The mark's outline, for whatever draws it: the logo, the app icon, and
 /// the tool that bakes the liquid metal texture.
 abstract final class VaultMark {
+  static Widget solid({required LogoSize size, required Color color}) =>
+      CustomPaint(
+        size: Size.square(size.points),
+        painter: _MarkPainter(color: color, gradient: false),
+      );
+
   /// The side of the square the mark is drawn in.
   static const double box = 90;
 

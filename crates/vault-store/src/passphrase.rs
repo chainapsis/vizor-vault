@@ -1,8 +1,8 @@
 //! Bounded native ownership for one standard BIP39 passphrase context.
 
-use std::{borrow::Cow, str};
+use std::str;
 
-use bip39::Mnemonic;
+use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 use crate::native_vault::VaultError;
@@ -26,14 +26,14 @@ impl NativePassphrase {
         }
         let raw_utf8 =
             str::from_utf8(raw.as_slice()).map_err(|_| VaultError::InvalidPassphraseEncoding)?;
-        let mut normalized = Cow::Borrowed(raw_utf8);
-        Mnemonic::normalize_utf8_cow(&mut normalized);
-        let normalized = match normalized {
-            Cow::Borrowed(value) => Zeroizing::new(value.to_owned()),
-            Cow::Owned(value) => Zeroizing::new(value),
-        };
-        if normalized.len() > MAX_NORMALIZED_PASSPHRASE_BYTES {
-            return Err(VaultError::PassphraseLimit);
+        // Fill one bounded allocation. A growing String would free earlier
+        // partial copies of the passphrase without erasing them.
+        let mut normalized = Zeroizing::new(String::with_capacity(MAX_NORMALIZED_PASSPHRASE_BYTES));
+        for character in raw_utf8.nfkd() {
+            if normalized.len() + character.len_utf8() > MAX_NORMALIZED_PASSPHRASE_BYTES {
+                return Err(VaultError::PassphraseLimit);
+            }
+            normalized.push(character);
         }
         Ok(Self { normalized })
     }
@@ -96,5 +96,43 @@ mod tests {
         assert!(!spaced.equivalent(&composed));
         assert!(!uppercase.equivalent(&composed));
         assert_eq!(spaced.normalized(), " Cafe\u{301} ");
+    }
+
+    #[test]
+    fn normalization_matches_bip39_byte_for_byte() {
+        let exact = format!("{}a", "\u{fdfa}".repeat(31));
+        let inputs = [
+            "",
+            "plain ascii passphrase",
+            " Café ",
+            "Cafe\u{301}",
+            "한글 비밀 문구",
+            "\u{1112}\u{1161}\u{11ab}",
+            "ㅎㅏㄴ",
+            "Ａｂｃ①ﬁ",
+            "\u{212b}ngström",
+            "a\u{301}\u{316}",
+            "열쇠🔑 키",
+            exact.as_str(),
+        ];
+        for input in inputs {
+            let mut expected = std::borrow::Cow::Borrowed(input);
+            bip39::Mnemonic::normalize_utf8_cow(&mut expected);
+            let actual = NativePassphrase::from_utf8(owned(input.as_bytes())).unwrap();
+            assert_eq!(actual.normalized(), expected.as_ref(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn normalization_never_reallocates_its_owner() {
+        let korean = "한글 비밀 문구".repeat(4);
+        let exact = format!("{}a", "\u{fdfa}".repeat(31));
+        for input in [korean.as_str(), exact.as_str(), "Café", "ascii"] {
+            let accepted = NativePassphrase::from_utf8(owned(input.as_bytes())).unwrap();
+            assert_eq!(
+                accepted.normalized.capacity(),
+                MAX_NORMALIZED_PASSPHRASE_BYTES
+            );
+        }
     }
 }

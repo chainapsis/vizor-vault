@@ -78,7 +78,7 @@ class GroupCard extends StatelessWidget {
 
 enum CheckState { ok, warn, pending, idle }
 
-/// Round status glyph: a check, an alert, or a spinner while checking.
+/// Round status glyph: a check, an alert, or a still clock while checking.
 class StatusGlyph extends StatelessWidget {
   const StatusGlyph(
     this.state, {
@@ -112,14 +112,7 @@ class StatusGlyph extends StatelessWidget {
         key: const ValueKey('pending'),
         width: size,
         height: size,
-        child: Padding(
-          padding: EdgeInsets.all(size * 0.18),
-          child: CircularProgressIndicator(
-            value: VaultMotion.reduced(context) ? 0.25 : null,
-            strokeWidth: 2,
-            color: c.inkTertiary,
-          ),
-        ),
+        child: Icon(VaultIcons.timer, size: size, color: c.inkTertiary),
       ),
       CheckState.idle => Container(
         key: const ValueKey('idle'),
@@ -161,12 +154,19 @@ class StatusRow extends StatelessWidget {
     required this.state,
     this.value,
     this.currentUi = false,
+    this.reservePendingValue = false,
   });
 
   final String label;
   final CheckState state;
   final String? value;
   final bool currentUi;
+  final bool reservePendingValue;
+
+  String? get _value => state == CheckState.pending ? 'Checking…' : value;
+
+  Widget _glyph({bool currentUi = false}) =>
+      StatusGlyph(state, currentUi: currentUi);
 
   @override
   Widget build(BuildContext context) {
@@ -212,25 +212,34 @@ class StatusRow extends StatelessWidget {
             return widest;
           }
 
-          final valueWidth = value == null
+          final pendingWidth = reservePendingValue
+              ? textWidth(
+                  'Checking…',
+                  valueStyle,
+                ).clamp(0.0, constraints.maxWidth * .46)
+              : 0.0;
+          final actualWidth = _value == null
               ? 0.0
               : textWidth(
-                  value!,
+                  _value!,
                   valueStyle,
                 ).clamp(0.0, constraints.maxWidth * .46);
+          final valueWidth = actualWidth < pendingWidth
+              ? pendingWidth
+              : actualWidth;
           final stacked =
-              value != null &&
-              (widestWord(value!, valueStyle) > valueWidth ||
+              _value != null &&
+              (widestWord(_value!, valueStyle) > valueWidth ||
                   widestWord(label, labelStyle) >
                       constraints.maxWidth - 26 - 14 - 12 - valueWidth);
           final labelText = BalancedText(label, style: labelStyle);
-          final valueText = value == null
+          final valueText = _value == null
               ? null
               : Swap(
                   alignment: Alignment.centerRight,
                   child: Text(
-                    value!,
-                    key: ValueKey(value),
+                    _value!,
+                    key: ValueKey(_value),
                     textAlign: TextAlign.end,
                     style: valueStyle,
                   ),
@@ -241,7 +250,7 @@ class StatusRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    StatusGlyph(state),
+                    _glyph(),
                     const SizedBox(width: 14),
                     Expanded(child: labelText),
                   ],
@@ -253,13 +262,14 @@ class StatusRow extends StatelessWidget {
           }
           return Row(
             children: [
-              StatusGlyph(state),
+              _glyph(),
               const SizedBox(width: 14),
               Expanded(child: labelText),
-              if (value != null) ...[
+              if (_value != null) ...[
                 const SizedBox(width: 12),
                 ConstrainedBox(
                   constraints: BoxConstraints(
+                    minWidth: pendingWidth,
                     maxWidth: constraints.maxWidth * .46,
                   ),
                   child: valueText,
@@ -285,12 +295,12 @@ class StatusRow extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            StatusGlyph(state, currentUi: true),
+            _glyph(currentUi: true),
             const SizedBox(width: 14),
             Expanded(
               child: Text(label, style: t.body.copyWith(color: c.ink)),
             ),
-            if (value != null) ...[
+            if (_value != null) ...[
               const SizedBox(width: 12),
               ConstrainedBox(
                 constraints: BoxConstraints(
@@ -299,8 +309,8 @@ class StatusRow extends StatelessWidget {
                 child: Swap(
                   alignment: Alignment.centerRight,
                   child: Text(
-                    value!,
-                    key: ValueKey(value),
+                    _value!,
+                    key: ValueKey(_value),
                     textAlign: TextAlign.end,
                     style: t.callout.copyWith(
                       color: valueColor,
@@ -353,46 +363,36 @@ class ConfirmRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
-            VaultCheckbox(checked: checked),
+            AnimatedContainer(
+              key: const ValueKey('confirm-checkbox'),
+              duration: VaultMotion.quick,
+              curve: VaultMotion.easeOut,
+              width: 26,
+              height: 26,
+              decoration: ShapeDecoration(
+                color: checked ? c.ink : c.surface,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(
+                    color: checked ? c.ink : c.inkTertiary,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: checked ? 1 : 0),
+                duration: VaultMotion.base,
+                curve: VaultMotion.easeOut,
+                builder: (context, progress, _) => CustomPaint(
+                  painter: _TickPainter(progress: progress, color: c.canvas),
+                ),
+              ),
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Rounded-square checkbox whose tick draws itself in.
-class VaultCheckbox extends StatelessWidget {
-  const VaultCheckbox({super.key, required this.checked, this.size = 26});
-
-  final bool checked;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return AnimatedContainer(
-      duration: VaultMotion.quick,
-      curve: VaultMotion.easeOut,
-      width: size,
-      height: size,
-      decoration: ShapeDecoration(
-        color: checked ? c.ink : c.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: checked ? c.ink : c.inkTertiary, width: 1.5),
-        ),
-      ),
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: checked ? 1 : 0),
-        duration: VaultMotion.base,
-        curve: VaultMotion.easeOut,
-        builder: (context, progress, _) => CustomPaint(
-          painter: _TickPainter(progress: progress, color: c.canvas),
         ),
       ),
     );

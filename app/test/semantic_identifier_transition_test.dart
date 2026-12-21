@@ -1,11 +1,12 @@
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/copy/shell_copy.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_identified_semantics.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -42,7 +43,7 @@ void main() {
         );
         final confirmationNode = tester.getSemantics(confirmationFinder);
         final confirmationAction = tester.getSemantics(
-          find.bySemanticsLabel(ScreenCopy.offlineAcknowledgement),
+          find.bySemanticsLabel('My phone is offline'),
         );
         expect(confirmationNode.id, isNot(checkNode.id));
         expect(
@@ -60,9 +61,7 @@ void main() {
           isTrue,
         );
 
-        await tester.tap(
-          find.bySemanticsLabel(ScreenCopy.offlineAcknowledgement),
-        );
+        await tester.tap(find.bySemanticsLabel('My phone is offline'));
         await tester.pump();
 
         final createFinder = find.bySemanticsIdentifier(
@@ -70,7 +69,7 @@ void main() {
         );
         final createNode = tester.getSemantics(createFinder);
         final createAction = tester.getSemantics(
-          find.bySemanticsLabel(ShellCopy.createWallet),
+          find.bySemanticsLabel('Create wallet'),
         );
         expect(createNode.id, isNot(confirmationNode.id));
         expect(
@@ -93,7 +92,7 @@ void main() {
           Tristate.isTrue,
         );
 
-        await tester.tap(find.bySemanticsLabel(ShellCopy.createWallet));
+        await tester.tap(find.bySemanticsLabel('Create wallet'));
         await tester.pump();
 
         expect(find.text('Actions 3'), findsOneWidget);
@@ -220,16 +219,17 @@ class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    theme: buildAppTheme(Brightness.light),
     home: Scaffold(
       body: Column(
         children: [
           VaultButton(
             label: switch (step) {
               0 => ScreenCopy.continueAction,
-              1 => ScreenCopy.offlineAcknowledgement,
-              _ => ShellCopy.createWallet,
+              1 => 'My phone is offline',
+              _ => 'Create wallet',
             },
-            semanticsIdentifier: switch (step) {
+            identifier: switch (step) {
               0 => VaultSemanticIds.setupCheckProtection,
               1 => VaultSemanticIds.setupConfirmOffline,
               _ => VaultSemanticIds.setupCreate,

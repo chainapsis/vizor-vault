@@ -95,7 +95,14 @@ def main():
     parser.add_argument('--derived-data', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--created-quiz', action='store_true')
+    parser.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
+    lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+    with lock("ios", args.destination.removeprefix("platform=iOS Simulator,id="), "removal-ios"):
+        run(args)
+
+
+def run(args):
     selector = CREATED_QUIZ_SELECTOR if args.created_quiz else SELECTOR
     simulator, resources_sha = IOS['parse_destination'](args.destination, args.resource_manifest, args.resource_owner)
     source = IOS['source_identity']()
@@ -107,8 +114,16 @@ def main():
             result = subprocess.run([str(a) for a in command], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         if result.returncode:
             raise RuntimeError(name + ' failed; first result preserved')
-    execute('compile', IOS['build_command'](args.destination, args.derived_data))
+    if not args.prebuilt:
+        execute('compile', IOS['build_command'](args.destination, args.derived_data))
     built = IOS['resolve_build'](args.derived_data)
+    if args.prebuilt:
+        receipt = IOS["strict_json"](args.prebuilt / "build-receipt.json")
+        build = receipt["build"]
+        if (receipt["source"] != source or build["source"] != source or build["exitCode"] != 0
+                or not IOS["prebuilt_command_matches"](build["command"], args.destination, args.derived_data.absolute())
+                or any(built[key] != build[key] for key in ("appSha256", "testArtifactSha256", "xctestrunSha256"))):
+            raise RuntimeError("Stale last-removal products")
     IOS['verify_adhoc_signatures'](built, args.output / 'signatures')
     manifest = next((args.derived_data / 'Build/Products').glob('*.xctestrun'))
     run_id = secrets.token_hex(32)

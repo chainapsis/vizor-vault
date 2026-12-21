@@ -1,3 +1,4 @@
+use crate::current_account;
 use crate::spend::validate_fixture_member;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -9,17 +10,14 @@ use vault_core::{
     AccountContext, NetworkId,
     spend::{ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
 };
-use vault_protocol::{
-    Message, PoolId, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
-};
+use vault_protocol::{Message, PoolId, UrMessageType, logical_manifest::LogicalOperationId};
+
+#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
+pub(crate) mod retained_round_facts;
 
 pub(crate) struct LoadedFixture {
     pub(crate) validated: Vec<ValidatedSpend>,
-    pub(crate) manifest: LogicalSigningManifest,
+    pub(crate) operation_id: LogicalOperationId,
     pub(crate) requests: Vec<vault_protocol::SigningRequest>,
 }
 fn pool_id(pool: ReviewPool) -> PoolId {
@@ -28,6 +26,7 @@ fn pool_id(pool: ReviewPool) -> PoolId {
         ReviewPool::Orchard => PoolId::Orchard,
         ReviewPool::Ironwood => PoolId::Ironwood,
         ReviewPool::Sapling => PoolId::Sapling,
+        ReviewPool::QuantumSafe => PoolId::QuantumSafe,
     }
 }
 fn fixture_root() -> PathBuf {
@@ -53,7 +52,9 @@ fn pool_key(pool: PoolId) -> u8 {
     pool as u8
 }
 
-pub(crate) fn derive_edges(validated: &[&ValidatedSpend]) -> Vec<LogicalManifestEdge> {
+pub(crate) fn derive_edges(
+    validated: &[&ValidatedSpend],
+) -> Vec<(u32, PoolId, u32, u32, PoolId, u32)> {
     let mut edges = Vec::new();
     for (child_ordinal, child) in validated.iter().enumerate() {
         for input in child.verified_facts().shielded_inputs() {
@@ -63,7 +64,7 @@ pub(crate) fn derive_edges(validated: &[&ValidatedSpend]) -> Vec<LogicalManifest
                     if pool_id(output.pool()) == input_pool
                         && output.note_commitment() == input.note_commitment()
                     {
-                        edges.push(LogicalManifestEdge::new(
+                        edges.push((
                             parent_ordinal as u32,
                             input_pool,
                             output.action_index(),
@@ -81,7 +82,7 @@ pub(crate) fn derive_edges(validated: &[&ValidatedSpend]) -> Vec<LogicalManifest
                     if parent.verified_facts().effect_hash() == &input.prevout_txid
                         && output.action_index == input.prevout_index
                     {
-                        edges.push(LogicalManifestEdge::new(
+                        edges.push((
                             parent_ordinal as u32,
                             PoolId::Transparent,
                             output.action_index,
@@ -96,12 +97,12 @@ pub(crate) fn derive_edges(validated: &[&ValidatedSpend]) -> Vec<LogicalManifest
     }
     edges.sort_by_key(|edge| {
         (
-            edge.parent_ordinal(),
-            pool_key(edge.parent_pool()),
-            edge.parent_output_index(),
-            edge.child_ordinal(),
-            pool_key(edge.child_pool()),
-            edge.child_input_index(),
+            edge.0,
+            pool_key(edge.1),
+            edge.2,
+            edge.3,
+            pool_key(edge.4),
+            edge.5,
         )
     });
     edges
@@ -137,9 +138,11 @@ pub(crate) fn load_fixture(
     assert_eq!(fixture["source"], index["source"]);
 
     let account_bytes = read_verified(&root, &fixture["account_export"]);
-    let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
-    else {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &current_account::encoded(&account_bytes),
+    )
+    .unwrap() else {
         panic!("account export");
     };
     assert!(AccountContext::from_account_export(&export).is_ok());
@@ -157,8 +160,8 @@ pub(crate) fn load_fixture(
         let compact = read_verified(&root, &node["compact"]);
         let _original = read_verified(&root, &node["original"]);
         let _resolved = read_verified(&root, &node["resolved"]);
-        let round =
-            vault_protocol::signing_round::SigningRoundRequest::decode(&request_bytes).unwrap();
+        // Retain the pinned public PCZT facts, not the retired authority envelope.
+        let round = retained_round_facts::request(&request_bytes, [0x71; 32]);
         assert_eq!(round.children().len(), 1);
         let frozen_request = round.children()[0].request();
         assert_eq!(frozen_request.pczt(), compact);
@@ -182,32 +185,11 @@ pub(crate) fn load_fixture(
         requests.push(request);
     }
 
-    let children = validated
-        .iter()
-        .enumerate()
-        .map(|(ordinal, item)| {
-            LogicalManifestChild::new(ordinal as u32, *item.request_id(), *item.request_digest())
-        })
-        .collect();
-    let rounds = (0..expected_nodes)
-        .map(|ordinal| {
-            LogicalManifestRound::new(ordinal as u32, ordinal as u32, ordinal as u32 + 1)
-        })
-        .collect();
     let edges = derive_edges(&validated.iter().collect::<Vec<_>>());
     assert_eq!(edges.len(), expected_edges);
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(Sha256::digest(&manifest_bytes).into()),
-        NetworkId::Testnet,
-        account.account_commitment(),
-        children,
-        rounds,
-        edges,
-    )
-    .unwrap();
     LoadedFixture {
         validated,
-        manifest,
+        operation_id: LogicalOperationId::new(Sha256::digest(&manifest_bytes).into()),
         requests,
     }
 }
@@ -219,18 +201,10 @@ pub(crate) use crate::transparent_inputs::with_public_fixture_internal_change_ou
 pub(crate) fn different_round_request(
     request: &vault_protocol::signing_round::SigningRoundRequest,
 ) -> vault_protocol::signing_round::SigningRoundRequest {
-    let manifest = request.manifest().unwrap();
-    let changed = LogicalSigningManifest::new(
+    vault_protocol::signing_round::SigningRoundRequest::new(
         LogicalOperationId::new([0x97; 32]),
-        manifest.network(),
-        manifest.account_commitment(),
-        manifest.children().to_vec(),
-        manifest.rounds().to_vec(),
-        manifest.edges().to_vec(),
-    )
-    .unwrap();
-    vault_protocol::signing_round::SigningRoundRequest::round_zero(
-        changed,
+        request.network(),
+        request.account_commitment(),
         request.children().to_vec(),
     )
     .unwrap()

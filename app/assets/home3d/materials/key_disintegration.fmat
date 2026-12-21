@@ -1,0 +1,37 @@
+material {
+  name: "VaultKeyDisintegration",
+  shading_model: lit,
+  blending: opaque,
+  alpha_to_coverage: true,
+  parameters: [
+    { type: vec4, name: base_color, default: [0.8, 0.8, 0.8, 1] },
+    { type: float, name: metallic, default: 1 },
+    { type: float, name: roughness, default: 0.15 },
+    { type: float, name: progress, default: 0 },
+    { type: float, name: minimum_y, default: -0.753197 },
+    { type: float, name: collar_y, default: 0.017221 },
+    { type: mat4, name: key_to_local },
+  ],
+}
+
+fragment {
+  highp float GrainNoise(highp vec3 cell) {
+    return fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  }
+
+  void Surface(inout MaterialInputs material) {
+    highp vec3 point = (material_params.key_to_local * vec4(GetWorldPosition(), 1.0)).xyz;
+    highp float height = clamp((point.y - material_params.minimum_y) /
+        (material_params.collar_y - material_params.minimum_y), 0.0, 1.0);
+    highp float threshold = height * 0.72 + GrainNoise(floor(point * 160.0)) * 0.28;
+    float coverage = material_params.progress <= 0.0 ? 1.0 :
+        (material_params.progress >= 1.0 ? 0.0 : step(material_params.progress, threshold));
+    // Binary coverage cuts color, depth and shadow together. Every surviving
+    // sample retains the original metal finish and the scene's PBR lighting.
+    material.base_color = vec4(material_params.base_color.rgb, coverage);
+    material.normal = GetWorldNormal();
+    material.metallic = material_params.metallic;
+    material.roughness = material_params.roughness;
+    PrepareMaterial(material);
+  }
+}

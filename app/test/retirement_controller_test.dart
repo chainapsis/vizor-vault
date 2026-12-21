@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
+
 import 'support/setup_test_steps.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
@@ -16,9 +18,17 @@ import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+import 'package:flutter/services.dart';
+import 'package:vizor_vault/core/native/credential_operation_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+
+import 'support/credential_operation_actor.dart';
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -75,29 +85,40 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
 
 class RetirementRig {
   RetirementRig({
-    QrAutoCloseClient? qrAutoCloseService,
     CustodyObservationNative? native,
     RecoveryClient? recoveryClient,
+    ExperimentalSettingClient? oneTimeAddressVerificationService,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
-  }) {
+    Future<bool> Function()? prepareExplicitLock,
+    MemoryVaultService? vaultService,
+    RetirementClient? retirementService,
+  }) : vault =
+           vaultService ??
+           MemoryVaultService(
+             state: VaultState.locked,
+             profile: 'android-strongbox',
+           ) {
     signer = VaultController(native ?? CustodyObservationNative());
     request.installChannel();
     app = AppController(
       signer,
       connections: connections,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       vaultService: vault,
-      qrAutoCloseService: qrAutoCloseService,
+
       waitForHiddenFrame: waitForHiddenFrame,
+      prepareExplicitLock: prepareExplicitLock,
       recoveryService: recoveryClient ?? recovery,
+      oneTimeAddressVerificationService: oneTimeAddressVerificationService,
       phraseService: phrase,
       accountService: account,
-      retirementService: retirement,
+      retirementService:
+          retirementService ?? (retirement..sessions = vault.sessions),
       networkService: RemovalNetworkService(),
-      walletSelectionEvents: walletSelections,
+
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -105,12 +126,9 @@ class RetirementRig {
     );
   }
   late final VaultController signer;
-  final vault = MemoryVaultService(
-    state: VaultState.locked,
-    profile: 'android-strongbox',
-  );
+  final MemoryVaultService vault;
   final retirement = RecordingRetirementService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   final passphrase = PassphraseFake();
   final names = EditorStore()
     ..stored = AccountDisplayName.fromLocalInput('Main');
@@ -148,6 +166,23 @@ class RetirementRig {
     await address.privacy.close();
     await request.dispose();
     await walletSelections.close();
+  }
+}
+
+class _ThrowingCredentialRunner implements CredentialOperationRunner {
+  _ThrowingCredentialRunner(this.code);
+  final CredentialFailureCode code;
+  @override
+  Future<void> revoke(String operation) async {}
+  @override
+  Future<CredentialResult> run(
+    String operation,
+    CredentialFlow flow,
+    Future<CredentialStep> Function() start,
+  ) async {
+    final step = await start();
+    if (step is NeedCredential) step.token.dispose();
+    throw CredentialFailure(code);
   }
 }
 
@@ -279,6 +314,219 @@ void main() {
     );
   }
 
+  for (final (code, blocked) in [
+    for (final code in ['vault_busy', 'vault_inactive', 'retirement_refused'])
+      for (final blocked in [false, true]) (code, blocked),
+  ]) {
+    test(
+      '$code removal launch with no native attempt can close blocked=$blocked',
+      () async {
+        if (blocked) await rig.fault();
+        final origin = rig.app.stage;
+        final fault = rig.app.custodyFault;
+        final reads = rig.vault.inspections;
+        rig.retirement.onLaunch = (_) => Future.error(NativeFailure(code));
+        rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+        expect(rig.app.retirementBusy, isFalse);
+        expect(rig.vault.inspections, reads);
+        expect(rig.retirement.cancellations, rig.retirement.launches);
+
+        await rig.app.closeRetirement();
+        expect(rig.app.stage, origin);
+        expect(rig.app.custodyFault, same(fault));
+        expect(rig.app.canCheckRetirement, isFalse);
+        expect(rig.app.stage, isNot(AppStage.walletRemoved));
+      },
+    );
+  }
+
+  test(
+    'plain unavailable launch with absent query keeps removal unconfirmed',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_unavailable'));
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      expect(rig.app.canCheckRetirement, isTrue);
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+    },
+  );
+
+  final unconfirmedCases =
+      <
+        (
+          String,
+          (CredentialOperationRunner, Future<void> Function()) Function(),
+        )
+      >[
+        (
+          'completed removal rejected by route accept() = false',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) =>
+                  CredentialContext(flow, accept: (_) => false),
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
+          },
+        ),
+        (
+          'completed removal with accept() throwing',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) => CredentialContext(
+                flow,
+                accept: (_) => throw StateError('synthetic context failure'),
+              ),
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
+          },
+        ),
+        for (final code in [
+          CredentialFailureCode.staleOperation,
+          CredentialFailureCode.invalidRequest,
+          CredentialFailureCode.transport,
+        ])
+          (
+            'real credential runner ${code.name}',
+            () => (_ThrowingCredentialRunner(code), () async {}),
+          ),
+      ];
+  for (final (name, build) in unconfirmedCases) {
+    test('$name with native absent query stays unconfirmed', () async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      final (runner, cleanup) = build();
+      addTearDown(cleanup);
+      String? launchedId, cancelledId;
+      await rig.dispose();
+      rig = RetirementRig(
+        retirementService: PlatformRetirementClient(
+          credentialOperations: runner,
+        ),
+      );
+      await rig.app.refreshInventory();
+      mockCredentialMethods(messenger, channel, (call) async {
+        final arguments = call.arguments as Map;
+        final id = arguments['id'];
+        if (call.method == 'launchVaultRetirement') {
+          launchedId = id as String;
+          return {'version': 1, 'id': id, 'status': 'removed'};
+        }
+        if (call.method == 'cancelVaultRetirement') {
+          cancelledId = id as String;
+          return {'version': 1, 'id': id, 'status': 'absent'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(rig.app.retirementBusy, isFalse);
+      expect(launchedId, isNotNull);
+      expect(cancelledId, launchedId);
+      // Keep the attempted Close path unconfirmed as well.
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(cancelledId, launchedId);
+    });
+  }
+
+  test(
+    'native refused launch status with absent query closes as cancelled',
+    () async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      await rig.dispose();
+      rig = RetirementRig(
+        retirementService: PlatformRetirementClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ),
+      );
+      await rig.app.refreshInventory();
+      final origin = rig.app.stage;
+      mockCredentialMethods(messenger, channel, (call) async {
+        final arguments = call.arguments as Map;
+        final id = arguments['id'];
+        if (call.method == 'launchVaultRetirement') {
+          return {'version': 1, 'id': id, 'status': 'refused'};
+        }
+        if (call.method == 'cancelVaultRetirement') {
+          return {'version': 1, 'id': id, 'status': 'absent'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      expect(rig.app.canCheckRetirement, isFalse);
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, origin);
+    },
+  );
+
+  test(
+    'Close consumes a later absent query after a refused launch query failed',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_busy'));
+      rig.retirement.onCancel = (_) =>
+          Future.error(const NativeFailure('vault_busy'));
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.canCheckRetirement, isFalse);
+    },
+  );
+
+  test(
+    'Close keeps an absent query unconfirmed after an unknown launch failure',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('invalid_retirement_response'));
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+    },
+  );
+
   test(
     'fullscreen native modal pause is not actual background retirement',
     () async {
@@ -372,8 +620,6 @@ void main() {
     final selectedEntry = Completer<VaultEntryResult>();
     rig.vault.onEntry = () => selectedEntry.future;
     rig.walletSelections.retire(1);
-    // Actual background retires the selected base wallet too.
-    rig.passphrase.selected = WalletContextKind.base;
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     expect(rig.vault.inspections, reads);
@@ -381,6 +627,10 @@ void main() {
     expect(rig.app.accountAvatars.allowed, isFalse);
 
     launch.complete(RetirementStatus.cancelled);
+    await settle();
+    // Keep the cancellation result visible before the approved re-entry.
+    expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+    final leaving = rig.app.closeRetirement();
     await settle();
     expect(rig.vault.inspections, reads + 1);
     expect(rig.vault.authenticatedInspections, entries + 1);
@@ -396,6 +646,7 @@ void main() {
         }),
       ),
     );
+    await leaving;
     await pending;
     expect(rig.vault.inspections, reads + 1);
     expect(rig.vault.authenticatedInspections, entries + 1);
@@ -423,6 +674,9 @@ void main() {
 
         receipt.complete(RetirementStatus.cancelled);
         await pending;
+        // Cancellation is shown before Keep performs the original inventory check.
+        expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+        await rig.app.closeRetirement();
         expect(rig.vault.inspections, reads + 1);
         expect(rig.vault.authenticatedInspections, entries);
         expect(rig.app.stage, AppStage.storageBlocked);
@@ -447,6 +701,9 @@ void main() {
 
       receipt.complete(RetirementStatus.cancelled);
       await pending;
+      // Keep exits the cancellation result before rechecking native context.
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      await rig.app.closeRetirement();
       expect(rig.vault.inspections, reads + 1);
       expect(rig.app.hasViewingContext, isFalse);
       expect(rig.app.homeAccessUnavailable, isTrue);
@@ -564,7 +821,9 @@ void main() {
       await pending;
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
-      expect(rig.app.hasViewingContext, isFalse);
+      // A later admitted snapshot may still describe a Rust context; the
+      // contradictory receipt cannot reopen private UI or change that fact.
+      expect(rig.app.canManageWallet, isFalse);
     },
   );
 
@@ -616,6 +875,37 @@ void main() {
       expect(rig.app.accountNameAvailable, isTrue);
     },
   );
+
+  test('a late cancellation cannot settle a new removal attempt', () async {
+    final first = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => first.future;
+    rig.app.openRetirement();
+    final original = rig.app.launchRetirement();
+    await rig.app.closeRetirement();
+    await original;
+    final firstId = rig.retirement.launches.single;
+    expect(rig.retirement.cancellations, [firstId]);
+
+    final second = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => second.future;
+    rig.app.openRetirement();
+    final current = rig.app.launchRetirement();
+    expect(rig.retirement.launches, hasLength(2));
+    expect(rig.retirement.launches.last, isNot(firstId));
+
+    first.complete(RetirementStatus.cancelled);
+    await settle();
+    expect(rig.app.stage, AppStage.retirement);
+    expect(rig.app.retirementBusy, isTrue);
+    expect(rig.app.retirementMessage, isNull);
+    expect(rig.app.launchRetirement(), same(current));
+
+    second.complete(RetirementStatus.cancelled);
+    await current;
+    expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+    expect(rig.app.retirementBusy, isFalse);
+    expect(rig.retirement.cancellations, [firstId]);
+  });
 
   test('duplicate close joins one exact cancel before navigation', () async {
     final launch = Completer<RetirementStatus>(),

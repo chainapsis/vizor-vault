@@ -172,6 +172,8 @@ final class ConnectionObservation {
   /// Active settings and paths that can hold a new Home operation.
   Set<ConnectionWarningCause> get homeBlockingCauses => switch (support) {
     ConnectionSupport.observed => {
+      if (airplaneMode == ConnectionSetting.off)
+        ConnectionWarningCause.airplaneModeOff,
       if (wifi == ConnectionSetting.on) ConnectionWarningCause.wifiOn,
       if (bluetooth == ConnectionSetting.on) ConnectionWarningCause.bluetoothOn,
       if (locationServices == ConnectionSetting.on)

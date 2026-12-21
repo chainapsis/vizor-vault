@@ -17,7 +17,16 @@ use vault_core::{
     transparent_inputs::ReviewedTransparentInput, transparent_inputs::TransparentInputScope,
 };
 
-const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
+mod presentation;
+use presentation::{MemberAmounts, Presentation, member_amounts, presentation};
+
+const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
+
+// These are review envelope purposes. PQ input/output kinds are separate.
+pub(crate) const PAYMENT_PURPOSE: &str = "payment";
+pub(crate) const VOTING_PURPOSE: &str = "voting_delegation";
+
+const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(super) enum RoundProjectionTestFault {
@@ -36,12 +45,42 @@ pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
     ROUND_PROJECTION_TEST_FAULT.set(Some(fault));
 }
 
+// Mutate only the real serializer's output, immediately before its strict
+// read-back. This hook cannot replace request validation or return a review.
+#[cfg(test)]
+type RoundProjectionMutation = Box<dyn FnOnce(&mut Value)>;
+
+#[cfg(test)]
+thread_local! {
+    static ROUND_PROJECTION_MUTATION: std::cell::RefCell<Option<RoundProjectionMutation>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn mutate_next_round_projection(mutation: RoundProjectionMutation) {
+    ROUND_PROJECTION_MUTATION.with_borrow_mut(|slot| {
+        assert!(slot.is_none(), "unconsumed projection mutation");
+        *slot = Some(mutation);
+    });
+}
+
+#[cfg(test)]
+fn mutate_round_projection_for_test(mut bytes: Zeroizing<Vec<u8>>) -> Zeroizing<Vec<u8>> {
+    if let Some(mutation) = ROUND_PROJECTION_MUTATION.with_borrow_mut(Option::take) {
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        mutation(&mut value);
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    bytes
+}
+
 fn pool(value: ReviewPool) -> &'static str {
     match value {
         ReviewPool::Transparent => "transparent",
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -57,6 +96,7 @@ fn output_role(value: OutputRole) -> &'static str {
         OutputRole::ExternalPayment => "external_payment",
         OutputRole::OwnedExternalPayment => "owned_external_payment",
         OutputRole::OwnedInternal => "owned_internal",
+        OutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -66,6 +106,7 @@ fn address_kind(value: AddressKind) -> &'static str {
         AddressKind::Sapling => "sapling",
         AddressKind::Transparent => "transparent",
         AddressKind::Tex => "tex",
+        AddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -74,6 +115,7 @@ fn receiver_kind(value: ReceiverKind) -> &'static str {
         ReceiverKind::Transparent => "transparent",
         ReceiverKind::Sapling => "sapling",
         ReceiverKind::Orchard => "orchard",
+        ReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -110,6 +152,7 @@ enum JsonNetwork {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonPool {
+    QuantumSafe,
     Transparent,
     Sapling,
     Orchard,
@@ -129,6 +172,7 @@ enum JsonOutputRole {
     ExternalPayment,
     OwnedExternalPayment,
     OwnedInternal,
+    ClaimedOwnPayment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -138,6 +182,7 @@ enum JsonAddressKind {
     Sapling,
     Transparent,
     Tex,
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -146,6 +191,7 @@ enum JsonReceiverKind {
     Transparent,
     Sapling,
     Orchard,
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -169,6 +215,7 @@ fn json_pool_name(value: JsonPool) -> &'static str {
         JsonPool::Sapling => "sapling",
         JsonPool::Orchard => "orchard",
         JsonPool::Ironwood => "ironwood",
+        JsonPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -184,6 +231,7 @@ fn json_output_role_name(value: JsonOutputRole) -> &'static str {
         JsonOutputRole::ExternalPayment => "external_payment",
         JsonOutputRole::OwnedExternalPayment => "owned_external_payment",
         JsonOutputRole::OwnedInternal => "owned_internal",
+        JsonOutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -193,6 +241,7 @@ fn json_address_kind_name(value: JsonAddressKind) -> &'static str {
         JsonAddressKind::Sapling => "sapling",
         JsonAddressKind::Transparent => "transparent",
         JsonAddressKind::Tex => "tex",
+        JsonAddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -201,6 +250,7 @@ fn json_receiver_kind_name(value: JsonReceiverKind) -> &'static str {
         JsonReceiverKind::Transparent => "transparent",
         JsonReceiverKind::Sapling => "sapling",
         JsonReceiverKind::Orchard => "orchard",
+        JsonReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -213,14 +263,58 @@ fn json_memo_kind_name(value: JsonMemoKind) -> &'static str {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+// Serde's derived struct decoder also accepts positional arrays. These closed
+// JSON records require an object at every boundary. Feed the unchanged derived
+// field decoder only MapAccess, preserving duplicate/missing/unknown checks and
+// each field's existing ownership and erasure on partial failure. No Value tree
+// or additional private-string copy is introduced.
+macro_rules! closed_json_object {
+    (struct $name:ident $(<$content:ident>)? {
+        $( $(#[$attribute:meta])* $field:ident: $ty:ty, )*
+    }) => {
+        struct $name $(<$content>)? {
+            $( $field: $ty, )*
+        }
+
+        impl<'de $(, $content: Deserialize<'de>)?> Deserialize<'de> for $name $(<$content>)? {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct ObjectVisitor $(<$content>)? (std::marker::PhantomData<$name $(<$content>)?>);
+
+                impl<'de $(, $content: Deserialize<'de>)?> serde::de::Visitor<'de>
+                    for ObjectVisitor $(<$content>)?
+                {
+                    type Value = $name $(<$content>)?;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        formatter.write_str("a JSON object")
+                    }
+
+                    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct Fields $(<$content>)? {
+                            $( $(#[$attribute])* $field: $ty, )*
+                        }
+                        let fields: Fields $(<$content>)? = Deserialize::deserialize(
+                            serde::de::value::MapAccessDeserializer::new(map)
+                        )?;
+                        Ok($name { $( $field: fields.$field, )* })
+                    }
+                }
+
+                deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+            }
+        }
+    };
+}
+
+closed_json_object! {
 struct JsonScope {
     kind: JsonScopeKind,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonInput {
     pool: JsonPool,
     action_index: u32,
@@ -230,9 +324,9 @@ struct JsonInput {
     authorization: JsonAuthorization,
     address_source: vault_core::spend::AddressSource,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonOutput {
     pool: JsonPool,
     action_index: u32,
@@ -242,47 +336,49 @@ struct JsonOutput {
     address: String,
     receiver_hex: String,
     amount_zat: u64,
+    #[serde(deserialize_with = "required_nullable")]
     memo_hex: Option<String>,
     memo_kind: JsonMemoKind,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonOpaqueZeroOutputCount {
     pool: JsonPool,
     count: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonPoolBalance {
     pool: JsonPool,
     input_zat: u64,
     output_zat: u64,
     net_zat: i128,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonSignature {
     pool: JsonPool,
     action_index: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonActionCount {
     pool: JsonPool,
     actions: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonResourceUsage {
     signer_pczt_bytes: u32,
     total_actions: u32,
     required_signatures: u32,
     review_cbor_bytes: u32,
+}
 }
 struct HexBytes<'a>(&'a [u8]);
 
@@ -355,6 +451,18 @@ impl Serialize for RoundInputs<'_> {
         }
         sequence.end()
     }
+}
+
+#[derive(Serialize)]
+struct RoundCoinInput<'a> {
+    receiver_kind: &'static str,
+    action_index: u32,
+    prevout_txid: HexBytes<'a>,
+    prevout_index: u32,
+    value_zat: u64,
+    commitment: HexBytes<'a>,
+    key_index: u32,
+    digest: HexBytes<'a>,
 }
 
 #[derive(Serialize)]
@@ -568,6 +676,7 @@ struct RoundMemberJson<'a> {
     effect_hash: HexBytes<'a>,
     shielded_sighash: HexBytes<'a>,
     inputs: RoundInputs<'a>,
+    quantum_safe_inputs: Vec<RoundCoinInput<'a>>,
     transparent_inputs: RoundTransparentInputs<'a>,
     outputs: RoundOutputs<'a>,
     opaque_zero_outputs: RoundOpaqueZeroOutputCounts<'a>,
@@ -604,6 +713,20 @@ impl<'a> RoundMemberJson<'a> {
             effect_hash: HexBytes(&review.effect_hash),
             shielded_sighash: HexBytes(&review.shielded_sighash),
             inputs: RoundInputs(&review.inputs),
+            quantum_safe_inputs: review
+                .quantum_safe_inputs
+                .iter()
+                .map(|row| RoundCoinInput {
+                    receiver_kind: receiver_kind(row.receiver_kind),
+                    action_index: row.action_index,
+                    prevout_txid: HexBytes(&row.prevout_txid),
+                    prevout_index: row.prevout_index,
+                    value_zat: row.value_zat,
+                    commitment: HexBytes(&row.commitment),
+                    key_index: row.key_index,
+                    digest: HexBytes(&row.digest),
+                })
+                .collect(),
             transparent_inputs: RoundTransparentInputs(&review.transparent_inputs),
             outputs: RoundOutputs(&review.outputs),
             opaque_zero_outputs: RoundOpaqueZeroOutputCounts(&review.opaque_zero_outputs),
@@ -629,8 +752,11 @@ impl<'a> RoundMemberJson<'a> {
 
 #[derive(Serialize)]
 struct RoundMemberEnvelope<'a> {
-    global_ordinal: u32,
+    ordinal: u32,
     change_index_unusual: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coin_funding: Option<presentation::CoinFunding>,
+    amounts: MemberAmounts,
     review: RoundMemberJson<'a>,
 }
 
@@ -686,6 +812,7 @@ impl Serialize for RoundAggregatePools<'_> {
                     vault_protocol::PoolId::Sapling => "sapling",
                     vault_protocol::PoolId::Orchard => "orchard",
                     vault_protocol::PoolId::Ironwood => "ironwood",
+                    vault_protocol::PoolId::QuantumSafe => "quantum_safe",
                 },
                 input_zat: value.input_zat(),
                 owned_output_zat: value.owned_output_zat(),
@@ -721,6 +848,7 @@ impl Serialize for RoundIntermediates<'_> {
                     vault_protocol::PoolId::Sapling => "sapling",
                     vault_protocol::PoolId::Orchard => "orchard",
                     vault_protocol::PoolId::Ironwood => "ironwood",
+                    vault_protocol::PoolId::QuantumSafe => "quantum_safe",
                 },
                 action_index: value.action_index(),
                 value_zat: value.value_zat(),
@@ -738,21 +866,23 @@ struct RoundResponseGeometryJson {
     qr_payload_bytes: Option<usize>,
 }
 
+fn network_name(network: vault_protocol::NetworkId) -> &'static str {
+    match network {
+        vault_protocol::NetworkId::Mainnet => "mainnet",
+        vault_protocol::NetworkId::Testnet => "testnet",
+    }
+}
+
 #[derive(Serialize)]
 struct RoundReviewJson<'a, C: Serialize> {
     schema_version: u8,
     profile: &'static str,
     purpose: &'static str,
     operation_id: HexBytes<'a>,
-    manifest_digest: HexBytes<'a>,
-    round_index: u32,
-    #[serde(rename = "roundCount")]
-    round_count: usize,
-    first_ordinal: u32,
-    end_ordinal: u32,
-    expected_prefix_digest: Option<HexBytes<'a>>,
-    projected_prefix_digest: HexBytes<'a>,
-    final_round: bool,
+    request_digest: HexBytes<'a>,
+    network: &'static str,
+    account_commitment: HexBytes<'a>,
+    member_count: u32,
     review_binding: HexBytes<'a>,
     projected_response_geometry: RoundResponseGeometryJson,
     content: C,
@@ -760,6 +890,7 @@ struct RoundReviewJson<'a, C: Serialize> {
 
 #[derive(Serialize)]
 struct RoundPaymentContent<'a> {
+    presentation: Presentation,
     fee_zat: u64,
     fee_above_standard: bool,
     change_index_unusual: bool,
@@ -772,16 +903,13 @@ struct RoundPaymentContent<'a> {
 pub(super) struct RoundReviewProjectionFacts<'a> {
     pub voting: Option<&'a vault_core::signing_round_verification::SigningRoundVotingReview>,
     pub operation_id: &'a [u8; 32],
-    pub manifest_digest: &'a [u8; 32],
-    pub round_index: u32,
-    pub round_count: usize,
-    pub first_ordinal: u32,
-    pub end_ordinal: u32,
-    pub expected_prefix_digest: Option<&'a [u8; 32]>,
-    pub projected_prefix_digest: &'a [u8; 32],
-    pub final_round: bool,
+    pub request_digest: &'a [u8; 32],
+    pub network: vault_protocol::NetworkId,
+    pub account_commitment: &'a [u8; 32],
+    pub member_count: u32,
     pub review_binding: &'a [u8; 32],
     pub fee_zat: u64,
+    pub fee_above_standard: bool,
     pub change_index_unusual: bool,
     pub member_change_index_reviews: &'a [SigningRoundMemberChangeIndexReview],
     pub total_leaving_zat: u64,
@@ -839,7 +967,9 @@ impl Write for CappedReviewWriter<'_> {
 }
 
 fn round_projection_preflight(review: &SpendReview) -> Result<(), VaultNativeStatus> {
-    if review.schema_version != 3 || !matches!(review.scope, SpendScope::Single) {
+    if review.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
+        || !matches!(review.scope, SpendScope::Single)
+    {
         return Err(VaultNativeStatus::BindingMismatch);
     }
     for fixed in [32usize; 7] {
@@ -884,6 +1014,7 @@ fn round_projection_preflight(review: &SpendReview) -> Result<(), VaultNativeSta
         .inputs
         .len()
         .checked_add(review.transparent_inputs.len())
+        .and_then(|value| value.checked_add(review.quantum_safe_inputs.len()))
         .and_then(|value| value.checked_add(review.outputs.len()))
         .and_then(|value| value.checked_add(review.pool_balances.len()))
         .and_then(|value| value.checked_add(review.required_signatures.len()))
@@ -961,6 +1092,8 @@ fn encode_round_review_json_with_cap<'a>(
     }
     let member_count = members.len();
     if member_count == 0
+        || member_count > vault_protocol::MAX_SIGNING_ROUND_MEMBERS
+        || member_count != facts.member_count as usize
         || member_count
             .checked_mul(std::mem::size_of::<RoundMemberEnvelope<'a>>())
             .is_none_or(|bytes| bytes > MAX_OUTPUT_BYTES)
@@ -980,7 +1113,7 @@ fn encode_round_review_json_with_cap<'a>(
         let mut terminal_facts = facts
             .member_change_index_reviews
             .iter()
-            .filter(|fact| fact.global_ordinal() == ordinal);
+            .filter(|fact| fact.ordinal() == ordinal);
         let terminal_fact = terminal_facts
             .next()
             .ok_or(VaultNativeStatus::BindingMismatch)?;
@@ -988,8 +1121,10 @@ fn encode_round_review_json_with_cap<'a>(
             return Err(VaultNativeStatus::BindingMismatch);
         }
         let member = RoundMemberEnvelope {
-            global_ordinal: ordinal,
+            ordinal,
             change_index_unusual: terminal_fact.unusual(),
+            coin_funding: presentation::member_coin_funding(review),
+            amounts: member_amounts(review)?,
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         };
         let mut counter = CountingWriter {
@@ -1001,18 +1136,14 @@ fn encode_round_review_json_with_cap<'a>(
         projected.push(member);
     }
     let wrapper = RoundReviewJson {
-        schema_version: 2,
-        profile: "signing_round_v1",
-        purpose: "payment",
+        schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
+        profile: "signing_request",
+        purpose: PAYMENT_PURPOSE,
         operation_id: HexBytes(facts.operation_id),
-        manifest_digest: HexBytes(facts.manifest_digest),
-        round_index: facts.round_index,
-        round_count: facts.round_count,
-        first_ordinal: facts.first_ordinal,
-        end_ordinal: facts.end_ordinal,
-        expected_prefix_digest: facts.expected_prefix_digest.map(|value| HexBytes(value)),
-        projected_prefix_digest: HexBytes(facts.projected_prefix_digest),
-        final_round: facts.final_round,
+        request_digest: HexBytes(facts.request_digest),
+        network: network_name(facts.network),
+        account_commitment: HexBytes(facts.account_commitment),
+        member_count: facts.member_count,
         review_binding: HexBytes(facts.review_binding),
         projected_response_geometry: RoundResponseGeometryJson {
             canonical_bytes: facts.projected_response_canonical_bytes,
@@ -1021,6 +1152,7 @@ fn encode_round_review_json_with_cap<'a>(
             qr_payload_bytes: None,
         },
         content: RoundPaymentContent {
+            presentation: presentation(&projected, facts.verified_intermediates, facts.pools)?,
             fee_zat: facts.fee_zat,
             fee_above_standard: projected
                 .iter()
@@ -1033,12 +1165,26 @@ fn encode_round_review_json_with_cap<'a>(
         },
     };
     let bytes = serialize_round_review_json(&wrapper, output_cap)?;
+    #[cfg(test)]
+    let bytes = mutate_round_projection_for_test(bytes);
     strict_round_review_json(&bytes, &projected, &facts)?;
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
+struct StrictCoinInput {
+    receiver_kind: JsonReceiverKind,
+    action_index: u32,
+    prevout_txid: String,
+    prevout_index: u32,
+    value_zat: u64,
+    commitment: String,
+    key_index: u32,
+    digest: String,
+}
+}
+
+closed_json_object! {
 struct StrictRoundTransparentInput {
     action_index: u32,
     prevout_txid: String,
@@ -1050,9 +1196,9 @@ struct StrictRoundTransparentInput {
     sighash_type: u8,
     sighash: String,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundMember {
     schema_version: u8,
     request_id: String,
@@ -1067,6 +1213,7 @@ struct StrictRoundMember {
     effect_hash: String,
     shielded_sighash: String,
     inputs: Vec<JsonInput>,
+    quantum_safe_inputs: Vec<StrictCoinInput>,
     transparent_inputs: Vec<StrictRoundTransparentInput>,
     outputs: Vec<JsonOutput>,
     opaque_zero_outputs: Vec<JsonOpaqueZeroOutputCount>,
@@ -1082,26 +1229,57 @@ struct StrictRoundMember {
     action_counts: Vec<JsonActionCount>,
     resource_usage: JsonResourceUsage,
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StrictRoundMemberEnvelope {
-    global_ordinal: u32,
-    change_index_unusual: bool,
-    review: StrictRoundMember,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
+struct StrictMemberAmounts {
+    destination_zat: u64,
+    change_zat: u64,
+    unlisted_change_zat: u64,
+}
+}
+
+impl StrictMemberAmounts {
+    fn matches(&self, expected: &MemberAmounts) -> bool {
+        self.destination_zat == expected.destination_zat
+            && self.change_zat == expected.change_zat
+            && self.unlisted_change_zat == expected.unlisted_change_zat
+    }
+}
+
+closed_json_object! {
+struct StrictRoundMemberEnvelope {
+    ordinal: u32,
+    change_index_unusual: bool,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_funding: Option<presentation::CoinFunding>,
+    amounts: StrictMemberAmounts,
+    review: StrictRoundMember,
+}
+}
+
+closed_json_object! {
 struct StrictRoundGeometry {
     canonical_bytes: usize,
     fragment_count: usize,
+    #[serde(deserialize_with = "required_nullable")]
     max_qr_side: Option<usize>,
+    #[serde(deserialize_with = "required_nullable")]
     qr_payload_bytes: Option<usize>,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+// These keys belong to the closed producer schema even when their value is
+// null. Plain Option fields otherwise silently accept a missing key as None.
+fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+closed_json_object! {
 struct StrictRoundPool {
     pool: JsonPool,
     input_zat: u64,
@@ -1109,40 +1287,60 @@ struct StrictRoundPool {
     external_output_zat: u64,
     net_zat: String,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundIntermediate {
     parent_ordinal: u32,
     pool: JsonPool,
     action_index: u32,
     value_zat: u64,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StrictRoundEnvelope {
+closed_json_object! {
+struct StrictRoundEnvelope<Content> {
     schema_version: u8,
     profile: String,
     purpose: String,
     operation_id: String,
-    manifest_digest: String,
-    round_index: u32,
-    #[serde(rename = "roundCount")]
-    round_count: usize,
-    first_ordinal: u32,
-    end_ordinal: u32,
-    expected_prefix_digest: Option<String>,
-    projected_prefix_digest: String,
-    final_round: bool,
+    request_digest: String,
+    network: JsonNetwork,
+    account_commitment: String,
+    member_count: u32,
     review_binding: String,
     projected_response_geometry: StrictRoundGeometry,
-    content: serde_json::Value,
+    content: Content,
+}
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+fn present_coin_field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+closed_json_object! {
+struct StrictPresentation {
+    action: presentation::Action,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_funding: Option<presentation::CoinFunding>,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_warning: Option<presentation::CoinWarning>,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    public_recipient_count: Option<usize>,
+    headline_zat: u64,
+    recipient_count: usize,
+    external_outgoing_zat: u64,
+    unlisted_change_zat: u64,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    vault_funds_zat: Option<u64>,
+}
+}
+
+closed_json_object! {
 struct StrictPaymentContent {
+    presentation: StrictPresentation,
     fee_zat: u64,
     fee_above_standard: bool,
     change_index_unusual: bool,
@@ -1151,45 +1349,39 @@ struct StrictPaymentContent {
     verified_intermediates: Vec<StrictRoundIntermediate>,
     members: Vec<StrictRoundMemberEnvelope>,
 }
+}
 
-fn decode_round_envelope(
+fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
     bytes: &[u8],
     facts: &RoundReviewProjectionFacts<'_>,
     purpose: &str,
-) -> Result<StrictRoundEnvelope, VaultNativeStatus> {
-    let value: StrictRoundEnvelope =
+) -> Result<StrictRoundEnvelope<Content>, VaultNativeStatus> {
+    let value: StrictRoundEnvelope<Content> =
         serde_json::from_slice(bytes).map_err(|_| VaultNativeStatus::BindingMismatch)?;
-    if value.schema_version != 2
-        || value.profile != "signing_round_v1"
+    let network = match facts.network {
+        vault_protocol::NetworkId::Mainnet => JsonNetwork::Mainnet,
+        vault_protocol::NetworkId::Testnet => JsonNetwork::Testnet,
+    };
+    if value.schema_version != SIGNING_REVIEW_SCHEMA_VERSION
+        || value.profile != "signing_request"
         || value.purpose != purpose
         || value.operation_id != hex::encode(facts.operation_id)
-        || value.manifest_digest != hex::encode(facts.manifest_digest)
-        || value.round_index != facts.round_index
-        || value.round_count != facts.round_count
-        || usize::try_from(value.round_index)
-            .ok()
-            .is_none_or(|index| index >= value.round_count)
-        || value.first_ordinal != facts.first_ordinal
-        || value.end_ordinal != facts.end_ordinal
-        || value.expected_prefix_digest != facts.expected_prefix_digest.map(hex::encode)
-        || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
-        || value.final_round != facts.final_round
-        || value.final_round
-            != usize::try_from(value.round_index)
-                .ok()
-                .and_then(|index| index.checked_add(1))
-                .is_some_and(|next| next == value.round_count)
+        || value.request_digest != hex::encode(facts.request_digest)
+        || value.network != network
+        || value.account_commitment != hex::encode(facts.account_commitment)
+        || value.member_count != facts.member_count
+        || !(1..=vault_protocol::MAX_SIGNING_ROUND_MEMBERS as u32).contains(&value.member_count)
         || value.review_binding != hex::encode(facts.review_binding)
+        || !is_lower_hex(&value.operation_id, Some(32))
+        || !is_lower_hex(&value.request_digest, Some(32))
+        || !is_lower_hex(&value.account_commitment, Some(32))
+        || !is_lower_hex(&value.review_binding, Some(32))
         || value.projected_response_geometry.canonical_bytes
             != facts.projected_response_canonical_bytes
         || value.projected_response_geometry.fragment_count
             != facts.projected_response_fragment_count
         || value.projected_response_geometry.max_qr_side.is_some()
         || value.projected_response_geometry.qr_payload_bytes.is_some()
-        || value
-            .end_ordinal
-            .checked_sub(value.first_ordinal)
-            .is_none_or(|count| count == 0 || count > 64)
         || facts.projected_response_canonical_bytes == 0
         || facts.projected_response_fragment_count == 0
     {
@@ -1198,6 +1390,8 @@ fn decode_round_envelope(
     Ok(value)
 }
 
+#[cfg(test)]
+pub(crate) mod review_codes;
 #[path = "spend_api/voting.rs"]
 mod voting;
 use voting::encode_voting_round_review_json;
@@ -1207,37 +1401,26 @@ fn strict_round_review_json(
     expected_members: &[RoundMemberEnvelope<'_>],
     facts: &RoundReviewProjectionFacts<'_>,
 ) -> Result<(), VaultNativeStatus> {
-    let mut value = decode_round_envelope(bytes, facts, "payment")?;
-    let content: StrictPaymentContent = serde_json::from_value(std::mem::take(&mut value.content))
-        .map_err(|_| VaultNativeStatus::BindingMismatch)?;
-    if value.schema_version != 2
-        || value.profile != "signing_round_v1"
+    let value = decode_round_envelope::<StrictPaymentContent>(bytes, facts, "payment")?;
+    let content = value.content;
+    let expected_presentation =
+        presentation(expected_members, facts.verified_intermediates, facts.pools)?;
+    if content.presentation.action != expected_presentation.action
+        || content.presentation.coin_funding != expected_presentation.coin_funding
+        || content.presentation.coin_warning != expected_presentation.coin_warning
+        || content.presentation.public_recipient_count
+            != expected_presentation.public_recipient_count
+        || content.presentation.headline_zat != expected_presentation.headline_zat
+        || content.presentation.recipient_count != expected_presentation.recipient_count
+        || content.presentation.external_outgoing_zat != expected_presentation.external_outgoing_zat
+        || content.presentation.unlisted_change_zat != expected_presentation.unlisted_change_zat
+        || content.presentation.vault_funds_zat != expected_presentation.vault_funds_zat
         || content.members.len() != expected_members.len()
-        || value
-            .end_ordinal
-            .checked_sub(value.first_ordinal)
-            .and_then(|count| usize::try_from(count).ok())
-            != Some(content.members.len())
+        || content.members.len() != value.member_count as usize
         || content.pools.len() != facts.pools.len()
         || content.verified_intermediates.len() != facts.verified_intermediates.len()
-        || !is_lower_hex(&value.operation_id, Some(32))
-        || !is_lower_hex(&value.manifest_digest, Some(32))
-        || !is_lower_hex(&value.projected_prefix_digest, Some(32))
-        || !is_lower_hex(&value.review_binding, Some(32))
-        || value
-            .expected_prefix_digest
-            .as_deref()
-            .is_some_and(|digest| !is_lower_hex(digest, Some(32)))
-        || value.operation_id != hex::encode(facts.operation_id)
-        || value.manifest_digest != hex::encode(facts.manifest_digest)
-        || value.round_index != facts.round_index
-        || value.first_ordinal != facts.first_ordinal
-        || value.end_ordinal != facts.end_ordinal
-        || value.expected_prefix_digest != facts.expected_prefix_digest.map(hex::encode)
-        || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
-        || value.final_round != facts.final_round
-        || value.review_binding != hex::encode(facts.review_binding)
         || content.fee_zat != facts.fee_zat
+        || content.fee_above_standard != facts.fee_above_standard
         || content.fee_above_standard
             != expected_members
                 .iter()
@@ -1265,6 +1448,7 @@ fn strict_round_review_json(
             vault_protocol::PoolId::Sapling => JsonPool::Sapling,
             vault_protocol::PoolId::Orchard => JsonPool::Orchard,
             vault_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+            vault_protocol::PoolId::QuantumSafe => JsonPool::QuantumSafe,
         };
         if actual.pool != expected_pool
             || actual.input_zat != expected.input_zat()
@@ -1285,6 +1469,7 @@ fn strict_round_review_json(
             vault_protocol::PoolId::Sapling => JsonPool::Sapling,
             vault_protocol::PoolId::Orchard => JsonPool::Orchard,
             vault_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+            vault_protocol::PoolId::QuantumSafe => JsonPool::QuantumSafe,
         };
         if actual.parent_ordinal != expected.parent_ordinal()
             || actual.pool != expected_pool
@@ -1297,7 +1482,7 @@ fn strict_round_review_json(
     for (index, envelope) in content.members.iter().enumerate() {
         let expected_projection = &expected_members[index];
         let expected = expected_projection.review.source;
-        let expected_ordinal = expected_projection.global_ordinal;
+        let expected_ordinal = expected_projection.ordinal;
         let member = &envelope.review;
         let action_total = member
             .action_counts
@@ -1319,16 +1504,17 @@ fn strict_round_review_json(
                             ReviewPool::Sapling => JsonPool::Sapling,
                             ReviewPool::Orchard => JsonPool::Orchard,
                             ReviewPool::Ironwood => JsonPool::Ironwood,
+                            ReviewPool::QuantumSafe => JsonPool::QuantumSafe,
                         }
                         && actual.count == expected.count
                 });
-        if envelope.global_ordinal != expected_ordinal
+        if envelope.ordinal != expected_ordinal
             || envelope.change_index_unusual != expected_projection.change_index_unusual
-            || u32::try_from(index)
-                .ok()
-                .and_then(|offset| value.first_ordinal.checked_add(offset))
-                != Some(envelope.global_ordinal)
-            || member.schema_version != 3
+            || envelope.coin_funding != presentation::member_coin_funding(expected)
+            || !envelope.amounts.matches(&member_amounts(expected)?)
+            || !envelope.amounts.matches(&expected_projection.amounts)
+            || u32::try_from(index).ok() != Some(envelope.ordinal)
+            || member.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
             || member.network
                 != match expected.network {
                     vault_core::ReviewNetwork::Mainnet => JsonNetwork::Mainnet,
@@ -1351,6 +1537,21 @@ fn strict_round_review_json(
             || member.external_payment_zat != expected.external_payment_zat
             || member.external_debit_zat != expected.external_debit_zat
             || member.inputs.len() != expected.inputs.len()
+            || member.quantum_safe_inputs.len() != expected.quantum_safe_inputs.len()
+            || member
+                .quantum_safe_inputs
+                .iter()
+                .zip(&expected.quantum_safe_inputs)
+                .any(|(row, input)| {
+                    json_receiver_kind_name(row.receiver_kind) != receiver_kind(input.receiver_kind)
+                        || row.action_index != input.action_index
+                        || row.prevout_txid != hex::encode(input.prevout_txid)
+                        || row.prevout_index != input.prevout_index
+                        || row.value_zat != input.value_zat
+                        || row.commitment != hex::encode(input.commitment)
+                        || row.key_index != input.key_index
+                        || row.digest != hex::encode(input.digest)
+                })
             || member.transparent_inputs.len() != expected.transparent_inputs.len()
             || member.outputs.len() != expected.outputs.len()
             || !opaque_zero_outputs_match
@@ -1363,7 +1564,7 @@ fn strict_round_review_json(
                 != expected.resource_usage.required_signatures
             || member.resource_usage.review_cbor_bytes != expected.resource_usage.review_cbor_bytes
             || !matches!(member.scope.kind, JsonScopeKind::Single)
-            || !matches!(member.transaction_version, 5 | 6)
+            || !matches!(member.transaction_version, 5..=7)
             || !is_lower_hex(&member.request_id, Some(32))
             || !is_lower_hex(&member.request_digest, Some(32))
             || !is_lower_hex(&member.review_hash, Some(32))
@@ -1482,669 +1683,4 @@ fn strict_round_review_json(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vault_protocol::{Message, ReviewHash};
-    use vault_store::native_vault::{VaultDraft, WORD_COUNT};
-    fn vault_material() -> vault_store::native_vault::VaultMaterial {
-        let mut words = [0; WORD_COUNT];
-        words[23] = 102;
-        let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
-
-        draft.complete_restore().unwrap()
-    }
-
-    fn request() -> vault_protocol::SigningRequest {
-        let bytes = match selected_network() {
-            NetworkId::Testnet => {
-                include_bytes!("../../../fixtures/native-vault/request.cbor").as_slice()
-            }
-            NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
-        };
-        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            bytes,
-        )
-        .unwrap() else {
-            panic!("kind-2 request")
-        };
-        round.children()[0].request().clone()
-    }
-
-    fn schema3_review() -> (SpendReview, ReviewHash) {
-        // Other ABI tests switch the process network. Keep the fixture,
-        // policy and viewing context on the same selection.
-        let _serial = crate::global_c_abi_test_guard();
-        let material = vault_material();
-        let context = vault_core::signing_account::SigningAccountContext::from_account_export(
-            &material.account_export().unwrap(),
-        )
-        .unwrap();
-        let request = request();
-        let validated = context
-            .validate_member(
-                SpendPolicy::provisional(selected_network()),
-                &request,
-                vault_core::spend::SpendScope::Single,
-            )
-            .unwrap();
-        let review = validated.review().clone();
-        assert_eq!(review.schema_version, 3);
-        (review, *validated.review_hash())
-    }
-
-    fn projection_facts<'a>(
-        aggregate: &'a [u8; 32],
-        prefix: &'a [u8; 32],
-    ) -> RoundReviewProjectionFacts<'a> {
-        static OPERATION: [u8; 32] = [0x01; 32];
-        static MANIFEST: [u8; 32] = [0x02; 32];
-        static MEMBER_CHANGE_INDEX_REVIEWS: [SigningRoundMemberChangeIndexReview; 8] = [
-            SigningRoundMemberChangeIndexReview::new(0, false),
-            SigningRoundMemberChangeIndexReview::new(1, false),
-            SigningRoundMemberChangeIndexReview::new(2, false),
-            SigningRoundMemberChangeIndexReview::new(3, false),
-            SigningRoundMemberChangeIndexReview::new(4, false),
-            SigningRoundMemberChangeIndexReview::new(5, false),
-            SigningRoundMemberChangeIndexReview::new(6, false),
-            SigningRoundMemberChangeIndexReview::new(7, false),
-        ];
-        RoundReviewProjectionFacts {
-            voting: None,
-            operation_id: &OPERATION,
-            manifest_digest: &MANIFEST,
-            round_index: 0,
-            round_count: 1,
-            first_ordinal: 0,
-            end_ordinal: 1,
-            expected_prefix_digest: None,
-            projected_prefix_digest: prefix,
-            final_round: true,
-            review_binding: aggregate,
-            fee_zat: 20_000,
-            change_index_unusual: false,
-            member_change_index_reviews: &MEMBER_CHANGE_INDEX_REVIEWS,
-            total_leaving_zat: 30_000,
-            projected_response_canonical_bytes: 512,
-            projected_response_fragment_count: 2,
-            pools: &[],
-            verified_intermediates: &[],
-        }
-    }
-
-    #[test]
-    fn round_projection_schema3_preserves_empty_transparent_inputs() {
-        let (review, hash) = schema3_review();
-        let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-        let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 2);
-        assert_eq!(value["profile"], "signing_round_v1");
-        assert_eq!(
-            value["content"]["members"][0]["review"]["schema_version"],
-            3
-        );
-        assert_eq!(
-            value["content"]["members"][0]["review"]["transparent_inputs"],
-            json!([])
-        );
-    }
-
-    #[test]
-    fn round_terminal_change_fact_is_not_inferred_from_member_candidates() {
-        let (mut review, hash) = schema3_review();
-        review.change_index_unusual = true;
-        let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-
-        let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            value["content"]["members"][0]["review"]["change_index_unusual"],
-            true
-        );
-        assert_eq!(
-            value["content"]["members"][0]["change_index_unusual"],
-            false
-        );
-        assert_eq!(value["content"]["change_index_unusual"], false);
-
-        review.change_index_unusual = false;
-        let mut facts = projection_facts(&aggregate, &prefix);
-        facts.change_index_unusual = true;
-        let terminal = [SigningRoundMemberChangeIndexReview::new(0, true)];
-        facts.member_change_index_reviews = &terminal;
-        let bytes = encode_round_review_json(
-            facts,
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            value["content"]["members"][0]["review"]["change_index_unusual"],
-            false
-        );
-        assert_eq!(value["content"]["members"][0]["change_index_unusual"], true);
-        assert_eq!(value["content"]["change_index_unusual"], true);
-    }
-
-    #[test]
-    fn round_projection_schema3_serializes_every_transparent_input_field() {
-        let (mut review, hash) = schema3_review();
-        review.transparent_inputs.push(ReviewedTransparentInput {
-            action_index: 7,
-            prevout_txid: [0x21; 32],
-            prevout_index: 8,
-            value_zat: 9,
-            pubkey: [0x02; 33],
-            scope: TransparentInputScope::Ephemeral,
-            child_index: 10,
-            sighash_type: 1,
-            sighash: [0x22; 32],
-        });
-        let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-        let mut facts = projection_facts(&aggregate, &prefix);
-        facts.first_ordinal = 4;
-        facts.end_ordinal = 5;
-        let bytes = encode_round_review_json(
-            facts,
-            std::iter::once((
-                4,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        let input = &value["content"]["members"][0]["review"]["transparent_inputs"][0];
-        assert_eq!(input.as_object().unwrap().len(), 9);
-        assert_eq!(input["action_index"], 7);
-        assert_eq!(input["prevout_txid"], hex::encode([0x21; 32]));
-        assert_eq!(input["prevout_index"], 8);
-        assert_eq!(input["value_zat"], 9);
-        assert_eq!(input["pubkey"], hex::encode([0x02; 33]));
-        assert_eq!(input["scope"], "ephemeral");
-        assert_eq!(input["child_index"], 10);
-        assert_eq!(input["sighash_type"], 1);
-        assert_eq!(input["sighash"], hex::encode([0x22; 32]));
-    }
-
-    #[test]
-    fn round_projection_schema3_rejects_wrong_schema_and_oversized_member() {
-        let (mut review, hash) = schema3_review();
-        review.schema_version = 2;
-        assert_eq!(
-            encode_round_review_json(
-                projection_facts(&[0x11; 32], &[0x12; 32]),
-                std::iter::once((
-                    0,
-                    vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                    hash
-                )),
-            )
-            .unwrap_err(),
-            VaultNativeStatus::BindingMismatch
-        );
-        review.schema_version = 3;
-        let mut oversized_address = review.clone();
-        oversized_address.outputs[0].address = "x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1);
-        assert_eq!(
-            encode_round_review_json(
-                projection_facts(&[0x11; 32], &[0x12; 32]),
-                std::iter::once((
-                    0,
-                    vault_core::signing_round_verification::SigningMemberReview::Payment(
-                        &oversized_address,
-                    ),
-                    hash
-                )),
-            )
-            .unwrap_err(),
-            VaultNativeStatus::BindingMismatch
-        );
-
-        let member_len = |review: &SpendReview, ordinal, hash: ReviewHash| {
-            serde_json::to_vec(&RoundMemberEnvelope {
-                global_ordinal: ordinal,
-                change_index_unusual: false,
-                review: RoundMemberJson::new(review, *hash.as_bytes()),
-            })
-            .unwrap()
-            .len()
-        };
-        for output in &mut review.outputs {
-            output.address = "x".to_owned();
-        }
-        let padding_output = review.outputs[0].clone();
-        while member_len(&review, 0, hash)
-            + review.outputs.len() * (vault_core::MAX_REVIEW_ADDRESS_BYTES - 1)
-            < MAX_REVIEW_JSON_BYTES
-        {
-            review.outputs.push(padding_output.clone());
-        }
-        let mut member_padding = MAX_REVIEW_JSON_BYTES - member_len(&review, 0, hash);
-        for output in &mut review.outputs {
-            let added = member_padding.min(vault_core::MAX_REVIEW_ADDRESS_BYTES - 1);
-            output.address.push_str(&"x".repeat(added));
-            member_padding -= added;
-        }
-        assert_eq!(member_padding, 0);
-        assert_eq!(member_len(&review, 0, hash), MAX_REVIEW_JSON_BYTES);
-        encode_round_review_json(
-            projection_facts(&[0x11; 32], &[0x12; 32]),
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-
-        let expandable_index = review
-            .outputs
-            .iter()
-            .position(|output| output.address.len() < vault_core::MAX_REVIEW_ADDRESS_BYTES)
-            .unwrap();
-        review.outputs[expandable_index].address.push('x');
-        assert_eq!(
-            encode_round_review_json(
-                projection_facts(&[0x11; 32], &[0x12; 32]),
-                std::iter::once((
-                    0,
-                    vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                    hash
-                )),
-            )
-            .unwrap_err(),
-            VaultNativeStatus::ResponseLimit
-        );
-
-        review.outputs[expandable_index].address.pop();
-        let first = review.clone();
-        let mut second = review;
-        let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
-        let oversized_wrapper = encode_round_review_json_with_cap(
-            two_member_facts,
-            [(0, &first, hash), (1, &second, hash)]
-                .into_iter()
-                .map(|(ordinal, review, hash)| {
-                    (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review,
-                        ),
-                        hash,
-                    )
-                }),
-            MAX_OUTPUT_BYTES + 4096,
-        )
-        .unwrap();
-        let wrapper_overage = oversized_wrapper.len() - MAX_OUTPUT_BYTES;
-        assert!(wrapper_overage > 0);
-        let mut wrapper_padding = wrapper_overage;
-        for output in &mut second.outputs {
-            let removed = wrapper_padding.min(output.address.len() - 1);
-            output.address.truncate(output.address.len() - removed);
-            wrapper_padding -= removed;
-        }
-        assert_eq!(wrapper_padding, 0);
-
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
-        let exact_wrapper = encode_round_review_json_with_cap(
-            two_member_facts,
-            [(0, &first, hash), (1, &second, hash)]
-                .into_iter()
-                .map(|(ordinal, review, hash)| {
-                    (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review,
-                        ),
-                        hash,
-                    )
-                }),
-            MAX_OUTPUT_BYTES,
-        )
-        .unwrap();
-        assert_eq!(exact_wrapper.len(), MAX_OUTPUT_BYTES);
-
-        second.outputs[0].address.push('x');
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
-        assert_eq!(
-            encode_round_review_json_with_cap(
-                two_member_facts,
-                [(0, &first, hash), (1, &second, hash)].into_iter().map(
-                    |(ordinal, review, hash)| (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review
-                        ),
-                        hash
-                    )
-                ),
-                MAX_OUTPUT_BYTES,
-            )
-            .unwrap_err(),
-            VaultNativeStatus::ResponseLimit
-        );
-    }
-
-    #[test]
-    fn round_projection_strict_validator_rejects_key_hex_scope_and_ordinal_mutations() {
-        let (mut review, hash) = schema3_review();
-        review.transparent_inputs.push(ReviewedTransparentInput {
-            action_index: 0,
-            prevout_txid: [0x31; 32],
-            prevout_index: 1,
-            value_zat: 2,
-            pubkey: [0x02; 33],
-            scope: TransparentInputScope::External,
-            child_index: 3,
-            sighash_type: 1,
-            sighash: [0x32; 32],
-        });
-        let aggregate = [0x41; 32];
-        let prefix = [0x42; 32];
-        let mut facts = projection_facts(&aggregate, &prefix);
-        facts.first_ordinal = 7;
-        facts.end_ordinal = 8;
-        let mut encode_facts = projection_facts(&aggregate, &prefix);
-        encode_facts.first_ordinal = 7;
-        encode_facts.end_ordinal = 8;
-        let bytes = encode_round_review_json(
-            encode_facts,
-            std::iter::once((
-                7,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let expected = [RoundMemberEnvelope {
-            global_ordinal: 7,
-            change_index_unusual: false,
-            review: RoundMemberJson::new(&review, *hash.as_bytes()),
-        }];
-        for mutate in [
-            |value: &mut Value| {
-                value["content"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("fee_above_standard");
-            },
-            |value: &mut Value| {
-                value["content"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("change_index_unusual");
-            },
-            |value: &mut Value| {
-                value["content"]["fee_above_standard"] = json!(true);
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["fee_above_standard"] = json!(true);
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("fee_above_standard");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("change_index_unusual");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("opaque_zero_outputs");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("change_index_unusual");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["inputs"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("address_source");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["inputs"][0]["address_source"] =
-                    json!("one_time");
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["inputs"][0]["address_source"] = json!(21);
-            },
-            |value: &mut Value| value["content"]["members"][0]["global_ordinal"] = json!(8),
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["review_hash"] = json!("0")
-            },
-            |value: &mut Value| value["operation_id"] = json!(hex::encode([0x99; 32])),
-            |value: &mut Value| value["review_binding"] = json!(hex::encode([0x98; 32])),
-            |value: &mut Value| value["content"]["fee_zat"] = json!("20000"),
-            |value: &mut Value| {
-                value["content"]["members"].as_array_mut().unwrap().clear();
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["transparent_inputs"][0]["scope"] =
-                    json!("change")
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["transparent_inputs"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("unknown".to_owned(), json!(true));
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["outputs"][0]["address"] =
-                    json!("x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1));
-            },
-            |value: &mut Value| {
-                value["content"]["members"][0]["review"]["outputs"][0]["address"] =
-                    json!("not printable\n");
-            },
-        ] {
-            let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-            mutate(&mut value);
-            let mutated = serde_json::to_vec(&value).unwrap();
-            assert_eq!(
-                strict_round_review_json(&mutated, &expected, &facts),
-                Err(VaultNativeStatus::BindingMismatch)
-            );
-        }
-    }
-
-    #[test]
-    fn round_projection_strict_validator_binds_each_opaque_count_pool_and_presence() {
-        let (mut review, hash) = schema3_review();
-        // A controlled projection source isolates JSON equality from transaction
-        // admission. These constructed facts are not evidence that a PCZT meets
-        // the private, same-Action counterpart predicate.
-        let input = review
-            .inputs
-            .iter()
-            .find(|input| {
-                input.authorization == InputAuthorization::Required && input.value_zat > 0
-            })
-            .unwrap()
-            .clone();
-        for index in 0..2 {
-            let mut orchard_input = input.clone();
-            orchard_input.pool = ReviewPool::Orchard;
-            orchard_input.action_index = index;
-            orchard_input.nullifier = [0x71 + index as u8; 32];
-            review.inputs.push(orchard_input);
-        }
-        review.opaque_zero_outputs = vec![OpaqueZeroOutputCount {
-            pool: ReviewPool::Orchard,
-            count: 2,
-        }];
-        let positive_required_orchard_inputs = review
-            .inputs
-            .iter()
-            .filter(|input| {
-                input.pool == ReviewPool::Orchard
-                    && input.authorization == InputAuthorization::Required
-                    && input.value_zat > 0
-            })
-            .count();
-        assert_eq!(positive_required_orchard_inputs, 2);
-
-        let aggregate = [0x71; 32];
-        let prefix = [0x72; 32];
-        let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-        )
-        .unwrap();
-        let facts = projection_facts(&aggregate, &prefix);
-        let expected = [RoundMemberEnvelope {
-            global_ordinal: 0,
-            change_index_unusual: false,
-            review: RoundMemberJson::new(&review, *hash.as_bytes()),
-        }];
-        assert_eq!(strict_round_review_json(&bytes, &expected, &facts), Ok(()));
-
-        // Both 2 and 1 fit the positive-input consistency ceiling. The native
-        // generation boundary must compare the exact count, including an
-        // undercount, rather than treating that ceiling as authority.
-        assert!(1 < positive_required_orchard_inputs);
-        for (case, mutate) in [
-            (
-                "in-bound undercount",
-                (|value: &mut Value| {
-                    value["opaque_zero_outputs"][0]["count"] = json!(1);
-                }) as fn(&mut Value),
-            ),
-            ("overcount", |value: &mut Value| {
-                value["opaque_zero_outputs"][0]["count"] = json!(3);
-            }),
-            ("wrong pool", |value: &mut Value| {
-                value["opaque_zero_outputs"][0]["pool"] = json!("ironwood");
-            }),
-            ("missing field", |value: &mut Value| {
-                value.as_object_mut().unwrap().remove("opaque_zero_outputs");
-            }),
-            ("missing entry", |value: &mut Value| {
-                value["opaque_zero_outputs"] = json!([]);
-            }),
-            ("extra entry", |value: &mut Value| {
-                value["opaque_zero_outputs"] = json!([
-                    {"pool": "orchard", "count": 2},
-                    {"pool": "ironwood", "count": 1}
-                ]);
-            }),
-        ] {
-            let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-            mutate(&mut value["content"]["members"][0]["review"]);
-            let mutated = serde_json::to_vec(&value).unwrap();
-            // Exercise generation-time comparison directly. approve() accepts
-            // no caller-edited review JSON and is not invoked by this test.
-            assert_eq!(
-                strict_round_review_json(&mutated, &expected, &facts),
-                Err(VaultNativeStatus::BindingMismatch),
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
-    fn round_projection_capped_writer_rejects_plus_one_without_partial_write() {
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(4).unwrap();
-        let mut writer = CappedReviewWriter {
-            bytes: &mut bytes,
-            cap: 4,
-        };
-        assert_eq!(writer.write(&[1, 2, 3, 4]).unwrap(), 4);
-        assert!(writer.write(&[5]).is_err());
-        assert_eq!(writer.bytes.as_slice(), &[1, 2, 3, 4]);
-
-        let mut counter = CountingWriter {
-            len: usize::MAX,
-            cap: usize::MAX,
-        };
-        assert!(counter.write(&[1]).is_err());
-
-        let mut reserve = Vec::<u8>::new();
-        assert!(reserve.try_reserve_exact(usize::MAX).is_err());
-
-        let (review, hash) = schema3_review();
-        let aggregate = [0x61; 32];
-        let prefix = [0x62; 32];
-        let exact = encode_round_review_json_with_cap(
-            projection_facts(&aggregate, &prefix),
-            std::iter::once((
-                0,
-                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                hash,
-            )),
-            MAX_OUTPUT_BYTES,
-        )
-        .unwrap();
-        assert_eq!(
-            encode_round_review_json_with_cap(
-                projection_facts(&aggregate, &prefix),
-                std::iter::once((
-                    0,
-                    vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                    hash
-                )),
-                exact.len(),
-            )
-            .unwrap()
-            .as_slice(),
-            exact.as_slice()
-        );
-        assert_eq!(
-            encode_round_review_json_with_cap(
-                projection_facts(&aggregate, &prefix),
-                std::iter::once((
-                    0,
-                    vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
-                    hash
-                )),
-                exact.len() - 1,
-            )
-            .unwrap_err(),
-            VaultNativeStatus::ResponseLimit
-        );
-    }
-}
+mod tests;

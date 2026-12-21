@@ -6,15 +6,18 @@ transactions that the Vizor wallet app prepares. The two apps exchange data
 only through QR codes: Vizor builds, proves and broadcasts transactions, and
 Vault reviews and signs them.
 
-Vizor Vault has not been released.
+See the [current contract and release status](docs/SECURITY.md#current-contract).
 
 ## Documentation
 
+- [Vault simulator](crates/vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,
-  validation boundaries and modules.
+  validation boundaries and modules, including [Bonsai signing in vault-core](crates/vault-core/src/bonsai/mod.rs).
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
   recovery, installation and updates.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
+- [Wallet feature parity](docs/WALLET_PARITY.md): which Vizor Wallet features
+  work for Vault accounts and the planned work for the rest.
 - [Agent instructions](AGENTS.md): rules for agents and reviewers working in
   this repository.

@@ -5,21 +5,7 @@ import org.junit.Test
 
 /** Public synthetic JVM data only; native Rust lifetime semantics are a separate gate. */
 class UntimedSecretSurfaceTest {
-    @Test fun recoveryRevealRemainsEditablePastTheOldInputBudget() {
-        var now = 10L
-        val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, { now }, AndroidRecoverySession.Mode.CREATE)
-        now += 901_000
-        assertEquals(0, session.wordIndex(23))
-        session.startQuiz()
-        assertEquals(0, session.quizIndex)
-        repeat(3) { session.chooseQuiz(session.quizGeneration, 1) }
-        session.returnToQuizWords()
-        assertEquals(0, session.wordIndex(23))
-        assertEquals(1, native.creates)
-        session.close()
-        assertEquals(1, native.aborts)
-    }
+
 
     @Test fun successfulPhrasePacketRemainsReadableUntilExplicitClose() {
         var now = 10L

@@ -1,3 +1,7 @@
+import 'support/packed_qr.dart';
+import 'support/wallet_context_fixture.dart';
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -39,7 +43,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   Future<void> emit(String method, Object? arguments) =>
       messenger.handlePlatformMessage(
@@ -48,11 +52,69 @@ void main() {
         (_) {},
       );
 
+  test('presentation schema: owner phase needs no display lifetime', () async {
+    final calls = <String>[];
+    mockCredentialMethods(messenger, channel, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
+        'startSigningScan' => {
+          'version': 1,
+          'id': _id,
+          'handle': _handle,
+          'phase': 'scanning',
+          'replacementCandidate': false,
+          'signingRound': true,
+        },
+        'cancelSigningScan' => {
+          'version': 1,
+          'id': _id,
+          'status': 'revoked',
+          'retained': false,
+        },
+        _ => throw StateError('Unexpected method'),
+      };
+    });
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
+    final session = await service.start(_id);
+    expect(session.id, _id);
+    expect(session.handle, _handle);
+    expect(session.signingRound, isTrue);
+    await service.cancel(_id);
+    expect(calls, ['startSigningScan', 'cancelSigningScan']);
+  });
+
+  test('presentation schema: rejects retired display lifetime field', () async {
+    mockCredentialMethods(
+      messenger,
+      channel,
+      (call) async => {
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'replacementCandidate': false,
+        'signingRound': true,
+        'lifetime': {'kind': 'untimed'},
+      },
+    );
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
+    await expectLater(
+      service.start(_id),
+      _failure('invalid_shared_spend_session'),
+    );
+  });
+
   test(
     'uses exact frozen method arguments and accepts exact replies',
     () async {
       final calls = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         calls.add(call);
         return switch (call.method) {
           'startSigningScan' => {
@@ -60,9 +122,8 @@ void main() {
             'id': _id,
             'handle': _handle,
             'phase': 'scanning',
-            'stagedFinalCandidate': false,
+            'replacementCandidate': false,
             'signingRound': true,
-            'lifetime': {'kind': 'timed', 'remainingMs': 119999},
           },
           'acknowledgeSigningScanHidden' => {
             'version': 1,
@@ -75,7 +136,8 @@ void main() {
             'phase': 'response',
             'displayId': _display,
             'frameCount': 2,
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+            'coarserFrameCounts': <int>[],
+            'repairFrameCount': 0,
           },
           'sharedSpendResponseFrame' => {
             'version': 1,
@@ -84,9 +146,14 @@ void main() {
             'index': 1,
             'count': 2,
             'size': 21,
-            'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
+            'modules': packedQr(('0' * (21 * 21))),
           },
-          'cancelSigningScan' => {'version': 1, 'id': _id, 'status': 'revoked'},
+          'cancelSigningScan' => {
+            'version': 1,
+            'id': _id,
+            'status': 'revoked',
+            'retained': false,
+          },
           'acknowledgeSharedSpendHidden' => {
             'version': 1,
             'id': _id,
@@ -95,7 +162,10 @@ void main() {
           _ => throw StateError('Unexpected method'),
         };
       });
-      final service = PlatformSigningRoundClient();
+      final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       final binding = SharedRoundBinding.fromNative({
         'reviewId': _handle,
         'binding': _handle,
@@ -105,7 +175,7 @@ void main() {
       expect(session.id, _id);
       expect(session.handle, _handle);
       expect(session.signingRound, isTrue);
-      expect(session.lifetime.remaining!.inMilliseconds, 119999);
+
       final response = await service.finish(_id, binding);
       expect(response.displayId, _display);
       expect(response.frameCount, 2);
@@ -146,10 +216,11 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 2,
-      'lifetime': {'kind': 'timed', 'remainingMs': 1},
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
     };
     var calls = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       calls++;
       if (call.method == 'finishSharedSpend') return reply;
       return <String, dynamic>{
@@ -159,10 +230,13 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': Uint8List.fromList(('0' * 441).codeUnits),
+        'modules': packedQr(('0' * 441)),
       };
     });
-    final service = PlatformSigningRoundClient();
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     final binding = SharedRoundBinding.fromNative({
       'reviewId': _handle,
       'binding': _handle,
@@ -174,7 +248,11 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 2),
+      service.responseFrame(
+        _id,
+        response,
+        response.repairSlot + response.repairFrameCount,
+      ),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);
@@ -193,10 +271,10 @@ void main() {
         'index': 0,
         'count': 2,
         'size': 21,
-        'modules': Uint8List.fromList(('0' * 441).codeUnits),
+        'modules': packedQr(('0' * 441)),
       };
       mutation(frameReply);
-      messenger.setMockMethodCallHandler(channel, (_) async => frameReply);
+      mockCredentialMethods(messenger, channel, (_) async => frameReply);
       await expectLater(
         service.responseFrame(_id, response, 0),
         _failure('invalid_shared_spend_frame'),
@@ -204,7 +282,7 @@ void main() {
     }
 
     reply = {...reply, 'id': _other};
-    messenger.setMockMethodCallHandler(channel, (_) async => reply);
+    mockCredentialMethods(messenger, channel, (_) async => reply);
     await expectLater(
       service.finish(_id, binding),
       _failure('invalid_shared_spend_response'),
@@ -212,9 +290,13 @@ void main() {
   });
 
   test('preserves the response frame budget for an approved request', () async {
-    final service = PlatformSigningRoundClient();
-    for (final count in [1, 32, 33, 64]) {
-      messenger.setMockMethodCallHandler(
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
+    for (final count in [1, 40, 41, 209, 219, 220]) {
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => {
           'version': 1,
@@ -222,14 +304,15 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': count,
-          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          'coarserFrameCounts': <int>[],
+          'repairFrameCount': 0,
         },
       );
       final binding = SharedRoundBinding.fromNative({
         'reviewId': _handle,
         'binding': _handle,
       });
-      if (count <= 32) {
+      if (count <= 219) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(
@@ -238,15 +321,17 @@ void main() {
         );
       }
     }
-    messenger.setMockMethodCallHandler(
+    mockCredentialMethods(
+      messenger,
       channel,
       (_) async => {
         'version': 1,
         'id': _id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 65,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'frameCount': 256,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       },
     );
     await expectLater(
@@ -261,13 +346,149 @@ void main() {
     );
   });
 
-  test('preserves stable frame and closure error envelopes', () async {
-    final service = PlatformSigningRoundClient();
+  test(
+    'takes the slot schedule that native code passes on from Rust',
+    () async {
+      final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
+      final binding = SharedRoundBinding.fromNative({
+        'reviewId': _handle,
+        'binding': _handle,
+      });
+      final fixture = jsonDecode(
+        File('../fixtures/mobile/response-schedules.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final cases = (fixture['cases'] as List).cast<Map<String, dynamic>>();
+      expect(cases, isNotEmpty);
+      for (final shape in cases) {
+        mockCredentialMethods(
+          messenger,
+          channel,
+          (_) async => {
+            'version': 1,
+            'id': _id,
+            'phase': 'response',
+            'displayId': _display,
+            'frameCount': shape['frameCount'],
+            'coarserFrameCounts': shape['coarserFrameCounts'],
+            'repairFrameCount': shape['repairFrameCount'],
+          },
+        );
+        final response = await service.finish(_id, binding);
+        final bytes = shape['canonicalBytes'];
+        expect(response.repairFrameCount, shape['repairFrameCount']);
+        final starts = (shape['starts'] as List).cast<List<dynamic>>();
+        final slots = shape['slotCount'] as int;
+        for (var part = 0; part < starts.length; part++) {
+          final end = part + 1 < starts.length
+              ? starts[part + 1][0] as int
+              : slots;
+          for (final index in [starts[part][0] as int, end - 1]) {
+            expect(
+              response.countForSlot(index),
+              starts[part][1],
+              reason: '$bytes bytes, slot $index',
+            );
+          }
+        }
+        expect(response.countForSlot(slots), isNull);
+      }
+    },
+  );
+
+  test('refuses a slot schedule outside the transport limits', () async {
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     final binding = SharedRoundBinding.fromNative({
       'reviewId': _handle,
       'binding': _handle,
     });
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    // The three cycles use 72 of the 512 playback slots.
+    final limit = <String, Object?>{
+      'version': 1,
+      'id': _id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 12,
+      'coarserFrameCounts': [20, 40],
+      'repairFrameCount': 440,
+    };
+    mockCredentialMethods(messenger, channel, (_) async => limit);
+    expect((await service.finish(_id, binding)).repairFrameCount, 440);
+    for (final (key, bad) in <(String, Object?)>[
+      ('coarserFrameCounts', [12]),
+      ('coarserFrameCounts', [40, 20]),
+      ('coarserFrameCounts', [20, 129]),
+      ('coarserFrameCounts', [20, 40, 80]),
+      ('coarserFrameCounts', [127, 128]),
+      ('coarserFrameCounts', ['20']),
+      ('repairFrameCount', -1),
+      ('repairFrameCount', 441),
+      ('repairFrameCount', '0'),
+    ]) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => {...limit, key: bad},
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        _failure('invalid_shared_spend_response'),
+        reason: '$key: $bad',
+      );
+    }
+    // Only a pair has the tighter first-cycle limit.
+    for (final coarser in [
+      [120],
+      [65, 128],
+      [64, 128],
+    ]) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => {
+          ...limit,
+          'frameCount': 40,
+          'coarserFrameCounts': coarser,
+          'repairFrameCount': 0,
+        },
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        coarser.length == 2 && coarser.first > 64
+            ? _failure('invalid_shared_spend_response')
+            : completion(isA<SharedSpendResponse>()),
+        reason: '$coarser',
+      );
+    }
+    for (final key in ['coarserFrameCounts', 'repairFrameCount']) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => Map<String, Object?>.of(limit)..remove(key),
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        _failure('invalid_shared_spend_response'),
+        reason: 'without $key',
+      );
+    }
+  });
+
+  test('preserves stable frame and closure error envelopes', () async {
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': _handle,
+      'binding': _handle,
+    });
+    mockCredentialMethods(messenger, channel, (call) async {
       if (call.method == 'finishSharedSpend') {
         return {
           'version': 1,
@@ -275,7 +496,8 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': 1,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1},
+          'coarserFrameCounts': <int>[],
+          'repairFrameCount': 0,
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
@@ -296,12 +518,15 @@ void main() {
   });
 
   test('promotes only fixed custody error envelopes to typed faults', () async {
-    final service = PlatformSigningRoundClient();
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     final binding = SharedRoundBinding.fromNative({
       'reviewId': _handle,
       'binding': _handle,
     });
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       if (call.method == 'finishSharedSpend') {
         return _event('error', {'code': 'custody_corrupt'});
       }
@@ -387,12 +612,18 @@ void main() {
   test(
     'multiplexes shared events without replacing privacy revocations',
     () async {
-      final service = PlatformSigningRoundClient();
+      final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       final events = <SharedSpendEvent>[];
       final accounts = <String>[];
       final subscriptions = [
         service.events.listen(events.add),
-        PlatformAccountClient().privacyRevocations.listen(accounts.add),
+        PlatformAccountClient(
+          selectedContext: fixtureWalletContext,
+          credentialOperations: const TerminalCredentialRunner(),
+        ).privacyRevocations.listen(accounts.add),
       ];
 
       await emit('privacyRevoked', {
@@ -402,19 +633,9 @@ void main() {
       });
       await emit(
         'sharedSpendEvent',
-        _event('scanProgress', {
-          'uniqueFragments': 2,
-          'expectedFragments': 3,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-        }),
+        _event('scanProgress', {'uniqueFragments': 2, 'expectedFragments': 3}),
       );
-      await emit(
-        'sharedSpendEvent',
-        _event('scanReady', {
-          'handle': _handle,
-          'lifetime': {'kind': 'timed', 'remainingMs': 300000},
-        }),
-      );
+      await emit('sharedSpendEvent', _event('scanReady', {'handle': _handle}));
 
       expect(accounts, [_other]);
       expect(events, hasLength(2));
@@ -434,7 +655,6 @@ void main() {
       Object event(int expected) => _event('scanProgress', {
         'uniqueFragments': 1,
         'expectedFragments': expected,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       });
 
       expect(
@@ -446,11 +666,11 @@ void main() {
         isA<SharedSpendScanProgress>(),
       );
       expect(
-        SharedSpendEvent.fromNative(event(180)),
+        SharedSpendEvent.fromNative(event(256)),
         isA<SharedSpendScanProgress>(),
       );
       expect(
-        () => SharedSpendEvent.fromNative(event(181)),
+        () => SharedSpendEvent.fromNative(event(257)),
         _failure('invalid_shared_spend_event'),
       );
     },
@@ -462,6 +682,16 @@ void main() {
     );
     expect(revoked, isA<SharedSpendRevoked>());
     expect(revoked.id, _id);
+    expect(
+      (revoked as SharedSpendRevoked).cause,
+      SharedSpendRevocationCause.other,
+    );
+    for (final cause in SharedSpendRevocationCause.values) {
+      final event = SharedSpendEvent.fromNative(
+        _event('revoked', {'cause': cause.name}),
+      );
+      expect((event as SharedSpendRevoked).cause, cause);
+    }
 
     final validError = SharedSpendEvent.fromNative(
       _event('error', {'code': 'expired'}),
@@ -479,13 +709,16 @@ void main() {
     for (final code in [
       'invalid_input',
       'binding_mismatch',
+      'mixed_purpose',
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
+      'retired_request',
       'round_continuation_unavailable',
       'orchard_inflow',
       'external_sapling_recipient',
       'sapling_new_funds',
+      'expiry_out_of_range',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -511,31 +744,25 @@ void main() {
     for (final invalid in <Object?>[
       null,
       {
-        ..._event('scanReady', {
-          'handle': _handle,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1},
-        }),
+        ..._event('scanReady', {'handle': _handle}),
         'x': 0,
       },
       _event('scanReady', {
         'handle': _handle,
-        'lifetime': {'kind': 'timed', 'remainingMs': 300001},
+        'lifetime': {'kind': 'untimed'},
       }),
-      _event('scanReady', {
-        'handle': _handle,
-        'lifetime': {'kind': 'timed', 'remainingMs': 0},
-      }),
-      _event('scanReady', {
-        'handle': _handle.toUpperCase(),
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
-      }),
+      _event('scanReady', {'handle': 1}),
+      _event('scanReady', {'handle': _handle.toUpperCase()}),
       _event('scanProgress', {
         'uniqueFragments': 1,
         'expectedFragments': 2,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+
         'extra': false,
       }),
       _event('revoked', {'code': 'cancelled'}),
+      _event('revoked', {'cause': null}),
+      _event('revoked', {'cause': 'unknown'}),
+      _event('revoked', {'cause': 'capture', 'extra': true}),
       _event('error', {'code': 'provider_message'}),
       _event('error', {'code': 'expired', 'detail': _review['outputs']}),
     ]) {
@@ -547,75 +774,71 @@ void main() {
   });
 
   test('validates every method reply field and bounded integer', () async {
-    final service = PlatformSigningRoundClient();
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     final variants = <Map<String, dynamic>>[
       {
         'version': 1,
         'id': _other,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle.toUpperCase(),
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': false,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
+      {'version': 1, 'id': _id, 'handle': _handle, 'phase': 'scanReady'},
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
-        'phase': 'scanReady',
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+        'phase': 'scanning',
+        'replacementCandidate': false,
+        'signingRound': true,
+        'lifetime': {'kind': 'untimed'},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 300001},
-      },
-      {
-        'version': 1,
-        'id': _id,
-        'handle': _handle,
-        'phase': 'scanning',
-        'stagedFinalCandidate': false,
-        'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+
         'extra': false,
       },
     ];
     for (final reply in variants) {
-      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      mockCredentialMethods(messenger, channel, (_) async => reply);
       await expectLater(
         service.start(_id),
         _failure('invalid_shared_spend_session'),
       );
     }
-    messenger.setMockMethodCallHandler(
+    mockCredentialMethods(
+      messenger,
       channel,
       (_) async => _event('error', {'code': 'camera_permission'}),
     );
     await expectLater(service.start(_id), _failure('camera_permission'));
-    messenger.setMockMethodCallHandler(
+    mockCredentialMethods(
+      messenger,
       channel,
       (_) async => _event('error', {'code': 'private-provider-detail'}),
     );
@@ -628,7 +851,10 @@ void main() {
   test(
     'maps only native stable platform codes without provider details',
     () async {
-      final service = PlatformSigningRoundClient();
+      final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       for (final (native, expected) in const [
         ('vault_inactive', 'inactive'),
         ('vault_busy', 'busy'),
@@ -662,6 +888,8 @@ void main() {
         ('vault_native', 'native'),
         ('vault_invalid_input', 'invalid_input'),
         ('vault_binding_mismatch', 'binding_mismatch'),
+        ('vault_mixed_purpose', 'mixed_purpose'),
+        ('mixed_purpose', 'shared_spend_unavailable'),
         ('vault_signing_failed', 'signing_failed'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),
@@ -673,10 +901,13 @@ void main() {
           'vault_one_time_address_verification_disabled',
           'one_time_address_verification_disabled',
         ),
+        ('vault_pq_transparent_not_owned', 'pq_transparent_not_owned'),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
         ('vault_unsupported_version', 'unsupported_version'),
+        ('retired_request', 'retired_request'),
+        ('vault_retired_request', 'retired_request'),
         (
           'vault_round_continuation_unavailable',
           'round_continuation_unavailable',
@@ -685,8 +916,10 @@ void main() {
         ('vault_external_sapling_recipient', 'external_sapling_recipient'),
         ('vault_sapling_new_funds', 'sapling_new_funds'),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
+        ('vault_expiry_out_of_range', 'expiry_out_of_range'),
       ]) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) => throw PlatformException(
             code: native,
@@ -718,7 +951,8 @@ void main() {
         ('vault_custody_missing', CustodyFaultKind.missing),
         ('vault_custody_corrupt', CustodyFaultKind.corrupt),
       ]) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) => throw PlatformException(
             code: native,
@@ -734,7 +968,8 @@ void main() {
       }
 
       for (final unknown in ['invalid_argument', 'vault_provider_detail']) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) => throw PlatformException(
             code: unknown,

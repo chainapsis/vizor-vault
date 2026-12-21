@@ -2,43 +2,24 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-abstract final class VaultSpacing {
-  static const xxs = 4.0;
-  static const xs = 8.0;
-  static const sm = 12.0;
-  static const md = 16.0;
-  static const lg = 24.0;
+import 'tokens.dart';
 
-  /// Shared page gutter from the approved Vizor layout.
-  static double pageInset(double width) => lg;
-}
+export 'tokens.dart' show VaultSpace, VaultRadius;
+export 'typography.dart' show VaultType;
+
+// QR player parts refer to these names through their library import.
+typedef VaultSpacing = VaultSpace;
+typedef VaultRadii = VaultRadius;
 
 abstract final class VaultSizing {
   static const action = 50.0;
-  static const primaryAction = 56.0;
+  // Nikita's lib/core/widgets/vault_button.dart:84.
+  static const primaryAction = 54.0;
   static const slider = 56.0;
   static const iconTarget = 48.0;
+  static const circularButton = 40.0;
   static const icon = 24.0;
   static const contentWidth = 680.0;
-}
-
-abstract final class VaultToggleSizing {
-  static const trackWidth = 64.0;
-  static const trackHeight = 28.0;
-  static const thumbWidth = 40.0;
-  static const thumbHeight = 24.0;
-  static const inset = 2.0;
-  static const border = 1.0;
-  static const focusBorder = 2.0;
-}
-
-abstract final class VaultRadii {
-  static const surface = 16.0;
-  static const cameraQr = 24.0;
-  static const approval = 28.0;
-  static const pill = 999.0;
-  static const progress = 3.0;
-  static const valueBar = 5.0;
 }
 
 /// Floating modal values shared with Vizor's mobile modal surface.
@@ -58,7 +39,6 @@ abstract final class VaultSheetTokens {
   static const closeTop = 7.5;
   static const closeEnd = 8.0;
   static const closeSize = 48.0;
-  static const closeVisualSize = 32.0;
   static const closeGlyph = 20.0;
   static const gripTop = 8.0;
   static const gripWidth = 36.0;
@@ -66,10 +46,9 @@ abstract final class VaultSheetTokens {
   static const topClearance = 72.0;
   static const avatarSize = 52.0;
   static const inputRadius = 12.0;
-  static const inputHeight = 52.0;
   static const scrim = Color(0x80141818);
-  static const enter = Duration(milliseconds: 200);
-  static const exit = Duration(milliseconds: 160);
+  static const enter = VaultMotion.disclosure;
+  static const exit = VaultMotion.shortFade;
   static const title = TextStyle(
     fontSize: 22,
     height: 28 / 22,
@@ -80,64 +59,6 @@ abstract final class VaultSheetTokens {
     fontSize: 16,
     height: 22 / 16,
     fontWeight: FontWeight.w600,
-  );
-}
-
-abstract final class VaultType {
-  static const brandFamily = 'Young Serif';
-  static const liningFigures = [FontFeature.liningFigures()];
-  static const uiFamily = 'Geist';
-  static const valueFamily = 'Geist Mono';
-  static const topBar = TextStyle(
-    fontFamily: uiFamily,
-    fontSize: 18,
-    fontWeight: FontWeight.w600,
-    height: 26 / 18,
-    letterSpacing: -.24,
-  );
-  static const brand = TextStyle(
-    fontFamily: brandFamily,
-    fontSize: 56,
-    fontWeight: FontWeight.w500,
-    fontFeatures: liningFigures,
-    height: 1.08,
-  );
-  static const task = TextStyle(
-    fontFamily: brandFamily,
-    fontSize: 24,
-    fontWeight: FontWeight.w500,
-    fontFeatures: liningFigures,
-    height: 28 / 24,
-    letterSpacing: -.4,
-  );
-  static const amount = TextStyle(
-    fontFamily: brandFamily,
-    fontSize: 32,
-    fontWeight: FontWeight.w500,
-    fontFeatures: liningFigures,
-    height: 38 / 32,
-  );
-  static const value = TextStyle(
-    fontFamily: valueFamily,
-    fontSize: 13,
-    height: 1.6,
-  );
-
-  /// Centered short-status titles; review titles use the task role.
-  static const status = TextStyle(
-    fontFamily: brandFamily,
-    fontSize: 28,
-    fontWeight: FontWeight.w500,
-    fontFeatures: liningFigures,
-    height: 32 / 28,
-  );
-  static const action = TextStyle(
-    fontFamily: uiFamily,
-    fontSize: 16,
-    fontWeight: FontWeight.w500,
-    fontFeatures: [FontFeature.tabularFigures()],
-    letterSpacing: 0,
-    height: 1.3,
   );
 }
 
@@ -172,6 +93,15 @@ abstract final class VaultMotion {
     final damp = 4 * math.pi * damping * mass / response;
     return SpringDescription(mass: mass, stiffness: stiffness, damping: damp);
   }
+
+  static const drawer = Cubic(0.32, 0.72, 0, 1);
+  static const shortFade = Duration(milliseconds: 160);
+  static const swap = Duration(milliseconds: 240);
+  static const quizEntry = Duration(milliseconds: 280);
+  static const addressPage = Duration(milliseconds: 300);
+  static const pinShuffle = Duration(milliseconds: 340);
+  static const toastEnter = Duration(milliseconds: 350);
+  static const stepProgress = Duration(milliseconds: 520);
 
   static const loadingDelay = Duration(milliseconds: 300);
   static const feedback = Duration(milliseconds: 140);

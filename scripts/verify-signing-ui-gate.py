@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import runpy
 import hashlib
 import json
 from pathlib import Path
@@ -16,11 +18,11 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "scripts/signing-ui-cases.json"
 CASE_IDS = {f"{platform}-{flow}-completion" for platform in ("android", "ios")
-            for flow in ("ordinary", "batch", "voting")}
+            for flow in ("ordinary", "batch", "voting", "pq16")}
 PREFLIGHT_TARGETS = {
     "android": [":app:assembleE2e", ":app:assembleE2eAndroidTest"],
     "RunnerTests": ["RunnerTests"],
-    **{case_id: ["RunnerAppUITests"] for case_id in sorted(CASE_IDS) if case_id.startswith("ios-")},
+    "ios": ["RunnerAppUITests"],
 }
 HEX = set("0123456789abcdef")
 
@@ -93,11 +95,11 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
     if not isinstance(catalog, dict) or catalog.get("count") != 450 or catalog.get("kind") != "RunnerTests":
         raise GateError("the separate RunnerTests 450 reference changed")
     cases = value["cases"]
-    if not isinstance(cases, list) or len(cases) != 6:
-        raise GateError("the signing UI manifest must contain exactly six semantic cases")
+    if not isinstance(cases, list) or len(cases) != len(CASE_IDS):
+        raise GateError("the signing UI manifest must contain exactly eight semantic cases")
     by_id = {}
     required = {"id", "platform", "flow", "implemented", "buildRequiredArguments",
-                "invocations", "requiresOriginalPcztVerification"}
+                "invocations", "requiresOriginalPcztVerification", "preseededWallet"}
     invocation_keys = {"id", "testId", "requiredArguments", "forbiddenArguments", "completion"}
     for case in cases:
         if not isinstance(case, dict) or set(case) not in (required, required | {"blocker"}):
@@ -106,6 +108,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
         if case_id in by_id or case_id not in CASE_IDS:
             raise GateError("missing, duplicate or unknown signing UI case")
         platform, flow, _ = case_id.split("-", 2)
+        if case.get("preseededWallet") is not (flow in {"batch", "pq16", "voting"}):
+            raise GateError(f"incorrect signing wallet setup: {case_id}")
         if case.get("platform") != platform or case.get("flow") != flow:
             raise GateError(f"case identity mismatch: {case_id}")
         if type(case.get("implemented")) is not bool or case.get("requiresOriginalPcztVerification") is not True:
@@ -139,6 +143,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
                 raise GateError(f"missing terminal UI contract: {case_id}")
         if flow == "voting" and invocation_ids != {"voting-single", "voting-multi"}:
             raise GateError(f"voting case must include single and multi: {case_id}")
+        if flow == "pq16" and invocation_ids != {"pq16"}:
+            raise GateError(f"missing PQ16 invocation: {case_id}")
         by_id[case_id] = case
     if set(by_id) != CASE_IDS:
         raise GateError("signing UI semantic case completeness changed")
@@ -194,11 +200,13 @@ def validate_result(result: dict, case: dict, invocation: dict, identity: dict) 
     if counts != exact_counts or any(type(value) is not int for value in counts.values()):
         raise GateError("required UI test is missing, skipped, not run or not the only passing case")
     completion = result.get("completion")
-    completion_keys = {"observed", "label", "evidenceSha256"}
+    completion_keys = {"observed", "label", "evidenceSha256", "preseededWallet"}
     if case["platform"] == "ios":
         completion_keys.update({"nativeFinalHome", "installedArtifactsSha256"})
     if not isinstance(completion, dict) or set(completion) != completion_keys:
         raise GateError("missing terminal UI evidence")
+    if completion["preseededWallet"] is not case["preseededWallet"]:
+        raise GateError("wallet preparation does not match the required case")
     if case["platform"] == "ios":
         require_sha(completion.get("installedArtifactsSha256"), "installed artifacts evidence digest")
         final_home = completion.get("nativeFinalHome")
@@ -241,7 +249,7 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
         raise GateError("invalid signing UI run configuration")
     configured = config.get("cases")
     if not isinstance(configured, list) or len(configured) != len(CASE_IDS):
-        raise GateError("run configuration must contain exactly six cases")
+        raise GateError("run configuration must contain exactly eight cases")
     seen_ids: set[str] = set()
     seen_outputs: set[Path] = set()
     for entry in configured:
@@ -261,6 +269,11 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
         seen_outputs.add(output)
     if seen_ids != CASE_IDS:
         raise GateError("run configuration omitted a required case")
+    # All destinations reuse the first simulator build, including its products path.
+    derived = next(row["arguments"][-1] for row in configured if cases[row["id"]]["platform"] == "ios")
+    for row in configured:
+        if cases[row["id"]]["platform"] == "ios":
+            row["arguments"][-1] = derived
     return configured
 
 
@@ -298,7 +311,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
             raise GateError(f"missing iOS adapter run identity: {case['id']}")
     else:
         build_keys = {"command", "exitCode", "startedNs", "finishedNs", "logSha256",
-                      "appSha256", "testArtifactSha256"}
+                      "appSha256", "testArtifactSha256", "verifierSha256"}
         invocation_keys = {"id", "command", "exitCode", "startedNs", "finishedNs",
                            "rawSha256", "resultPath", "resultSha256"}
         if set(build) != build_keys or receipt.get("platform") != "android" \
@@ -308,7 +321,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
         if not isinstance(receipt.get("resourceOwner"), str) or not receipt["resourceOwner"]:
             raise GateError(f"missing Android resource owner: {case['id']}")
     validate_execution_record(build, f"build {case['id']}")
-    for name in ("logSha256", "appSha256", "testArtifactSha256"):
+    for name in ("logSha256", "appSha256", "testArtifactSha256", "verifierSha256"):
         require_sha(build.get(name), f"adapter {name}")
     if case["platform"] == "ios":
         for name in ("xctestrunSha256", "verifierSha256"):
@@ -526,7 +539,7 @@ def build_runner_tests(destination: str, output: Path, identity: dict) -> tuple[
 
 
 def build_name(case: dict) -> str:
-    return "android" if case["platform"] == "android" else case["id"]
+    return case["platform"]
 
 
 def collect_preflight(directory: Path, configured: list[dict], cases: dict[str, dict], identity: dict) -> None:
@@ -610,7 +623,7 @@ def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
     validate_preflight(directory, identity)
     if source_identity() != identity:
         raise GateError("source identity changed during native build preflight")
-    for entry in configured:
+    def execute(entry):
         case = cases[entry["id"]]
         namespace = argparse.Namespace(
             manifest=args.manifest,
@@ -620,6 +633,24 @@ def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
             prebuilt=directory / build_name(case),
         )
         run_case(namespace, case)
+
+    if getattr(args, "parallel", False):
+        groups = {}
+        for entry in configured:
+            options = entry["arguments"]
+            key = options[1] if options[0] == "--destination" else options[5]
+            groups.setdefault(key, []).append(entry)
+
+        def lane(entries):
+            for entry in entries:
+                execute(entry)
+
+        locks = runpy.run_path(str(ROOT / "scripts/device_lock.py"))
+        with locks["parallel_bridge"](identity["head"][:9]), ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lane, groups.values()))
+    else:
+        for entry in configured:
+            execute(entry)
     evaluation = argparse.Namespace(manifest=args.manifest, receipts=args.output)
     evaluate(evaluation, cases)
 
@@ -642,7 +673,7 @@ def evaluate(args: argparse.Namespace, cases: dict[str, dict]) -> None:
     prepared, built_before = validate_preflight(directory, identity)
     present = {path.stem for path in args.receipts.glob("*.json") if path.is_file()}
     if present != CASE_IDS:
-        raise GateError("receipt set must contain exactly the six required semantic case IDs")
+        raise GateError("receipt set must contain exactly the eight required semantic case IDs")
     manifest_sha = digest(args.manifest)
     for case_id in sorted(CASE_IDS):
         case = cases[case_id]
@@ -652,7 +683,7 @@ def evaluate(args: argparse.Namespace, cases: dict[str, dict]) -> None:
         adapter = receipt["adapter"]
         if adapter["startedNs"] < built_before or adapter["receipt"]["build"] != prepared[name]:
             raise GateError(f"case did not run after the required preflight builds: {case_id}")
-    print("PASS: six semantic signing UI cases, eight exact UI invocations")
+    print("PASS: eight semantic signing UI cases, ten exact UI invocations")
 
 
 def main() -> int:
@@ -666,6 +697,7 @@ def main() -> int:
     run_parser.add_argument("--output", type=Path, required=True)
     run_parser.add_argument("adapter_arguments", nargs=argparse.REMAINDER)
     run_all_parser = subparsers.add_parser("run-all")
+    run_all_parser.add_argument("--parallel", action="store_true")
     run_all_parser.add_argument("--config", type=Path, required=True)
     run_all_parser.add_argument("--output", type=Path, required=True)
     evaluate_parser = subparsers.add_parser("evaluate")
@@ -677,7 +709,7 @@ def main() -> int:
             blocked = sorted(case_id for case_id, case in cases.items() if not case["implemented"])
             if blocked:
                 raise GateError("required signing UI cases are NOT_IMPLEMENTED: " + ", ".join(blocked))
-            print("PASS: complete six-case/eight-invocation signing UI manifest")
+            print("PASS: complete eight-case/ten-invocation signing UI manifest")
         elif args.action == "run-case":
             if args.case not in cases:
                 raise GateError("unknown signing UI case")

@@ -19,27 +19,27 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = '2c931ae14616a3dd306c88e084fc992cfc63499838de41384c5e7bd92d8c6895'
-REVIEW_ORACLE_SHA256 = 'c9acc830c96ccef1f0c33d54e984edf77e83778a4a04bf8f73804556252a681f'
+MANIFEST_SHA256 = 'f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c'
+REVIEW_ORACLE_SHA256 = '662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d'
 CASES = (('at-source-limit',
-  180,
-  385,
-  152303,
-  '45d49086ccee02e42bd9e789d20644404d9e8b00120add7aec02dea0b8a3de2f',
+  256,
+  258,
+  153113,
+  'da3be7ba22ce1e0ff99471c5c2b200468a266c80c4bb7faee2ec304a824e0b08',
   'review',
   False),
  ('over-source-limit',
-  181,
-  382,
-  152425,
-  'b46ba6086cfc918d1e90e5f1e3c3416f56e7b32cd777f87422f4e07ee60851b6',
+  257,
+  257,
+  153199,
+  '062d40548b92461fcd2ddb4044ed5991d2052645f8e1423948f5b31bdec3ee16',
   'transport_limit',
   True),
  ('recovery-request',
-  87,
+  83,
   800,
-  144889,
-  'acdae26d84dcaa094f5450c3d38335894de23b81a3fbee028b8d8d0c45fe494c',
+  138731,
+  'af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7',
   'review',
   False))
 
@@ -100,16 +100,16 @@ def validate_fixture_root(root):
     ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
-            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
-            or manifest.get("requestBytes") != 68925
-            or manifest.get("requestSha256") != "c0c5a7838da25bf1ab53e0678d430b41b2a5ed1b463a33350b7b8c796600339d"
+            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 256
+            or manifest.get("requestBytes") != 66025
+            or manifest.get("requestSha256") != "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
             or manifest.get("sourceAccountExportSha256")
-            != "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
-            or manifest.get("accountCommitment") != "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+            != "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+            or manifest.get("accountCommitment") != "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
     if (not isinstance(ur_types, dict)
@@ -157,13 +157,13 @@ def validate_fixture_root(root):
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review-oracle.json", 64 * 1024)
-    if len(review_data) != 33791 or sha256(review_data) != REVIEW_ORACLE_SHA256:
+    if len(review_data) != 33455 or sha256(review_data) != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict)
             or review.get("schema") != "seal.signing-round-review-oracle.v1"
-            or review.get("profile") != "signing_round_v1" or review.get("purpose") != "payment"
-            or review.get("reviewBinding") != "b1678140a8120c5825c94f3b295a77f7dbc43c0b4c02026ff2117de38216d945"
+            or review.get("profile") != "signing_request" or review.get("purpose") != "payment"
+            or review.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18"
             or not isinstance(review.get("members"), list) or len(review["members"]) != 39
             or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
         raise RuntimeError("Invalid expected source-part review oracle")
@@ -211,7 +211,11 @@ def source_identity():
         ROOT / "scripts/test-verify-ios-source-parts.py",
         ROOT / "scripts/signing-ui-ios.py",
     ]
-    extra.append(ROOT / "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor")
+    extra.extend([
+        ROOT / "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor",
+        ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor",
+        *sorted((ROOT / "fixtures/hash-domains-v1/source-part-boundary").rglob("*")),
+    ])
     basic.update(hashes(extra, ROOT))
     return dict(sorted(basic.items()))
 
@@ -259,17 +263,12 @@ def verify_build_command(command):
     return sha256(definitions[0].encode())
 
 
-def _lifetime(value):
-    # This fresh-install lane exercises the captured default-OFF policy only.
-    return isinstance(value, dict) and set(value) == {"kind"} and value["kind"] == "untimed"
-
-
 def _progress(value, handle, unique, expected):
     return (isinstance(value, dict)
-            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments", "lifetime"}
+            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments"}
             and value.get("ok") is True and value.get("handle") == handle
             and value.get("status") == "incomplete" and value.get("uniqueFragments") == unique
-            and value.get("expectedFragments") == expected and _lifetime(value.get("lifetime")))
+            and value.get("expectedFragments") == expected)
 
 
 def verify_evidence(evidence, manifest, expected_review):
@@ -298,7 +297,7 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Source-part counters do not preserve baseline deltas")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 271, **actions,
+        "renderEvents": 0, "runtimeEvents": 343, **actions,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected source-part custody or terminal counts")
     if any(baseline[key] != 0 or totals[key] != 0 for key in actions):
@@ -319,7 +318,7 @@ def verify_evidence(evidence, manifest, expected_review):
     captures = evidence["captures"]
     if not isinstance(captures, list) or len(captures) != 2:
         raise RuntimeError("Expected only two selected source-part captures")
-    for capture, index, count in ((captures[0], 0, 180), (captures[1], 2, 87)):
+    for capture, index, count in ((captures[0], 0, 256), (captures[1], 2, 83)):
         if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} \
                 or capture.get("handle") != handles[index]:
             raise RuntimeError("Source-part recovery reused a native owner")
@@ -334,8 +333,8 @@ def verify_evidence(evidence, manifest, expected_review):
 
     owner_keys = {"case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
                   "scanReady", "review", "error", "terminalReply", "terminal"}
-    for index, (case, count) in enumerate((("at-source-limit", 180), ("over-source-limit", 181),
-                                         ("recovery-request", 87))):
+    for index, (case, count) in enumerate((("at-source-limit", 256), ("over-source-limit", 257),
+                                         ("recovery-request", 83))):
         accepted = index != 1
         owner, intake, record, home = owners[index], intakes[index], handoffs[index], exits[index]
         phases = {"scanProgress": count - 2, "scanReady": 1, "review": 1, "closedReply": 1} if accepted \
@@ -371,14 +370,12 @@ def verify_evidence(evidence, manifest, expected_review):
                 or candidate.get("version") != 1 or candidate.get("id") != owner["id"] \
                 or candidate.get("handle") != neutral[index] or candidate.get("phase") != "candidate" \
                 or type(candidate.get("generation")) is not int or candidate["generation"] <= 0 \
-                or not isinstance(candidate.get("result"), dict) or set(candidate["result"]) != {"lifetime"} \
-                or not _lifetime(candidate["result"]["lifetime"]):
+                or not isinstance(candidate.get("result"), dict) or set(candidate["result"]) != set():
             raise RuntimeError("Invalid actual unified candidate event")
         raw = intake["nativeAdoption"]
         raw_expected = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                         "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
                         "expectedFragments": count if accepted else 0,
-                        "lifetimeKind": 2 if accepted else 0, "remainingMs": 0,
                         "protectedReads": reads, "authenticationEvents": auth}
         if not isinstance(raw, dict) or set(raw) != set(raw_expected) or raw != raw_expected \
                 or raw.get("scanPresent") is not accepted \
@@ -394,10 +391,10 @@ def verify_evidence(evidence, manifest, expected_review):
                 raise RuntimeError("Unified adoption did not preserve first-fragment progress")
             session = reply["session"]
             if not isinstance(session, dict) or set(session) != {
-                    "version", "id", "handle", "phase", "lifetime", "stagedFinalCandidate"} \
+                    "version", "id", "handle", "phase", "stagedFinalCandidate", "signingRound"} \
                     or session.get("version") != 1 or session.get("id") != owner["id"] \
                     or session.get("handle") != handles[index] or session.get("phase") != "scanning" \
-                    or session.get("stagedFinalCandidate") is not False or not _lifetime(session.get("lifetime")):
+                    or session.get("stagedFinalCandidate") is not False or session.get("signingRound") is not True:
                 raise RuntimeError("Invalid selected owner in native adoption reply")
             if intake["errorEvent"] is not None:
                 raise RuntimeError("Accepted unified request emitted a neutral error")
@@ -449,16 +446,15 @@ def verify_evidence(evidence, manifest, expected_review):
             order += ["nativeAdoptionProgress", "nativePrefixConsumed", "sameCaptureTransferred",
                       "nativeSelectionAckAccepted", "selectedTailResumed"]
             first, last = owner["firstProgress"], owner["lastProgress"]
-            if any(not isinstance(value, dict) or set(value) != {"uniqueFragments", "expectedFragments", "lifetime"}
+            if any(not isinstance(value, dict) or set(value) != {"uniqueFragments", "expectedFragments"}
                    or value.get("uniqueFragments") != unique or value.get("expectedFragments") != count
-                   or not _lifetime(value.get("lifetime")) for value, unique in ((first, 2), (last, count - 1))):
+                   for value, unique in ((first, 2), (last, count - 1))):
                 raise RuntimeError("Invalid selected-tail progress receipts")
             expected_summary = {"matchedOracle": True, "operationId": expected_review["operationId"],
-                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"]),
-                                "lifetime": {"kind": "untimed"}}
+                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"])}
             ready = owner["scanReady"]
-            if not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"} \
-                    or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime")) \
+            if not isinstance(ready, dict) or set(ready) != {"handle"} \
+                    or ready.get("handle") != handles[index] \
                     or owner["review"] != expected_summary or owner["error"] is not None \
                     or owner["terminalReply"] != {"version": 1, "id": owner["id"], "status": "closed"}:
                 raise RuntimeError("Selected request did not terminate the verified review with the exact closed reply after native cleanup")
@@ -663,9 +659,9 @@ def main():
         "nativeEvidenceSha256": sha256(copied.read_bytes()),
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop"],
         "verified": [
-            "180-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
-            "181-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
-            "fresh 87-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
+            "256-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
+            "257-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
+            "fresh 83-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
         ],
     }
     descriptor, temporary_name = tempfile.mkstemp(prefix="report-", suffix=".json", dir=output)
@@ -676,7 +672,7 @@ def main():
         os.replace(temporary, output / "report.json")
     finally:
         temporary.unlink(missing_ok=True)
-    print("iOS 180/181/87 source-part boundary recovery passed.")
+    print("iOS 256/257/83 source-part boundary recovery passed.")
     print(f"Evidence: {output / 'report.json'}")
 
 

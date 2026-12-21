@@ -26,7 +26,7 @@ let request = VNDetectBarcodesRequest()
 request.symbologies = [.qr]
 try VNImageRequestHandler(cgImage: image).perform([request])
 guard let results = request.results, results.count == 1,
-      let frame = results[0].payloadStringValue,
+      let frame = results[0].payloadStringValue?.lowercased(),
       frame.hasPrefix("ur:"), frame.utf8.count <= 4096 else {
   fatalError("Expected exactly one bounded UR QR in the actual screenshot")
 }

@@ -3,23 +3,24 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
-import 'support/approval_gesture.dart';
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 
 void main() {
   setUpAll(loadCaptureFonts);
-  testWidgets('pool disclosure counts positive owned transparent output', (
+  testWidgets('pool disclosure excludes change from the recipient count', (
     tester,
   ) async {
     final facts = spendReviewFields('three-mixed-recipients');
-    facts['schema_version'] = 3;
+    facts['schema_version'] = 1;
+    facts['quantum_safe_inputs'] = <Object>[];
     facts['transparent_inputs'] = <Object>[];
     final outputs = facts['outputs'] as List;
     final transparent = outputs.cast<Map<String, dynamic>>().singleWhere(
@@ -42,104 +43,23 @@ void main() {
         home: PaymentDetailsScreen(
           review: review,
           account: 'Public fixture vault',
-          moreDetails: const SizedBox.shrink(),
+
           onBack: () {},
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('1 output is transparent'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Transparent addresses and amounts, along with amounts moving between pools, are public.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('recipient'), findsNothing);
     expect(find.text('Stays shielded'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
   });
 
-  for (final viewport in captureViewports) {
-    testWidgets('route keeps full pool tags readable at ${viewport.name}', (
-      tester,
-    ) async {
-      configureCaptureViewport(tester, viewport);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(viewport.brightness),
-          home: const Scaffold(
-            body: Padding(
-              padding: EdgeInsets.all(20),
-              child: ReviewRoute(
-                compact: true,
-                source: 'Account 0',
-                sourcePool: 'Transparent',
-                destinations: [
-                  ReviewRouteNode(label: 'Account 0', pool: 'Ironwood'),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(
-          ValueKey(
-            viewport.textScale == 1
-                ? 'review-route-horizontal'
-                : 'review-route-stacked',
-          ),
-        ),
-        findsOneWidget,
-      );
-      for (final pool in ['Transparent', 'Ironwood']) {
-        final tag = find.text(pool);
-        final paragraph = tester.renderObject<RenderParagraph>(tag);
-        final boxes = paragraph.getBoxesForSelection(
-          TextSelection(baseOffset: 0, extentOffset: pool.length),
-        );
-        expect(boxes, hasLength(1), reason: '$pool must stay on one line');
-        expect(boxes.single.left, greaterThanOrEqualTo(0));
-        expect(
-          boxes.single.right,
-          lessThanOrEqualTo(paragraph.size.width + .5),
-          reason: 'Allow the final glyph’s fractional letter spacing',
-        );
-        final rect = tester.getRect(tag);
-        expect(rect.left, greaterThanOrEqualTo(20));
-        expect(rect.right, lessThanOrEqualTo(viewport.size.width - 20));
-      }
-      final routeRect = tester.getRect(find.byType(ReviewRoute));
-      final source = tester.getRect(
-        find.byKey(const ValueKey('review-route-source-icon')),
-      );
-      final destination = tester.getRect(
-        find.byKey(const ValueKey('review-route-destination-icon-0')),
-      );
-      final connector = tester.getRect(
-        find.byKey(const ValueKey('review-route-path')),
-      );
-      expect(source.left, routeRect.left);
-      expect(destination.right, routeRect.right);
-      expect(source.center.dy, destination.center.dy);
-      expect(connector.left, greaterThan(source.right));
-      expect(connector.right, lessThan(destination.left));
-      expect(connector.width, greaterThan(routeRect.width / 2));
-      final accounts = find.text('Account 0');
-      expect(accounts, findsNWidgets(2));
-      final from = tester.getRect(accounts.first);
-      final to = tester.getRect(accounts.last);
-      final sourceTag = tester.getRect(find.text('Transparent'));
-      final destinationTag = tester.getRect(find.text('Ironwood'));
-      expect(
-        sourceTag.top - from.bottom,
-        destinationTag.top - to.bottom,
-        reason: 'Both route captions use the same grouping when one tag needs another line',
-      );
-      if (viewport.textScale == 1) {
-        expect(from.top, to.top);
-        expect(from.right, lessThan(to.left));
-      } else {
-        expect(from.bottom, lessThan(to.top));
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
   for (final viewport in captureViewports) {
     for (final (amount, expected) in const [
       (0, '0'),
@@ -152,7 +72,7 @@ void main() {
       (2100000000000000, '21000000'),
     ]) {
       for (final bold in [false, true]) {
-        for (final inset in [VaultSpacing.pageInset(viewport.size.width)]) {
+        for (final inset in [VaultSpace.page]) {
           testWidgets(
             'exact headline $amount bold=$bold inset=$inset at ${viewport.name}',
             (tester) async {
@@ -168,11 +88,14 @@ void main() {
                   home: RepaintBoundary(
                     key: boundaryKey,
                     child: Scaffold(
-                      bottomNavigationBar: ReviewApprovalDock(
-                        binding: 'public-numeric-layout-control',
-                        label: 'Slide to send $expected TAZ',
-                        onCompleted: () {},
-                        onCancel: () {},
+                      bottomNavigationBar: Dock(
+                        children: [
+                          SlideToApprove(
+                            binding: 'public-numeric-layout-control',
+                            label: 'Slide to send $expected TAZ',
+                            onCompleted: () {},
+                          ),
+                        ],
                       ),
                       body: SafeArea(
                         child: SingleChildScrollView(
@@ -183,16 +106,6 @@ void main() {
                                 ReviewActionAmount(
                                   action: 'Send',
                                   amountZat: amount,
-                                ),
-                                ReviewValueBar(
-                                  total: amount,
-                                  segments: [
-                                    ReviewValueSegment(
-                                      label: 'Recipients receive',
-                                      amount: amount,
-                                      kind: ReviewSegmentKind.recipient,
-                                    ),
-                                  ],
                                 ),
                               ],
                             ),
@@ -226,10 +139,6 @@ void main() {
                 const ValueKey('review-headline-number'),
               );
               expect(visibleText(number), '$expected TAZ');
-              expect(
-                visibleText(find.byType(ReviewValueBar)),
-                contains('$expected\u00a0TAZ'),
-              );
               expect(
                 tester.getRect(find.text('Send')).bottom,
                 lessThanOrEqualTo(tester.getRect(number).top),
@@ -301,7 +210,7 @@ void main() {
               final unitInline = rich.text
                   .toPlainText(includeSemanticsLabels: false)
                   .endsWith(' TAZ');
-              final dock = tester.getRect(find.byType(ReviewApprovalDock));
+              final dock = tester.getRect(find.byType(Dock));
               expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
               expect(dock.bottom, lessThanOrEqualTo(viewport.size.height));
               expect(
@@ -407,197 +316,4 @@ void main() {
       }
     }
   });
-  testWidgets('bar segments preserve exact proportions and visible height', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: ReviewValueBar(
-            total: 1000,
-            segments: const [
-              ReviewValueSegment(
-                label: 'Recipient 1',
-                amount: 200,
-                kind: ReviewSegmentKind.recipient,
-              ),
-              ReviewValueSegment(
-                label: 'Network fee',
-                amount: 10,
-                kind: ReviewSegmentKind.fee,
-              ),
-              ReviewValueSegment(
-                label: 'Back to you',
-                amount: 790,
-                kind: ReviewSegmentKind.retained,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final bar = find.byType(TweenAnimationBuilder<double>);
-    final segments = find.descendant(of: bar, matching: find.byType(Expanded));
-    expect(segments, findsNWidgets(3));
-    final rects = segments
-        .evaluate()
-        .map((e) => tester.getRect(find.byWidget(e.widget)))
-        .toList();
-    expect(rects.every((r) => r.height == 8), isTrue);
-    expect(rects[0].width / rects[2].width, closeTo(200 / 790, .001));
-  });
-  for (final brightness in Brightness.values) {
-    testWidgets('retained bar and legend stay distinct in ${brightness.name}', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(brightness),
-          home: const Scaffold(
-            body: ReviewValueBar(
-              total: 100,
-              segments: [
-                ReviewValueSegment(
-                  label: 'To recipient',
-                  amount: 60,
-                  kind: ReviewSegmentKind.recipient,
-                ),
-                ReviewValueSegment(
-                  label: 'Network fee',
-                  amount: 1,
-                  kind: ReviewSegmentKind.fee,
-                ),
-                ReviewValueSegment(
-                  label: 'Back to you',
-                  amount: 39,
-                  kind: ReviewSegmentKind.retained,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final context = tester.element(find.byType(ReviewValueBar));
-      final swatch = tester.widget<ColoredBox>(
-        find.descendant(
-          of: find.byKey(const ValueKey('review-legend-swatch-Back to you')),
-          matching: find.byType(ColoredBox),
-        ),
-      );
-      expect(
-        swatch.color,
-        isNot(Theme.of(context).colorScheme.surfaceContainerHighest),
-      );
-      final barColors = tester
-          .widgetList<ColoredBox>(
-            find.descendant(
-              of: find.byType(TweenAnimationBuilder<double>),
-              matching: find.byType(ColoredBox),
-            ),
-          )
-          .map((box) => box.color);
-      expect(barColors, contains(swatch.color));
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is SizedBox &&
-              widget.key is ValueKey<String> &&
-              (widget.key! as ValueKey<String>).value.startsWith(
-                'review-legend-swatch-',
-              ),
-        ),
-        findsNWidgets(3),
-      );
-    });
-  }
-
-  for (final reduced in [false, true]) {
-    testWidgets(
-      'decorative route follows and cancels intent, reduced=$reduced',
-      (tester) async {
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            FakeAccessibilityFeatures(disableAnimations: reduced);
-        addTearDown(
-          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-        );
-        final progress = ValueNotifier<double>(0);
-        addTearDown(progress.dispose);
-        var completions = 0;
-        var binding = 'a';
-        late StateSetter rebuild;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: StatefulBuilder(
-              builder: (context, setState) {
-                rebuild = setState;
-                return ReviewMotion(
-                  progress: progress,
-                  child: Scaffold(
-                    body: Column(
-                      children: [
-                        const ReviewRoute(
-                          source: 'Account 0',
-                          sourcePool: 'Ironwood',
-                          destinations: [
-                            ReviewRouteNode(
-                              label: 'Recipient',
-                              pool: 'Ironwood',
-                            ),
-                          ],
-                        ),
-                        SlideToApprove(
-                          binding: binding,
-                          onCompleted: () => completions++,
-                          onProgressChanged: (v) => progress.value = v,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-        final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
-        final track = tester.getRect(
-          find.byKey(const ValueKey('slide-to-approve-control')),
-        );
-        final drag = await tester.startGesture(tester.getCenter(knob));
-        await drag.moveBy(Offset(track.width / 2, 0));
-        await tester.pump();
-        expect(progress.value, greaterThan(.3));
-        expect(completions, 0);
-        final dynamic painter = tester
-            .widget<CustomPaint>(
-              find.byKey(const ValueKey('review-route-path')),
-            )
-            .painter;
-        expect(painter.value, reduced ? 0 : progress.value);
-        await drag.up();
-        await tester.pumpAndSettle();
-        expect(progress.value, 0);
-        expect(completions, 0);
-        // Rebinding midway cannot authorize the old request or leave a moving dot.
-        final second = await tester.startGesture(tester.getCenter(knob));
-        await second.moveBy(Offset(track.width / 3, 0));
-        await tester.pump();
-        rebuild(() => binding = 'b');
-        await tester.pump();
-        await second.up();
-        await tester.pumpAndSettle();
-        expect(completions, 0);
-        expect(progress.value, 0);
-        final finalDrag = await dragApprovalPastVisualTrack(tester);
-        expect(completions, 0);
-        await finalDrag.up();
-        await tester.pumpAndSettle();
-        expect(completions, 1);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
-    );
-  }
 }

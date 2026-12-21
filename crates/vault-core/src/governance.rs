@@ -21,9 +21,18 @@ pub fn context_key() -> &'static str {
     vault_protocol::governance_key()
 }
 pub const MAX_CONTEXT_BYTES: usize = 1024;
-pub const MAX_ROUND_NAME_BYTES: usize = 384;
+pub use vault_protocol::signing_limits::{MAX_MONEY, MAX_ROUND_NAME_BYTES};
 pub const NOTE_SLOTS: usize = 5;
-pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+
+/// The two TX1 profiles share a signature domain. The payment path reserves
+/// each amount pair even when other actions change the aggregate balance.
+pub(crate) fn tx1_balance(input: u64, output: u64) -> Option<u64> {
+    match (input, output) {
+        (1, 0) => Some(1), // effects v1
+        (1, 1) => Some(0), // effects v2
+        _ => None,
+    }
+}
 
 /// An original V3 note opening. Values are never trusted ownership assertions.
 #[derive(Clone, PartialEq, Eq)]
@@ -161,6 +170,21 @@ pub enum GovernanceError {
     Commitment,
 }
 
+// Unicode 16 format, default-ignorable, private-use, separator and
+// noncharacter ranges. Voting labels are plain text, including no ZWJ.
+fn hidden_round_scalar(c: char) -> bool {
+    let v = u32::from(c);
+    c.is_control()
+        || v & 0xfffe == 0xfffe
+        || matches!(v,
+        0xad | 0x34f | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 |
+        0x8e2 | 0x115f..=0x1160 | 0x17b4..=0x17b5 | 0x180b..=0x180f |
+        0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0x3164 |
+        0xe000..=0xf8ff | 0xfdd0..=0xfdef | 0xfe00..=0xfe0f | 0xfeff |
+        0xffa0 | 0xfff0..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f |
+        0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff | 0xf0000..=0x10ffff)
+}
+
 impl GovernanceContext {
     /// Reconstructs local V3 openings and protocol hashes without admitting a
     /// signing request or proving membership, unspentness or round eligibility.
@@ -175,12 +199,8 @@ impl GovernanceContext {
     pub fn validate(&self) -> Result<(), GovernanceError> {
         if self.round_name.is_empty()
             || self.round_name.len() > MAX_ROUND_NAME_BYTES
-            || self.round_name.chars().any(|c| {
-                matches!(c,
-                '\0' | '\r' | '\n' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}' |
-                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' |
-                '\u{2066}'..='\u{2069}')
-            })
+            || !unicode_normalization::is_nfc(&self.round_name)
+            || self.round_name.chars().any(hidden_round_scalar)
         {
             return Err(GovernanceError::RoundName);
         }

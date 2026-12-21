@@ -1,20 +1,17 @@
-use pczt::Pczt;
 use vault_core::governance::{GovernanceValidationError, ValidatedVotingDelegation};
 
 pub(crate) fn sign_revalidated(
-    validated: ValidatedVotingDelegation,
+    mut validated: ValidatedVotingDelegation,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<crate::spend::SignedSpend, GovernanceValidationError> {
     #[cfg(test)]
     crate::spend::observe_bundle_sign();
-    let key = keys
-        .orchard_spending_key()
-        .map_err(|_| GovernanceValidationError::Account)?;
-    let pczt = Pczt::parse(validated.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+    let pczt = validated.take_revalidated_transaction()?;
     let signed = crate::spend::sign_shielded_actions(
         pczt,
+        validated.shielded_sighash(),
         validated.required_signatures(),
-        &orchard::keys::SpendAuthorizingKey::from(&key),
+        keys.authorizing_key(),
     )
     .map_err(|_| GovernanceValidationError::Verification)?;
     let signature =

@@ -1,4 +1,9 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
+
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'dart:async';
 
@@ -8,9 +13,8 @@ import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -19,10 +23,10 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/account_avatar_fakes.dart';
@@ -38,63 +42,61 @@ import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 class _Names implements AccountDisplayNameClient {
   @override
-  Future<AccountDisplayName?> load() async => null;
+  Future<AccountDisplayName?> load() async =>
+      AccountDisplayName.fromLocalInput('Main');
   @override
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
 }
 
-class _Qr implements QrAutoCloseClient {
-  _Qr(this.fail);
-  final bool fail;
-  @override
-  Future<QrAutoClosePreference> read() async {
-    if (fail) throw const NativeFailure('qr_preference_unavailable');
-    return const QrAutoClosePreference(
-      enabled: false,
-      revision: 1,
-      retryRequired: false,
-    );
-  }
+MemoryVaultService? _displayVault;
 
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) async => QrAutoCloseResult(
-    QrAutoClosePreference(
-      enabled: enabled,
-      revision: expectedRevision + 1,
-      retryRequired: false,
-    ),
-    QrAutoCloseOutcome.committed,
-  );
-  @override
-  Future<void> cancel(String id) async {}
+Object _settingsNativeReply(MethodCall call) {
+  if (call.method == 'walletSelectionSession') {
+    return {'version': 1, 'session': '0100000000000000'};
+  }
+  if (call.method == 'selectedWalletDisplayIdentity') {
+    final hidden =
+        _displayVault?.sessions.current?.context.kind ==
+        WalletContextKind.passphrase;
+    return DisplayProjectionFixture(
+      shortId: 'ABCD EF01',
+      avatar: 2,
+      name: hidden ? 'Valiant Pioneer' : 'Main',
+    ).wire;
+  }
+  if (call.method == 'appVersion') {
+    return {
+      'version': 1,
+      'name': '0.1.0',
+      'build': '2026102109',
+      'supportedNetworkUpgrade': 'NU6.3, NU7',
+    };
+  }
+  throw MissingPluginException(call.method);
 }
 
-class _Verification implements OneTimeAddressVerificationClient {
+class _Verification implements ExperimentalSettingClient {
   _Verification(this.fail);
   final bool fail;
   @override
-  Future<OneTimeAddressVerificationPreference> read() async {
+  Future<ExperimentalPreference> read() async {
     if (fail) {
       throw const NativeFailure(
         'one_time_address_verification_setting_unavailable',
       );
     }
-    return const OneTimeAddressVerificationPreference(enabled: false);
+    return const ExperimentalPreference(enabled: false);
   }
 
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async => OneTimeAddressVerificationPreference(enabled: enabled);
+  Future<ExperimentalPreference> set({required bool enabled}) async =>
+      ExperimentalPreference(enabled: enabled);
 }
 
 class _HeldSecurityLog implements SecurityLogClient {
@@ -105,27 +107,40 @@ class _HeldSecurityLog implements SecurityLogClient {
   Future<void> recordSignal(String session, SecurityEventKind kind) async {}
 }
 
+class _RecordingSecurityLog implements SecurityLogClient {
+  int reads = 0;
+  @override
+  Future<List<SecurityLogEvent>> read(String session) async {
+    reads++;
+    return [SecurityLogEvent(SecurityEventKind.created, 20000, 1)];
+  }
+
+  @override
+  Future<void> recordSignal(String session, SecurityEventKind kind) async {}
+}
+
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
-    ('Open hidden vault', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
+    (
+      'Open with extra word',
+      VaultSemanticIds.passphraseEntry,
+      VaultIcons.layers,
+    ),
     ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
     ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
   'Security': [
     ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
     ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
-    (
-      'Auto-close QR screens',
-      VaultSemanticIds.settingsQrAutoClose,
-      VaultIcons.timer,
-    ),
   ],
+  'Display': [('Theme', VaultSemanticIds.settingsTheme, VaultIcons.contrast)],
   'Experimental': [
+    ('Testnet', VaultSemanticIds.settingsTestnet, VaultIcons.experimental),
     (
       'One-time address signing',
       VaultSemanticIds.settingsOneTimeAddressVerification,
-      VaultIcons.experimental,
+      VaultIcons.oneTimeAddress,
     ),
   ],
   'About': [
@@ -137,8 +152,9 @@ const _groups = <String, List<(String, String, IconData?)>>{
   ],
 };
 
-Finder _section(String title) =>
-    find.ancestor(of: find.text(title), matching: find.byType(Column)).first;
+Finder _section(String title) => find
+    .ancestor(of: find.text(title).last, matching: find.byType(Column))
+    .first;
 
 Future<GlobalKey> _mount(
   WidgetTester tester,
@@ -154,23 +170,23 @@ Future<GlobalKey> _mount(
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
   final signer = VaultController(CustodyObservationNative());
+  vault ??= MemoryVaultService(
+    state: VaultState.locked,
+    profile: 'android-strongbox',
+  );
+  _displayVault = vault;
   final app = AppController(
     signer,
     connections: connections,
     securityLogService: securityLog,
-    vaultService:
-        vault ??
-        MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
+    vaultService: vault,
     accountDisplayNameStore: _Names(),
     accountAvatarStore: MemoryAvatarStore(),
-    passphraseService: PassphraseFake()
+    // Share native selection facts so the original hidden-vault UI assertions still apply.
+    passphraseService: PassphraseFake(sessions: vault.sessions)
       ..selected = hidden
           ? WalletContextKind.passphrase
           : WalletContextKind.base,
-    qrAutoCloseService: _Qr(fail),
     oneTimeAddressVerificationService: _Verification(fail),
   );
   addTearDown(() {
@@ -200,11 +216,11 @@ Future<GlobalKey> _mount(
 
 Future<void> _show(WidgetTester tester, String label) async {
   await tester.scrollUntilVisible(
-    find.text(label),
+    find.text(label).last,
     180,
     scrollable: find.byType(Scrollable).first,
   );
-  await tester.ensureVisible(find.text(label));
+  await tester.ensureVisible(find.text(label).last);
   await tester.pumpAndSettle();
 }
 
@@ -212,24 +228,665 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   const channel = MethodChannel('com.keplr.vizor.vault/native');
-  setUp(
-    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'appVersion') {
-            return {
-              'version': 1,
-              'name': '0.1.0',
-              'build': '2026102109',
-              'supportedNetworkUpgrade': 'NU6.3, NU7',
-            };
-          }
-          throw MissingPluginException();
-        }),
-  );
+  setUp(() {
+    _displayVault = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          channel,
+          (call) async => _settingsNativeReply(call),
+        );
+  });
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  testWidgets('PIN shuffle saves directly for all vaults', (tester) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var value = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'bootstrapPublicState') {
+        return {
+          'version': 1,
+          'theme': 'system',
+          'pinShuffle': value,
+          'setupComplete': false,
+          'passwordKeyboard': value,
+        };
+      }
+      if (call.method == 'pinShuffleWrite') {
+        value = call.arguments['enabled'] as bool;
+      }
+      return {'version': 1, 'enabled': value};
+    });
+    await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Unlock method');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+    await tester.pumpAndSettle();
+    await _show(tester, 'Shuffle PIN keypad');
+    final row = vaultControl(VaultSemanticIds.settingsPinShuffle);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isTrue);
+    expect(
+      tester.getSemantics(row).getSemanticsData().flagsCollection.isToggled,
+      Tristate.isTrue,
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isFalse);
+  });
+
+  testWidgets(
+    'Settings stays on one pane and keeps its scroll position on return',
+    (tester) async {
+      const hinge = Rect.fromLTWH(420, 0, 24, 800);
+      tester.view.displayFeatures = const [
+        DisplayFeature(
+          bounds: hinge,
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      await _mount(tester, (
+        name: 'fold',
+        size: const Size(864, 800),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      ), openSettings: false);
+      final entry = vaultControl(VaultSemanticIds.settingsEntry);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final autoLock = vaultControl(VaultSemanticIds.settingsAutoLock);
+      for (final target in [
+        back,
+        find.text('Settings'),
+        vaultControl(VaultSemanticIds.settingsName),
+        vaultControl(VaultSemanticIds.settingsConnectWallet),
+        autoLock,
+        vaultControl(VaultSemanticIds.retirementEntry),
+      ]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(autoLock.hitTestable(), findsNothing);
+      await Scrollable.ensureVisible(tester.element(autoLock), alignment: .5);
+      await tester.pumpAndSettle();
+      final position = tester.getRect(autoLock);
+      await tester.tap(autoLock);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Choose when this vault locks after you leave the app.'),
+        findsOneWidget,
+      );
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+    },
+  );
+
+  for (final unreadable in [false, true]) {
+    testWidgets(
+      'Vault keyboard switch saves without credential entry unreadable=$unreadable',
+      (tester) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+        bool? enabled = unreadable ? null : false;
+        final writes = <bool>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            if (call.method == 'bootstrapPublicState') {
+              return {
+                'version': 1,
+                'theme': 'system',
+                'pinShuffle': false,
+                'setupComplete': false,
+                'passwordKeyboard': enabled,
+              };
+            }
+            if (call.method == 'passwordKeyboardWrite') {
+              enabled = call.arguments['enabled'] as bool;
+              writes.add(enabled!);
+            }
+            return {'version': 1, 'enabled': enabled};
+          },
+        );
+        await _mount(tester, captureViewports[1]);
+        await _show(tester, 'Unlock method');
+        await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
+        await tester.pumpAndSettle();
+        await _show(tester, 'Vault keyboard for passwords');
+        await tester.tap(
+          vaultControl(VaultSemanticIds.settingsPasswordKeyboard),
+        );
+        await tester.pumpAndSettle();
+        expect(writes, [!unreadable]);
+        expect(find.text('Vault keyboard for passwords'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('passcode change recovers an optional Settings Vault ID', (
+    tester,
+  ) async {
+    var recovered = false;
+    var captures = 0;
+    var displayReads = 0;
+    var summaryReads = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'walletSelectionSession') captures++;
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            displayReads++;
+            if (!recovered) throw PlatformException(code: 'vault_inactive');
+          }
+          if (call.method == 'selectedWalletSummary') {
+            summaryReads++;
+            return {'version': 2, 'number': 1, 'count': 1};
+          }
+          return _settingsNativeReply(call);
+        });
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    )..onChangePasscode = (_) async => PasscodeChangeOutcome.changed;
+    await _mount(tester, captureViewports[1], vault: vault);
+    expect(displayReads, 2);
+    expect(find.text('Main'), findsOneWidget);
+    expect(find.text('ABCD EF01'), findsNothing);
+    expect(find.text('Name and picture'), findsOneWidget);
+    recovered = true;
+    captures = displayReads = summaryReads = 0;
+    final app = tester
+        .widget<ProductShell>(find.byType(ProductShell))
+        .controller;
+    await app.changeVaultCredential();
+    await tester.pumpAndSettle();
+    expect(
+      {
+        'selectionCaptures': captures,
+        'displayReads': displayReads,
+        'summaryReads': summaryReads,
+        'idWidgets': find.text('ABCD EF01').evaluate().length,
+        'fallbackWidgets': find.text('Name and picture').evaluate().length,
+      },
+      {
+        'selectionCaptures': 2,
+        'displayReads': 1,
+        'summaryReads': 1,
+        'idWidgets': 1,
+        'fallbackWidgets': 0,
+      },
+    );
+    expect(find.text('Main'), findsOneWidget);
+  });
+
+  for (final (platform, scale) in [
+    (TargetPlatform.iOS, 1.0),
+    (TargetPlatform.android, 1.0),
+    (TargetPlatform.iOS, 2.0),
+    (TargetPlatform.android, 2.0),
+  ]) {
+    for (final password in [false, true]) {
+      testWidgets(
+        'confirmed unlock and signing steps agree $platform $scale password=$password',
+        (tester) async {
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          final biometric = platform == TargetPlatform.iOS
+              ? 'Face ID'
+              : 'Fingerprint';
+          void confirm(bool enabled) {
+            vault.unlockSettings = VaultUnlockSettings(
+              usesPassword: password,
+              biometricName: biometric,
+              biometricEnabled: enabled,
+              biometricAvailable: true,
+            );
+            vault.signingSettings = VaultSigningSettings(
+              usesPassword: password,
+              biometricName: biometric,
+              biometricEnabled: enabled,
+              biometricAvailable: true,
+              policy: enabled
+                  ? VaultSigningPolicy.credentialThenBiometrics
+                  : VaultSigningPolicy.credential,
+            );
+          }
+
+          confirm(true);
+          var nextEnabled = false;
+          vault.onConfigureBiometrics = () async {
+            confirm(nextEnabled);
+          };
+          final boundary = await _mount(
+            tester,
+            (
+              name: 'labels',
+              size: const Size(375, 812),
+              textScale: scale,
+              brightness: Brightness.light,
+            ),
+            vault: vault,
+            platform: platform,
+          );
+          final app = tester
+              .widget<SettingsScreen>(find.byType(SettingsScreen))
+              .controller;
+          final credential = password ? 'Password' : 'PIN';
+          if (platform == TargetPlatform.android &&
+              const bool.fromEnvironment('VAULT_CAPTURE_UNLOCK_STEPS')) {
+            await Scrollable.ensureVisible(
+              tester.element(
+                vaultControl(VaultSemanticIds.settingsUnlockMethod),
+              ),
+              alignment: .3,
+            );
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'settings-unlock-${password ? 'password' : 'pin'}-$scale',
+              viewport: (
+                name: '375-android-light',
+                size: const Size(375, 812),
+                textScale: scale,
+                brightness: Brightness.light,
+              ),
+              primaryControls: [
+                VaultSemanticIds.settingsUnlockMethod,
+                VaultSemanticIds.settingsSigning,
+              ],
+              evidence: {'publicFixture': true, 'biometricEnabled': true},
+            );
+            if (const bool.fromEnvironment('VAULT_CAPTURE_ONLY')) {
+              await tester.pumpWidget(const SizedBox.shrink());
+              return;
+            }
+          }
+
+          Future<void> expectLabels(String expected) async {
+            for (final id in [
+              VaultSemanticIds.settingsUnlockMethod,
+              VaultSemanticIds.settingsSigning,
+            ]) {
+              final row = vaultControl(id);
+              await Scrollable.ensureVisible(
+                tester.element(row),
+                alignment: .5,
+              );
+              await tester.pumpAndSettle();
+              final value = find.descendant(
+                of: row,
+                matching: find.text(expected),
+              );
+              expect(
+                value,
+                id == VaultSemanticIds.settingsUnlockMethod &&
+                        expected == credential
+                    ? findsOneWidget
+                    : findsNothing,
+              );
+              final title = find.descendant(
+                of: row,
+                matching: find.text(
+                  id == VaultSemanticIds.settingsUnlockMethod
+                      ? 'Unlock method'
+                      : 'Ask before signing',
+                ),
+              );
+              expect(title, findsOneWidget);
+              expect(
+                tester.getRect(title).width,
+                lessThanOrEqualTo(tester.getRect(row).width),
+              );
+              expect(tester.takeException(), isNull);
+            }
+          }
+
+          await expectLabels('$credential, then $biometric');
+          // The inner credential action keeps the credential-only label.
+          await Scrollable.ensureVisible(
+            tester.element(vaultControl(VaultSemanticIds.settingsUnlockMethod)),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(password ? 'Change password' : 'Change PIN'),
+            findsOneWidget,
+          );
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack).last);
+          await tester.pumpAndSettle();
+          await tester.runAsync(app.configureVaultBiometrics);
+          await tester.pumpAndSettle();
+          await expectLabels(credential);
+          nextEnabled = true;
+          await tester.runAsync(app.configureVaultBiometrics);
+          await tester.pumpAndSettle();
+          await expectLabels('$credential, then $biometric');
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
+  testWidgets('five occupied slots visibly disable Add another vault', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'walletSelectionSession') {
+            return {'version': 1, 'session': '0100000000000000'};
+          }
+          if (call.method == 'selectedWalletSummary') {
+            return {'version': 2, 'number': 1, 'count': 5};
+          }
+          return _settingsNativeReply(call);
+        });
+    await _mount(tester, (
+      name: 'full',
+      size: const Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ));
+    final semantics = tester.ensureSemantics();
+    try {
+      final row = vaultControl(VaultSemanticIds.settingsAddWallet);
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+      expect(
+        find.ancestor(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                (w is AnimatedOpacity && w.opacity == .4) ||
+                (w is Opacity && w.opacity == .4),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('5 of 5'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('brief wallet work does not flash unavailable Settings dimming', (
+    tester,
+  ) async {
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    final pending = Completer<void>();
+    vault.onConfigureBiometrics = () => pending.future;
+    await _mount(tester, (
+      name: 'busy',
+      size: const Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ), vault: vault);
+    final app = tester
+        .widget<SettingsScreen>(find.byType(SettingsScreen))
+        .controller;
+    final operation = app.configureVaultBiometrics();
+    await tester.pump();
+    expect(app.busy, isTrue);
+    expect(
+      find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byWidgetPredicate(
+          (w) => w is AnimatedOpacity && w.opacity == .4,
+        ),
+      ),
+      findsNothing,
+    );
+    pending.complete();
+    await operation;
+    await tester.pumpAndSettle();
+    expect(app.busy, isFalse);
+  });
+
+  for (final hidden in [false, true]) {
+    for (final online in [false, true]) {
+      testWidgets(
+        'every Settings row admits or dims hidden=$hidden online=$online',
+        (tester) async {
+          final service = ConnectionFake();
+          if (online) {
+            service.result = const ConnectionObservation(
+              support: ConnectionSupport.observed,
+              airplaneMode: ConnectionSetting.off,
+              wifi: ConnectionSetting.on,
+              bluetooth: ConnectionSetting.off,
+              locationServices: ConnectionSetting.off,
+              usbDebugging: UsbDebuggingSetting.unknown,
+            );
+          }
+          final connections = ConnectionStateController(service)
+            ..onLifecycle(AppLifecycleState.resumed);
+          addTearDown(connections.dispose);
+          await connections.refresh();
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          final log = _RecordingSecurityLog();
+          WalletSelectionController.observe('0100000000000000');
+          final boundary = await _mount(
+            tester,
+            (
+              name: 'gates',
+              size: const Size(375, 812),
+              textScale: 1,
+              brightness: Brightness.light,
+            ),
+            hidden: hidden,
+            connections: connections,
+            vault: vault,
+            securityLog: log,
+            platform: TargetPlatform.android,
+          );
+          if (const bool.fromEnvironment('VAULT_CAPTURE_SETTINGS_GATES')) {
+            for (final (section, id, alignment) in [
+              ('vault', VaultSemanticIds.settingsConnectWallet, .3),
+              ('security', VaultSemanticIds.settingsUnlockMethod, .3),
+              ('experimental', VaultSemanticIds.retirementEntry, 1.0),
+            ]) {
+              await Scrollable.ensureVisible(
+                tester.element(vaultControl(id)),
+                alignment: alignment,
+              );
+              await tester.pumpAndSettle();
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario:
+                    'settings-${hidden ? 'hidden' : 'base'}-${online ? 'online' : 'offline'}-$section',
+                viewport: (
+                  name: '375-android-light',
+                  size: const Size(375, 812),
+                  textScale: 1,
+                  brightness: Brightness.light,
+                ),
+                primaryControls: [id],
+                evidence: {
+                  'publicFixture': true,
+                  'hidden': hidden,
+                  'online': online,
+                  'provenance': 'Flutter host rendering; no OS secrets',
+                },
+              );
+            }
+            if (const bool.fromEnvironment('VAULT_CAPTURE_ONLY')) {
+              await tester.pumpWidget(const SizedBox.shrink());
+              return;
+            }
+          }
+          final app = tester
+              .widget<SettingsScreen>(find.byType(SettingsScreen))
+              .controller;
+          expect(app.hasPassphraseWallet, hidden);
+          expect(
+            vault.sessions.current?.context.kind,
+            hidden ? WalletContextKind.passphrase : WalletContextKind.base,
+          );
+          expect(
+            app.walletDisplayIdentity?.name,
+            hidden ? 'Valiant Pioneer' : 'Main',
+          );
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.settingsName),
+              matching: find.text(hidden ? 'Valiant Pioneer' : 'Main'),
+            ),
+            findsOneWidget,
+          );
+          final reads = (
+            vault.unlockSettingsReads,
+            vault.signingSettingsReads,
+            log.reads,
+          );
+          final semantics = tester.ensureSemantics();
+          final blocked = <String>{
+            if (online) ...[
+              VaultSemanticIds.settingsConnectWallet,
+              VaultSemanticIds.phraseEntry,
+              VaultSemanticIds.passphraseEntry,
+            ],
+          };
+          const allRows = [
+            VaultSemanticIds.settingsName,
+            VaultSemanticIds.settingsConnectWallet,
+            VaultSemanticIds.phraseEntry,
+            VaultSemanticIds.passphraseEntry,
+            VaultSemanticIds.settingsAddWallet,
+            VaultSemanticIds.settingsLockWallet,
+            VaultSemanticIds.settingsUnlockMethod,
+            VaultSemanticIds.settingsSigning,
+            VaultSemanticIds.settingsSecurityLog,
+            VaultSemanticIds.settingsProtection,
+            VaultSemanticIds.settingsAutoLock,
+            VaultSemanticIds.settingsTestnet,
+            VaultSemanticIds.settingsOneTimeAddressVerification,
+            VaultSemanticIds.settingsOfflineUpdate,
+            VaultSemanticIds.retirementEntry,
+          ];
+          try {
+            for (final id in allRows) {
+              final row = vaultControl(id);
+              expect(row, findsOneWidget, reason: id);
+              await tester.ensureVisible(row);
+              await tester.pumpAndSettle();
+              final data = tester.getSemantics(row).getSemanticsData();
+              expect(
+                data.flagsCollection.isEnabled,
+                blocked.contains(id) ? Tristate.isFalse : Tristate.isTrue,
+                reason: id,
+              );
+              if (blocked.contains(id)) {
+                final dim = find.descendant(
+                  of: row,
+                  matching: find.byWidgetPredicate(
+                    (w) =>
+                        (w is AnimatedOpacity && w.opacity == .4) ||
+                        (w is Opacity && w.opacity == .4),
+                  ),
+                );
+                expect(dim, findsOneWidget, reason: '$id must look disabled');
+              }
+              if (hidden &&
+                  !blocked.contains(id) &&
+                  [
+                    VaultSemanticIds.settingsName,
+                    VaultSemanticIds.phraseEntry,
+                    VaultSemanticIds.settingsUnlockMethod,
+                    VaultSemanticIds.settingsSigning,
+                    VaultSemanticIds.retirementEntry,
+                    VaultSemanticIds.settingsTestnet,
+                  ].contains(id)) {
+                expect(data.hint, isEmpty);
+                await tester.tap(row);
+                await tester.pump();
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 400));
+                expect(
+                  find.text('Not available in this vault'),
+                  findsOneWidget,
+                );
+                expect(find.byType(BottomSheet), findsOneWidget);
+                await tester.tap(find.text('Done'));
+                await tester.pumpAndSettle();
+                await tester.pump(const Duration(seconds: 5));
+                await tester.pump(const Duration(milliseconds: 250));
+              }
+            }
+            expect(find.textContaining('Restarts on Mainnet'), findsNothing);
+            if (hidden) {
+              expect(find.textContaining('Removes only'), findsNothing);
+              expect(reads, (1, 0, 0));
+              expect(app.canViewRecoveryWords, isFalse);
+              app.openPhraseView();
+              await app.launchPhraseView();
+              expect(await app.readVaultUnlockSettings(), vault.unlockSettings);
+              expect(await app.readVaultSigningSettings(), isNull);
+              // B reads its own in-memory log through the same session.
+              expect(app.securityLogSession, isNotNull);
+              app.openRetirement();
+              expect(app.stage, AppStage.shell);
+              expect(
+                (
+                  vault.unlockSettingsReads,
+                  vault.signingSettingsReads,
+                  log.reads,
+                ),
+                (reads.$1 + 1, reads.$2, reads.$3),
+              );
+              for (final id in [
+                VaultSemanticIds.settingsUnlockMethod,
+                VaultSemanticIds.settingsSigning,
+                VaultSemanticIds.settingsSecurityLog,
+              ]) {
+                final data = tester
+                    .getSemantics(vaultControl(id))
+                    .getSemanticsData();
+                expect(data.value, isEmpty);
+                expect(data.label, isNot(contains('PIN')));
+                expect(data.label, isNot(contains('event')));
+              }
+            }
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
@@ -269,18 +926,24 @@ void main() {
           tester.element(control).visitAncestorElements((element) {
             if (element.widget case final Opacity fade) {
               opacity *= fade.opacity;
+            } else if (element.widget case final FadeTransition fade) {
+              opacity *= fade.opacity.value;
             }
             return true;
           });
           return opacity;
         }
 
-        Future<void> expectStationaryContent() async {
+        Future<void> expectStationaryContent({bool firstEntry = false}) async {
           await tester.pump();
           final positions = [
             for (final id in ids) tester.getTopLeft(vaultControl(id)),
           ];
-          expect(opacityOf(vaultControl(ids.first)), lessThan(1));
+          expect(
+            opacityOf(vaultControl(ids.first)),
+            firstEntry ? lessThan(1) : 1,
+          );
+          expect(opacityOf(vaultControl(VaultSemanticIds.actionBack)), 1);
           for (var frame = 0; frame < 56; frame++) {
             await tester.pump(const Duration(milliseconds: 16));
             for (final (index, id) in ids.indexed) {
@@ -296,7 +959,7 @@ void main() {
         unlock.complete(vault.unlockSettings);
         signing.complete(vault.signingSettings);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
-        await expectStationaryContent();
+        await expectStationaryContent(firstEntry: true);
         await tester.pumpAndSettle();
         for (final id in [
           VaultSemanticIds.settingsName,
@@ -347,7 +1010,7 @@ void main() {
                 if (call.method == 'selectedWalletSummary') {
                   return {'version': 2, 'number': 1, 'count': 1};
                 }
-                throw MissingPluginException();
+                return _settingsNativeReply(call);
               });
           await _mount(
             tester,
@@ -396,10 +1059,6 @@ void main() {
             await tester.pump(const Duration(milliseconds: 16));
             expect(app.section, AppSection.home);
             expect(vaultControl(VaultSemanticIds.screenSettings), findsNothing);
-            expect(
-              find.byType(CircularProgressIndicator).hitTestable(),
-              findsNothing,
-            );
           }
           if (failRead) {
             log.reply.completeError(const NativeFailure('vault_unavailable'));
@@ -425,7 +1084,7 @@ void main() {
             }
           }
           if (!failRead) {
-            expect(find.text('PIN, then Face ID'), findsOneWidget);
+            expect(find.text('PIN, then Face ID'), findsNothing);
             expect(find.text('v0.1.0'), findsOneWidget);
           }
           final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
@@ -472,7 +1131,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.actionBack));
             await tester.pumpAndSettle();
-            expect(find.text('PIN, then Face ID'), findsOneWidget);
+            expect(find.text('PIN, then Face ID'), findsNothing);
           }
           app.onLifecycle(AppLifecycleState.paused);
           expect(tester.takeException(), isNull);
@@ -518,10 +1177,6 @@ void main() {
           app.section,
           interruption == 'cap' ? AppSection.settings : AppSection.home,
         );
-        expect(
-          find.byType(CircularProgressIndicator).hitTestable(),
-          findsNothing,
-        );
         pending.complete(vault.signingSettings);
         await tester.pumpAndSettle();
         expect(
@@ -561,7 +1216,15 @@ void main() {
           connections: connections,
           platform: partial ? TargetPlatform.android : TargetPlatform.iOS,
         );
-        expect(find.text('Name and picture'), findsOneWidget);
+        final profile = vaultControl(VaultSemanticIds.settingsName);
+        expect(
+          find.descendant(of: profile, matching: find.text('ABCD EF01')),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<Semantics>(profile).properties.label,
+          contains('Name and picture'),
+        );
         expect(find.text('Add another vault'), findsOneWidget);
         expect(find.text('Lock Vizor Vault'), findsOneWidget);
         final app = tester
@@ -695,6 +1358,20 @@ void main() {
             final title = tester.getRect(
               find.descendant(of: row, matching: find.text(label)),
             );
+            if (id == VaultSemanticIds.settingsUnlockMethod) {
+              expect(
+                find.descendant(of: row, matching: find.text(value)),
+                findsOneWidget,
+              );
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.byIcon(VaultIcons.chevronRight),
+                ),
+                findsOneWidget,
+              );
+              continue;
+            }
             final fact = tester.getRect(
               find.descendant(of: row, matching: find.text(value)),
             );
@@ -710,9 +1387,9 @@ void main() {
             final factParagraph = tester.renderObject<RenderParagraph>(
               find.descendant(of: row, matching: find.text(value)),
             );
-            final minLabel = titleParagraph.getMinIntrinsicWidth(
-              double.infinity,
-            );
+            final minLabel = id == VaultSemanticIds.settingsUnlockMethod
+                ? titleParagraph.getMaxIntrinsicWidth(double.infinity)
+                : titleParagraph.getMinIntrinsicWidth(double.infinity);
             final naturalValue = factParagraph
                 .getMaxIntrinsicWidth(double.infinity)
                 .clamp(0.0, 132.0);
@@ -743,7 +1420,9 @@ void main() {
               ),
             );
           }
-          final qr = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+          final qr = vaultControl(
+            VaultSemanticIds.settingsOneTimeAddressVerification,
+          );
           await tester.ensureVisible(qr);
           await tester.pumpAndSettle();
           final toggle = tester.getRect(
@@ -916,9 +1595,7 @@ void main() {
     );
   }
 
-  testWidgets('enlarged switch explanation keeps complete words', (
-    tester,
-  ) async {
+  testWidgets('enlarged passphrase label keeps complete words', (tester) async {
     final connections = ConnectionStateController(ConnectionFake())
       ..onLifecycle(AppLifecycleState.resumed);
     addTearDown(connections.dispose);
@@ -929,7 +1606,6 @@ void main() {
       connections: connections,
       platform: TargetPlatform.android,
     );
-    final text = find.text(ShellCopy.appliesToNewQRExchanges);
     final phrase = tester.renderObject<RenderParagraph>(
       find.text('Show secret passphrase'),
     );
@@ -943,23 +1619,6 @@ void main() {
         ),
       ),
       hasLength(1),
-    );
-    final paragraph = tester.renderObject<RenderParagraph>(text);
-    final offset = ShellCopy.appliesToNewQRExchanges.indexOf('exchanges');
-    expect(offset, greaterThanOrEqualTo(0));
-    expect(
-      paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: offset, extentOffset: offset + 9),
-      ),
-      hasLength(1),
-    );
-    final control = find.descendant(
-      of: vaultControl(VaultSemanticIds.settingsQrAutoClose),
-      matching: find.byType(Switch),
-    );
-    expect(
-      tester.getTopLeft(control).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(text).dy),
     );
     expect(tester.takeException(), isNull);
   });
@@ -977,8 +1636,8 @@ void main() {
         final dark = brightness == Brightness.dark;
         for (final ink in [
           theme.colorScheme.onSurface,
-          dark ? AppColors.darkSecondary : AppColors.lightSecondary,
-          dark ? AppColors.darkPlumForeground : AppColors.lightPlumForeground,
+          dark ? VaultColors.dark.inkSecondary : VaultColors.light.inkSecondary,
+          dark ? VaultColors.dark.dangerInk : VaultColors.light.dangerInk,
         ]) {
           expect(
             ratio(ink, theme.colorScheme.surface),
@@ -1067,7 +1726,7 @@ void main() {
       );
       final profile = vaultControl(VaultSemanticIds.settingsName);
       expect(profile, findsOneWidget);
-      for (final retired in ['Account', 'Appearance', 'Protection', 'Theme']) {
+      for (final retired in ['Account', 'Appearance', 'Protection']) {
         expect(find.text(retired), findsNothing);
       }
       double previousBottom = tester.getRect(profile).bottom;
@@ -1174,7 +1833,6 @@ void main() {
       );
       expect(find.text('Add more vaults'), findsNothing);
       expect(find.text('Add another vault'), findsOneWidget);
-      expect(find.text('Lock Vault'), findsNothing);
       expect(find.text('Lock Vizor Vault'), findsOneWidget);
       final label = find.text('Show secret passphrase');
       expect(
@@ -1334,7 +1992,7 @@ void main() {
                   : ['Security', 'Experimental']) {
             await _show(tester, title);
             await capture(title.toLowerCase());
-            if (state == 'unchecked') {
+            if (state == 'unchecked' && title == 'Experimental') {
               final card = _section(title);
               expect(
                 find.descendant(
@@ -1388,7 +2046,7 @@ void main() {
               );
               await tester.pumpAndSettle();
               expect(
-                find.text('Close hidden vault').hitTestable(),
+                find.text('Open with extra word').hitTestable(),
                 findsOneWidget,
               );
               expect(find.text('Close now'), findsNothing);

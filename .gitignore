@@ -36,6 +36,8 @@ pr-captures/
 !/docs/ARCHITECTURE.md
 !/docs/SECURITY.md
 !/docs/QR_TRANSPORT.md
+!/docs/WALLET_PARITY.md
+!/docs/wallet-parity.json
 
 # Dependency lockfiles are versioned once their build systems exist.
 
@@ -46,5 +48,6 @@ pr-captures/
 /app/android/app/src/main/jniLibs/
 /app/ios/Native/
 
-# Home model outputs are generated for the pinned Flutter engine.
-/app/flutter_scene_generated/
+# Home model outputs are generated for the pinned Flutter engine. The tree's
+# own .gitignore is tracked so the listed asset directory exists in a fresh
+# checkout; it ignores everything else in the tree.

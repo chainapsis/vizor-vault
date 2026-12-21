@@ -147,7 +147,7 @@ void main() {
       final state = await _mount(tester);
       final dismiss = showVaultToast(
         state.pageContext,
-        AppMessage.passphraseOpened,
+        AppMessage.vaultCredentialChangeFailed,
       )!;
       await tester.pump();
       await tester.pump();
@@ -156,7 +156,7 @@ void main() {
       dismiss();
       await tester.pump(const Duration(milliseconds: 351));
       expect(
-        find.text(AppCopy.message(AppMessage.passphraseOpened)),
+        find.text(AppCopy.message(AppMessage.vaultCredentialChangeFailed)),
         findsNothing,
       );
       expect(
@@ -175,20 +175,20 @@ void main() {
     'full four second dwell begins after entrance and tap dismisses',
     (tester) async {
       final state = await _mount(tester);
-      await _show(tester, state.pageContext, AppMessage.phraseHidden);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       await tester.pump(const Duration(milliseconds: 351));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 3999));
       expect(find.byKey(_cardKey), findsOneWidget);
       final opacity = find.ancestor(
         of: find.byKey(_cardKey),
-        matching: find.byType(Opacity),
+        matching: find.byType(FadeTransition),
       );
-      expect(tester.widget<Opacity>(opacity.first).opacity, 1);
+      expect(tester.widget<FadeTransition>(opacity.first).opacity.value, 1);
       await tester.pump(const Duration(milliseconds: 2));
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
-      await _show(tester, state.pageContext, AppMessage.phraseHidden);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       await tester.pump(const Duration(milliseconds: 351));
       await tester.tap(find.byKey(_cardKey));
       await tester.pumpAndSettle();
@@ -201,7 +201,7 @@ void main() {
       tester,
     ) async {
       final state = await _mount(tester, seconds: seconds);
-      await _show(tester, state.pageContext, AppMessage.phraseHidden);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       await tester.pump(const Duration(milliseconds: 351));
       await tester.pump();
       final dwell = seconds < 4 ? 4 : seconds;
@@ -216,7 +216,7 @@ void main() {
 
   testWidgets('reduce motion fades without translation', (tester) async {
     final state = await _mount(tester, reduced: true);
-    await _show(tester, state.pageContext, AppMessage.phraseHidden);
+    await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
     await tester.pump(const Duration(milliseconds: 90));
     final translation = find.ancestor(
       of: find.byKey(_cardKey),
@@ -228,10 +228,10 @@ void main() {
     );
     final opacity = find.ancestor(
       of: find.byKey(_cardKey),
-      matching: find.byType(Opacity),
+      matching: find.byType(FadeTransition),
     );
     expect(
-      tester.widget<Opacity>(opacity.first).opacity,
+      tester.widget<FadeTransition>(opacity.first).opacity.value,
       allOf(greaterThan(0), lessThan(1)),
     );
     await tester.pump(const Duration(milliseconds: 90));
@@ -283,7 +283,11 @@ void main() {
       state.update(enabled: false, covered: true);
       await tester.pump();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      await _show(tester, state.pageContext, AppMessage.passphraseOpened);
+      await _show(
+        tester,
+        state.pageContext,
+        AppMessage.vaultCredentialChangeFailed,
+      );
       await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       expect(find.byKey(_cardKey), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -299,7 +303,11 @@ void main() {
       );
       state.update(enabled: false, covered: true);
       await tester.pump();
-      await _show(tester, state.pageContext, AppMessage.passphraseOpened);
+      await _show(
+        tester,
+        state.pageContext,
+        AppMessage.vaultCredentialChangeFailed,
+      );
       state.update(enabled: true, covered: false, newContext: true);
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
@@ -310,14 +318,17 @@ void main() {
     tester,
   ) async {
     final state = await _mount(tester);
-    await _show(tester, state.pageContext, AppMessage.phraseHidden);
+    await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
     state.update(enabled: false);
     await tester.pumpAndSettle();
-    expect(showVaultToast(state.pageContext, AppMessage.phraseHidden), isNull);
+    expect(
+      showVaultToast(state.pageContext, AppMessage.vaultCredentialChanged),
+      isNull,
+    );
     state.update(enabled: true);
     await tester.pumpAndSettle();
     expect(find.byKey(_cardKey), findsNothing);
-    await _show(tester, state.pageContext, AppMessage.phraseHidden);
+    await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
     for (final lifecycle in [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -343,7 +354,7 @@ void main() {
     (tester) async {
       final state = await _mount(tester);
       final oldContext = state.pageContext;
-      await _show(tester, oldContext, AppMessage.phraseHidden);
+      await _show(tester, oldContext, AppMessage.vaultCredentialChanged);
       state.navigator.currentState!.push(
         MaterialPageRoute<void>(
           builder: (_) => const Scaffold(body: Text('Next page')),
@@ -351,11 +362,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
-      expect(showVaultToast(oldContext, AppMessage.phraseHidden), isNull);
+      expect(
+        showVaultToast(oldContext, AppMessage.vaultCredentialChanged),
+        isNull,
+      );
       state.navigator.currentState!.pop();
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
-      await _show(tester, state.pageContext, AppMessage.phraseHidden);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       showModalBottomSheet<void>(
         context: state.pageContext,
         builder: (_) => const SizedBox(height: 150, child: Text('Sheet')),
@@ -363,7 +377,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
       expect(
-        showVaultToast(state.pageContext, AppMessage.phraseHidden),
+        showVaultToast(state.pageContext, AppMessage.vaultCredentialChanged),
         isNull,
       );
       state.navigator.currentState!.pop();

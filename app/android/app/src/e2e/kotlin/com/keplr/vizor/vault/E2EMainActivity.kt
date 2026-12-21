@@ -184,14 +184,16 @@ internal class E2EAppFaultCounters {
     val cameraStops = AtomicInteger()
     val deliveredFrames = AtomicInteger()
     val reviewNativeCalls = AtomicInteger()
-    val reviewProtectedReads = AtomicInteger()
+    val legacyReviewCalls = AtomicInteger()
+    val intakeFailure = AtomicInteger()
+    val intakeFailures = AtomicInteger()
     val signProtectedReads = AtomicInteger()
     val finishCalls = AtomicInteger()
     val renderCalls = AtomicInteger()
 
     fun reset() {
         listOf(
-            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, reviewProtectedReads,
+            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, legacyReviewCalls, intakeFailure, intakeFailures,
             signProtectedReads, finishCalls, renderCalls,
         ).forEach { it.set(0) }
     }
@@ -258,54 +260,23 @@ internal class E2EVaultKeys(
     }
 }
 
-/** Test-only presenter for the production PIN overlay. It observes only lifecycle
- * events; the public fixture PIN is entered by instrumentation through real keys. */
-internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) : WalletPasscodePresenter {
-    var overlay: WalletPasscodeOverlay? = null
+/** Retains the E2E diagnostic accessor while native credential prompts own their lifecycle. */
+internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) {
+    var presentation: WalletCredentialHandle? = null
         private set
     private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
     private var savedSigningSuccess: (() -> Unit)? = null
     @Synchronized fun snapshot() = org.json.JSONArray(events.map { org.json.JSONObject(it.toString()) })
     @Synchronized fun resetEvidence() { sequence = 0; events.clear(); savedSigningSuccess = null }
-    @Synchronized private fun record(sequence: Int, event: String, source: String? = null) {
-        val value = org.json.JSONObject().put("sequence", sequence).put("event", event)
-        if (source != null) value.put("source", source)
+    @Synchronized fun recordPresented() {
+        val value = org.json.JSONObject().put("sequence", ++sequence).put("event", "presented")
         events.add(value)
     }
-    override fun present(
-        authorizationDetail: WalletPinAuthorizationDetail,
-        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-        completed: (Result<ByteArray?>) -> Unit,
-    ): AutoCloseable {
-        val current = synchronized(this) { ++sequence }
-        record(current, "presented")
-        lateinit var exact: WalletPasscodeOverlay
-        exact = WalletPasscodeOverlay(
-            activity = activity,
-            purpose = WalletPasscodePurpose.REAUTHORIZE,
-            authorizationDetail = authorizationDetail.text(activity),
-            attempt = attempt,
-            cancelAccepted = { done -> done(Result.success(Unit)) },
-            completed = { result ->
-                record(current, "resolved", if (result.isSuccess) "passcode" else "cancel")
-                if (overlay === exact) overlay = null
-                val deliver = { completed(result) }
-                if (result.isSuccess &&
-                    activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
-                    synchronized(this) {
-                        check(savedSigningSuccess == null)
-                        savedSigningSuccess = deliver
-                    }
-                } else deliver()
-            },
-        )
-        overlay = exact
-        exact.present(activity.findViewById(android.R.id.content))
-        return AutoCloseable {
-            exact.close()
-            if (overlay === exact && !exact.isShown) overlay = null
-        }
+    @Synchronized fun recordResolved(source: String) {
+        val value = org.json.JSONObject().put("sequence", ++sequence)
+            .put("event", "resolved").put("source", source)
+        events.add(value)
     }
 
     fun dispatchSavedSigningSuccess(): Boolean {
@@ -403,7 +374,7 @@ internal class E2EPairingBoundaryDiagnostic {
         }
         var display: ByteArray? = null
         try {
-            display = consumeNativeAccountDisplayPacket(packet.copyOf())
+            display = AccountReveal.consumeDisplay(packet.copyOf(), ::vaultAccountDisplayFailure)
             displayDtoValid = true
         } catch (error: Throwable) {
             displayDtoValid = false
@@ -613,14 +584,41 @@ internal class E2EPublicBackupQuiz {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal fun flutterEngineForCoverage() = checkNotNull(flutterEngine)
+
+    @Volatile internal var changeInterrupted = false
+    internal fun coverageHeld(): Boolean {
+        val field = MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate")
+        field.isAccessible = true
+        return ((field.get(this) as Lazy<*>).value as AppPrivacyCover).held
+    }
+
+    internal override fun onDurableCredentialChange(cancel: () -> Unit) {
+        if (intent.getStringExtra("coverageCase") == "passcode-change-durable-lock") {
+            cancel()
+            changeInterrupted = true
+        }
+    }
+
+    internal override val biometricPromptDevice by lazy {
+        if (intent.hasExtra("coverageCase")) CoveragePromptDevice(this) else null
+    }
+
+    private val privacyTransitions = mutableListOf<org.json.JSONObject>()
+    internal fun privacyRuntimeDiagnostic(): org.json.JSONObject {
+        val session = sessionSelection.driver.call(SessionCommand.STATE, 0)
+        return org.json.JSONObject().put("syntheticOnly", true)
+            .put("sessionStatus", session.status).put("sessionFlags", session.flags)
+            .put("storageFault", AndroidVaultStorageGate.process.hasCleanupFault)
+            .put("nativeCoordinatorFault", nativeVault.hasCleanupFault)
+            .put("workFaults", NativeBridge.workFaults())
+            .put("transitions", org.json.JSONArray(privacyTransitions))
+    }
     internal val publicRecoveryFixtureMode by lazy {
         intent.getBooleanExtra("vaultPublicRecoveryFixture", false)
     }
     private var publicFixtureCreates = 0
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
-    internal val multiWalletStoreMode by lazy {
-        intent.getBooleanExtra("vaultMultiWalletStoreMode", false)
-    }
     internal val actualSystemStoreMode by lazy {
         intent.getBooleanExtra("vaultActualSystemStoreMode", false)
     }
@@ -667,6 +665,35 @@ class E2EMainActivity : MainActivity() {
     }
     internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
+
+    internal override fun signingRoundNative(): SigningRoundNative {
+        if (appFaultScenario == null && sourcePartBoundaryScenario == null) return super.signingRoundNative()
+        return object : SigningRoundNative by DirectSigningRoundNative {
+            override fun frame(scan: ByteArray, fragment: ByteArray) =
+                DirectSigningRoundNative.frame(scan, fragment).also { packet ->
+                    val status = if (packet.size == 48) ByteBuffer.wrap(packet).int else -1
+                    if (status != 0 && status != 4) {
+                        appFaultCounters.intakeFailure.set(status)
+                        appFaultCounters.intakeFailures.incrementAndGet()
+                    }
+                }
+
+            override fun review(review: ByteArray): ByteArray {
+                appFaultCounters.legacyReviewCalls.incrementAndGet()
+                return DirectSigningRoundNative.review(review)
+            }
+
+            override fun preparedReview(candidate: ByteArray): ByteArray? {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                return DirectSigningRoundNative.preparedReview(candidate)
+            }
+
+            override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+                appFaultCounters.renderCalls.incrementAndGet()
+                return DirectSigningRoundNative.responseFrame(display, acknowledgement, index)
+            }
+        }
+    }
     internal val requestCaptures = E2EReviewCaptures()
     internal val previewHandoffEvidence = E2EPreviewHandoffEvidence()
     internal val addressCaptures = E2EAddressCaptures()
@@ -710,30 +737,71 @@ class E2EMainActivity : MainActivity() {
         })
     }
 
-    internal override fun handleFixtureChannelCall(
-        call: MethodCall,
-        result: MethodChannel.Result,
-    ): Boolean {
-        if (call.method != "networkSwitch") return false
-        val args = call.arguments as? Map<*, *>
-        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
-        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
-            ?.let(PresentationRequest::sessionBytes)
-        if (target == null || session == null || target == VaultNetwork.selected()) {
-            session?.fill(0)
-            result.error("invalid_argument", "Invalid fixture network.", null)
-        } else {
-            switchNetwork(target, session, result)
+    private fun installPublicWallet() {
+        check(packageName == "com.keplr.vizor.vault.e2e" && !actualSystemStoreMode)
+        val directory = testRoot.resolve("multi-wallet")
+        Files.createDirectories(directory)
+        check(Files.newDirectoryStream(directory).use { !it.iterator().hasNext() })
+        val hashes = assets.open("preseeded-wallet/manifest.json").bufferedReader().use {
+            org.json.JSONObject(it.readText())
         }
-        return true
+        fun read(name: String, size: Int): ByteArray {
+            val bytes = assets.open("preseeded-wallet/$name").use { it.readBytes() }
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            check(bytes.size == size && digest.joinToString("") { "%02x".format(it) } == hashes.getString(name))
+            return bytes
+        }
+        fun write(name: String, bytes: ByteArray) {
+            val path = directory.resolve(name)
+            Files.write(path, bytes, java.nio.file.StandardOpenOption.CREATE_NEW)
+            android.system.Os.chmod(path.toString(), 384)
+        }
+        val wrapping = AndroidVaultProfile.STRONGBOX
+        val key = testKeys.generate(wrapping)
+        check(WalletRootKeyAdmission.accepts(wrapping, key.observation))
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key.key)
+        cipher.updateAAD(WalletRootEnvelope.aad(wrapping))
+        val root = read("root64.bin", 64)
+        try {
+            WalletRootEnvelope(wrapping, cipher.iv, cipher.doFinal(root)).use { write("root.bin", it.encode()) }
+        } finally {
+            root.fill(0)
+        }
+        write("attempts.bin", read("attempts.bin", 128))
+        write("wallets.bin", read("wallets.bin", 1652))
+        syncVaultDirectory(directory)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        privacyTransitionDriver = PrivacyTransitionDriver { event, owner, facts, tuple ->
+            val result = RustPrivacyTransitionDriver.call(event, owner, facts, tuple)
+            if (event != PrivacyCommand.SNAPSHOT) {
+                if (privacyTransitions.size == 32) privacyTransitions.removeAt(0)
+                privacyTransitions += org.json.JSONObject().put("event", event)
+                    .put("owner", owner).put("facts", facts)
+                    .put("reply", result?.reply ?: org.json.JSONObject.NULL)
+                    .put("resultOwner", result?.owner ?: org.json.JSONObject.NULL)
+                    .put("flags", result?.flags ?: org.json.JSONObject.NULL)
+                    .put("tuple", result?.tuple?.fields()?.let { org.json.JSONObject(it) }
+                        ?: org.json.JSONObject.NULL)
+            }
+            result
+        }
         appFaultScenario
         sourcePartBoundaryScenario
         intakeBudgetInput
         signingFaultScenario
         if (creationMode) creationModeLaunches.incrementAndGet()
+        intent.getStringExtra("vaultPreseededSigningProfile")?.let {
+            check(savedInstanceState == null)
+            check(it in setOf("independent", "pq16", "voting-single", "voting-multi", "camera-view"))
+            installPublicWallet()
+        }
+        if (intent.getBooleanExtra("coverageFresh", false)) {
+            check(savedInstanceState == null && intent.hasExtra("coverageCase"))
+            installPublicWallet()
+        }
         super.onCreate(savedInstanceState)
     }
 
@@ -750,7 +818,7 @@ class E2EMainActivity : MainActivity() {
         if (walkthroughR3 || creationMode) generatedWordRelay.clear()
     }
 
-    internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+    internal fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
         if (publicRecoveryFixtureMode) {
             check(!walkthroughR3 && !creationMode)
             val direct = DirectRecoveryNative(resetIfOwned)
@@ -800,15 +868,17 @@ class E2EMainActivity : MainActivity() {
         }, observeBackup = true)
     }
 
-    internal fun answerGeneratedQuiz(wrong: Boolean = false): Int {
+    internal fun generatedQuizSelection(wrong: Boolean = false): Pair<Int, Int> {
         check((walkthroughR3 || creationMode) && generatedWordRelay.hasWords())
-        val (word, option) = generatedWordRelay.quizSelection(wrong)
-        val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-            .single { it.isShown }
-        val choice = e2eViews(overlay).filterIsInstance<android.widget.Button>()
-            .single { it.isShown && it.isEnabled && it.tag == "backup-option-${option + 1}" }
-        check(choice.performClick())
-        return word
+        return generatedWordRelay.quizSelection(wrong)
+    }
+
+    /** Excluded actor observation only; no proof, action, word or native authority is supplied. */
+    internal fun setupDisplayMetadata(): Map<String, Any>? {
+        check(packageName == "com.keplr.vizor.vault.e2e" && Looper.myLooper() == Looper.getMainLooper())
+        val parent = MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }
+            .get(this) as? SetupFlowRelay ?: return null
+        return parent.snapshot().filterKeys { it in setOf("phase", "generation", "revision", "round", "triesLeft") }
     }
 
     internal fun clearGeneratedWords() = generatedWordRelay.clear()
@@ -820,12 +890,12 @@ class E2EMainActivity : MainActivity() {
     // Metadata only: never inspect a word, token, cipher, payload or callback value.
     internal fun walkthroughRecoveryDiagnostic(): org.json.JSONObject {
         check(walkthroughR3 && Looper.myLooper() == Looper.getMainLooper())
-        val overlays = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>().toList()
+        val owner = walkthroughField(this, MainActivity::class.java, "setupFlow") as? SetupFlowRelay
         val authDelegate = walkthroughField(this, E2EMainActivity::class.java, "testAuth\$delegate") as Lazy<*>
         val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EWalletPasscodePresenter else null
-        val state = org.json.JSONObject().put("overlayCount", overlays.size)
+        val state = org.json.JSONObject().put("ownerCount", if (owner == null) 0 else 1)
             .put("syntheticAuthInitialized", auth != null)
-            .put("passcodeOverlayShowing", auth?.overlay?.isShown == true)
+            .put("nativeCredentialPresentationOwned", auth?.presentation != null)
             .put("processCleanupFault", AndroidVaultStorageGate.process.hasCleanupFault)
             .put("activityRecoveryFault", walkthroughField(this, MainActivity::class.java, "recoveryFault") as Boolean)
             .put("activityWindowFocus", hasWindowFocus())
@@ -848,25 +918,21 @@ class E2EMainActivity : MainActivity() {
         val recovery = recoveryResult
         state.put("recoveryResultKind", if (recovery == null) "not_observed" else if (recovery.isSuccess) "success" else "failure")
             .put("recoveryFailureCode", (recovery?.exceptionOrNull() as? VaultFailure)?.code?.name ?: org.json.JSONObject.NULL)
-        val overlay = overlays.singleOrNull()
-        state.put("overlayMetadataCollected", overlay != null)
-        if (overlay != null) {
-            val session = walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "session") as AndroidRecoverySession
-            val submission = checkNotNull(walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "submission"))
-            state.put("overlayClosed", walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "closed") as Boolean)
-                .put("sessionPhase", session.phase.name)
-                .put("retryActionPresent", walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "authenticationRetryAction") != null)
-                .put("retryReason", (walkthroughField(overlay, AndroidRecoveryOverlay::class.java, "authenticationRetryReason") as? VaultFailureCode)?.name ?: org.json.JSONObject.NULL)
-                .put("submissionOwnsCustody", walkthroughField(submission, AndroidRecoverySubmission::class.java, "ownsCustody") as Boolean)
-                .put("submissionClosing", walkthroughField(submission, AndroidRecoverySubmission::class.java, "closing") as Boolean)
-                .put("submissionDelivered", walkthroughField(submission, AndroidRecoverySubmission::class.java, "delivered") as Boolean)
+        state.put("ownerMetadataCollected", owner != null)
+        if (owner != null) {
+            val snapshot = runCatching { owner.snapshot() }.getOrNull()
+            state.put("ownerClosed", owner.isTerminal)
+                .put("sessionPhase", snapshot?.get("phase") ?: org.json.JSONObject.NULL)
+                .put("submissionOwnsCustody", false)
+                .put("submissionClosing", false)
+                .put("submissionDelivered", false)
         }
         val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
         state.put("nativeCoordinatorInitialized", coordinatorDelegate.isInitialized())
         if (!coordinatorDelegate.isInitialized()) return state
         val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
         state.put("nativeBusy", coordinator.isBusy).put("nativeCleanupFault", coordinator.hasCleanupFault)
-        val operation = walkthroughField(coordinator, AndroidVaultCoordinator::class.java, "operation")
+        val operation = walkthroughField(coordinator, VaultOperationLifecycle::class.java, "operation")
         state.put("operationPresent", operation != null)
         if (operation != null) {
             state.put("operationPhase", (walkthroughField(operation, operation.javaClass, "phase") as Enum<*>).name)
@@ -892,7 +958,7 @@ class E2EMainActivity : MainActivity() {
         val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
         if (!coordinatorDelegate.isInitialized()) return false
         val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
-        return e2eViews(window.decorView).none { it is AndroidRecoveryOverlay || it is NativeSecretWordCell } &&
+        return walkthroughField(this, MainActivity::class.java, "setupFlow") == null &&
             !hasGeneratedWords() && !coordinator.isBusy && !coordinator.hasCleanupFault &&
             !AndroidVaultStorageGate.process.hasCleanupFault &&
             AndroidVaultStorageGate.process.observationTicket() != null &&
@@ -941,6 +1007,11 @@ class E2EMainActivity : MainActivity() {
         productionCameraHandles.single()
     }
 
+    internal fun isCameraActive(admission: CameraAdmission): Boolean =
+        RustCameraAdapter.leaseFor(admission.token) != null
+
+    private fun cameraOwnerCount(): Int = if (RustCameraAdapter.activeLease != null) 1 else 0
+
     internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: String) {
         check(appFaultScenario != null)
         synchronized(appFaultCameraLock) {
@@ -983,7 +1054,7 @@ class E2EMainActivity : MainActivity() {
             before.getInt("requestOwnersAfter") == 1 && before.getInt("cameraOwnersAfter") == 1
         check(!isCameraActive(retired))
         val payload = checkNotNull(
-            CameraFramePolicy.nativePayload(retired.purpose, retired.handle, fixtureFrame),
+            E2ECameraFixturePolicy.nativePayload(retired.purpose, retired.handle, fixtureFrame),
         )
         val response = try {
             dispatchCameraFrame(retired, payload)
@@ -1075,7 +1146,7 @@ class E2EMainActivity : MainActivity() {
     private val productionTransitionSampler = object : Runnable {
         override fun run() {
             val delegated = synchronized(productionCameraHandles) { productionCameraView } ?: return
-            val record = productionCameraField(delegated, "captureRecord").get(delegated) as? ScanCaptureRecord
+            val record = productionCameraField(delegated, "record").get(delegated) as? ScanCaptureRecord
                 ?: return
             val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
                 .apply { isAccessible = true }.get(record))
@@ -1111,9 +1182,10 @@ class E2EMainActivity : MainActivity() {
         val analyzing = (field("analyzing").get(delegated) as AtomicBoolean).get()
         val view = field("previewView").get(delegated) as PreviewView
         val camera = field("camera").get(delegated) as? androidx.camera.core.Camera
-        val admission = field("admission").get(delegated) as? CameraAdmission
+        val record = field("record").get(delegated) as? ScanCaptureRecord
+        val admission = record?.source?.admission
         val runtime = org.json.JSONObject()
-            .put("startRequested", field("startRequested").getBoolean(delegated))
+            .put("startRequested", field("startSeen").getBoolean(delegated))
             .put("admissionActive", admission?.let(::isCameraActive) ?: false)
             .put("providerBound", field("cameraProvider").get(delegated) != null)
             .put("previewBound", field("preview").get(delegated) != null)
@@ -1142,7 +1214,7 @@ class E2EMainActivity : MainActivity() {
             ?: return org.json.JSONObject().put("available", false)
         observeProductionCamera(delegated)
         fun field(name: String) = productionCameraField(delegated, name)
-        val record = checkNotNull(field("captureRecord").get(delegated) as? ScanCaptureRecord)
+        val record = checkNotNull(field("record").get(delegated) as? ScanCaptureRecord)
         val source = record.source
         val binding = record.selectedBinding
         val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
@@ -1160,13 +1232,13 @@ class E2EMainActivity : MainActivity() {
             (ScanCaptureRecord::class.java.getDeclaredField("debts")
                 .apply { isAccessible = true }.get(record) as IntArray).copyOf()
         }
-        val mailbox = record.selectedMailbox
-        val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
-            mailbox?.read(binding, android.os.SystemClock.elapsedRealtime())?.get("status")
-                ?: org.json.JSONObject.NULL
-        fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
-            current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
-        } }
+        val mailbox = binding?.let { selected ->
+            unifiedTicketForObservation(selected.id, selected.handle)?.let { ticket ->
+                E2ESelectedMailbox.read(ticket, selected.id, selected.handle)
+            }
+        }
+        val mailboxStatus = mailbox?.get("status") ?: org.json.JSONObject.NULL
+        fun mailboxField(name: String): Any? = mailbox?.get(name)
         return org.json.JSONObject()
             .put("schema", "vizor.sm25.production-camera-x-transfer.v1")
             .put("provenance", "production-camera-x")
@@ -1212,89 +1284,45 @@ class E2EMainActivity : MainActivity() {
             .put("streamState", previewView.previewStreamState.value?.name ?: "ABSENT")
     }
 
-    // The production camera result is retained by MainActivity's native review
-    // owner. This excluded adapter takes one bounded read-only copy so the
-    // instrumentation can bind the sensor-decoded review to public fixtures.
-    internal fun cameraReviewBindingSnapshot(): ByteArray? {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return null
-        val operationField = reviewScans.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-        val operation = operationField.get(reviewScans) ?: return null
-        val bindingField = operation.javaClass.getDeclaredField("binding").apply { isAccessible = true }
-        val binding = bindingField.get(operation) ?: return null
-        val bytesField = binding.javaClass.getDeclaredField("bytes").apply { isAccessible = true }
-        val bytes = bytesField.get(binding) as? ByteArray ?: return null
-        return bytes.takeIf { it.size == 128 }?.copyOf()
+    // Reuse the current round observer, including its native handle/binding checks.
+    internal fun cameraReviewBindingSnapshot(): E2ECameraRoundReview? {
+        if (!signingRoundRuntimeDiagnostic().getBoolean("reviewPresent")) return null
+        return E2ECameraRoundReview.from(signingRoundReviewSnapshot())
     }
 
-    internal fun hasCameraReviewOwner(): Boolean {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return false
-        return reviewScans.javaClass.getDeclaredField("operation").let {
-            it.isAccessible = true
-            it.get(reviewScans) != null
-        }
-    }
-
-    internal fun sharedSpendFrameSnapshot(): org.json.JSONObject? {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value ?: return null
-        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(coordinator) ?: return null
-        val frames = operation.javaClass.getDeclaredField("frames").apply { isAccessible = true }
-            .get(operation) as? List<*> ?: return null
-        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
-            checkNotNull(frame)
-            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
-            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
-                .put("size", value("size")).put("modules", value("modules"))
-        }))
-    }
+    internal fun hasCameraReviewOwner(): Boolean =
+        signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")
 
     internal fun signingRoundFrameSnapshot(completion: (Result<org.json.JSONObject?>) -> Unit) {
         try {
-            val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-                isAccessible = true
-            }.get(this) as Lazy<*>
-            val coordinator = delegate.value ?: return completion(Result.success(null))
-            val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
-                .get(coordinator) as AndroidSigningRoundAdapter
-            fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
-                .apply { isAccessible = true }.get(owner)
-            val operation = field(rounds, "operation") ?: return completion(Result.success(null))
-            val response = field(operation, "response") ?: return completion(Result.success(null))
-            val id = field(operation, "id") as String
-            val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
-            val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
-            check(metadata.frameCount in 1..32)
-            val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
-            val scope = checkNotNull(scopeField.get(this))
-            check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
-            val owner = field(scope, "owner") as AndroidVaultStorageGate.Owner
+            val round = sharedSpends.roundObservationForTest() ?: return completion(Result.success(null))
+            val display = round.displayId ?: return completion(Result.success(null))
+            val count = round.frameCount ?: return completion(Result.success(null))
+            check(count in 1..ResponseLimits.maximumFrames)
+            val scope = checkNotNull(sharedSpendScope(round.id))
             val frames = org.json.JSONArray()
             fun request(index: Int) {
-                val use = try { owner.acquireUse() } catch (failure: Throwable) {
+                val use = try { scope.owner.acquireUse() } catch (failure: Throwable) {
                     completion(Result.failure(failure)); return
                 }
-                rounds.frame(id, display, index, use, {
-                    scopeField.get(this) === scope && field(scope, "id") == id && owner.isCurrent
+                sharedSpends.roundResponseFrame(round.id, display, index, use, {
+                    sharedSpendScope(round.id) === scope
                 }) { outcome ->
                     val copied = outcome.mapCatching { frame ->
-                        check(frame.index == index && frame.count == metadata.frameCount)
+                        check(frame.index == index && frame.count == count)
                         frames.put(org.json.JSONObject().put("index", frame.index).put("count", frame.count)
-                            .put("size", frame.size).put("modules", frame.modules.toString(Charsets.US_ASCII)))
+                            .put("size", frame.size).put("modules", buildString(frame.size * frame.size) {
+                                repeat(frame.size * frame.size) { bit ->
+                                    val mask = 0x80 ushr (bit % 8)
+                                    append(if ((frame.modules[bit / 8].toInt() and mask) != 0) '1' else '0')
+                                }
+                            }))
                     }
                     copied.onFailure { completion(Result.failure(it)) }.onSuccess {
                         // The production frame's Main callback must return and
                         // erase its borrowed matrix before requesting another.
                         Handler(Looper.getMainLooper()).post {
-                            if (index + 1 == metadata.frameCount) {
+                            if (index + 1 == count) {
                                 completion(Result.success(org.json.JSONObject().put("version", 1).put("frames", frames)))
                             } else request(index + 1)
                         }
@@ -1306,70 +1334,27 @@ class E2EMainActivity : MainActivity() {
     }
 
     /** Read only the already admitted review's public facts in this excluded lane. */
-    internal fun signingRoundReviewSnapshot(): Map<String, Any?> {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
-        fun field(owner: Any, name: String): Any = owner.javaClass.getDeclaredField(name).apply {
-            isAccessible = true
-        }.get(owner) ?: error("Missing admitted signing-round $name")
-        val rounds = field(coordinator, "rounds")
-        val review = field(field(rounds, "operation"), "review")
-        val handle = (field(review, "handle") as ByteArray).copyOf()
-        val binding = (field(review, "binding") as ByteArray).copyOf()
-        try {
-            val packet = NativeBridge.vaultRoundReview(handle)
-            try {
-                check(packet.size in 77..(256 * 1024 + 76))
-                val header = ByteBuffer.wrap(packet)
-                check(header.int == 0)
-                check(ByteArray(32).also(header::get).contentEquals(handle))
-                check(ByteArray(32).also(header::get).contentEquals(binding))
-                val now = android.os.SystemClock.elapsedRealtime()
-                val lifetime = field(review, "lifetime") as AndroidQrLifetime
-                check(lifetime.failure(now) == null)
-                check(lifetime.tightened(header.int, header.int, now) != null)
-                fun decoded(value: Any?): Any? = when (value) {
-                    org.json.JSONObject.NULL -> null
-                    is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
-                    is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
-                    else -> value
-                }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
-                @Suppress("UNCHECKED_CAST")
-                return decoded(objectValue) as Map<String, Any?>
-            } finally { packet.fill(0) }
-        } finally { handle.fill(0); binding.fill(0) }
-    }
+    internal fun signingRoundReviewSnapshot(): Map<String, Any?> =
+        sharedSpends.roundReviewForTest(DirectSigningRoundNative)
+
+    internal fun signingRoundFrameIdle(): Boolean? = sharedSpends.roundObservationForTest()?.frameRunning?.not()
+
+    private val roundPhaseNames = listOf("NONE", "SCANNING", "STOPPING", "STOPPED", "PREPARING", "REVIEW", "APPROVAL", "RESPONSE", "CLOSING")
 
     internal fun signingRoundRuntimeDiagnostic(): org.json.JSONObject {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
-        val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
-            .get(coordinator)
-        val operation = rounds.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(rounds)
-        fun field(owner: Any?, name: String): Any? = owner?.javaClass
-            ?.getDeclaredField(name)?.apply { isAccessible = true }?.get(owner)
-        val stage = field(operation, "stage")
+        val round = sharedSpends.roundObservationForTest()
         return org.json.JSONObject()
             .put("schema", "vault.android-signing-round-failure-runtime.v1")
-            .put("ownerPresent", operation != null)
-            .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
-            .put("stagePresent", stage != null)
-            .put("stagePhase", field(stage, "phase")?.toString() ?: "none")
-            .put("reviewPresent", field(operation, "review") != null)
-            .put("responsePresent", field(operation, "response") != null)
+            .put("ownerPresent", round != null)
+            .put("ownerPhase", round?.let { roundPhaseNames[it.phase] } ?: "none")
+            .put("stagePresent", round?.scanPresent == true)
+            .put("frameRunning", round?.frameRunning == true)
+            .put("reviewPresent", round?.reviewPresent == true)
+            .put("responsePresent", round?.responsePresent == true)
     }
 
     internal fun sharedSpendRuntimeDiagnostic(): org.json.JSONObject {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
+        val coordinator = sharedSpends
         val phase = signingRoundRuntimeDiagnostic().getString("ownerPhase")
         val authentication = testAuth.snapshot()
         var presented = 0
@@ -1406,13 +1391,14 @@ class E2EMainActivity : MainActivity() {
 
     internal fun appFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
-        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
-            isAccessible = true
-        }.get(this) as CameraAdmissionRegistry
+        val round = signingRoundRuntimeDiagnostic()
         return org.json.JSONObject()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
-            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
-            .put("reviewProtectedReads", appFaultCounters.reviewProtectedReads.get())
+            .put("cameraOwnersAfter", cameraOwnerCount())
+            .put("reviewProtectedReads", E2EVaultKeys.protectedReads.get())
+            .put("legacySpendReviewCalls", appFaultCounters.legacyReviewCalls.get())
+            .put("intakeFailure", appFaultCounters.intakeFailure.get())
+            .put("intakeFailures", appFaultCounters.intakeFailures.get())
             .put("signProtectedReads", appFaultCounters.signProtectedReads.get())
             .put("finishCalls", appFaultCounters.finishCalls.get())
             .put("renderCalls", appFaultCounters.renderCalls.get())
@@ -1420,19 +1406,16 @@ class E2EMainActivity : MainActivity() {
             .put("cameraStops", appFaultCounters.cameraStops.get())
             .put("deliveredFrames", appFaultCounters.deliveredFrames.get())
             .put("reviewNativeCalls", appFaultCounters.reviewNativeCalls.get())
-            .put("responseRetained", sharedSpendResponse != null)
-            .put("frameRetained", shared.getInt("ownerCount") != 0)
+            .put("responseRetained", sharedSpendResponse != null || round.getBoolean("responsePresent"))
+            .put("frameRetained", round.getBoolean("frameRunning"))
             .put("cleanupFault", shared.getBoolean("cleanupFault"))
     }
 
     internal fun signingFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
-        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
-            isAccessible = true
-        }.get(this) as CameraAdmissionRegistry
         return signingFaultControl.snapshot()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
-            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
+            .put("cameraOwnersAfter", cameraOwnerCount())
             .put("nativeVaultBusyAfter", nativeVault.isBusy)
             .put("ownerPhase", shared.getString("ownerPhase"))
             .put("responseRetained", sharedSpendResponse != null || signedFixtureResponse != null)
@@ -1462,6 +1445,20 @@ class E2EMainActivity : MainActivity() {
     private val multiWalletKeys: MultiWalletRootKeys
         get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
 
+    internal val credentialKeyReads = java.util.concurrent.atomic.AtomicInteger()
+    private val credentialKeys by lazy {
+        object : MultiWalletRootKeys by multiWalletKeys {
+            override fun load(form: AndroidVaultStorageForm): VaultWrappingKey =
+                multiWalletKeys.load(form).also { credentialKeyReads.incrementAndGet() }
+        }
+    }
+
+    internal override fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(
+            applicationContext, owner, keys = credentialKeys,
+            ensureStorage = ::ensureE2EWalletStorage,
+        )
+
     internal fun actualSystemKeyObservation(): VaultKeyObservation {
         check(actualSystemStoreMode)
         return actualSystemKeys.observationForInventory(
@@ -1475,7 +1472,6 @@ class E2EMainActivity : MainActivity() {
         actualSystemKeys.requireAbsent()
     }
     internal var recoveryResult: Result<Unit>? = null
-    internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     /** Successful command-5 JNI replies that returned the selected 80-byte material. */
     internal val selectedPayloadReads = java.util.concurrent.atomic.AtomicInteger()
@@ -1488,6 +1484,7 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var sharedSpendAfterCameraStop: org.json.JSONObject? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var pairingContextExport: ByteArray? = null
+    @Volatile internal var pairingContextName: String? = null
     internal val unifiedCaptures = E2EUnifiedCaptures()
     internal var unifiedAddressFixture: String? = null
 
@@ -1497,6 +1494,23 @@ class E2EMainActivity : MainActivity() {
             .apply { isAccessible = true }.get(this) as Lazy<*>
         val coordinator = checkNotNull(lazy.value)
         return coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }.get(coordinator)
+    }
+
+    internal fun unifiedTicketForObservation(id: String, handle: String): Long? {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.get(instance)
+        val lazy = MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+            .apply { isAccessible = true }.get(this) as Lazy<*>
+        val coordinator = checkNotNull(lazy.value)
+        val selected = field(coordinator, "selectedInfo")
+        if (selected != null && field(selected, "id") == id && field(selected, "handle") == handle) {
+            return field(selected, "ticket") as? Long
+        }
+        val operation = field(coordinator, "operation") ?: return null
+        val key = field(operation, "key") ?: return null
+        if (field(key, "id") != id) return null
+        return field(operation, "ticket") as? Long
     }
 
     internal fun previewHandoffRuntimeDiagnostic(): org.json.JSONObject {
@@ -1525,26 +1539,24 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
+    private fun ensureE2EWalletStorage(): Boolean =
+        AndroidWalletStorage.ensureInstalled(testRoot.resolve("multi-wallet"))
+
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
-        if (multiWalletStoreMode) {
-            return AndroidMultiWalletStore.inventory(
-                AndroidVaultStorageGate.process,
-                AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                multiWalletKeys,
-                WalletNative,
-            ).also { lastInventoryState = it.state }
-        }
-        val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
+        check(ensureE2EWalletStorage())
+        return MultiWalletInventory.read(
+            AndroidVaultStorageGate.process,
+            multiWalletKeys,
+            WalletNative,
+        ).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
-        if (!multiWalletStoreMode) return owner.acquireUse().use { inspectNativeInventory() }
         inventoryReads.incrementAndGet()
-        return AndroidMultiWalletStore.inventoryForOwner(
+        check(ensureE2EWalletStorage())
+        return MultiWalletInventory.readForOwner(
             owner,
-            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
             multiWalletKeys,
             WalletNative,
         ).also { lastInventoryState = it.state }
@@ -1581,10 +1593,7 @@ class E2EMainActivity : MainActivity() {
     )
 
     internal var componentOwner: AndroidVaultStorageGate.Owner? = null
-    internal override fun createNativeVault(admission: AndroidRustAdmission,
-        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
-        val exactOwner = { componentOwner ?: owner() }
-        val native = object : VaultNativeAccess {
+    private val e2eNativeAccess: VaultNativeAccess by lazy { object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultCompleteCreation(token).also {
                 if (walkthroughR3 && it.size >= 4 && ByteBuffer.wrap(it).int == 0) generatedWordRelay.clear()
             }
@@ -1594,23 +1603,15 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-            override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
-            override fun verifyAddress(handle: ByteArray, address: ByteArray) =
-                NativeBridge.verifyVaultAddress(handle, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun roundFinish(
                 lease: ByteArray,
-                terminal: ByteArray,
                 payload: ByteBuffer,
             ): ByteArray {
                 appFaultCounters.signProtectedReads.incrementAndGet()
                 appFaultCounters.finishCalls.incrementAndGet()
-                return NativeBridge.vaultRoundFinish(lease, terminal, payload)
+                return NativeBridge.vaultRoundFinish(lease, payload, android.os.SystemClock.elapsedRealtime())
             }
-            override fun roundConceal(requestRetire: ByteArray) =
-                NativeBridge.roundConcealRequest(requestRetire)
-            override fun roundTerminate(terminal: ByteArray) =
-                NativeBridge.roundTerminalCancel(terminal)
             override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
             override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.vaultViewingInstallPrepare(token, payload)
@@ -1620,56 +1621,10 @@ class E2EMainActivity : MainActivity() {
             override fun viewingStatus() = NativeBridge.viewingStatus()
             override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.passphrasePrepare(token, payload)
+            override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-        }
-        val sessions = object : VaultNativeSessions {
-            override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
-            override fun renderAccount(account: ByteArray): ByteArray = try {
-                NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
-            } catch (error: Throwable) {
-                pairingBoundaryDiagnostic.renderFailure(error)
-                throw error
-            }
-            override fun finishAccountExport(token: ByteArray): ByteArray = try {
-                NativeBridge.vaultExportFinish(token).also { packet ->
-                    pairingBoundaryDiagnostic.exportPacket(packet)
-                    if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
-                        pairingContextExport?.fill(0)
-                        pairingContextExport = packet.copyOfRange(4, packet.size)
-                    }
-                }
-            } catch (error: Throwable) {
-                pairingBoundaryDiagnostic.exportFailure(error)
-                throw error
-            }
-            override fun beginAccountExport(kind: Int, intent: ByteArray) =
-                NativeBridge.vaultExportBegin(kind, intent)
-            override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
-            override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
-            override fun submitPassphrase(
-                token: ByteArray,
-                first: ByteBuffer,
-                firstLength: Int,
-                confirmation: ByteBuffer,
-                confirmationLength: Int,
-            ) = NativeBridge.passphraseSubmit(
-                token,
-                first,
-                firstLength,
-                confirmation,
-                confirmationLength,
-            )
-            override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
-            override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
-            override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
-            override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
-            override fun passphraseStatus() = NativeBridge.passphraseStatus()
-            override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
-            override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-            override fun reset() = NativeBridge.resetOwner()
-        }
-        if (multiWalletStoreMode) {
-            val observedWallet = object : WalletNativeClient {
+        } }
+    private val e2eObservedWallet: WalletNativeClient by lazy { object : WalletNativeClient {
                 override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
                     if (publicRecoveryFixtureMode && command == 14) recoveryCommitBarrier?.invoke()
                     when {
@@ -1699,64 +1654,89 @@ class E2EMainActivity : MainActivity() {
                 override fun clock(context: android.content.Context): ByteArray =
                     WalletNative.clock(context)
 
-                override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean =
-                    WalletNative.cancel(token, originalDocument)
+                override fun release(token: ByteArray): Boolean =
+                    WalletNative.release(token)
+
+                override fun cancelChange(token: ByteArray): Int? =
+                    WalletNative.cancelChange(token)
 
                 override fun lock(): Boolean = WalletNative.lock()
+            } }
+    internal override fun createSetupStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(applicationContext, owner, multiWalletKeys, native = e2eNativeAccess,
+            wallet = e2eObservedWallet, ensureStorage = ::ensureE2EWalletStorage)
+    internal override fun createNativeVault(admission: AndroidRustAdmission,
+        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
+        val exactOwner = { componentOwner ?: owner() }
+        val native = e2eNativeAccess
+        val sessions = object : VaultNativeSessions {
+            override fun closeHidden(reply: (Int) -> Unit) =
+                this@E2EMainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
+            override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
+            override fun renderAccount(account: ByteArray): ByteArray = try {
+                NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
+            } catch (error: Throwable) {
+                pairingBoundaryDiagnostic.renderFailure(error)
+                throw error
             }
+            // The coordinator owns one export lease. Only ACCOUNT returns pairing
+            // CBOR. RECEIVE_ADDRESS returns the native display packet directly.
+            @Volatile private var activeExportKind = 0
+            override fun finishAccountExport(token: ByteArray): ByteArray = try {
+                val context = checkNotNull(nativeVault.walletContext())
+                val expectedName = if (context.kind == AndroidPassphraseContextKind.BASE) {
+                    checkNotNull(WalletPresentation.read().name)
+                } else {
+                    val session = WalletPresentation.selectionSessionBytes()
+                    try { WalletPresentation.selectedDisplayIdentity(session, context.generation).third }
+                    finally { session.fill(0) }
+                }
+                NativeBridge.vaultExportFinish(token).also { packet ->
+                    pairingBoundaryDiagnostic.exportPacket(packet)
+                    if (activeExportKind == AndroidAccountExportKind.ACCOUNT.nativeValue &&
+                        packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                        pairingContextExport?.fill(0)
+                        pairingContextExport = packet.copyOfRange(4, packet.size)
+                        pairingContextName = expectedName
+                        check(AccountExportEvidence.parse(checkNotNull(pairingContextExport)).name == expectedName)
+                    }
+                }
+            } catch (error: Throwable) {
+                pairingBoundaryDiagnostic.exportFailure(error)
+                throw error
+            }
+            override fun beginAccountExport(kind: Int, intent: ByteArray) =
+                NativeBridge.vaultExportBegin(kind, intent).also { packet ->
+                    if (packet.size == 36 && ByteBuffer.wrap(packet).int == 0) activeExportKind = kind
+                }
+            override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
+            override fun passphraseStatus() = NativeBridge.passphraseStatus()
+            override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
+            override fun reset() = NativeBridge.resetOwner()
+        }
+        val observedWallet = e2eObservedWallet
             return AndroidVaultCoordinator(
-                { storageOwner ->
-                    AndroidMultiWalletStore(
-                        applicationContext,
-                        storageOwner,
-                        multiWalletKeys,
-                        AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                        native = native,
-                        wallet = observedWallet,
-                    )
-                },
+                { storageOwner -> createSetupStore(storageOwner) },
                 admission,
                 E2EVaultScheduler(this),
                 sessions,
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
-                passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
-                    AndroidWalletPasscodePresenter(this) else testAuth,
+                biometricPresenter = if (biometricPromptDevice != null) AndroidWalletBiometricPresenter(this) else MissingWalletBiometricPresenter,
+                credentialOwner = ::credentialForNativeOwner,
             )
-        }
-        return AndroidVaultCoordinator({ storageOwner ->
-            val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultFile, ::syncVaultDirectory)
-            val blobs = object : VaultBlobs {
-                override fun contains() = disk.contains()
-                override fun read() = disk.read()
-                override fun commitNew(record: ByteArray) {
-                    try {
-                        disk.commitNew(record)
-                        if (creationMode) creationModeStoreCommits.incrementAndGet()
-                    }
-                    catch (error: Exception) {
-                        val frame = error.stackTrace.firstOrNull { it.className.startsWith("com.keplr.vizor.vault") }
-                        fileFailure = "${error.javaClass.simpleName}/${frame?.methodName}:${frame?.lineNumber}"
-                        throw error
-                    }
-                }
-            }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner).coordinatorFixture()
-        }, admission, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
-            nativeAccess = native,
-            passcodePresenter = testAuth)
     }
 
     /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */
     internal fun presentRecovery(
-        mode: AndroidRecoverySession.Mode,
+        mode: RecoveryMode,
         profile: AndroidVaultProfile,
         completion: (Result<Unit>) -> Unit,
     ) {
         check(packageName == "com.keplr.vizor.vault.e2e")
         checkNotNull(fixtureNetworkChannel).invokeMethod("beginSetup", mapOf(
-            "mode" to if (mode == AndroidRecoverySession.Mode.CREATE) "create" else "restore",
+            "mode" to if (mode == RecoveryMode.CREATE) "create" else "restore",
             "profile" to profile.wireId,
         ), object : MethodChannel.Result {
             override fun success(value: Any?) {
@@ -1781,42 +1761,43 @@ class E2EMainActivity : MainActivity() {
 
     internal fun beginRestore() {
         recoveryResult = null
-        presentRecovery(AndroidRecoverySession.Mode.RESTORE,
+        presentRecovery(RecoveryMode.RESTORE,
             if (actualSystemStoreMode) AndroidVaultProfile.TEE else AndroidVaultProfile.STRONGBOX,
         ) { recoveryResult = it }
     }
 
-    internal fun presentActualSystemUnlock(
-        completion: (Result<Unit>) -> Unit,
-    ) {
+    internal fun presentActualSystemUnlock(completion: (Result<Unit>) -> Unit) {
         check(actualSystemStoreMode && componentOwner == null)
-        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
-        val worker = Executors.newSingleThreadExecutor()
-        val flow = AndroidWalletFlow(this, nativeVault, worker, 1) { result ->
-            worker.shutdown()
-            componentOwner?.close()
-            componentOwner = null
-            completion(result)
-        }
-        flow.present()
+        requestFlutterWalletAction("beginWalletEntry", "opened", completion)
     }
 
     internal fun presentActualSystemRemoval(completion: (Result<Unit>) -> Unit) {
         check(actualSystemStoreMode && componentOwner == null)
-        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
-        val worker = Executors.newSingleThreadExecutor()
-        val flow = AndroidWalletFlow(this, nativeVault, worker, 5) { result ->
-            worker.shutdown()
-            componentOwner?.close()
-            componentOwner = null
-            completion(result)
-        }
-        flow.present()
+        requestFlutterWalletAction("beginRetirement", "removed", completion)
+    }
+
+    /** Excluded actors request the real Dart controller; credentials use normal operation admission. */
+    private fun requestFlutterWalletAction(method: String, completedStatus: String,
+        completion: (Result<Unit>) -> Unit) {
+        checkNotNull(fixtureNetworkChannel).invokeMethod(method, null, object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                val fields = value as? Map<*, *>
+                val outcome = if (fields?.keys == setOf("status") && fields["status"] == completedStatus)
+                    Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                completion(outcome)
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                completion(Result.failure(VaultFailure(VaultFailureCode.entries.singleOrNull {
+                    "vault_${it.name.lowercase(java.util.Locale.ROOT)}" == code
+                } ?: VaultFailureCode.NATIVE)))
+            }
+            override fun notImplemented() = completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+        })
     }
 
     internal fun beginCreate() {
         recoveryResult = null
-        presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+        presentRecovery(RecoveryMode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
     }
 
     internal fun setSigningFaultStage(stage: E2EProtectedStage) {
@@ -1833,12 +1814,12 @@ class E2EMainActivity : MainActivity() {
                 signingFaultControl.record("custodyKeyMarkerDeleted")
             }
             SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
-                val directory = testRoot.resolve("vault")
-                val target = directory.resolve("vault.bin")
+                val directory = testRoot.resolve("multi-wallet")
+                val target = directory.resolve("root.bin")
                 val bytes = Files.readAllBytes(target)
-                check(bytes.size > 64)
+                check(bytes.size == 103)
                 bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
-                val temporary = directory.resolve("vault.bin.signing-fault-${android.os.Process.myPid()}")
+                val temporary = directory.resolve("root.bin.signing-fault-${android.os.Process.myPid()}")
                 try {
                     Files.write(
                         temporary,
@@ -1863,35 +1844,5 @@ class E2EMainActivity : MainActivity() {
             }
             else -> error("Scenario does not mutate custody")
         }
-    }
-}
-
-/** Existing single-record storage fixtures exercise generic coordinator ownership only.
- * This adapter is excluded from the production APK; it cannot provide multi-wallet auth. */
-private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
-    val record=this
-    return object:VaultProtectedStore {
-        override fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation {
-            val fixture = record.prepareCreation(profile)
-            return object : VaultProtectedCreation by fixture {
-                override fun authorizeSetupPIN(
-                    lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
-                ): ByteArray {
-                    lifetime.requireActive(ticket)
-                    return ByteArray(32) { 1 } // Synthetic ownership lane, never an actual-store result.
-                }
-            }
-        }
-        override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation {
-            check(authorization.size == 32 && authorization.all { it == 1.toByte() })
-            return record.prepareCreation(AndroidVaultProfile.TEE)
-        }
-
-        override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
-        override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=record.prepareRoundSigning(lease,terminal,onPublished)
-        override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
-        override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
-        override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
-        override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
     }
 }

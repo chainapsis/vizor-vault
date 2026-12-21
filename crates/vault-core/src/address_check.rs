@@ -1,8 +1,8 @@
 //! Bounded, viewing-only address checks used by the mobile address ABI.
 //!
 //! Numeric values follow the reviewed address-result contract. Evidence validation
-//! checks consistency, not cryptographic authority; only `verify_address` derives
-//! membership from the supplied paired account. Native owner/epoch fencing remains
+//! checks consistency, not cryptographic authority; the verifier checks membership
+//! using the supplied paired account and its optional prepared address. Native owner/epoch fencing remains
 //! the adapter's responsibility, including draining work before context replacement.
 
 use orchard::keys::Scope;
@@ -30,6 +30,8 @@ pub const P2PKH: u32 = 0x02;
 pub const SAPLING: u32 = 0x04;
 pub const P2SH: u32 = 0x08;
 pub const OTHER: u32 = 0x10;
+/// Verification only. Recognition and unmatched PQ receivers retain OTHER.
+pub const PQ_RECEIVE: u32 = 0x20;
 const UNSUPPORTED: u32 = P2SH | OTHER;
 const ALL_RECEIVERS: u32 = ORCHARD | P2PKH | SAPLING | UNSUPPORTED;
 
@@ -149,6 +151,21 @@ impl AddressEvidence {
         use AddressVerdict as V;
         use ComponentState as S;
         let invalid = AddressCheckError::InvalidEvidence;
+        if self.receiver_mask == PQ_RECEIVE {
+            return if self.kind == AddressKind::Ua
+                && self.active_network != AddressNetwork::Regtest
+                && self.active_network == self.detected_network
+                && self.orchard_state == S::Absent
+                && self.sapling_state == S::Absent
+                && self.transparent_state == S::OwnedReceive
+                && self.unsupported_mask == 0
+                && self.search_limit == 0
+            {
+                Ok(V::OwnedReceive)
+            } else {
+                Err(invalid)
+            };
+        }
         if self.active_network == AddressNetwork::Regtest
             || !valid_kind_mask(self.kind, self.receiver_mask)
             || self.unsupported_mask != self.receiver_mask & UNSUPPORTED
@@ -246,9 +263,8 @@ fn valid_kind_mask(kind: AddressKind, mask: u32) -> bool {
         return false;
     }
     match kind {
-        AddressKind::Ua => {
-            mask & (ORCHARD | SAPLING | OTHER) != 0 && mask & (P2PKH | P2SH) != (P2PKH | P2SH)
-        }
+        // ZIP 316 R2 permits a lone transparent receiver, never both kinds.
+        AddressKind::Ua => mask & (P2PKH | P2SH) != (P2PKH | P2SH),
         AddressKind::P2pkh | AddressKind::Tex => mask == P2PKH,
         AddressKind::P2sh => mask == P2SH,
         AddressKind::Sapling => mask == SAPLING,
@@ -290,6 +306,7 @@ struct ParsedAddress {
     orchard: Option<orchard::Address>,
     sapling: Option<sapling::PaymentAddress>,
     transparent: Option<[u8; 20]>,
+    pq_only: bool,
 }
 impl ParsedAddress {
     fn plain(network: NetworkType, kind: AddressKind, mask: u32) -> Self {
@@ -300,6 +317,7 @@ impl ParsedAddress {
             orchard: None,
             sapling: None,
             transparent: None,
+            pq_only: false,
         }
     }
 }
@@ -327,28 +345,35 @@ impl TryFromAddress for ParsedAddress {
         data: unified::Address,
     ) -> Result<Self, ConversionError<Self::Error>> {
         let mut parsed = Self::plain(net, AddressKind::Ua, 0);
+        parsed.pq_only = matches!(
+            data.items_as_parsed(),
+            [unified::Uitem::Data(unified::Receiver::PqTransparent(_))]
+        );
         for item in data.items_as_parsed() {
             match item {
-                unified::Receiver::Orchard(bytes) => {
+                unified::Uitem::Data(unified::Receiver::Orchard(bytes)) => {
                     parsed.orchard = Some(
                         Option::from(orchard::Address::from_raw_address_bytes(bytes))
                             .ok_or(ConversionError::User("invalid receiver"))?,
                     );
                     parsed.mask |= ORCHARD;
                 }
-                unified::Receiver::P2pkh(bytes) => {
+                unified::Uitem::Data(unified::Receiver::P2pkh(bytes)) => {
                     parsed.transparent = Some(*bytes);
                     parsed.mask |= P2PKH;
                 }
-                unified::Receiver::Sapling(bytes) => {
+                unified::Uitem::Data(unified::Receiver::Sapling(bytes)) => {
                     parsed.sapling = Some(
                         sapling::PaymentAddress::from_bytes(bytes)
                             .ok_or(ConversionError::User("invalid receiver"))?,
                     );
                     parsed.mask |= SAPLING;
                 }
-                unified::Receiver::P2sh(_) => parsed.mask |= P2SH,
-                unified::Receiver::Unknown { .. } => parsed.mask |= OTHER,
+                unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
+                unified::Uitem::Data(
+                    unified::Receiver::Unknown { .. } | unified::Receiver::PqTransparent(_),
+                )
+                | unified::Uitem::Metadata(_) => parsed.mask |= OTHER,
             }
         }
         Ok(parsed)
@@ -517,6 +542,17 @@ fn sapling_scope(
 pub fn verify_address(
     account: &AccountContext,
     encoded: &str,
+    current: impl FnMut(CheckProgress) -> bool,
+) -> Result<AddressVerification, AddressCheckError> {
+    verify_address_with_prepared_pq(account, encoded, None, current)
+}
+
+/// The optional key-0 address must come from the same selected viewing
+/// identity as the account. It is never supplied by the QR or derived here.
+pub fn verify_address_with_prepared_pq(
+    account: &AccountContext,
+    encoded: &str,
+    prepared_pq: Option<&str>,
     mut current: impl FnMut(CheckProgress) -> bool,
 ) -> Result<AddressVerification, AddressCheckError> {
     let mut progress = CheckProgress {
@@ -557,6 +593,11 @@ pub fn verify_address(
         search_limit: 0,
     };
     if evidence.active_network == evidence.detected_network {
+        if parsed.pq_only && prepared_pq == Some(encoded) {
+            evidence.receiver_mask = PQ_RECEIVE;
+            evidence.unsupported_mask = 0;
+            evidence.transparent_state = ComponentState::OwnedReceive;
+        }
         if let Some(receiver) = parsed.orchard {
             evidence.orchard_state = if account
                 .orchard_fvk

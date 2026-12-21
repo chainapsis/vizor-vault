@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -85,7 +87,7 @@ void main() {
   late MemoryAvatarStore avatars;
   late UncertainRetirementService retirement;
   late PassphraseFake passphrase;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
   late AppController app;
 
   setUp(() {
@@ -100,11 +102,17 @@ void main() {
     avatars = MemoryAvatarStore();
     retirement = UncertainRetirementService();
     passphrase = PassphraseFake();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
+    installAccountDisplayNativeFake(
+      name: () => passphrase.selected == WalletContextKind.passphrase
+          ? 'Valiant Pioneer'
+          : 'Moonlit Envoy',
+    );
     app = AppController(
       signer,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       vaultService: vault,
+
       retirementService: retirement,
       networkService: RemovalNetworkService(),
       accountService: RecordingAccountService(),
@@ -112,7 +120,6 @@ void main() {
       accountAvatarStore: avatars,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
-      walletSelectionEvents: walletSelections,
     );
   });
 
@@ -317,7 +324,7 @@ void main() {
       expect(app.hasHomePresentation, isTrue);
       expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isTrue);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 2);
     },
   );
@@ -444,7 +451,7 @@ void main() {
       throw const NativeFailure('presentation_unavailable');
     };
     await expectLater(
-      app.accountNames.saveLocalInput('Native may have applied this'),
+      app.accountNames.saveLocalInput('Native may apply'),
       throwsA(isA<NativeFailure>()),
     );
 
@@ -456,7 +463,7 @@ void main() {
     names.onSave = null;
     await app.refreshAccountName();
     expect(app.accountNameAvailable, isTrue);
-    expect(app.accountDisplayName.customLabel, 'Native may have applied this');
+    expect(app.accountDisplayName.customLabel, 'Native may apply');
   });
 
   test(
@@ -654,7 +661,8 @@ void main() {
 
   test('VaultApp accepts an injected account display-name store', () {
     final widget = VaultApp(
-      passphraseService: PassphraseFake(),
+      credentialClient: appCredentialClient(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       controller: signer,
       accountDisplayNameStore: names,
     );

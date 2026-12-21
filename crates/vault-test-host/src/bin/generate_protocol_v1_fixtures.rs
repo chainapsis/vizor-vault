@@ -93,7 +93,7 @@ fn main() -> Result<()> {
 fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Path) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(source_root)
-        .env("VAULT_PROTOCOL_V1_STAGED_ROOT", stage)
+        .env_remove("VAULT_PROTOCOL_V1_STAGED_ROOT")
         .args([
             "run",
             "--locked",
@@ -222,27 +222,12 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         (
             "vault-core",
             "lib",
-            "spend::tests::schema_three_review_hash_has_a_golden_value",
+            "spend::tests::spend_review_hash_has_a_golden_value",
         ),
         (
             "vault-store",
             "lib",
-            "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_preserves_legacy_round_binding",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::current_manifest_binding_vectors_cover_every_captured_shape",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::canonical_prefix_binds_complete_manifest_members_and_facts",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::actual_transparent_facts_are_included_in_canonical_prefix",
+            "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_binds_the_independent_review",
         ),
         (
             "vault-store",
@@ -421,6 +406,7 @@ fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
             "--",
         ])
         .arg(&signing_round)
+        .arg(runtime.join("app-faults"))
         .stdin(Stdio::null())
         .status()
         .context("package signing-round app runtime inputs")?;
@@ -514,6 +500,7 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                     "root": RUNTIME_INPUTS,
                     "compiledAccount": format!("{RUNTIME_INPUTS}/compiled-account"),
                     "requestQr": format!("{RUNTIME_INPUTS}/request-qr"),
+                    "appFaults": format!("{RUNTIME_INPUTS}/app-faults"),
 
                     "intakeBudgets": format!("{RUNTIME_INPUTS}/intake-budgets"),
                     "byteBoundaries": format!("{RUNTIME_INPUTS}/byte-boundaries"),
@@ -584,81 +571,5 @@ fn existing_absolute(path: PathBuf) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
-        let stage = tempfile::tempdir().unwrap();
-        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for name in [
-            "at-source-limit/frames.json",
-            "expected-review-oracle.json",
-            "manifest.json",
-            "over-source-limit/frames.json",
-            "recovery-request/frames.json",
-            "request.cbor",
-        ] {
-            let destination = stage
-                .path()
-                .join("runtime-inputs/source-part-boundary")
-                .join(name);
-            fs::create_dir_all(destination.parent().unwrap()).unwrap();
-            fs::copy(
-                workspace.join("fixtures/source-part-boundary").join(name),
-                destination,
-            )
-            .unwrap();
-        }
-        let native = stage.path().join(NATIVE_VAULT);
-        fs::create_dir_all(&native).unwrap();
-        for name in ["account-export.cbor", "review.json"] {
-            fs::copy(workspace.join(NATIVE_VAULT).join(name), native.join(name)).unwrap();
-        }
-        fs::create_dir_all(stage.path().join("runtime-inputs/request-qr")).unwrap();
-        fs::copy(
-            workspace.join(NATIVE_VAULT).join("request-frames.json"),
-            stage.path().join("runtime-inputs/request-qr/frames.json"),
-        )
-        .unwrap();
-        fs::write(
-            native.join("receive-addresses.json"),
-            vault_test_host::receive_fixture::fixture_for_network(
-                vault_protocol::NetworkId::Testnet,
-                &fs::read(native.join("account-export.cbor")).unwrap(),
-                &fs::read(native.join("review.json")).unwrap(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        stage_derived_wire_fixtures(stage.path()).unwrap();
-        let extension: serde_json::Value = serde_json::from_slice(
-            &fs::read(stage.path().join("derived-wire-fixture-extension.json")).unwrap(),
-        )
-        .unwrap();
-        assert!(extension.get("nativeDtoProducer").is_none());
-        assert_eq!(
-            extension["retiredNativeDtoFiles"],
-            json!([
-                "native-review.json",
-                "response-display.cbor",
-                "response-display.json",
-            ])
-        );
-        let files = extension["files"].as_array().unwrap();
-        assert_eq!(files.len(), 8);
-        for entry in files {
-            let path = entry["path"].as_str().unwrap();
-            let bytes = fs::read(stage.path().join(path)).unwrap();
-            assert_eq!(entry["bytes"], bytes.len());
-            assert_eq!(entry["sha256"], hex::encode(Sha256::digest(bytes)));
-        }
-        for name in [
-            "native-review.json",
-            "response-display.cbor",
-            "response-display.json",
-        ] {
-            assert!(!native.join(name).exists());
-        }
-    }
-}
+#[path = "generate_protocol_v1_fixtures/tests.rs"]
+mod tests;

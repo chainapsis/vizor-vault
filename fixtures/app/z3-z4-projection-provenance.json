@@ -61,13 +61,6 @@
     },
     {
       "all_original_values_and_array_order_preserved": true,
-      "projection_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
-      "source": "app/ios/RunnerTests/round-review-schema2.json",
-      "source_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
-      "target": "app/ios/RunnerTests/round-review-schema2.json"
-    },
-    {
-      "all_original_values_and_array_order_preserved": true,
       "projection_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",
       "source": "app/ios/RunnerTests/one-time-mixed-round-review.json",
       "source_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",

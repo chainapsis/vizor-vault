@@ -1,6 +1,7 @@
 import 'support/setup_test_steps.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,10 +10,13 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/presentation/device_check_projection.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/features/connectivity/widgets/device_check_groups.dart';
 import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
 import 'package:vizor_vault/features/setup/native/screen_lock_advice_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
@@ -26,6 +30,61 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final setup in [false, true]) {
+      testWidgets(
+        'shared observed and personal headings on $platform setup=$setup',
+        (tester) async {
+          final observation = platform == TargetPlatform.iOS
+              ? const ConnectionObservation.networkPath(
+                  NetworkConnectionStatus.detected,
+                  {ConnectionInterface.wifi},
+                  ConnectionSetting.unknown,
+                )
+              : const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.unknown,
+                  wifi: ConnectionSetting.on,
+                  bluetooth: ConnectionSetting.unknown,
+                  locationServices: ConnectionSetting.off,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+          final checks = DeviceCheckProjection(
+            observation: observation,
+            support: observation.support,
+            setup: setup,
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: DeviceCheckGroups(
+                    checks: checks,
+                    confirmed: (_) => false,
+                    onToggle: (_) {},
+                    setup: setup,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Vizor Vault checks'), findsOneWidget);
+          expect(find.text('You confirm'), findsOneWidget);
+          expect(
+            tester.getBottomLeft(find.text('Vizor Vault checks')).dy,
+            lessThan(tester.getTopLeft(find.byType(StatusRow).first).dy),
+          );
+          expect(
+            tester.getBottomLeft(find.text('You confirm')).dy,
+            lessThan(tester.getTopLeft(find.byType(ConfirmRow).first).dy),
+          );
+        },
+      );
+    }
+  }
 
   test(
     'Android reports individual known switches with Airplane safety inverted',
@@ -284,7 +343,7 @@ void main() {
             .widgetList<StatusRow>(find.byType(StatusRow))
             .map((row) => (row.label, row.value)),
         [
-          ('Check network connection', 'Detected'),
+          ('Network connection', 'Detected'),
           ('Turn off Location Services', 'Off'),
         ],
       );
@@ -294,7 +353,7 @@ void main() {
             .map((row) => row.label),
         [
           'Set a phone passcode',
-          'Turn on Airplane Mode',
+          'Turn on Airplane mode',
           'Turn off Wi-Fi',
           'Turn off Bluetooth',
           'Update the system',
@@ -318,7 +377,7 @@ void main() {
             .widgetList<StatusRow>(find.byType(StatusRow))
             .map((row) => (row.label, row.value)),
         [
-          ('Check network connection', 'Not detected'),
+          ('Network connection', 'Not detected'),
           ('Turn off Location Services', 'Off'),
         ],
       );
@@ -407,7 +466,7 @@ void main() {
               ? isEmpty
               : equals([
                   ('Set a phone passcode', 'On'),
-                  ('Turn off Wi-Fi', 'Off'),
+                  ('Wi-Fi', 'Off'),
                   ('Turn off Location Services', 'Off'),
                 ]),
         );
@@ -419,7 +478,7 @@ void main() {
               ? [
                   'Set a phone passcode',
                   'Check network connection',
-                  'Turn on Airplane Mode',
+                  'Turn on Airplane mode',
                   'Turn off Wi-Fi',
                   'Turn off Bluetooth',
                   'Turn off Location Services',
@@ -427,7 +486,7 @@ void main() {
                   'Have pen and paper',
                 ]
               : [
-                  'Turn on Airplane Mode',
+                  'Turn on Airplane mode',
                   'Turn off Bluetooth',
                   'Update the system',
                   'Have pen and paper',
@@ -734,6 +793,14 @@ void main() {
       expect(find.text('This phone is not offline'), findsOneWidget);
       final groups = find.byType(GroupCard);
       expect(groups, findsNWidgets(2));
+      expect(
+        tester.getBottomLeft(find.text('This phone is not offline')).dy,
+        lessThan(tester.getTopLeft(groups.first).dy),
+      );
+      expect(
+        tester.getBottomLeft(find.byType(ConnectionSignalPanel)).dy,
+        lessThan(tester.getTopLeft(groups.first).dy),
+      );
       for (final group in groups.evaluate()) {
         final decoration = tester
             .widgetList<DecoratedBox>(
@@ -777,6 +844,45 @@ void main() {
       }
       expect(rig.app.setupConfirmed(DeviceCheckId.airplaneMode), isFalse);
       expect(rig.app.setupConfirmed(DeviceCheckId.bluetooth), isFalse);
+
+      // Folding must keep both checks until their observations change.
+      const hinge = Rect.fromLTWH(420, 0, 24, 480);
+      tester.view
+        ..physicalSize = const Size(864, 480)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      await tester.pump(const Duration(milliseconds: 450));
+      final heading = find.text('This phone is not offline');
+      final done = find.widgetWithText(VaultButton, 'Done');
+      for (final target in [heading, groups.first, groups.last, done]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(
+        find.ancestor(of: heading, matching: find.byType(VaultTaskFrame)),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widgetList<ConfirmRow>(find.byType(ConfirmRow))
+            .map((row) => row.checked),
+        [true, true],
+      );
+      final bluetooth = vaultControl('vault.settings.confirm_bluetooth');
+      await tester.ensureVisible(bluetooth);
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(
+        Scrollable.of(tester.element(bluetooth)).position.pixels,
+        greaterThan(0),
+      );
+      expect(bluetooth.hitTestable(), findsOneWidget);
+      expect(done.hitTestable(), findsOneWidget);
+      expect(rig.app.homeConnectionBlocked, isTrue);
+
       service.result = const ConnectionObservation(
         support: ConnectionSupport.observed,
         airplaneMode: ConnectionSetting.on,
@@ -828,7 +934,7 @@ void main() {
             .checked,
         isTrue,
       );
-      await tester.tap(find.widgetWithText(VaultButton, 'Done'));
+      await tester.tap(done);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SettingsScreen), findsOneWidget);
@@ -851,6 +957,22 @@ void main() {
             .map((row) => row.checked),
         [false, false],
       );
+
+      service.result = quietConnections;
+      await connections.refresh();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Connection settings checked'), findsOneWidget);
+      expect(find.byType(ConfirmRow), findsNothing);
+      expect(rig.app.homeConnectionBlocked, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(opening, findsOneWidget);
+      expect(
+        find.descendant(of: opening, matching: find.text('Offline')),
+        findsOneWidget,
+      );
+      expect(service.opens, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

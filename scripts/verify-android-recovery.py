@@ -56,6 +56,23 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
     return image
 
 
+def write_account_qr_captures(raw, qr_output):
+    account_cbor = qr_output / "account-export.cbor"
+    account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
+    if not isinstance(account_frames, list) or len(account_frames) != 2 or \
+            not 1 <= account_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Protected account-context fixture exceeds its source bounds")
+    for index, frame in enumerate(account_frames, 1):
+        if not isinstance(frame, str) or len(frame) > 2048 or \
+                not frame.startswith(f"UR:VV-ACCOUNT/{index}-2/"):
+            raise RuntimeError("Account fixture does not match the native primary frames")
+    captures = set(re.findall(r"^INSTRUMENTATION_STATUS: accountQr([0-9]+)Part=", raw, re.MULTILINE))
+    if captures != {"1", "2"}:
+        raise RuntimeError("Missing or unexpected native account QR captures")
+    for index in range(1, len(account_frames) + 1):
+        (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+
+
 def verify_compiled_account_asset(apk, expected):
     historical = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
     if not 1 <= len(expected) <= 2048 or expected == historical:
@@ -278,15 +295,6 @@ def verify_custody_fault_cases(cases):
         raise RuntimeError("Missing or reordered custody-fault UI cases")
 
 
-def verify_vault_removal_cases(cases):
-    if not isinstance(cases, dict) or set(cases) != {"schema", "syntheticOnly", "trace", "cases"} or \
-            cases["schema"] != "vault.android-vault-removal-files.v1" or cases["syntheticOnly"] is not True:
-        raise RuntimeError("Invalid native file-removal evidence")
-    if cases["trace"] != ["files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"] or \
-            cases["cases"] != ["complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"]:
-        raise RuntimeError("Missing native file-removal ordering or failure cases")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
@@ -364,12 +372,6 @@ def main():
         raise RuntimeError(failure.group(0) if failure else "Native recovery instrumentation failed")
     if not re.search(r"^INSTRUMENTATION_RESULT: nativeReviewScanTransfer=true\s*$", raw, re.MULTILINE):
         raise RuntimeError("No successful protected native scan transfer acknowledgement")
-    removal = re.search(r"^INSTRUMENTATION_RESULT: vaultRemovalCases=([^\r\n]{1,8192})\s*$", raw, re.MULTILINE)
-    if removal is None:
-        raise RuntimeError("Missing native vault file-removal acknowledgement")
-    removal_cases = json.loads(removal.group(1))
-    verify_vault_removal_cases(removal_cases)
-    (output / "vault-removal-cases.json").write_text(json.dumps(removal_cases, indent=2) + "\n")
     response = re.search(r"^INSTRUMENTATION_RESULT: responseHex=([0-9a-f]{2,262144})\s*$", raw, re.MULTILINE)
     if response is None or len(response.group(1)) % 2:
         raise RuntimeError("No bounded fresh native signing response")
@@ -395,15 +397,11 @@ def main():
                      "airplaneMode": True},
         "apks": installed,
         "compiledAccountSha256": hashlib.sha256(expected_compiled_account).hexdigest(),
-        "vaultRemovalCases": str((output / "vault-removal-cases.json").relative_to(ROOT)),
-        "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
-                     "encrypted native vault", "explicit account export", "one-use JNI signing",
+        "verified": ["native draft ownership isolation", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
+                     "encrypted native wallet", "explicit account export", "one-use JNI signing",
                      "protected native scan handle-only adoption and transfer without reset",
                      "stale exact JNI cancellation preserves the replacement scan",
                      "delivered response erasure", "cleanup-fault presentation gate",
-                     "held-directory native file retirement, marker-last ordering and strict absence",
-                     "interrupted ciphertext temporaries, unsafe-file refusal and neighbor preservation",
-                     "stale exact file-owner tokens preserve replacement reservations",
                      "independent original-PCZT signature verification"],
         "notEstablished": ["real Keystore or OS authentication", "whole Flutter app E2E",
                            "camera QR exchange", "physical custody or offline distribution",
@@ -477,21 +475,15 @@ def main():
             decoded_addresses = archive.read(address_input)
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
-        qr_output = output / "pairing-context-qr"
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", qr_output], timeout=180)
-        pairing_cbor = qr_output / "pairing-context.cbor"
-        pairing_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
-        if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
-                not 1 <= pairing_cbor.stat().st_size <= 2048:
-            raise RuntimeError("Strict pairing-context fixture exceeds its source bounds")
-        frame_count = len(pairing_frames)
-        for index in range(1, frame_count + 1):
-            (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+        qr_output = output / "account-context-qr"
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
+        account_cbor = qr_output / "account-export.cbor"
+        write_account_qr_captures(raw, qr_output)
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
-             qr_output / "decoded-frames.json", pairing_cbor], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
+             qr_output / "decoded-frames.json", account_cbor], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the canonical protected account export", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
                                "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before keyless viewing-context verification",

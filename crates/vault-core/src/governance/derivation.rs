@@ -24,7 +24,7 @@ use zcash_spec::PrfExpand;
 
 use super::{GovernanceContext, GovernanceError, NOTE_SLOTS, field, randomness};
 
-pub const BALLOT_DIVISOR: u64 = 12_500_000;
+pub use vault_protocol::signing_limits::BALLOT_DIVISOR;
 const MAX_PROPOSAL_AUTHORITY: u64 = (1 << 51) - 1;
 const PADDING_PERSONALIZATION: &str = "shielded-vote/padding-v1";
 const KEY_DIVERSIFICATION_PERSONALIZATION: &str = "z.cash:Orchard-gd";

@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{
-        SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
-    },
+    signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{
         InputAuthorization, ReviewPool, SpendError, SpendMemoKind, SpendPolicy, SpendScope,
         ValidatedSpend,
@@ -23,9 +21,7 @@ use vault_core::{
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
 use vault_store::native_vault::VaultDraft;
@@ -262,10 +258,11 @@ fn build_scenario(
                 .unwrap();
         }
     }
+    let recipient = transparent::address::TransparentAddress::PublicKeyHash([0x95; 20]);
     if dummy_padding {
         builder
             .add_transparent_output(
-                &transparent::address::TransparentAddress::PublicKeyHash([0x95; 20]),
+                &recipient,
                 Zatoshis::from_u64(total - if with_sapling { 0 } else { fee }).unwrap(),
             )
             .unwrap();
@@ -319,6 +316,9 @@ fn build_scenario(
         parse(w)
     } else if dummy_padding {
         let mut w = wire(&created);
+        w["transparent"]["outputs"][0]["user_address"] = json!(
+            zcash_keys::address::Address::Transparent(recipient).encode(&Network::TestNetwork)
+        );
         for action in w["orchard"]["actions"].as_array_mut().unwrap() {
             if action["spend"]["value"] == INPUT {
                 action["output"]["enc_ciphertext"] = json!({"MemoPlaintext": [246]});
@@ -469,33 +469,17 @@ fn encrypted_memo(pczt: &Pczt, memo: [u8; 512]) -> Pczt {
 }
 
 fn round_request(child: SigningRequest) -> SigningRoundRequest {
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x96; 32]),
         child.network,
         child.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-        .unwrap()
+    .unwrap()
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        2,
-        256,
-        64,
-        vault_protocol::MAX_ENVELOPE_BYTES,
-        128 * 1024,
-        2,
-    )
-    .unwrap()
+    SigningRoundLimits::new(2, 256, 64, 128 * 1024, 2).unwrap()
 }
 
 // Verify the native response before applying its signatures to a separate copy
@@ -524,7 +508,7 @@ fn assert_native_original_signatures(original: &Pczt, compact: bool) {
     let identity = material.process_viewing_identity().unwrap();
     let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .unwrap();
     let expected_signatures = prepared
         .member_reviews()
@@ -539,7 +523,7 @@ fn assert_native_original_signatures(original: &Pczt, compact: bool) {
     let operation = prepared.approve(binding).unwrap();
     let lease = *operation.lease_bytes();
     let completed = material.finish_signing_round(operation, &lease).unwrap();
-    let verified = prepare_round_zero(&account, policy, request.clone(), limits())
+    let verified = prepare_request(&account, policy, request.clone(), limits())
         .unwrap()
         .verify_response(completed.canonical_response())
         .unwrap();
@@ -604,13 +588,13 @@ fn apply_original_response(original: Pczt, response: &SigningRoundResponse) -> P
         match signature.pool {
             PoolId::Sapling => signing.apply_sapling_signature(
                 signature.action_index as usize,
-                signature.signature.into(),
+                signature.compact().unwrap().into(),
             ),
             PoolId::Orchard => signing.apply_orchard_signature(
                 signature.action_index as usize,
-                signature.signature.into(),
+                signature.compact().unwrap().into(),
             ),
-            PoolId::Ironwood | PoolId::Transparent => {
+            PoolId::QuantumSafe | PoolId::Ironwood | PoolId::Transparent => {
                 panic!("unexpected counterpart response pool")
             }
         }
@@ -795,9 +779,10 @@ fn present_user_address_does_not_receive_opaque_exception() {
             .unwrap(),
     )
     .unwrap();
-    let encoded = zcash_keys::address::UnifiedAddress::from_receivers(Some(address), None, None)
-        .unwrap()
-        .encode(&Network::TestNetwork);
+    let encoded =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(address), None, None, None, None)
+            .unwrap()
+            .encode(&Network::TestNetwork);
     let mut w = wire(&pczt);
     w["orchard"]["actions"][index]["output"]["user_address"] = json!(encoded);
     assert_padding_refusal(&parse(w));
@@ -1187,7 +1172,7 @@ fn assert_native_prepare_refusal(pczt: &Pczt, expected: SigningRoundPrepareError
     let (_, child) = request(pczt);
     assert_eq!(
         identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 round_request(child),
                 limits()

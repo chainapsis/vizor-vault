@@ -118,7 +118,7 @@ fn round_response_is_a_distinct_current_family() {
         vec![vault_protocol::ActionSignature {
             pool: vault_protocol::PoolId::Ironwood,
             action_index: 0,
-            signature: [4; 64],
+            signature: [4; 64].into(),
         }],
     );
     assert_eq!(response.message_type(), UrMessageType::RoundResponse);

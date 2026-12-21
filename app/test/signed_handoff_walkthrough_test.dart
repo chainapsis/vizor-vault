@@ -1,3 +1,7 @@
+import 'support/packed_qr.dart';
+import 'support/credential_terminal_fixture.dart';
+import 'support/account_display_native_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,71 +48,13 @@ void main() {
         addTearDown(service.dispose);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
-          calls.add(call);
-          final arguments = Map<String, dynamic>.from(call.arguments as Map);
-          final id = arguments['id'] as String;
-          return switch (call.method) {
-            'startSigningScan' => {
-              'version': 1,
-              'id': id,
-              'handle': sharedSpendFixtureHandle,
-              'phase': 'scanning',
-              'stagedFinalCandidate': false,
-              'signingRound': true,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-            },
-            'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
-            'finishSharedSpend' => {
-              'version': 1,
-              'id': id,
-              'phase': 'response',
-              'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': 1,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-            },
-            'sharedSpendResponseFrame' => {
-              'version': 1,
-              'id': id,
-              'displayId': sharedSpendFixtureDisplayId,
-              'index': arguments['index'],
-              'count': 1,
-              'size': 21,
-              'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
-            },
-            'beginQrPresentation' => {
-              'version': 1,
-              'id': id,
-              'status': 'active',
-            },
-            'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
-            'cancelSigningScan' => {
-              'version': 1,
-              'id': id,
-              'status': 'revoked',
-            },
-            'concealSharedSpendResponse' => {
-              'version': 1,
-              'id': id,
-              'status': 'hidden',
-            },
-            'acknowledgeSharedSpendHidden' => {
-              'version': 1,
-              'id': id,
-              'status': 'closed',
-            },
-            'terminateSigningOperation' => {
-              'version': 1,
-              'id': id,
-              'status': 'closed',
-            },
-            _ => throw StateError(
-              'Unexpected shared route call ${call.method}',
-            ),
-          };
-        });
+        mockCredentialMethods(
+          messenger,
+          _sharedChannel,
+          (call) => _sharedReply(call, calls, service),
+        );
         addTearDown(
-          () => messenger.setMockMethodCallHandler(_sharedChannel, null),
+          () => mockCredentialMethods(messenger, _sharedChannel, null),
         );
 
         final signer = VaultController(CustodyObservationNative());
@@ -162,7 +108,6 @@ void main() {
         unified.emitCandidate();
         await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
-        expect(find.text('Start scan'), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,
@@ -187,8 +132,11 @@ void main() {
               'phase=${app.requests.phase} message=${app.requests.message} calls=${calls.map((call) => call.method).toList()}',
         );
         await _pumpSharedRoute(tester);
-        expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+        await _expectResponseFrames(tester, service);
         expect(find.text('Done').hitTestable(), findsOneWidget);
+        expect(find.text('Scan next request'), findsNothing);
+        expect(find.text('Sign next round'), findsNothing);
+        expect(vaultControl('vault.action.scan_next_request'), findsNothing);
 
         final plate = find.byType(VaultQrPlate);
         final plateBounds = tester.getRect(plate);
@@ -202,14 +150,9 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         expect(
           find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
+            'The response QR was closed. Check Vizor Wallet before signing this request again.',
           ),
           findsNothing,
         );
@@ -220,7 +163,7 @@ void main() {
         );
         expect(service.cancellations, isEmpty);
         expect(
-          service.channelCalls.map((call) => call.method),
+          calls.map((call) => call.method),
           isNot(contains('acknowledgeSharedSpendHidden')),
         );
         expect(service.terminated, [firstId]);
@@ -263,22 +206,16 @@ void main() {
         expect(unified.starts, hasLength(2));
         expect(service.starts, isEmpty);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
-        expect(find.text('Start scan'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
   }
 
   testWidgets(
-    'real app pause closes visible shared requests and resume reopens a fresh scanner',
+    'real app pause closes scanning but replays the same published QR during grace',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -290,13 +227,12 @@ void main() {
       addTearDown(service.dispose);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         _sharedChannel,
         (call) => _sharedReply(call, calls, service),
       );
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(_sharedChannel, null),
-      );
+      addTearDown(() => mockCredentialMethods(messenger, _sharedChannel, null));
 
       final signer = VaultController(CustodyObservationNative());
       final unified = RecordingUnifiedScanService();
@@ -304,6 +240,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
@@ -341,17 +278,19 @@ void main() {
       binding.scheduleForcedFrame();
       await tester.pump();
       expect(find.byKey(const ValueKey('request-camera')), findsNothing);
-      expect(find.byType(SharedRequestScreen), findsNothing);
+      // The inert route joins exact hidden-frame cleanup before returning Home on resume.
+      expect(find.byType(SharedRequestScreen), findsOneWidget);
       expect(find.text('Review payment'), findsNothing);
       expect(service.terminated, [scanningId]);
       expect(service.cancellations, isEmpty);
       expect(
-        service.channelCalls.map((call) => call.method),
+        calls.map((call) => call.method),
         isNot(contains('acknowledgeSharedSpendHidden')),
       );
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
+      await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
@@ -377,31 +316,44 @@ void main() {
       semantics.dispose();
       await _pumpSharedRoute(tester);
       await _pumpSharedRoute(tester);
-      expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-      final visibleQr = find.byWidgetPredicate(
-        (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
-      );
-      expect(visibleQr, findsOneWidget);
+      await _expectResponseFrames(tester, service);
 
+      final controller = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      final response = controller.requests.response;
+      final reads = service.frameRequests.length;
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await _pumpSharedRoute(tester);
-      expect(service.terminated, [scanningId, responseId]);
+      binding.scheduleForcedFrame();
+      await tester.pump();
+      expect(_visibleQr, findsNothing);
+      expect(service.terminated, [scanningId]);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await _pumpUntilRequestRouteCloses(tester);
+      await _pumpSharedRoute(tester);
+      await _expectResponseFrames(tester, service);
+      expect(service.frameRequests.length, greaterThan(reads));
+      expect(controller.requests.response, same(response));
+      expect(service.approvals, [responseId]);
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
+      await tester.pumpAndSettle();
+      expect(service.terminated, [scanningId, responseId]);
+      await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
-      expect(visibleQr, findsNothing);
+      expect(_visibleQr, findsNothing);
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       expect(service.cancellations, isEmpty);
       expect(
-        service.channelCalls.map((call) => call.method),
+        calls.map((call) => call.method),
         isNot(contains('acknowledgeSharedSpendHidden')),
       );
       expect(
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
       );
+      expect(controller.pendingHomeAttention, isNull);
+      expect(controller.requests.hasUnconfirmedResponse, isFalse);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.actionScanRequest),
       );
@@ -411,6 +363,7 @@ void main() {
       await _pumpSharedRoute(tester);
       unified.emitCandidate();
       await _pumpSharedRoute(tester);
+      expect(controller.stage, AppStage.requestReview);
       expect(unified.starts, hasLength(3));
       expect(service.starts, isEmpty);
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
@@ -424,11 +377,34 @@ void main() {
   );
 }
 
+Finder get _visibleQr => find.byWidgetPredicate(
+  (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+);
+
+Future<void> _expectResponseFrames(
+  WidgetTester tester,
+  RecordingSharedSpendService service,
+) async {
+  final player = tester.widget<LazyQrFramePlayer>(
+    find.byType(LazyQrFramePlayer),
+  );
+  expect(player.source.frameCount, 2);
+  await tester.pump(player.frameInterval);
+  await tester.pump();
+  expect(
+    service.frameRequests.map((frame) => frame.index),
+    containsAllInOrder([0, 1]),
+  );
+  expect(_visibleQr, findsOneWidget);
+}
+
 Future<Object?> _sharedReply(
   MethodCall call,
   List<MethodCall> calls,
   RecordingSharedSpendService service,
 ) async {
+  final display = accountDisplayNativeReply(call);
+  if (display != null) return display;
   calls.add(call);
   final arguments = Map<String, dynamic>.from(call.arguments as Map);
   final id = arguments['id'] as String;
@@ -438,9 +414,8 @@ Future<Object?> _sharedReply(
       'id': id,
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
-      'stagedFinalCandidate': false,
+      'replacementCandidate': false,
       'signingRound': true,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
     'finishSharedSpend' => {
@@ -448,21 +423,27 @@ Future<Object?> _sharedReply(
       'id': id,
       'phase': 'response',
       'displayId': sharedSpendFixtureDisplayId,
-      'frameCount': 1,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      'frameCount': service.reviewedFrameCount(id),
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
     },
     'sharedSpendResponseFrame' => {
       'version': 1,
       'id': id,
       'displayId': sharedSpendFixtureDisplayId,
       'index': arguments['index'],
-      'count': 1,
+      'count': service.reviewedFrameCount(id),
       'size': 21,
-      'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
+      'modules': packedQr('1${'0' * 440}'),
     },
     'beginQrPresentation' => {'version': 1, 'id': id, 'status': 'active'},
     'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
     'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+    'concealSharedSpendResponse' => {
+      'version': 1,
+      'id': id,
+      'status': 'hidden',
+    },
     'acknowledgeSharedSpendHidden' => {
       'version': 1,
       'id': id,

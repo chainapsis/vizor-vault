@@ -21,9 +21,8 @@ final class VaultToastNotice {
   };
 
   static VaultToastNotice? fromCode(Enum? code) => switch (code) {
-    AppMessage.passphraseOpened ||
+    AppMessage.closeHiddenVaultFirst ||
     AppMessage.vaultCredentialChanged ||
-    AppMessage.phraseHidden ||
     ControllerMessageCode.addressCheckClosed ||
     ControllerMessageCode.requestClosed ||
     ControllerMessageCode.scanStopped ||
@@ -32,6 +31,11 @@ final class VaultToastNotice {
       VaultToastTone.neutral,
     ),
     AppMessage.vaultCredentialChangeFailed ||
+    AppMessage.vaultSigningPolicyChangeFailed ||
+    AppMessage.securityChangeExpired ||
+    AppMessage.securityChangeCapture ||
+    AppMessage.securityChangeScreenshot ||
+    AppMessage.securityChangeInvalid ||
     AppMessage.vaultBiometricsChangeFailed ||
     AppMessage.vaultFaceIdChangeFailed ||
     AppMessage.vaultTouchIdChangeFailed ||

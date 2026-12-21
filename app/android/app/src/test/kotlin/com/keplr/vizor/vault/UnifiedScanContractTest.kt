@@ -5,62 +5,74 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UnifiedScanContractTest {
+    @Test fun mixedPurposeRefusalHasItsOwnCauseAndErasesTheIntakePacket() {
+        assertEquals("BINDING_MISMATCH", unifiedFailure(3).name)
+        assertEquals("MIXED_PURPOSE", unifiedFailure(30).name)
+        val packet = ByteBuffer.allocate(52).putInt(30).array()
+        val failure = runCatching {
+            UnifiedRoundAdoption.consume(packet)
+        }.exceptionOrNull() as VaultFailure
+        assertEquals("MIXED_PURPOSE", failure.code.name)
+        assertTrue(packet.all { it == 0.toByte() })
+        val malformed = ByteBuffer.allocate(52).putInt(30).put(1).array()
+        assertEquals(VaultFailureCode.STORAGE,
+            (runCatching { UnifiedRoundAdoption.consume(malformed) }
+                .exceptionOrNull() as VaultFailure).code)
+        assertTrue(malformed.all { it == 0.toByte() })
+    }
+
     private val id = "1".repeat(64)
     private val handle = "2".repeat(64)
     private val selected = "3".repeat(64)
     private fun command(vararg extra: Pair<String, Any>) = mapOf<String, Any>("version" to 1, "id" to id,
         "handle" to handle, "generation" to 7L) + extra
-    private fun round(status: Int = 4, state: Int = 1, kind: Int = 2, remaining: Int = 0,
-        unique: Int = 1, expected: Int = 2) =
-        ByteBuffer.allocate(56).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
-            .putInt(kind).putInt(remaining).putInt(state).array()
+    private fun round(status: Int = 4, state: Int = 1,
+        unique: Int = 1, expected: Int = 2, reply: Int = 0) =
+        ByteBuffer.allocate(52).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
+            .putInt(state).putInt(reply).array()
     private fun spend(status: Int = 4, unique: Int = 1, expected: Int = 2) =
         ByteBuffer.allocate(44).putInt(status).put(ByteArray(32) { 5 }).putInt(unique).putInt(expected).array()
 
     @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
-        val lease = ByteBuffer.allocate(44).putInt(26).array()
-        val leaseFailure = runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultBeginRejection
-        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, leaseFailure.code)
-        assertTrue(lease.all { it == 0.toByte() })
-        val packet = ByteBuffer.allocate(56).putInt(26).array()
-        val failure = runCatching { UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10) }
+        val packet = ByteBuffer.allocate(52).putInt(26).array()
+        val failure = runCatching { UnifiedRoundAdoption.consume(packet) }
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(24, 25, 31)) {
-            val unknown = ByteBuffer.allocate(56).putInt(status).array()
+        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 36)) {
+            val unknown = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
-                UnifiedRoundAdoption.consume(unknown, AndroidQrLifetime.Untimed, 10)
+                UnifiedRoundAdoption.consume(unknown)
             }.exceptionOrNull() as VaultFailure).code)
             assertTrue(unknown.all { it == 0.toByte() })
         }
-        val withPayload = ByteBuffer.allocate(56).putInt(26).put(1).array()
+        val withPayload = ByteBuffer.allocate(52).putInt(26).put(1).array()
         assertEquals(VaultFailureCode.STORAGE, (runCatching {
-            UnifiedRoundAdoption.consume(withPayload, AndroidQrLifetime.Untimed, 10)
+            UnifiedRoundAdoption.consume(withPayload)
         }.exceptionOrNull() as VaultFailure).code)
         assertTrue(withPayload.all { it == 0.toByte() })
     }
 
     @Test fun poolPolicyRefusalsStayTypedAndEraseOnlyCanonicalPackets() {
         for ((status, expected) in mapOf(
+            2 to VaultFailureCode.CANCELLED,
+            6 to VaultFailureCode.CANCELLED,
+            34 to VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS,
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,
+            31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
         )) {
             assertEquals(expected, unifiedFailure(status))
-            val lease = ByteBuffer.allocate(44).putInt(status).array()
+            val packet = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(expected,
-                (runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultBeginRejection).code)
-            assertTrue(lease.all { it == 0.toByte() })
-            val packet = ByteBuffer.allocate(56).putInt(status).array()
-            assertEquals(expected,
-                (runCatching { UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10) }
+                (runCatching { UnifiedRoundAdoption.consume(packet) }
                     .exceptionOrNull() as VaultFailure).code)
             assertTrue(packet.all { it == 0.toByte() })
-            val malformed = ByteBuffer.allocate(56).putInt(status).put(1).array()
+            val malformed = ByteBuffer.allocate(52).putInt(status).put(1).array()
             assertEquals(VaultFailureCode.STORAGE,
-                (runCatching { UnifiedRoundAdoption.consume(malformed, AndroidQrLifetime.Untimed, 10) }
+                (runCatching { UnifiedRoundAdoption.consume(malformed) }
                     .exceptionOrNull() as VaultFailure).code)
             assertTrue(malformed.all { it == 0.toByte() })
         }
@@ -132,72 +144,24 @@ class UnifiedScanContractTest {
     @Test fun roundAdoptionConsumesPostReplayPacketsWithoutTreatingPendingAsBeginFailure() {
         for ((status, state) in listOf(4 to 1, 4 to 2, 0 to 3)) {
             val packet = round(status, state)
-            UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10).use { parsed ->
+            UnifiedRoundAdoption.consume(packet).use { parsed ->
                 assertEquals(state == 3, parsed.ready)
                 assertEquals(1, parsed.unique)
                 assertEquals(2, parsed.expected)
-                assertEquals(AndroidQrLifetime.Untimed, parsed.lifetime)
+
             }
             assertTrue(packet.all { it == 0.toByte() })
         }
     }
 
     @Test fun malformedOrAmbiguousPacketsFailClosedAndAreAlwaysErased() {
-        for (packet in listOf(round(0, 0), round(0, 4), round(4, 3), round(0, 1), round(9, 0), round().copyOf(55),
-            round().also { it.fill(0, 4, 36) }, round().also { ByteBuffer.wrap(it).putInt(36, -1) })) {
-            try { UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10).close(); fail("Malformed packet accepted") }
+        for (packet in listOf(round(0, 0), round(0, 4), round(4, 3), round(0, 1), round(9, 0), round().copyOf(47),
+            round().also { it.fill(0, 4, 36) })) {
+            try { UnifiedRoundAdoption.consume(packet).close(); fail("Malformed packet accepted") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }
-        try { UnifiedRoundAdoption.consume(null, AndroidQrLifetime.Untimed, 10); fail("Null delivery accepted") }
+        try { UnifiedRoundAdoption.consume(null); fail("Null delivery accepted") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
     }
 
-    @Test fun spendAdoptionPreservesTheNeutralLifetimeAndExactReplayProgress() {
-        for (packet in listOf(spend(), spend(0, 0, 0))) {
-            val complete = ByteBuffer.wrap(packet).int == 0
-            UnifiedSpendAdoption.consume(packet, AndroidQrLifetime.Timed(100)).use { parsed ->
-                assertEquals(complete, parsed.complete)
-                assertEquals(if (complete) 0 else 1, parsed.unique)
-                assertEquals(if (complete) 0 else 2, parsed.expected)
-                assertEquals(AndroidQrLifetime.Timed(100), parsed.lifetime)
-            }
-            assertTrue(packet.all { it == 0.toByte() })
-        }
-        for (packet in listOf(spend(0, 1, 2), spend(4, 0, 0), spend(4, 257, 128), spend(22, 1, 2))) {
-            try { UnifiedSpendAdoption.consume(packet, AndroidQrLifetime.Untimed).close(); fail("Malformed packet accepted") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        val unsupported = ByteBuffer.allocate(44).putInt(22).array()
-        try { UnifiedSpendAdoption.consume(unsupported, AndroidQrLifetime.Untimed); fail("Unsupported request accepted") }
-        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.UNSUPPORTED_REQUEST, failure.code) }
-        assertTrue(unsupported.all { it == 0.toByte() })
-    }
-
-    @Test fun adoptedFamiliesKeepTheirNativeTransportBounds() {
-        UnifiedSpendAdoption.consume(spend(4, 256, 128), AndroidQrLifetime.Untimed).close()
-        UnifiedRoundAdoption.consume(
-            round(unique = 512, expected = 180),
-            AndroidQrLifetime.Untimed,
-            0,
-        ).close()
-        for (packet in listOf(spend(4, 257, 128), spend(4, 256, 129))) {
-            try { UnifiedSpendAdoption.consume(packet, AndroidQrLifetime.Untimed).close(); fail("Spend bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        for (packet in listOf(round(unique = 513, expected = 180), round(unique = 512, expected = 181))) {
-            try { UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 0).close(); fail("Round bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-    }
-
-    @Test fun timedAdoptionOnlyTightensOriginalDeadlineAndUntimedNeverGainsACap() {
-        UnifiedRoundAdoption.consume(round(kind = 1, remaining = 90), AndroidQrLifetime.Timed(100), 20).use {
-            assertEquals(AndroidQrLifetime.Timed(100), it.lifetime)
-        }
-        UnifiedRoundAdoption.consume(round(), AndroidQrLifetime.Untimed, 1_000_000).use {
-            assertNull(it.lifetime.failure(2_000_000))
-        }
-        try { UnifiedRoundAdoption.consume(round(kind = 1, remaining = 20), AndroidQrLifetime.Untimed, 10); fail("Policy changed") }
-        catch (_: VaultFailure) { }
-    }
 }

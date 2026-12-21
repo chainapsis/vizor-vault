@@ -11,6 +11,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../wallet/native/account_avatar_client.dart';
 import '../../wallet/screens/account_avatar_picker.dart';
 
@@ -26,7 +27,14 @@ class HowItWorksScreen extends StatelessWidget {
   final bool another;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Fit the avatar row between the page gutters and keep the body scrollable.
+    minimum: const Size(260, VaultTaskMinimum.barAndDock + 56),
+    child: _page(),
+  );
+
+  Widget _page() => StepScaffold(
     onBack: onBack,
     handlesSystemBack: false,
     centered: true,

@@ -1,11 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/design_tokens.dart';
+import '../widgets/secret_text_field.dart';
 import 'reveal.dart';
-import '../widgets/vault_icon.dart';
 
 const double _iosBackEdgeWidth = 20;
 const double _iosBackDistance = 64;
@@ -48,7 +46,11 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack> {
     if (route != null && !route.isCurrent) return false;
     final focusContext = FocusManager.instance.primaryFocus?.context;
     return focusContext == null ||
-        (focusContext.widget is! EditableText &&
+        (focusContext.widget is! VaultSecretTextField &&
+            focusContext
+                    .findAncestorWidgetOfExactType<VaultSecretTextField>() ==
+                null &&
+            focusContext.widget is! EditableText &&
             focusContext.findAncestorWidgetOfExactType<EditableText>() == null);
   }
 
@@ -141,6 +143,7 @@ class VaultPageTransition extends StatefulWidget {
     this.animate = true,
     this.instant = false,
     this.fadePage = true,
+    this.animateInitial = false,
   });
 
   final Object identity;
@@ -150,6 +153,11 @@ class VaultPageTransition extends StatefulWidget {
 
   /// Pages with their own content reveal keep their viewport opaque.
   final bool fadePage;
+  final bool animateInitial;
+
+  /// A pushed settings body enters inside the stationary navigation bar.
+  static bool? pushedBodyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageEntryScope>()?.pushedBody;
 
   static bool entryCompleteOf(BuildContext context) =>
       context
@@ -171,6 +179,11 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     super.initState();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _reveal =
+        widget.animateInitial &&
+        widget.animate &&
+        !widget.instant &&
+        _foreground;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -208,13 +221,25 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     child: _PageEntryScope(
       foreground: _foreground,
       reveal: _reveal,
+      pushedBody: widget.animateInitial && !widget.fadePage
+          ? _reveal && !VaultMotion.reduced(context)
+          : null,
       child: ColoredBox(
         color: _reveal
             ? Theme.of(context).scaffoldBackgroundColor
             : Colors.transparent,
-        child: widget.fadePage
-            ? Reveal(enabled: _reveal, offset: 0, child: widget.child)
-            : widget.child,
+        // A fade policy change must not remount an otherwise retained page.
+        child: Reveal(
+          enabled:
+              widget.fadePage &&
+              _reveal &&
+              !(widget.animateInitial && VaultMotion.reduced(context)),
+          duration: widget.animateInitial
+              ? VaultMotion.page
+              : VaultMotion.entrance,
+          offset: widget.animateInitial && widget.fadePage ? 12 : 0,
+          child: widget.child,
+        ),
       ),
     ),
   );
@@ -224,15 +249,19 @@ class _PageEntryScope extends InheritedWidget {
   const _PageEntryScope({
     required this.foreground,
     required this.reveal,
+    required this.pushedBody,
     required super.child,
   });
 
   final bool foreground;
   final bool reveal;
+  final bool? pushedBody;
 
   @override
   bool updateShouldNotify(_PageEntryScope oldWidget) =>
-      foreground != oldWidget.foreground || reveal != oldWidget.reveal;
+      foreground != oldWidget.foreground ||
+      reveal != oldWidget.reveal ||
+      pushedBody != oldWidget.pushedBody;
 }
 
 /// Shared layouts stagger their reading regions on an ordinary route entry.
@@ -259,9 +288,13 @@ class VaultSectionStack extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
+    this.fadePage = true,
   });
   final int index;
   final List<Widget> children;
+
+  /// Pages with persistent navigation chrome reveal their own content.
+  final bool fadePage;
 
   @override
   State<VaultSectionStack> createState() => _VaultSectionStackState();
@@ -291,7 +324,8 @@ class _VaultSectionStackState extends State<VaultSectionStack> {
               // A scanner return remounts the shell over the already visible
               // Home. Only an actual section switch needs an entrance fade.
               child: Reveal(
-                enabled: _changedSection && i == widget.index,
+                enabled:
+                    widget.fadePage && _changedSection && i == widget.index,
                 offset: 0,
                 child: child,
               ),
@@ -323,6 +357,7 @@ class _VaultBodyRevealState extends State<VaultBodyReveal>
     value: 1,
   );
   bool get _allowed =>
+      VaultRevealScope.enabledOf(context) &&
       !VaultMotion.reduced(context) &&
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -383,50 +418,4 @@ class _VaultBodyRevealState extends State<VaultBodyReveal>
     alwaysIncludeSemantics: true,
     child: widget.child,
   );
-}
-
-/// Indicator-only delay: callers reserve geometry and start work immediately.
-class VaultDelayedIndicator extends StatefulWidget {
-  const VaultDelayedIndicator({
-    super.key,
-    required this.child,
-    this.reducedChild,
-  });
-  final Widget child;
-  final Widget? reducedChild;
-  @override
-  State<VaultDelayedIndicator> createState() => _VaultDelayedIndicatorState();
-}
-
-class _VaultDelayedIndicatorState extends State<VaultDelayedIndicator>
-    with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _visible = false;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _timer = Timer(VaultMotion.loadingDelay, () {
-      if (mounted) setState(() => _visible = true);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  void didChangeAccessibilityFeatures() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) => !_visible
-      ? const SizedBox.expand()
-      : VaultMotion.reduced(context)
-      ? widget.reducedChild ?? const VaultIcon(VaultGlyph.hourglass)
-      : widget.child;
 }

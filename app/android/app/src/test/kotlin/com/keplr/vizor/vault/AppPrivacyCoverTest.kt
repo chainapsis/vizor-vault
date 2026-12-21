@@ -1,0 +1,187 @@
+package com.keplr.vizor.vault
+
+import android.app.Activity
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class AppPrivacyCoverTest {
+    @Test fun userScanCancelOmitsOnlyAnUncoveredInteractiveForegroundPlate() {
+        Fixture().use { f ->
+            val activity = testMainActivityController().get()
+            fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
+                .apply { isAccessible = true }.set(activity, value)
+            field("appPrivacyCover\$delegate", lazyOf(f.owner)); field("isForeground", true)
+            val power = shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
+            power.setIsInteractive(true)
+            shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+            val cancel = MainActivity::class.java.getDeclaredMethod("coverReviewDisplay", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            fun release() { assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"]) }
+            release(); cancel.invoke(activity, true)
+            assertFalse(f.owner.held)
+            cancel.invoke(activity, false); assertTrue(f.owner.held)
+            val held = f.events.last(); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+            assertEquals("stale", f.owner.ready(f.engine, held).fields()["status"])
+            release(); field("isForeground", false); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+            release(); field("isForeground", true); power.setIsInteractive(false); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+        }
+    }
+
+    private class Fixture(onGuidance: () -> Unit = {}) : AutoCloseable {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val flutter = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+        var osSafe = true
+        var wordsSafe = true
+        var nativeSurface: View? = null
+        val events = mutableListOf<AppPrivacyTuple>()
+        val engine = Any()
+        val root get() = activity.findViewById<ViewGroup>(android.R.id.content)
+        val owner: AppPrivacyCover
+        init {
+            activity.setContentView(flutter)
+            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface }, showGuidance = onGuidance, driver = TestPrivacyDriver())
+            owner.bind(engine, events::add)
+            owner.attach(engine) {}
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        override fun close() { owner.destroy(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun unavailableGuidanceDoesNotReleaseProtectionAndPendingLockIsNotGuidance() {
+        var guidance = 0
+        Fixture { guidance++ }.use { f ->
+            f.owner.testNativeState(AppPrivacyState.LOCK_UNCONFIRMED)
+            assertEquals(0, guidance)
+            f.owner.testNativeState(AppPrivacyState.UNAVAILABLE)
+            assertEquals(1, guidance)
+            assertTrue(f.owner.held)
+            assertEquals(2, f.root.childCount)
+            assertTrue(f.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+    }
+
+    @Test fun attachmentReturnsBeforeItsEventAndOnlyMatchingSafeWindowCanReleaseTheSinglePlate() {
+        Fixture().use { f ->
+            assertTrue(f.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(2, f.root.childCount)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.flutter.importantForAccessibility)
+            f.events.clear()
+            var attached = false
+            f.owner.attach(f.engine) { attached = it === CredentialOperationReply.Attached }
+            assertTrue(attached)
+            assertTrue(f.events.isEmpty())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("released", f.owner.ready(f.engine, f.events.single()).fields()["status"])
+            assertEquals(1, f.root.childCount)
+            assertFalse(f.owner.held)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
+            assertEquals("released", f.owner.ready(f.engine, f.events.single()).fields()["status"])
+            assertEquals(1, f.root.childCount)
+        }
+    }
+
+    @Test fun staleEngineCannotRemoveTheSuccessorsPlateAndUnlockAddsNoNewCoverDependency() {
+        Fixture().use { f ->
+            f.owner.testNativeState(AppPrivacyState.LOCKED)
+            val locked = f.events.last()
+            assertEquals("released", f.owner.ready(f.engine, locked).fields()["status"])
+            f.owner.testNativeState(AppPrivacyState.OPEN)
+            val opened = f.events.last()
+            assertEquals(locked.coverEpoch, opened.coverEpoch)
+            assertEquals(locked.selectionEpoch, opened.selectionEpoch)
+            assertEquals(1, f.root.childCount)
+            f.owner.testNativeState(AppPrivacyState.OPEN) // Same-vault PIN session rotation.
+            assertEquals(opened, f.events.last())
+            val next = Any()
+            f.owner.bind(next, f.events::add)
+            f.owner.attach(next) {}
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(2, f.root.childCount)
+            assertEquals("unsafe", f.owner.ready(f.engine, opened).fields()["status"])
+            f.owner.detach(f.engine)
+            assertEquals(2, f.root.childCount)
+            assertEquals("released", f.owner.ready(next, f.events.last()).fields()["status"])
+        }
+    }
+
+    @Test fun inactiveAndNativeWordConcealmentBothRemainRequiredAfterASafeReturn() {
+        Fixture().use { f ->
+            f.osSafe = false
+            f.owner.protectForOsTransition()
+            val inactive = f.events.last()
+            assertEquals("unsafe", f.owner.ready(f.engine, inactive).fields()["status"])
+            f.osSafe = true; f.wordsSafe = false
+            f.owner.safeReturn()
+            val resumed = f.events.last()
+            assertTrue(resumed.coverEpoch > inactive.coverEpoch)
+            assertEquals("stale", f.owner.ready(f.engine, inactive).fields()["status"])
+            assertEquals("unsafe", f.owner.ready(f.engine, resumed).fields()["status"])
+            f.wordsSafe = true
+            f.owner.safeReturn()
+            assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"])
+        }
+    }
+
+    @Test fun biometricInactiveThenAuthenticatedNativeWordsReleasesCoverWithoutExposingFlutterAccessibility() {
+        Fixture().use { f ->
+            f.owner.ready(f.engine, f.events.last())
+            f.osSafe = false
+            f.owner.protectForOsTransition()
+            val prompt = f.events.last()
+            assertEquals("unsafe", f.owner.ready(f.engine, prompt).fields()["status"])
+            f.osSafe = true
+            f.owner.safeReturn()
+            f.wordsSafe = false
+            val words = View(f.activity).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            f.root.addView(words)
+            f.nativeSurface = words
+            f.owner.ensureProtected()
+            assertEquals("unsafe", f.owner.ready(f.engine, f.events.last()).fields()["status"])
+            // Native authentication/render readiness, with no Dart/native-word ACK.
+            f.wordsSafe = true
+            f.owner.reconsiderSafety()
+            assertEquals("stale", f.owner.ready(f.engine, prompt).fields()["status"])
+            assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"])
+            assertFalse(f.owner.held)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, words.importantForAccessibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.flutter.importantForAccessibility)
+            // Actual native conceal/dismissal restores the pre-cover Flutter setting.
+            f.root.removeView(words)
+            f.nativeSurface = null
+            f.owner.reconsiderSafety()
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
+            assertEquals(1, f.root.childCount)
+        }
+    }
+
+    @Test fun firstContentReplacementCannotReleaseUnderAnEarlierFrameProof() {
+        Fixture().use { f ->
+            val before = f.events.last()
+            f.activity.setContentView(View(f.activity))
+            f.owner.ensureProtected()
+            assertTrue(f.events.last().coverEpoch > before.coverEpoch)
+            assertEquals("stale", f.owner.ready(f.engine, before).fields()["status"])
+            assertEquals(2, f.root.childCount)
+            assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"])
+        }
+    }
+}

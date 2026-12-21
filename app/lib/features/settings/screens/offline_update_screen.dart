@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/distribution/android_distribution.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -17,18 +19,19 @@ class OfflineUpdateScreen extends StatelessWidget {
     super.key,
     required this.onDone,
     this.handlesSystemBack = false,
+    this.android = buildAndroidDistribution,
   });
 
   final VoidCallback onDone;
   final bool handlesSystemBack;
+  final AndroidDistribution android;
 
   @override
   Widget build(BuildContext context) {
     final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    final steps = ios
-        ? ScreenCopy.iosOfflineUpdateSteps
-        : ScreenCopy.androidOfflineUpdateSteps;
-    return VaultIdentifiedSemantics(
+    final copy = ScreenCopy.updateCopy(ios: ios, android: android);
+    final steps = copy.steps;
+    final page = VaultIdentifiedSemantics(
       identifier: VaultSemanticIds.screenOfflineUpdate,
       child: StepScaffold(
         onBack: onDone,
@@ -40,9 +43,7 @@ class OfflineUpdateScreen extends StatelessWidget {
               const Center(child: VaultAppIcon(size: LogoSize.lm)),
               const SizedBox(height: 16),
               Text(
-                ios
-                    ? ScreenCopy.iosOfflineUpdateSource
-                    : ScreenCopy.androidOfflineUpdateSource,
+                copy.source,
                 textAlign: TextAlign.center,
                 style: context.type.footnote.copyWith(
                   color: context.colors.inkSecondary,
@@ -62,9 +63,7 @@ class OfflineUpdateScreen extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               BalancedText(
-                ios
-                    ? ScreenCopy.iosOfflineUpdateSummary
-                    : ScreenCopy.androidOfflineUpdateSummary,
+                copy.summary,
                 textAlign: TextAlign.center,
                 style: context.type.callout.copyWith(
                   color: context.colors.inkSecondary,
@@ -93,6 +92,12 @@ class OfflineUpdateScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the Back bar, Done dock and a scrollable part of the guide.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
     );
   }
 }

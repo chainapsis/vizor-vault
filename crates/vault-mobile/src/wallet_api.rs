@@ -4,86 +4,96 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vault_store::multi_wallet::{
-    AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
-    Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
-    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, WalletStart,
+    AttemptBudget, AttemptReservation, Clock, CommittedDocument, MultiWalletError, Passcode,
+    PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet, SetupOrigin,
+    UnlockedWallet, VAULT_NAME_ADJECTIVES, VAULT_NAME_ARCHETYPES, VaultDocument, is_setup_month,
+    is_valid_wallet_name,
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
+mod addition;
+mod authorization;
+pub(crate) mod biometric_settings;
+#[cfg(test)]
+pub(crate) mod flow_test_hooks;
+pub(crate) mod presentation;
+pub(crate) mod release;
+mod settlement;
+pub(crate) mod steps;
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once on this thread between a selected read's last currentness check and
+    /// the reveal grant it leaves.
+    static AFTER_SELECTED_PAYLOAD: std::cell::Cell<Option<fn()>> =
+        const { std::cell::Cell::new(None) };
+}
+
 const MAX_PACKET: usize = 4096;
-const OK: u32 = 0;
-const MISMATCH: u32 = 1;
-const DUPLICATE: u32 = 2;
-const FULL: u32 = 3;
-const DELAYED: u32 = 4;
-const STORAGE: u32 = 5;
-const STALE: u32 = 6;
-const PENDING: u32 = 7;
-const INVALID: u32 = 8;
+#[cfg(test)]
+pub(crate) const VAULT_WALLET_COMMAND_COMMIT: u32 = 33;
+#[cfg(test)]
+pub(crate) const VAULT_WALLET_COMMAND_OBSERVE: u32 = 34;
+#[cfg(test)]
+pub(crate) const VAULT_WALLET_COMMAND_ROOT_RECORD: u32 = 35;
+#[cfg(test)]
+pub(crate) const VAULT_WALLET_COMMAND_READ_ROOT_RECORD: u32 = 36;
+
+pub(crate) const OK: u32 = 0;
+pub(crate) const MISMATCH: u32 = 1;
+pub(crate) const DUPLICATE: u32 = 2;
+pub(crate) const FULL: u32 = 3;
+pub(crate) const DELAYED: u32 = 4;
+pub(crate) const STORAGE: u32 = 5;
+pub(crate) const STALE: u32 = 6;
+pub(crate) const PENDING: u32 = 7;
+pub(crate) const INVALID: u32 = 8;
 const EMPTY_TOKEN: [u8; 32] = [0; 32];
-const VAULT_NAME_ADJECTIVES: [&str; 20] = [
-    "Windborne",
-    "Steadfast",
-    "Dutiful",
-    "Valiant",
-    "Clever",
-    "Radiant",
-    "Resolute",
-    "Gentle",
-    "Stalwart",
-    "Vigilant",
-    "Dawnlit",
-    "Moonlit",
-    "Trailwise",
-    "Silver",
-    "Emerald",
-    "Amber",
-    "Ivory",
-    "Mistbound",
-    "Loyal",
-    "Kindred",
-];
-const VAULT_NAME_ARCHETYPES: [&str; 20] = [
-    "Protector",
-    "Wardbearer",
-    "Defender",
-    "Banneret",
-    "Wayfinder",
-    "Pathfinder",
-    "Steward",
-    "Herald",
-    "Falconer",
-    "Castellan",
-    "Observer",
-    "Envoy",
-    "Voyager",
-    "Scholar",
-    "Artificer",
-    "Caretaker",
-    "Captain",
-    "Smith",
-    "Trailguard",
-    "Pioneer",
-];
-const VAULT_AVATAR_COUNT: usize = 15;
+pub(crate) const VAULT_AVATAR_COUNT: usize = 15;
+
+// What a credential entry is for: the first byte of the reserve command's last field.
+pub(crate) const ENTRY_UNLOCK: u8 = 1;
+pub(crate) const ENTRY_OLD_PASSCODE: u8 = 3;
+pub(crate) const ENTRY_NEW_PASSCODE: u8 = 4;
+pub(crate) const ENTRY_DELETE: u8 = 5;
+pub(crate) const ENTRY_ADD: u8 = 6;
+
+// What a one-use read grant is for: the first byte of its intent. 5 is not accepted.
+pub(crate) const READ_ORDINARY_SIGN: u8 = 1;
+pub(crate) const READ_SHARED_SPEND_FINISH: u8 = 2;
+pub(crate) const READ_SIGNING_ROUND_FINISH: u8 = 3;
+pub(crate) const READ_PHRASE: u8 = 4;
+/// The account QR with post-quantum keys.
+pub(crate) const READ_PQ_ACCOUNT_QR: u8 = 6;
 
 static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+// Moving an admission out of the gate must leave no inline token bytes behind.
+// The allocation stays with the claim through retries and is wiped at final drop.
+type GateToken = Box<VaultNativeToken>;
+
+struct RetiredEntry {
+    handle: [u8; 32],
+    result: SettlementResult,
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
+}
 
 #[derive(Default)]
 struct Gate {
     epoch: u64,
     busy: bool,
-    entry: Option<([u8; 32], Entry)>,
+    entry: Option<(GateToken, Entry)>,
     entry_deadline: Option<Instant>,
-    change: Option<([u8; 32], Authorization)>,
-    addition: Option<([u8; 32], AdditionAuthorization)>,
+    change: Option<(GateToken, Authorization)>,
+    addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
+    last_retired: Option<RetiredEntry>,
 }
 enum Entry {
     Reserved(Reserved),
     Prepared(Prepared),
-    Cancelling(SwitchTicket),
+    Cancelling(SwitchTicket, SettlementResult),
 }
 struct Authorization {
     action: WalletAction,
@@ -93,8 +103,10 @@ struct Authorization {
 struct AdditionAuthorization {
     ticket: selection::SetupTicket,
     prepared: PreparedAddition,
-    document: Vec<u8>,
-    counter: Vec<u8>,
+    document: Zeroizing<Vec<u8>>,
+    counter: Zeroizing<Vec<u8>>,
+    original_counter: Option<Zeroizing<Vec<u8>>>,
+    counter_written: bool,
     deadline: Option<Instant>,
 }
 struct ReadAuthorization {
@@ -108,8 +120,9 @@ enum Operation {
     BeginChange(WalletAction),
     Change(Authorization),
     Remove(WalletAction),
-    Reauthorize(WalletAction, [u8; 33]),
+    Reauthorize(ReadAuthorization),
     VerifyAccountReveal(WalletAction, crate::export_api::AccountRevealAuthorization),
+    VerifyNetworkSwitch(WalletAction, crate::network_api::NetworkSwitchAuthorization),
 }
 #[derive(Clone, Copy)]
 enum AdditionLifetime {
@@ -118,13 +131,41 @@ enum AdditionLifetime {
 }
 
 struct Reserved {
-    snapshot: Vec<u8>,
+    snapshot: Zeroizing<Vec<u8>>,
     budget: AttemptBudget,
     reservation: AttemptReservation,
     operation: Operation,
+    session_fence: Option<[u8; 8]>,
+}
+/// Bytes durably written and read back by the commit command for ACK.
+struct Receipt {
+    counter: Zeroizing<Vec<u8>>,
+    document: Zeroizing<Vec<u8>>,
+}
+/// Explicit settlement result carried as one extra byte by commit and cancel.
+pub(crate) const UNCHANGED: u8 = 0;
+pub(crate) const COMMITTED_CHANGED: u8 = 1;
+pub(crate) const UNCERTAIN: u8 = 2;
+pub(crate) const UNKNOWN_HANDLE: u8 = 3;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettlementResult {
+    Unchanged,
+    CommittedChanged,
+    Uncertain,
+    Unknown,
+}
+impl SettlementResult {
+    pub(crate) const fn byte(self) -> u8 {
+        match self {
+            Self::Unchanged => UNCHANGED,
+            Self::CommittedChanged => COMMITTED_CHANGED,
+            Self::Uncertain => UNCERTAIN,
+            Self::Unknown => UNKNOWN_HANDLE,
+        }
+    }
 }
 struct Proof {
-    draft: Option<crate::VaultNativeToken>,
+    draft: Option<Box<VaultNativeToken>>,
     pending: Option<PendingWrite>,
     committed: Option<CommittedDocument>,
 }
@@ -136,7 +177,7 @@ impl Proof {
             _ => Err(MultiWalletError::InvalidDocument),
         }?;
         if let Some(token) = self.draft {
-            crate::vault_api::commit_wallet_storage(token)
+            crate::vault_api::commit_wallet_storage(&token)
                 .map_err(|_| MultiWalletError::StaleSelection)?;
         }
         Ok(committed)
@@ -150,6 +191,7 @@ enum Publication {
     AdditionRetry(MultiWalletError, selection::SetupTicket),
     ReadAuthorization(ReadAuthorization),
     AccountRevealVerified(WalletAction, crate::export_api::AccountRevealAuthorization),
+    NetworkSwitchVerified(WalletAction, crate::network_api::NetworkSwitchAuthorization),
     Changed(WalletAction, SelectedWallet, Proof),
     Removal(selection::PreparedRemoval),
     RemovalDraining(selection::CommittedRemoval),
@@ -171,6 +213,7 @@ impl Publication {
                 Some(authorization.action.credential_identity())
             }
             Self::AccountRevealVerified(action, _) => Some(action.credential_identity()),
+            Self::NetworkSwitchVerified(action, _) => Some(action.credential_identity()),
             Self::Removal(removal) => Some(removal.credential_identity()),
             _ => None,
         }
@@ -178,10 +221,20 @@ impl Publication {
 }
 struct Prepared {
     remaining_delay_ms: u64,
-    original_document: Vec<u8>,
-    document: Vec<u8>,
-    counter: Vec<u8>,
+    /// Wrong PIN or password entries since the previous successful check, reported
+    /// only from FAILED_UNLOCK_THRESHOLD and saturated at 255; otherwise 0.
+    cleared_failures: u8,
+    original_document: Zeroizing<Vec<u8>>,
+    original_counter: Option<Zeroizing<Vec<u8>>>,
+    counter_written: bool,
+    document: Zeroizing<Vec<u8>>,
+    counter: Zeroizing<Vec<u8>>,
     publication: Publication,
+    receipt: Option<Receipt>,
+    session_fence: Option<[u8; 8]>,
+    /// Wallet whose security log was retired before a removal document write.
+    /// Released only on exact unchanged-document cancellation proof.
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
 }
 thread_local! {
     static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -189,9 +242,11 @@ thread_local! {
 
 // Claims never move threads: the local depth identifies only the new selection's
 // own ACK work, which must not wait for itself during its owned switch drain.
-struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
+// Drop only after releasing Gate and Viewing guards: retirement payment takes
+// Viewing even without debt, and Gate -> Viewing when debt is outstanding.
+pub(crate) struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
-    fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         WORKERS.fetch_add(1, Ordering::AcqRel);
         CURRENT_WORKERS.with(|depth| depth.set(depth.get() + 1));
         Self(std::marker::PhantomData)
@@ -201,6 +256,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         CURRENT_WORKERS.with(|depth| depth.set(depth.get() - 1));
         WORKERS.fetch_sub(1, Ordering::AcqRel);
+        crate::viewing_api::pay_retirement_owed();
     }
 }
 pub(crate) fn workers_pending() -> bool {
@@ -212,14 +268,310 @@ pub(crate) fn other_workers_pending_for_switch() -> bool {
 }
 
 pub(crate) fn invalidate_pending() {
-    if let Ok(mut gate) = gate() {
+    if let Ok(mut gate) = transition_gate() {
+        let retired = gate.invalidate_pending();
+        drop(gate);
+        drop(retired);
+    }
+}
+
+/// Session transitions acquire this gate before Viewing and Session. No guard
+/// survives payload destruction or a scheduled drain poll.
+pub(crate) struct WalletTransitionGate(std::sync::MutexGuard<'static, Gate>);
+
+pub(crate) struct RetiredWalletAdmissions {
+    entry: Option<(GateToken, Entry)>,
+    change: Option<(GateToken, Authorization)>,
+    addition: Option<(GateToken, AdditionAuthorization)>,
+    read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
+    draft: Option<crate::vault_api::RetiredDraft>,
+    worker: Option<Worker>,
+}
+
+impl WalletTransitionGate {
+    /// The verified managed executor also retires recovery state under
+    /// Gate -> Viewing -> Session -> Draft. One claim covers all detached owners.
+    pub(crate) fn invalidate_for_lock(&mut self) -> RetiredWalletAdmissions {
+        let mut retired = self.invalidate_pending();
+        let draft = crate::vault_api::retire_draft();
+        if !draft.is_empty() {
+            retired.worker.get_or_insert_with(Worker::begin);
+            retired.draft = Some(draft);
+        }
+        retired
+    }
+
+    pub(crate) fn invalidate_pending(&mut self) -> RetiredWalletAdmissions {
+        // A reveal grant goes with the read token it was made under.
+        crate::pq_transparent_api::withdraw_reveal_grant();
+        let gate = &mut self.0;
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
-        gate.entry = None;
         gate.entry_deadline = None;
-        gate.change = None;
-        gate.addition = None;
-        gate.read = None;
+        let remembered = gate.entry.as_ref().map(|(token, entry)| {
+            let result = entry_disposition(entry);
+            let retired_log_wallet = match entry {
+                Entry::Prepared(prepared) if result == SettlementResult::Unchanged => {
+                    prepared.retired_log_wallet.clone()
+                }
+                _ => None,
+            };
+            RetiredEntry {
+                handle: token.bytes,
+                result,
+                retired_log_wallet,
+            }
+        });
+        if let Some(value) = remembered {
+            gate.last_retired = Some(value);
+        }
+        // These capabilities are retired rather than transferred. Erase the
+        // original slot before moving the owned authorization out for drop.
+        if let Some((token, _)) = gate.entry.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.change.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.addition.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.read.as_mut() {
+            token.zeroize();
+        }
+        RetiredWalletAdmissions {
+            // Claim before detaching under Gate. A replacement Lock executor
+            // must still drain these owners after their original executor exits.
+            worker: (gate.entry.is_some()
+                || gate.change.is_some()
+                || gate.addition.is_some()
+                || gate.read.is_some())
+            .then(Worker::begin),
+            entry: gate.entry.take(),
+            change: gate.change.take(),
+            addition: gate.addition.take(),
+            read: gate.read.take(),
+            draft: None,
+        }
+    }
+}
+
+impl Drop for RetiredWalletAdmissions {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        if self.worker.is_some() {
+            tests::pause_retired_admissions_drop();
+        }
+        drop(self.entry.take());
+        let _ = self.change.take();
+        drop(self.addition.take());
+        drop(self.read.take());
+        drop(self.draft.take());
+        // Release the drain claim only after every detached payload is gone.
+        drop(self.worker.take());
+    }
+}
+
+pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatus> {
+    gate()
+        .map(WalletTransitionGate)
+        .map_err(|_| VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+static CLEANUP_SPAWN_FAILS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static CLEANUP_WORKER_PANICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn fail_next_cleanup_spawn() {
+    CLEANUP_SPAWN_FAILS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_cleanup_worker() {
+    CLEANUP_WORKER_PANICS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cleanup_test_hooks() {
+    CLEANUP_SPAWN_FAILS.store(false, std::sync::atomic::Ordering::SeqCst);
+    CLEANUP_WORKER_PANICS.store(false, std::sync::atomic::Ordering::SeqCst);
+    steps::reset_cleanup_test_hooks();
+}
+
+/// Starts one off-main-thread cleanup worker from an extern "C" ticket ending.
+/// Spawn failure is returned to the caller; a worker panic is contained and
+/// reported to `on_panic` as cleanup uncertainty instead of aborting.
+pub(crate) fn spawn_cleanup_worker<F, P>(name: &str, body: F, on_panic: P) -> Result<(), ()>
+where
+    F: FnOnce() + Send + 'static,
+    P: FnOnce() + Send + 'static,
+{
+    #[cfg(test)]
+    if CLEANUP_SPAWN_FAILS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err(());
+    }
+    #[cfg(test)]
+    if release::control::armed() {
+        release::control::register_job(Box::new(body), Box::new(on_panic));
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if CLEANUP_WORKER_PANICS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    panic!("test-only cleanup worker panic");
+                }
+                body();
+            }));
+            if result.is_err() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_panic));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invalidate_pending();
+                    let _ = crate::wallet_selection::lock();
+                }));
+            }
+        })
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = release::RETRY_FIRST_MS;
+
+pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
+    release::next_retry_delay(delay_ms)
+}
+
+/// One hard cleanup deadline shared by the credential, settings and
+/// presentation release loops: total waiting never exceeds the 120-second
+/// budget, including after a process sleep gap.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CleanupBudget {
+    base_ms: u64,
+}
+
+impl CleanupBudget {
+    pub(crate) fn new(_now_ms: u64, base_ms: u64) -> Self {
+        Self { base_ms }
+    }
+
+    pub(crate) fn due_ms(&self) -> u64 {
+        self.base_ms
+    }
+
+    /// Records a PENDING cleanup reply at `now_ms` and returns whether the
+    /// cleanup budget has ended with the claim still held.
+    pub(crate) fn pending(&mut self, now_ms: u64) -> bool {
+        now_ms >= self.base_ms
+    }
+
+    pub(crate) fn sleep_ms(&self, now_ms: u64, retry_delay_ms: u64) -> u64 {
+        retry_delay_ms.min(self.due_ms().saturating_sub(now_ms))
+    }
+}
+
+/// Result of one off-main command-10 release attempt with retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CancelOutcome {
+    NoToken,
+    Unchanged,
+    Changed,
+    Uncertain,
+    Unknown,
+}
+
+fn cancel_reply_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply
+        .extra
+        .first()
+        .copied()
+        .filter(|_| reply.extra.len() == 1)
+    {
+        Some(0) => CancelOutcome::Unchanged,
+        Some(1) => CancelOutcome::Changed,
+        Some(2) => CancelOutcome::Uncertain,
+        Some(3) => CancelOutcome::Unknown,
+        _ => CancelOutcome::Uncertain,
+    }
+}
+
+/// The one shared command-10 release retry loop for credential, settings and
+/// presentation owners. PENDING retries use the 10 ms..1 s back-off inside one
+/// hard 120-second total limit.
+pub(crate) fn cancel_wallet_with_retry(
+    token: Option<std::sync::Arc<Zeroizing<Vec<u8>>>>,
+) -> CancelOutcome {
+    #[cfg(test)]
+    if let Some(outcome) = release::control::run(token.is_some()) {
+        return outcome;
+    }
+    let Some(token) = token else {
+        return CancelOutcome::NoToken;
+    };
+    let started = std::time::Instant::now();
+    let mut budget = CleanupBudget::new(0, crate::CLEANUP_TIMEOUT_MS);
+    let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
+    loop {
+        let reply = steps::cancel(token.as_slice());
+        if reply.code == steps::STEP_OK {
+            return cancel_reply_outcome(&reply);
+        }
+        if reply.code != steps::STEP_PENDING {
+            return CancelOutcome::Uncertain;
+        }
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if budget.pending(now_ms) {
+            return CancelOutcome::Uncertain;
+        }
+        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+        if sleep_ms == 0 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        delay_ms = cleanup_next_retry_ms(delay_ms);
+    }
+}
+
+#[cfg(test)]
+mod cleanup_budget_tests {
+    use super::*;
+
+    #[test]
+    fn hard_deadline_latches_at_120_seconds_even_after_a_sleep_gap() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        let mut now = 1_000;
+        while now < 121_000 {
+            assert!(!budget.pending(now));
+            now += 1_000;
+        }
+        assert!(budget.pending(now));
+        // A sleep past the deadline never extends the total budget.
+        let mut slept = CleanupBudget::new(1_000, 121_000);
+        assert!(!slept.pending(1_000));
+        assert!(slept.pending(200_000));
+        assert_eq!(slept.due_ms(), 121_000);
+    }
+
+    #[test]
+    fn retry_backoff_runs_from_ten_ms_to_one_second_and_deadline_caps_it() {
+        let mut delay = CLEANUP_RETRY_FIRST_MS;
+        assert_eq!(delay, 10);
+        let mut seen = vec![delay];
+        for _ in 0..8 {
+            delay = cleanup_next_retry_ms(delay);
+            seen.push(delay);
+        }
+        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1_000, 1_000]);
+        let budget = CleanupBudget::new(120_000, 121_000);
+        assert_eq!(budget.sleep_ms(120_995, 1_000), 5);
+        assert_eq!(budget.sleep_ms(120_999, 1_000), 1);
+        let mut ended = CleanupBudget::new(120_000, 121_000);
+        assert!(ended.pending(121_000));
     }
 }
 
@@ -237,14 +589,21 @@ fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
         }
     }
 }
-fn token() -> Result<[u8; 32], MultiWalletError> {
-    let mut token = [0; 32];
-    getrandom::fill(&mut token).map_err(|_| MultiWalletError::Random)?;
-    if token == EMPTY_TOKEN {
+
+fn fill_token(bytes: &mut [u8; HANDLE_BYTES]) -> Result<(), MultiWalletError> {
+    getrandom::fill(bytes).map_err(|_| MultiWalletError::Random)?;
+    if *bytes == EMPTY_TOKEN {
         return Err(MultiWalletError::Random);
     }
+    Ok(())
+}
+
+fn token() -> Result<GateToken, MultiWalletError> {
+    let mut token = GateToken::default();
+    fill_token(&mut token.bytes)?;
     Ok(token)
 }
+
 fn random_index(upper: usize) -> Result<usize, MultiWalletError> {
     let accepted = 256 - (256 % upper);
     loop {
@@ -327,178 +686,49 @@ fn outcome(error: &MultiWalletError) -> (u32, u64) {
 fn response(
     code: u32,
     delay: u64,
-    handle: [u8; 32],
+    handle: &[u8; 32],
     counter: &[u8],
     document: &[u8],
     extra: &[u8],
 ) -> Vec<u8> {
-    let handle = Zeroizing::new(handle);
     let mut bytes = Vec::with_capacity(56 + counter.len() + document.len() + extra.len());
     bytes.extend_from_slice(&code.to_be_bytes());
     bytes.extend_from_slice(&delay.to_be_bytes());
-    bytes.extend_from_slice(handle.as_slice());
+    bytes.extend_from_slice(handle);
     for value in [counter, document, extra] {
         bytes.extend_from_slice(&(value.len() as u32).to_be_bytes());
         bytes.extend_from_slice(value);
     }
     bytes
 }
+
+/// Fewer wrong entries than this are not reported to the activity log.
+const FAILED_UNLOCK_THRESHOLD: u32 = 3;
+
+fn reported_failures(cleared: u32) -> u8 {
+    if cleared < FAILED_UNLOCK_THRESHOLD {
+        0
+    } else {
+        u8::try_from(cleared).unwrap_or(u8::MAX)
+    }
+}
+
+// The matching gate owner has already been transferred back to pending state.
+fn pending_reply(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
+    let handle = handle
+        .try_into()
+        .map_err(|_| MultiWalletError::InvalidAttempt)?;
+    Ok(response(PENDING, 0, handle, &[], &[], &[]))
+}
+
 fn refused(error: MultiWalletError) -> Vec<u8> {
     let (code, delay) = outcome(&error);
-    response(code, delay, EMPTY_TOKEN, &[], &[], &[])
+    response(code, delay, &EMPTY_TOKEN, &[], &[], &[])
 }
 
-fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    let read_intent = if f[7] == [7] {
-        let intent: [u8; 33] = f[4]
-            .try_into()
-            .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !(1..=4).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
-            return Err(MultiWalletError::InvalidInput);
-        }
-        Some(intent)
-    } else {
-        None
-    };
-    let root = RootRecord::from_protected_record(f[0])?;
-    let document = VaultDocument::open(&root, f[1])?;
-    let now = clock(f[5])?;
-    let mut budget = AttemptBudget::restore(
-        &root,
-        (!f[2].is_empty()).then_some(f[2]),
-        document.occupied() != 0,
-        now,
-    )?;
-    if f[2].is_empty() && document.occupied() != 0 {
-        // Persist loss recovery before showing the delay. Recreating this checkpoint on
-        // every retry would restart the maximum wait forever, even without a reboot.
-        return Ok(response(
-            DELAYED,
-            vault_store::multi_wallet::FAILURE_DECAY_MS,
-            EMPTY_TOKEN,
-            &budget.seal(&root)?,
-            &[],
-            &[],
-        ));
-    }
-    let kind = match f[7] {
-        [1] => AttemptKind::Unlock,
-        [6] | [6, 1] | [4] => AttemptKind::Duplicate,
-        [3] => AttemptKind::Change,
-        [5] => AttemptKind::Delete,
-        [7] | [8] => AttemptKind::Reauthorize,
-        _ => return Err(MultiWalletError::InvalidInput),
-    };
-    let mut gate = gate()?;
-    if gate.busy
-        || gate.entry.is_some()
-        || gate.addition.is_some()
-        || gate.read.is_some()
-        || workers_pending()
-    {
-        return Err(MultiWalletError::AttemptInProgress);
-    }
-    let reservation = match budget.begin(kind, now, &root) {
-        Ok(reservation) => reservation,
-        Err(MultiWalletError::Delayed(remaining)) => {
-            // restore/begin may have rebased this wait after reboot or clock rollback.
-            // Native must durably publish the new clock before reporting the delay;
-            // otherwise every retry restores the old boot and restarts the wait.
-            return Ok(response(
-                DELAYED,
-                remaining,
-                EMPTY_TOKEN,
-                &budget.seal(&root)?,
-                &[],
-                &[],
-            ));
-        }
-        Err(error) => return Err(error),
-    };
-    let operation = match f[7] {
-        [1] => {
-            Operation::Open(selection::begin_setup().map_err(|_| MultiWalletError::StaleSelection)?)
-        }
-        [6] | [6, 1] => {
-            let ticket = if document.occupied() == 0 {
-                selection::begin_setup()
-            } else {
-                selection::take_addition_setup()
-            }
-            .map_err(|_| MultiWalletError::StaleSelection)?;
-            let lifetime = if f[7] == [6, 1] {
-                AdditionLifetime::RecoveryOwner
-            } else {
-                AdditionLifetime::Immediate
-            };
-            Operation::Add(ticket, lifetime)
-        }
-        [3] => {
-            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
-            if !selection::document_is_current(&action, &document) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            Operation::BeginChange(action)
-        }
-        [4] => {
-            let (handle, auth) = gate
-                .change
-                .as_ref()
-                .ok_or(MultiWalletError::StaleSelection)?;
-            if f[6] != handle || !selection::document_is_current(&auth.action, &document) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            let (_, auth) = gate.change.take().ok_or(MultiWalletError::StaleSelection)?;
-            Operation::Change(auth)
-        }
-        [5] => {
-            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
-            if !selection::document_is_current(&action, &document) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            Operation::Remove(action)
-        }
-        [7] => {
-            let action = selection::begin_read_authorization(f[6])?;
-            if !selection::document_is_current(&action, &document) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            Operation::Reauthorize(action, read_intent.ok_or(MultiWalletError::InvalidInput)?)
-        }
-        [8] => {
-            let action = selection::begin_read_authorization(f[6])?;
-            if !selection::document_is_current(&action, &document) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            let export = crate::export_api::capture_account_authorization(f[4])
-                .map_err(|_| MultiWalletError::StaleSelection)?;
-            if !selection::action_is_current(&action) {
-                return Err(MultiWalletError::StaleSelection);
-            }
-            Operation::VerifyAccountReveal(action, export)
-        }
-        _ => return Err(MultiWalletError::InvalidDocument),
-    };
-    let handle = token()?;
-    let result = response(OK, 0, handle, reservation.checkpoint(), &[], &[]);
-    gate.entry_deadline = Some(match &operation {
-        Operation::Change(auth) => auth.deadline,
-        Operation::VerifyAccountReveal(_, export) => export.deadline(),
-        _ => Instant::now() + SESSION_TIMEOUT,
-    });
-    gate.entry = Some((
-        handle,
-        Entry::Reserved(Reserved {
-            snapshot: f[1].to_vec(),
-            budget,
-            reservation,
-            operation,
-        }),
-    ));
-    Ok(result)
-}
-
-fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletError> {
+fn claim(handle: &[u8]) -> Result<(Worker, u64, GateToken, Entry), MultiWalletError> {
+    // Declare first so Gate drops before a worker on any early exit/unwind.
+    let worker;
     let mut gate = gate()?;
     if gate.busy {
         return Err(MultiWalletError::AttemptInProgress);
@@ -506,18 +736,18 @@ fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletErr
     if !gate
         .entry
         .as_ref()
-        .is_some_and(|(token, _)| handle == token)
+        .is_some_and(|(token, _)| handle == token.bytes)
     {
         return Err(MultiWalletError::InvalidAttempt);
     }
     // Increment under the gate before detaching any secret owner. Invalidation
     // cannot observe an empty gate and zero workers while this claim is live.
-    let worker = Worker::begin();
+    worker = Worker::begin();
     let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
     gate.busy = true;
     Ok((worker, gate.epoch, token, entry))
 }
-fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletError> {
+fn publish(epoch: u64, token: GateToken, entry: Entry) -> Result<(), MultiWalletError> {
     let mut gate = gate()?;
     if gate.epoch != epoch
         || !gate.busy
@@ -526,27 +756,39 @@ fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletE
             .is_some_and(|deadline| deadline <= Instant::now())
     {
         drop(gate);
-        let unpublished = match &entry {
-            Entry::Prepared(prepared)
-                if matches!(
-                    &prepared.publication,
-                    Publication::Changed(..) | Publication::Removal(_)
-                ) =>
-            {
-                Some(prepared.original_document.clone())
-            }
-            _ => None,
-        };
-        retire_claim(epoch, token, entry, unpublished.as_deref())?;
+        retire_claim(epoch, token, entry)?;
         return Err(MultiWalletError::StaleSelection);
     }
-    if matches!(entry, Entry::Cancelling(_)) {
+    if matches!(entry, Entry::Cancelling(..)) {
         gate.entry_deadline = None;
     }
     gate.entry = Some((token, entry));
     gate.busy = false;
     Ok(())
 }
+
+fn publish_prepared(
+    epoch: u64,
+    handle: GateToken,
+    prepared: Prepared,
+) -> Result<Vec<u8>, MultiWalletError> {
+    let credential_identity = prepared.publication.credential_identity();
+    // Publication can still lose the gate. Keep the serialized handle owned
+    // until the gate accepts the matching admission.
+    let mut reply = Zeroizing::new(response(
+        PENDING,
+        prepared.remaining_delay_ms,
+        &handle.bytes,
+        &prepared.counter,
+        &prepared.document,
+        credential_identity
+            .as_ref()
+            .map_or(&[], |identity| identity.as_slice()),
+    ));
+    publish(epoch, handle, Entry::Prepared(prepared))?;
+    Ok(std::mem::take(&mut *reply))
+}
+
 fn clear_claim(epoch: u64) {
     if let Ok(mut gate) = gate()
         && gate.epoch == epoch
@@ -556,43 +798,122 @@ fn clear_claim(epoch: u64) {
     }
 }
 
+fn counter_matches_staged(
+    disk: Option<&[u8]>,
+    original: Option<&[u8]>,
+    counter_written: bool,
+    staged: &[u8],
+) -> bool {
+    disk == original || (counter_written && disk == Some(staged))
+}
+
+fn settlement_state(prepared: &Prepared) -> SettlementResult {
+    let state = crate::storage::with_wallet(|files| Ok((files.document()?, files.is_uncertain())));
+    let (document, uncertain) = match state {
+        Ok(value) => value,
+        Err(_) => return SettlementResult::Uncertain,
+    };
+    if uncertain {
+        return SettlementResult::Uncertain;
+    }
+    let document = document.as_ref().map(|value| &value[..]);
+    let original = Some(prepared.original_document.as_slice());
+    let matches_original = document == original && !prepared.original_document.is_empty();
+    let changes_document = prepared.document != prepared.original_document;
+    if prepared.receipt.is_some() && changes_document {
+        if document == Some(prepared.document.as_slice()) {
+            SettlementResult::CommittedChanged
+        } else {
+            SettlementResult::Uncertain
+        }
+    } else if matches_original {
+        SettlementResult::Unchanged
+    } else {
+        SettlementResult::Uncertain
+    }
+}
+
+fn entry_disposition(entry: &Entry) -> SettlementResult {
+    match entry {
+        Entry::Prepared(prepared) => {
+            if prepared.receipt.is_some() && prepared.document != prepared.original_document {
+                SettlementResult::CommittedChanged
+            } else {
+                // A prepared entry still held in the Gate has not replaced the
+                // document unless its receipt records the completed commit.
+                SettlementResult::Unchanged
+            }
+        }
+        Entry::Cancelling(_, result) => *result,
+        Entry::Reserved(_) => SettlementResult::Unchanged,
+    }
+}
+
+fn remember_retired(handle: &[u8], result: SettlementResult) {
+    if handle.len() != 32 {
+        return;
+    }
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(handle);
+    if let Ok(mut gate) = gate() {
+        gate.last_retired = Some(RetiredEntry {
+            handle: bytes,
+            result,
+            retired_log_wallet: None,
+        });
+    }
+}
+
+fn release_retired_log_if_unchanged(entry: &mut Entry, result: SettlementResult) {
+    if let Entry::Prepared(prepared) = entry {
+        release_retired_log_if_unchanged_prepared(prepared, result);
+    }
+}
+
+/// Releases the delete-fence only after a proved unchanged document result.
+fn release_retired_log_if_unchanged_prepared(prepared: &mut Prepared, result: SettlementResult) {
+    if result == SettlementResult::Unchanged
+        && let Some(wallet_id) = prepared.retired_log_wallet.take()
+    {
+        crate::storage::security_log::release_retirement(&wallet_id);
+    }
+}
+
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(
-    epoch: u64,
-    handle: [u8; 32],
-    entry: Entry,
-    unchanged_document: Option<&[u8]>,
-) -> Result<bool, MultiWalletError> {
-    if matches!(
-        &entry,
-        Entry::Prepared(Prepared {
-            publication: Publication::Changed(..) | Publication::Removal(_),
-            ..
-        })
-    ) {
-        if let Entry::Prepared(prepared) = &entry
-            && unchanged_document.is_some_and(|document| {
-                !document.is_empty() && document == prepared.original_document
-            })
-        {
-            // Native attests exact current readback under the same single-writer
-            // and action-owner fence used for publication. A counter settlement
-            // is not refunded. Rust binds the evidence to this exact candidate.
+fn retire_claim(epoch: u64, handle: GateToken, mut entry: Entry) -> Result<bool, MultiWalletError> {
+    let handle_bytes = handle.bytes;
+    let result = match &entry {
+        Entry::Prepared(prepared) => settlement_state(prepared),
+        Entry::Cancelling(_, result) => *result,
+        _ => SettlementResult::Unchanged,
+    };
+    release_retired_log_if_unchanged(&mut entry, result);
+    if let Entry::Prepared(prepared) = &entry
+        && matches!(
+            &prepared.publication,
+            Publication::Open(..) | Publication::Changed(..) | Publication::Removal(_)
+        )
+    {
+        if result == SettlementResult::Unchanged {
+            // Rust reads the exact current document under its writer owner. A
+            // counter settlement is not refunded. The readback is bound to this
+            // exact candidate before clearing the claim.
             drop(entry);
             clear_claim(epoch);
+            remember_retired(&handle_bytes, result);
             return Ok(false);
         }
-        // Rust cannot distinguish pre-write cancellation from a durable native
-        // write whose ACK has not arrived. Invalidate the former selected key,
-        // and require authenticated storage reconciliation instead of claiming
-        // that no mutation happened.
+        // The document may already hold a durable mutation whose ACK has not
+        // arrived. Invalidate the selected key and require authenticated storage
+        // reconciliation instead of claiming that no mutation happened.
+        remember_retired(&handle_bytes, result);
         drop(entry);
         let _ = selection::lock();
         return Err(MultiWalletError::InvalidDocument);
     }
     let ticket = match entry {
-        Entry::Cancelling(ticket) => Some(ticket),
+        Entry::Cancelling(ticket, _) => Some(ticket),
         Entry::Prepared(Prepared {
             publication: Publication::Opening(ticket, _, _),
             ..
@@ -611,7 +932,7 @@ fn retire_claim(
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                gate.entry = Some((handle, Entry::Cancelling(ticket)));
+                gate.entry = Some((handle, Entry::Cancelling(ticket, result)));
                 gate.entry_deadline = None;
                 gate.busy = false;
                 return Ok(true);
@@ -623,12 +944,89 @@ fn retire_claim(
         }
     }
     clear_claim(epoch);
+    remember_retired(&handle_bytes, result);
     Ok(false)
+}
+
+// Cancel must report an explicit unchanged / committed-changed / uncertain
+// result instead of treating an absent or changed owner as unchanged.
+fn retire_cancel_claim(
+    epoch: u64,
+    handle: GateToken,
+    mut entry: Entry,
+) -> Result<(bool, SettlementResult), MultiWalletError> {
+    let result = match &entry {
+        Entry::Prepared(prepared) => settlement_state(prepared),
+        Entry::Cancelling(_, result) => *result,
+        _ => SettlementResult::Unchanged,
+    };
+    release_retired_log_if_unchanged(&mut entry, result);
+    if let Entry::Prepared(prepared) = &entry
+        && matches!(
+            &prepared.publication,
+            Publication::Open(..) | Publication::Changed(..) | Publication::Removal(_)
+        )
+    {
+        drop(entry);
+        clear_claim(epoch);
+        if result != SettlementResult::Unchanged {
+            let _ = selection::lock();
+        }
+        return Ok((false, result));
+    }
+    let ticket = match entry {
+        Entry::Cancelling(ticket, _) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::Opening(ticket, _, _),
+            ..
+        }) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::RemovalDraining(removal),
+            ..
+        }) => removal.into_drain(),
+        _ => None,
+    };
+    if let Some(ticket) = ticket {
+        match selection::cancel_switch(&ticket) {
+            VaultNativeStatus::Ok => {
+                clear_claim(epoch);
+                if result != SettlementResult::Unchanged {
+                    let _ = selection::lock();
+                }
+                return Ok((false, result));
+            }
+            VaultNativeStatus::Pending => {
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.entry = Some((handle, Entry::Cancelling(ticket, result)));
+                gate.entry_deadline = None;
+                gate.busy = false;
+                return Ok((true, result));
+            }
+            _ => {
+                clear_claim(epoch);
+                let _ = selection::lock();
+                return Ok((false, SettlementResult::Uncertain));
+            }
+        }
+    }
+    clear_claim(epoch);
+    Ok((false, result))
 }
 
 // Native owns the wall-clock deadline timer. Every ABI entry additionally expires
 // forgotten authorizations and staged secret owners before admitting another call.
+#[cfg(test)]
 fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
+    expire_pending_for(now, None)
+}
+
+fn expire_pending_for(
+    now: Instant,
+    preserve_cancel: Option<&[u8]>,
+) -> Result<(), MultiWalletError> {
     let expired = {
         let mut gate = gate()?;
         if gate
@@ -652,9 +1050,15 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
         {
             gate.read = None;
         }
+        let preserve_cancel = preserve_cancel.is_some_and(|handle| {
+            gate.entry.as_ref().is_some_and(|(token, entry)| {
+                token.bytes.as_slice() == handle && matches!(entry, Entry::Cancelling(..))
+            })
+        });
         if !gate.busy
+            && !preserve_cancel
             && (gate.entry_deadline.is_some_and(|deadline| deadline <= now)
-                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(_)))))
+                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(..)))))
         {
             gate.entry_deadline = None;
             gate.entry.take().map(|(handle, entry)| {
@@ -666,8 +1070,10 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
             None
         }
     };
-    if let Some((_worker, epoch, handle, entry)) = expired {
-        if matches!(
+    if let Some((_worker, epoch, handle, mut entry)) = expired {
+        let handle_bytes = handle.bytes;
+        let result = entry_disposition(&entry);
+        let _pending = if matches!(
             &entry,
             Entry::Prepared(Prepared {
                 publication: Publication::Changed(..)
@@ -676,576 +1082,230 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
                 ..
             })
         ) {
+            if let Entry::Prepared(prepared) = &mut entry
+                && prepared.retired_log_wallet.is_some()
+                && settlement_state(prepared) == SettlementResult::Unchanged
+                && let Some(wallet_id) = prepared.retired_log_wallet.take()
+            {
+                crate::storage::security_log::release_retirement(&wallet_id);
+            }
             drop(entry);
             let _ = selection::lock();
+            // This branch retires without retire_claim, so remember its exact
+            // result here. An uncommitted staged change is Unchanged.
+            remember_retired(&handle_bytes, result);
+            false
         } else {
-            retire_claim(epoch, handle, entry, None)?;
-        }
+            match retire_claim(epoch, handle, entry) {
+                Ok(pending) => pending,
+                Err(MultiWalletError::InvalidDocument) => {
+                    // The active selection was already locked by retire_claim
+                    // and the real result remembered; expiry must not fail the
+                    // unrelated next command with STORAGE.
+                    clear_claim(epoch);
+                    remember_retired(&handle_bytes, result);
+                    false
+                }
+                Err(error) => {
+                    clear_claim(epoch);
+                    remember_retired(&handle_bytes, result);
+                    return Err(error);
+                }
+            }
+        };
     }
     Ok(())
 }
 
-fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    let (_worker, epoch, handle, entry) = claim(f[6])?;
-    let Entry::Reserved(mut reserved) = entry else {
-        if retire_claim(epoch, handle, entry, None)? {
-            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+#[cfg(test)]
+pub(crate) fn gate_entry_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.entry.is_some())
+}
+
+#[cfg(test)]
+pub(crate) fn gate_addition_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.addition.is_some())
+}
+
+#[cfg(test)]
+pub(crate) fn read_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.read
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token[..].to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn change_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.change
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn gate_entry_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.entry
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn addition_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.addition
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn mark_entry_deadline_expired_for_test() {
+    if let Ok(mut gate) = gate() {
+        gate.entry_deadline = Some(Instant::now() - std::time::Duration::from_secs(1));
+    }
+}
+
+fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
+    let gate = gate()?;
+    if gate.busy || gate.entry.is_some() {
+        return Err(MultiWalletError::AttemptInProgress);
+    }
+    Ok(gate)
+}
+
+pub(crate) enum WalletSetupEntry {
+    EmptyStore,
+    Addition([u8; 8]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalletSetupAddition {
+    Renewed,
+    Locked,
+}
+
+fn response_extra(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.len() < 56 {
+        return None;
+    }
+    let mut cursor = 44;
+    for _ in 0..2 {
+        let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+        cursor = cursor.checked_add(4)?.checked_add(len)?;
+        if cursor > bytes.len() {
+            return None;
         }
-        return Err(MultiWalletError::InvalidAttempt);
-    };
-    let result = (|| {
-        if reserved.snapshot != f[1] {
-            return Err(MultiWalletError::StaleSelection);
-        }
-        let root = RootRecord::from_protected_record(f[0])?;
-        let (mut document, committed) = VaultDocument::open_committed(&root, f[1])?;
-        let mut attempt = reserved
-            .budget
-            .acknowledge_reserved(reserved.reservation, f[2])?;
-        let pin = Passcode::from_bytes(f[3])?;
-        let publication = match reserved.operation {
-            Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
-                Ok(opened) => Publication::Open(
-                    ticket,
-                    opened,
-                    Proof {
-                        draft: None,
-                        pending: None,
-                        committed: Some(committed),
-                    },
-                ),
-                Err(error) => Publication::Failure(error, None),
-            },
-            Operation::Add(ticket, lifetime) => match document.prepare_add(&pin, &mut attempt) {
-                Ok(prepared) if selection::setup_is_current(&ticket) => {
-                    Publication::AdditionAuthorization(ticket, prepared, lifetime)
-                }
-                Ok(_) => Publication::Failure(MultiWalletError::StaleSelection, None),
-                Err(MultiWalletError::DuplicatePasscode) if document.occupied() != 0 => {
-                    Publication::AdditionRetry(MultiWalletError::DuplicatePasscode, ticket)
-                }
-                Err(error) => Publication::Failure(error, None),
-            },
-            Operation::BeginChange(action) => {
-                match document.begin_passcode_change(action.selection(), &pin, &mut attempt) {
-                    Ok(change) => Publication::ChangeAuthorization(Authorization {
-                        action,
-                        change,
-                        deadline: Instant::now() + SESSION_TIMEOUT,
-                    }),
-                    Err(error) => Publication::Failure(error, None),
-                }
-            }
-            Operation::Change(mut auth) => match selection::finish_passcode_change(
-                &auth.action,
-                &mut document,
-                &mut auth.change,
-                &pin,
-                &mut attempt,
-            ) {
-                Ok(replacement) => Publication::Changed(
-                    auth.action,
-                    replacement,
-                    Proof {
-                        draft: None,
-                        pending: Some(document.prepare_write(&root)?),
-                        committed: None,
-                    },
-                ),
-                Err(error) => Publication::Failure(error, Some(auth)),
-            },
-            Operation::Remove(action) => {
-                match selection::prepare_remove(action, &mut document, &root, &pin, &mut attempt) {
-                    Ok(removal) => Publication::Removal(removal),
-                    Err(error) => Publication::Failure(error, None),
-                }
-            }
-            Operation::Reauthorize(action, intent) => {
-                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
-                    Ok(()) if selection::document_is_current(&action, &document) => {
-                        Publication::ReadAuthorization(ReadAuthorization {
-                            action,
-                            intent,
-                            deadline: Instant::now() + SESSION_TIMEOUT,
-                        })
-                    }
-                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
-                    Err(error) => Publication::Failure(error, None),
-                }
-            }
-            Operation::VerifyAccountReveal(action, export) => {
-                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
-                    Ok(()) if selection::document_is_current(&action, &document) => {
-                        Publication::AccountRevealVerified(action, export)
-                    }
-                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
-                    Err(error) => Publication::Failure(error, None),
-                }
-            }
-        };
-        match reserved.budget.complete(attempt, clock(f[5])?) {
-            Ok(()) => {}
-            Err(MultiWalletError::InvalidAttempt) => reserved.budget.abandon()?,
-            Err(error) => return Err(error),
-        }
-        let counter = reserved.budget.seal(&root)?;
-        let original_document = reserved.snapshot.clone();
-        let staged = match &publication {
-            Publication::Open(
-                _,
-                _,
-                Proof {
-                    pending: Some(write),
-                    ..
-                },
+    }
+    let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+    let start = cursor + 4;
+    let end = start.checked_add(len)?;
+    bytes.get(start..end)
+}
+
+/// Decides the recovery entry from authenticated-public occupancy: an empty
+/// store locks then resets its draft; an occupied locked store claims its one
+/// pending addition through the same command 18 rules. Called with no Viewing
+/// lock held.
+pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, MultiWalletError> {
+    let document = crate::storage::with_wallet(|files| files.document())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let occupied = match document.as_ref() {
+        None => false,
+        Some(bytes) => {
+            let hint = VaultDocument::startup_hint(&bytes[..])?;
+            matches!(
+                hint.screen(),
+                vault_store::multi_wallet::StartupScreen::Passcode
             )
-            | Publication::Changed(
-                _,
-                _,
-                Proof {
-                    pending: Some(write),
-                    ..
-                },
-            ) => write.bytes().to_vec(),
-            Publication::Removal(removal) => removal.bytes().to_vec(),
-            _ => reserved.snapshot,
-        };
-        let remaining_delay_ms = reserved.budget.remaining_delay_ms();
-        let credential_identity = publication.credential_identity();
-        let result = response(
-            PENDING,
-            remaining_delay_ms,
-            handle,
-            &counter,
-            &staged,
-            credential_identity
-                .as_ref()
-                .map_or(&[], |identity| identity.as_slice()),
-        );
-        publish(
-            epoch,
-            handle,
-            Entry::Prepared(Prepared {
-                remaining_delay_ms,
-                original_document,
-                document: staged,
-                counter,
-                publication,
-            }),
-        )?;
-        Ok(result)
-    })();
-    if result.is_err() {
-        clear_claim(epoch);
+        }
+    };
+    if !occupied {
+        if selection::lock_preserving_setup(ticket) != VaultNativeStatus::Ok {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        crate::vault_api::setup_draft_reset();
+        return Ok(WalletSetupEntry::EmptyStore);
     }
-    result
+    let reply = addition::addition_entry(18, [&[]; 8])?;
+    let code = u32::from_be_bytes(reply[..4].try_into().expect("response code"));
+    if code != OK {
+        return Err(if code == STALE {
+            MultiWalletError::StaleSelection
+        } else if code == PENDING {
+            MultiWalletError::AttemptInProgress
+        } else {
+            MultiWalletError::InvalidDocument
+        });
+    }
+    let extra = response_extra(&reply).ok_or(MultiWalletError::InvalidDocument)?;
+    let attempt: [u8; 8] = extra
+        .try_into()
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    Ok(WalletSetupEntry::Addition(attempt))
 }
 
-fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    let (_worker, epoch, handle, entry) = claim(f[6])?;
-    let Entry::Prepared(mut prepared) = entry else {
-        if retire_claim(epoch, handle, entry, None)? {
-            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-        }
-        return Err(MultiWalletError::InvalidAttempt);
-    };
-    let must_lock_on_failure = matches!(
-        &prepared.publication,
-        Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
-    );
-    if prepared.counter != f[2] || prepared.document != f[1] {
-        if must_lock_on_failure {
-            drop(prepared);
-            let _ = selection::lock();
-        } else {
-            retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
-        }
-        return Err(MultiWalletError::InvalidDocument);
+#[cfg(test)]
+static SETUP_ADDITION_RENEW_BUSY: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn setup_addition_renew_busy_attempts_for_test() -> usize {
+    SETUP_ADDITION_RENEW_BUSY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(test)]
+pub(crate) fn set_gate_busy_for_test(busy: bool) {
+    if let Ok(mut gate) = gate() {
+        gate.busy = busy;
     }
-    let result = (|| {
-        if let Publication::Opening(ticket, _, _) = &prepared.publication {
-            let status = selection::poll_switch(ticket);
-            if status == VaultNativeStatus::Pending {
-                publish(epoch, handle, Entry::Prepared(prepared))?;
-                return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-            }
-            if status != VaultNativeStatus::Ok {
-                retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
-                return Err(MultiWalletError::StaleSelection);
-            }
-        }
-        let status = match prepared.publication {
-            Publication::Open(ticket, opened, proof) => {
-                let committed = proof.acknowledge(f[1])?;
-                let ticket = selection::commit_setup_switch(ticket)
-                    .map_err(|_| MultiWalletError::StaleSelection)?;
-                let status = selection::poll_switch(&ticket);
-                if status == VaultNativeStatus::Pending {
-                    prepared.publication = Publication::Opening(ticket, opened, committed);
-                    publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-                }
-                if status != VaultNativeStatus::Ok {
-                    let _ = selection::cancel_switch(&ticket);
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                let status = selection::commit_switch(ticket, opened, &committed);
-                if status != VaultNativeStatus::Ok {
-                    let _ = selection::lock();
-                }
-                status
-            }
-            Publication::Opening(ticket, opened, committed) => {
-                let status = selection::commit_switch(ticket, opened, &committed);
-                if status != VaultNativeStatus::Ok {
-                    let _ = selection::lock();
-                }
-                status
-            }
-            Publication::Changed(action, selected, proof) => {
-                selection::commit_passcode_change(action, selected, &proof.acknowledge(f[1])?)
-            }
-            Publication::AdditionAuthorization(ticket, addition, lifetime) => {
-                if !selection::setup_is_current(&ticket) {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                let token = token()?;
-                let mut gate = gate()?;
-                if gate.epoch != epoch || !gate.busy {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                gate.addition = Some((
-                    token,
-                    AdditionAuthorization {
-                        ticket,
-                        prepared: addition,
-                        document: prepared.document,
-                        counter: prepared.counter,
-                        deadline: match lifetime {
-                            AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
-                            AdditionLifetime::RecoveryOwner => None,
-                        },
-                    },
-                ));
-                gate.busy = false;
-                gate.entry_deadline = None;
-                return Ok(response(OK, 0, token, &[], &[], &[]));
-            }
-            Publication::AdditionRetry(error, ticket) => {
-                selection::return_addition_setup(ticket)
-                    .map_err(|_| MultiWalletError::StaleSelection)?;
-                clear_claim(epoch);
-                let (code, wait) = outcome(&error);
-                return Ok(response(
-                    code,
-                    wait.max(prepared.remaining_delay_ms),
-                    EMPTY_TOKEN,
-                    &[],
-                    &[],
-                    &[],
-                ));
-            }
-            Publication::ChangeAuthorization(auth) => {
-                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                let token = token()?;
-                let mut gate = gate()?;
-                if gate.epoch != epoch || !gate.busy {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                gate.change = Some((token, auth));
-                gate.busy = false;
-                gate.entry_deadline = None;
-                return Ok(response(OK, 0, token, &[], &[], &[]));
-            }
-            Publication::ReadAuthorization(auth) => {
-                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                let token = Zeroizing::new(token()?);
-                let mut gate = gate()?;
-                if gate.epoch != epoch || !gate.busy {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                let reply = response(OK, 0, *token, &[], &[], &[]);
-                gate.read = Some((token, auth));
-                gate.busy = false;
-                gate.entry_deadline = None;
-                return Ok(reply);
-            }
-            Publication::AccountRevealVerified(action, export) => {
-                if !selection::action_is_current(&action) {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                // Serialize publication with exact wallet-attempt invalidation,
-                // as with a read grant, without creating any read authority.
-                let gate = gate()?;
-                if gate.epoch != epoch || !gate.busy {
-                    return Err(MultiWalletError::StaleSelection);
-                }
-                crate::export_api::authorize_account(export)
-                    .map_err(|_| MultiWalletError::StaleSelection)?;
-                drop(gate);
-                VaultNativeStatus::Ok
-            }
-            Publication::Failure(error, retry) => {
-                if error == MultiWalletError::Full {
-                    crate::vault_api::reset_draft();
-                }
-                let mut token = EMPTY_TOKEN;
-                if let Some(auth) = retry
-                    && selection::action_is_current(&auth.action)
-                {
-                    token = self::token()?;
-                    let mut gate = gate()?;
-                    if gate.epoch != epoch || !gate.busy {
-                        return Err(MultiWalletError::StaleSelection);
+}
+
+/// Ends a claimed addition flow after its terminal cleanup: renew the one-use
+/// addition permission through the same command 26 rules when cancellation and
+/// quiz cleanup allow it, otherwise lock the wallet. Called with no lock held.
+/// A busy gate is retried with the shared cleanup back-off inside one hard
+/// 120-second total limit instead of locking the wallet at once.
+pub(crate) fn setup_finish_addition(
+    attempt: [u8; 8],
+    allow_renew: bool,
+    lock_reason: bool,
+) -> WalletSetupAddition {
+    if allow_renew {
+        let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
+        let started = std::time::Instant::now();
+        let mut budget = CleanupBudget::new(0, crate::CLEANUP_TIMEOUT_MS);
+        let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
+        loop {
+            match addition::renew_addition(fields) {
+                Ok(_) => return WalletSetupAddition::Renewed,
+                Err(MultiWalletError::AttemptInProgress) => {
+                    #[cfg(test)]
+                    SETUP_ADDITION_RENEW_BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    if budget.pending(now_ms) {
+                        break;
                     }
-                    gate.change = Some((token, auth));
+                    let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+                    if sleep_ms == 0 {
+                        continue;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+                    delay_ms = cleanup_next_retry_ms(delay_ms);
                 }
-                clear_claim(epoch);
-                let (code, wait) = outcome(&error);
-                return Ok(response(
-                    code,
-                    wait.max(prepared.remaining_delay_ms),
-                    token,
-                    &[],
-                    &[],
-                    &[],
-                ));
+                Err(_) => break,
             }
-            Publication::Removal(removal) => {
-                let mut removal = removal.acknowledge(f[1])?;
-                let status = selection::commit_remove(&mut removal);
-                if status == VaultNativeStatus::Pending {
-                    prepared.publication = Publication::RemovalDraining(removal);
-                    publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-                }
-                status
-            }
-            Publication::RemovalDraining(mut removal) => {
-                let status = selection::commit_remove(&mut removal);
-                if status == VaultNativeStatus::Pending {
-                    prepared.publication = Publication::RemovalDraining(removal);
-                    publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-                }
-                status
-            }
-        };
-        if status != VaultNativeStatus::Ok {
-            return Err(MultiWalletError::StaleSelection);
         }
-        clear_claim(epoch);
-        Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
-    })();
-    if result.is_err() {
-        if must_lock_on_failure {
-            let _ = selection::lock();
-        }
-        clear_claim(epoch);
     }
-    result
+    let epoch = u64::from_be_bytes(attempt);
+    if !lock_reason && selection::addition_attempt_is_current(epoch) {
+        let _ = selection::lock();
+    }
+    WalletSetupAddition::Locked
 }
 
-fn finish_addition(
-    f: [&[u8]; 8],
-    draft: Option<crate::VaultNativeToken>,
-) -> Result<Vec<u8>, MultiWalletError> {
-    let _worker = Worker::begin();
-    let (epoch, handle, mut auth) = {
-        let mut gate = gate()?;
-        if gate.busy || gate.entry.is_some() {
-            return Err(MultiWalletError::AttemptInProgress);
-        }
-        if !gate
-            .addition
-            .as_ref()
-            .is_some_and(|(token, _)| f[6] == token)
-        {
-            return Err(MultiWalletError::StaleSelection);
-        }
-        let (handle, auth) = gate
-            .addition
-            .take()
-            .ok_or(MultiWalletError::StaleSelection)?;
-        gate.busy = true;
-        gate.entry_deadline = Some(
-            auth.deadline
-                .unwrap_or_else(|| Instant::now() + SESSION_TIMEOUT),
-        );
-        (gate.epoch, handle, auth)
-    };
-    let result = (|| {
-        if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
-            || (auth.deadline.is_none() && draft.is_none())
-            || auth.document != f[1]
-            // An exact active addition already owns its authenticated, durably
-            // settled checkpoint. Losing auxiliary bytes does not revoke that
-            // authorization or grant another probe. A different present checkpoint
-            // still indicates a conflicting write and must fail closed.
-            || (!f[2].is_empty() && auth.counter != f[2])
-            || !selection::setup_is_current(&auth.ticket)
-        {
-            return Err(MultiWalletError::StaleSelection);
-        }
-        let root = RootRecord::from_protected_record(f[0])?;
-        let mut document = VaultDocument::open(&root, f[1])?;
-        let material =
-            vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
-                .map_err(|_| MultiWalletError::InvalidDocument)?
-                .derive_network_material(NetworkId::Mainnet);
-        let (name, avatar) = random_vault_presentation()?;
-        let mut plaintext = WalletPlaintext::from_material(material, &name, avatar)?;
-        if !f[7].is_empty() {
-            let (origin, month, start) = setup_metadata(f[7])?;
-            plaintext.set_setup(origin, Some(month))?;
-            plaintext.set_wallet_start(start)?;
-        }
-        if let Some(token) = draft {
-            crate::vault_api::wallet_storage_is_current(token)
-                .map_err(|_| MultiWalletError::StaleSelection)?;
-        }
-        let opened = document.finish_add(&mut auth.prepared, plaintext)?;
-        let ticket = auth.ticket;
-        let write = document.prepare_write(&root)?;
-        let bytes = write.bytes().to_vec();
-        let mut credential_identity = [0; 17];
-        credential_identity[0] = opened.credential_method() as u8;
-        credential_identity[1..].copy_from_slice(&opened.selection().wallet_id());
-        let result = response(
-            PENDING,
-            0,
-            handle,
-            &auth.counter,
-            &bytes,
-            &credential_identity,
-        );
-        publish(
-            epoch,
-            handle,
-            Entry::Prepared(Prepared {
-                remaining_delay_ms: 0,
-                original_document: f[1].to_vec(),
-                document: bytes,
-                counter: auth.counter,
-                publication: Publication::Open(
-                    ticket,
-                    opened,
-                    Proof {
-                        draft,
-                        pending: Some(write),
-                        committed: None,
-                    },
-                ),
-            }),
-        )?;
-        Ok(result)
-    })();
-    if result.is_err() {
-        clear_claim(epoch);
-    }
-    result
-}
-
-fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
-    if handle.len() != 32 || handle == EMPTY_TOKEN {
-        return Err(MultiWalletError::InvalidAttempt);
-    }
-    let entry = {
-        let mut gate = gate()?;
-        if gate.busy || workers_pending() {
-            return Err(MultiWalletError::AttemptInProgress);
-        }
-        if gate
-            .change
-            .as_ref()
-            .is_some_and(|(token, _)| handle == token)
-        {
-            gate.change = None;
-        }
-        if gate
-            .read
-            .as_ref()
-            .is_some_and(|(token, _)| handle == token.as_slice())
-        {
-            gate.read = None;
-        }
-        if gate
-            .addition
-            .as_ref()
-            .is_some_and(|(token, _)| handle == token)
-        {
-            gate.addition = None;
-        }
-        if gate
-            .entry
-            .as_ref()
-            .is_some_and(|(token, _)| handle == token)
-        {
-            let worker = Worker::begin();
-            let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
-            gate.busy = true;
-            Some((worker, gate.epoch, token, entry))
-        } else {
-            None
-        }
-    };
-    if let Some((_worker, epoch, handle, entry)) = entry
-        && retire_claim(
-            epoch,
-            handle,
-            entry,
-            (!unchanged_document.is_empty()).then_some(unchanged_document),
-        )?
-    {
-        return Ok(response(PENDING, 0, handle, &[], &[], &[]));
-    }
-    Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
-}
-
-fn addition_entry(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    if f.iter().any(|field| !field.is_empty()) {
-        return Err(MultiWalletError::InvalidInput);
-    }
-    let (epoch, _worker) = {
-        let mut gate = gate()?;
-        if gate.busy
-            || gate.entry.is_some()
-            || gate.change.is_some()
-            || gate.addition.is_some()
-            || gate.read.is_some()
-        {
-            return Err(MultiWalletError::StaleSelection);
-        }
-        let worker = Worker::begin();
-        gate.busy = true;
-        (gate.epoch, worker)
-    };
-    let result = if command == 17 {
-        selection::begin_addition()
-    } else {
-        selection::claim_addition().map(|()| true)
-    };
-    clear_claim(epoch);
-    match result {
-        Ok(ready) => Ok(response(
-            if ready { OK } else { PENDING },
-            0,
-            EMPTY_TOKEN,
-            &[],
-            &[],
-            &[],
-        )),
-        Err(VaultNativeStatus::Internal) => Err(MultiWalletError::InvalidDocument),
-        Err(_) => Err(MultiWalletError::StaleSelection),
-    }
-}
-
-fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), MultiWalletError> {
-    if bytes.len() != 13 {
+fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
+    if bytes.len() != 8 {
         return Err(MultiWalletError::InvalidDocument);
     }
     let origin = match bytes[0] {
@@ -1253,91 +1313,159 @@ fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), Mult
         2 => SetupOrigin::Restored,
         _ => return Err(MultiWalletError::InvalidDocument),
     };
-    let month = std::str::from_utf8(&bytes[1..8]).map_err(|_| MultiWalletError::InvalidDocument)?;
-    let start = WalletStart::from_parts(
-        bytes[8],
-        u32::from_be_bytes(bytes[9..13].try_into().expect("fixed setup value")),
-    )?;
-    start.validate_for(origin, Some(month))?;
-    Ok((origin, month, start))
+    let month = std::str::from_utf8(&bytes[1..])
+        .ok()
+        .filter(|month| is_setup_month(month))
+        .ok_or(MultiWalletError::InvalidDocument)?;
+    Ok((origin, month))
 }
 
 fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    expire_pending(Instant::now())?;
+    expire_pending_for(Instant::now(), (command == 10).then_some(f[6]))?;
     match command {
-        17 | 18 => addition_entry(command, f),
-        23..=25 => {
+        17 | 18 => addition::addition_entry(command, f),
+        26 => addition::renew_addition(f),
+        21 | 27 => {
             if f[6].len() != 8
-                || f[7].len() != 16
-                || f[4].len() > 211
-                || (command == 25 && !f[4].is_empty())
+                || (command == 27 && f[7].len() != 8)
                 || f.iter()
                     .enumerate()
-                    .any(|(i, field)| ![4, 6, 7].contains(&i) && !field.is_empty())
+                    .any(|(i, field)| i != 6 && !(command == 27 && i == 7) && !field.is_empty())
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let value = if command == 25 {
-                selection::activity_is_current(f[6], f[7])?;
-                Zeroizing::new(Vec::new())
+            if command == 27 {
+                let display = selection::selected_display_identity(f[6], f[7])?;
+                Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &display))
             } else {
-                selection::activity_cipher(f[6], f[7], f[4], command == 23)?
-            };
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
-        }
-        21 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| i != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
+                let summary = selection::selected_wallet_summary(f[6])?;
+                Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &summary))
             }
-            let summary = selection::selected_wallet_summary(f[6])?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
-        }
-        19 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(index, field)| index != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let height = selection::wallet_start_preview(f[6])?.map(u32::to_be_bytes);
-            Ok(response(
-                OK,
-                0,
-                EMPTY_TOKEN,
-                &[],
-                &[],
-                height.as_ref().map_or(&[], |bytes| bytes.as_slice()),
-            ))
         }
         0 => {
+            if f[7].len() != 1 || f[..7].iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let root_fact = crate::storage::wallet_files::RootFact::from_code(f[7][0])
+                .ok_or(MultiWalletError::InvalidInput)?;
+            let _exclusive = storage_writer_exclusion()?;
+            crate::storage::with_wallet(|files| {
+                if !matches!(root_fact, crate::storage::wallet_files::RootFact::Absent) {
+                    return Err(crate::storage::wallet_files::storage_error());
+                }
+                if files.reconcile_empty().is_err() {
+                    if files.document()?.is_some()
+                        || files.root_record()?.is_some()
+                        || files.counter()?.is_some()
+                    {
+                        return Err(crate::storage::wallet_files::storage_error());
+                    }
+                    files.clear_prepare_only(false)?;
+                    files.reconcile_empty()?;
+                }
+                Ok(())
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
             let root = RootRecord::generate()?;
+            let store_id = root.store_id();
+            crate::storage::with_wallet(|files| files.prepare_root(&store_id))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(
                 OK,
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 root.protected_record()?.as_slice(),
             ))
         }
         1 => {
+            let _exclusive = storage_writer_exclusion()?;
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::empty(&root)?.seal(&root)?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &doc, &[]))
+            let store_id = root.store_id();
+            crate::storage::with_wallet(|files| {
+                // A post-rename setup fault latches uncertainty with no document.
+                // Reread and validate the rooted store, then continue without a
+                // restart and without deleting any root.
+                if files.is_uncertain() {
+                    files.recover_pending_setup(&store_id)?;
+                }
+                files.finish_root_if_present(&store_id)?;
+                files.create_document(&doc, &store_id)
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &doc, &[]))
         }
-        2 => reserve(f),
-        3 => probe(f),
-        4 => acknowledge(f),
+        34 => {
+            if f[7].len() != 1
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| i != 7 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let Some(root_fact) = crate::storage::wallet_files::RootFact::from_code(f[7][0]) else {
+                return Err(MultiWalletError::InvalidInput);
+            };
+            let observed = crate::storage::with_wallet(|files| Ok(files.observe(root_fact)))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            Ok(response(
+                OK,
+                0,
+                &EMPTY_TOKEN,
+                &[],
+                &[],
+                &[observed.state.code(), observed.flags],
+            ))
+        }
+        35 => {
+            if f[0].len() != 103
+                || f[7].len() != 16
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let store_id: [u8; 16] = f[7].try_into().expect("fixed store id");
+            let _exclusive = storage_writer_exclusion()?;
+            crate::storage::with_wallet(|files| {
+                if files.is_uncertain() {
+                    files.recover_root_record(f[0], &store_id)
+                } else {
+                    files.write_root_record(f[0], &store_id)
+                }
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+        }
+        36 => {
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let record = crate::storage::with_wallet(|files| files.read_root_record())
+                .map_err(|_| MultiWalletError::InvalidDocument)?
+                .ok_or(MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record[..]))
+        }
+        2 => authorization::reserve(f),
+        3 => authorization::probe(f),
+        4 => settlement::acknowledge(f),
+        33 => settlement::commit(f),
         5 => {
+            if f.iter()
+                .enumerate()
+                .any(|(i, field)| ![0, 4, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
-            let doc = VaultDocument::open(&root, f[1])?;
-            let read = if f[6].is_empty() {
+            let document_bytes = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let doc = VaultDocument::open(&root, &document_bytes[..])?;
+            let (read, granted) = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
                     {
@@ -1355,15 +1483,39 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     }
                     gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
                 };
-                selection::read_selected_authorized(&doc, &auth.action)?
+                // The reveal this read allows keeps the read's token, so that
+                // releasing or cancelling the read withdraws it.
+                let mut token = Zeroizing::new([0u8; 32]);
+                token.copy_from_slice(f[7]);
+                let read = selection::read_selected_authorized(&doc, &auth.action)?;
+                (
+                    read,
+                    Some(crate::pq_transparent_api::RevealRead::new(
+                        auth.intent[0],
+                        auth.deadline,
+                        auth.action,
+                        token,
+                    )),
+                )
             } else {
                 if !f[4].is_empty() || !f[7].is_empty() {
                     return Err(MultiWalletError::InvalidInput);
                 }
-                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?
+                (
+                    selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?,
+                    None,
+                )
             };
             let payload = read.canonical_payload()?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
+            #[cfg(test)]
+            if let Some(hook) = AFTER_SELECTED_PAYLOAD.with(|hook| hook.take()) {
+                hook();
+            }
+            let mut reply =
+                Zeroizing::new(response(OK, 0, &EMPTY_TOKEN, &[], &[], payload.as_slice()));
+            crate::pq_transparent_api::note_protected_read(granted, payload.as_slice())
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            Ok(std::mem::take(&mut *reply))
         }
         6 => {
             let status = selection::lock();
@@ -1376,48 +1528,68 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     STORAGE
                 },
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 &[],
             ))
         }
         7 => {
-            let hint = VaultDocument::startup_hint(f[1])?;
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let document = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let hint = VaultDocument::startup_hint(&document[..])?;
             let occupied =
                 u8::from(hint.screen() == vault_store::multi_wallet::StartupScreen::Passcode);
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[occupied]))
         }
         16 => {
-            let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[full]))
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let document = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let full = u8::from(VaultDocument::capacity_reached_hint(&document[..])?);
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[full]))
         }
         #[cfg(test)]
-        9 => finish_addition(f, None),
+        9 => addition::finish_addition(f, None),
         #[cfg(not(test))]
         9 => Err(MultiWalletError::InvalidInput),
         14 => {
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || !f[5].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 3, 4, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             // The original draft snapshot and its account derivation are secret work
             // too. Keep Lock/drain blocked until this entire operation-local copy drops.
             let _worker = Worker::begin();
-            let bytes: [u8; 32] = f[4]
-                .try_into()
-                .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let token = crate::VaultNativeToken { bytes };
-            let (origin, _, _) = setup_metadata(f[7])?;
+            let token = Box::new(VaultNativeToken {
+                bytes: f[4]
+                    .try_into()
+                    .map_err(|_| MultiWalletError::InvalidDocument)?,
+            });
+            let (origin, _) = setup_metadata(f[7])?;
             let restored = origin == SetupOrigin::Restored;
-            let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
+            let payload = crate::vault_api::prepare_wallet_storage(&token, restored, f[3])
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             let mut fields = f;
             fields[3] = &[];
             fields[4] = payload.as_slice();
-            finish_addition(fields, Some(token))
+            addition::finish_addition(fields, Some(token))
         }
-        10 => cancel(f[6], f[1]),
+        10 => settlement::cancel(f),
         13 => Ok(response(
             OK,
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &selection::binding(network_read_token(f[6])?)?,
@@ -1425,7 +1597,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         15 => Ok(response(
             OK,
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &selection::session()?,
@@ -1437,7 +1609,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok(response(
                 OK,
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 &selection::credential_identity()?,
@@ -1445,9 +1617,17 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         11 => {
             let value = selection::presentation()?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], value.as_slice()))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], value.as_slice()))
         }
         12 => {
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 4, 5, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             let _worker = Worker::begin();
             let mut gate = gate()?;
             if gate.busy
@@ -1465,35 +1645,47 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let result = (|| {
                 let action = selection::begin_presentation_action(f[6])?;
                 let root = RootRecord::from_protected_record(f[0])?;
-                let mut document = VaultDocument::open(&root, f[1])?;
+                let (stored_document, stored_counter) = crate::storage::with_wallet(|files| {
+                    Ok((files.document_required()?, files.counter()?))
+                })
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+                let mut document = VaultDocument::open(&root, &stored_document[..])?;
                 let name = std::str::from_utf8(f[4]).map_err(|_| MultiWalletError::InvalidInput)?;
                 let [avatar] = f[7] else {
                     return Err(MultiWalletError::InvalidInput);
                 };
-                if name.len() > 128 || name.chars().any(char::is_control) || *avatar > 15 {
+                if !is_valid_wallet_name(name) || *avatar > 15 {
                     return Err(MultiWalletError::InvalidInput);
                 }
                 let replacement =
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
-                let bytes = write.bytes().to_vec();
-                let counter = if f[2].is_empty() {
-                    // The auxiliary checkpoint is not custody. Rebuild only the
-                    // conservative maximum wait; never grant a fresh probe.
-                    AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
-                        .seal(&root)?
-                } else {
-                    f[2].to_vec()
+                let bytes = Zeroizing::new(write.bytes().to_vec());
+                let original_counter = stored_counter.clone();
+                let counter = match &original_counter {
+                    Some(counter) => counter.clone(),
+                    None => Zeroizing::new(
+                        AttemptBudget::restore(
+                            &root,
+                            None,
+                            document.occupied() != 0,
+                            clock(f[5])?,
+                        )?
+                        .seal(&root)?,
+                    ),
                 };
                 let handle = token()?;
-                publish(
+                publish_prepared(
                     epoch,
                     handle,
-                    Entry::Prepared(Prepared {
+                    Prepared {
                         remaining_delay_ms: 0,
-                        original_document: f[1].to_vec(),
-                        document: bytes.clone(),
-                        counter: counter.clone(),
+                        cleared_failures: 0,
+                        original_document: stored_document,
+                        original_counter,
+                        counter_written: false,
+                        document: bytes,
+                        counter,
                         publication: Publication::Changed(
                             action,
                             replacement,
@@ -1503,9 +1695,11 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                                 committed: None,
                             },
                         ),
-                    }),
-                )?;
-                Ok(response(PENDING, 0, handle, &counter, &bytes, &[]))
+                        receipt: None,
+                        session_fence: None,
+                        retired_log_wallet: None,
+                    },
+                )
             })();
             if result.is_err() {
                 clear_claim(epoch);
@@ -1513,18 +1707,60 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             result
         }
         8 => {
-            let root = RootRecord::from_protected_record(f[0])?;
-            let occupied = if f[1].is_empty() {
-                false
-            } else {
-                VaultDocument::open(&root, f[1])?.occupied() != 0
-            };
-            if !f[2].is_empty() {
-                // Validation never publishes the locally advanced budget. The actual
-                // reserve still returns the checkpoint that native must durably store.
-                AttemptBudget::restore(&root, Some(f[2]), occupied, clock(f[5])?)?;
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 5].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
             }
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+            // A malformed root record is invalid caller input, not a storage
+            // read failure; keep it distinct from I/O STORAGE refusals.
+            let root = RootRecord::from_protected_record(f[0])
+                .map_err(|_| MultiWalletError::InvalidInput)?;
+            let _exclusive = storage_writer_exclusion()?;
+            let outcome = crate::storage::with_wallet(
+                |files| -> std::io::Result<Result<Vec<u8>, MultiWalletError>> {
+                    let document = match files.document() {
+                        Ok(value) => value,
+                        Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
+                    };
+                    // Without a custody document there is nothing to authenticate;
+                    // do not discard a counter or clear the uncertainty latch.
+                    let Some(document) = document else {
+                        return Ok(Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[])));
+                    };
+                    let occupied = match VaultDocument::open(&root, &document[..]) {
+                        Ok(document) => document.occupied() != 0,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let stored_counter = match files.counter_or_lost() {
+                        Ok(value) => value,
+                        Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
+                    };
+                    if let Some(counter) = stored_counter.as_ref()
+                        && !counter.is_empty()
+                    {
+                        let now = match clock(f[5]) {
+                            Ok(now) => now,
+                            Err(error) => return Ok(Err(error)),
+                        };
+                        if AttemptBudget::restore(&root, Some(&counter[..]), occupied, now).is_err()
+                            && files.discard_counter().is_err()
+                        {
+                            return Ok(Err(MultiWalletError::InvalidDocument));
+                        }
+                    }
+                    files.reconcile_authenticated();
+                    Ok(Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[])))
+                },
+            );
+            match outcome {
+                Ok(Ok(reply)) => Ok(reply),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(MultiWalletError::InvalidDocument),
+            }
         }
         _ => Err(MultiWalletError::InvalidInput),
     }
@@ -1563,3569 +1799,4 @@ pub unsafe extern "C" fn vault_wallet_call(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    struct Reply {
-        code: u32,
-        wait: u64,
-        token: Vec<u8>,
-        counter: Vec<u8>,
-        doc: Vec<u8>,
-        extra: Zeroizing<Vec<u8>>,
-    }
-    fn call(command: u32, f: [&[u8]; 8]) -> Reply {
-        let mut input = Zeroizing::new(Vec::new());
-        for field in f {
-            input.extend_from_slice(&(field.len() as u32).to_be_bytes());
-            input.extend_from_slice(field);
-        }
-        // SAFETY: This owned, immutable bounded input remains live until the C ABI returns.
-        let result = unsafe { vault_wallet_call(command, input.as_ptr(), input.len()) };
-        assert_eq!(result.status, VaultNativeStatus::Ok);
-        // SAFETY: A successful ABI result owns this allocation until its paired free below.
-        let bytes = Zeroizing::new(unsafe {
-            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
-        });
-        // SAFETY: This exact allocation came from the successful C ABI call and is freed once.
-        unsafe { crate::vault_mobile_free(result.response) };
-        let code = u32::from_be_bytes(bytes[..4].try_into().unwrap());
-        let token = bytes[12..44].to_vec();
-        let mut cursor = 44;
-        let mut next = || {
-            let n = u32::from_be_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
-            cursor += 4;
-            let value = bytes[cursor..cursor + n].to_vec();
-            cursor += n;
-            value
-        };
-        Reply {
-            code,
-            wait: u64::from_be_bytes(bytes[4..12].try_into().unwrap()),
-            token,
-            counter: next(),
-            doc: next(),
-            extra: Zeroizing::new(next()),
-        }
-    }
-    fn clock() -> [u8; 24] {
-        let mut b = [0; 24];
-        b[..16].fill(1);
-        b
-    }
-    fn material() -> Zeroizing<[u8; 80]> {
-        let mut words = [0; 24];
-        words[23] = 102;
-        vault_store::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
-            .unwrap()
-            .complete_restore()
-            .unwrap()
-            .protected_payload()
-            .unwrap()
-    }
-    fn presentation_name_avatar(bytes: &[u8]) -> (String, u8) {
-        assert_eq!(bytes.len(), 154);
-        let name_len = usize::from(u16::from_be_bytes(bytes[..2].try_into().unwrap()));
-        let name = std::str::from_utf8(&bytes[2..2 + name_len])
-            .unwrap()
-            .to_owned();
-        (name, bytes[130])
-    }
-    fn assert_generated_presentation(bytes: &[u8]) -> (String, u8) {
-        let (name, avatar) = presentation_name_avatar(bytes);
-        let (adjective, archetype) = name.split_once(' ').unwrap();
-        assert!(VAULT_NAME_ADJECTIVES.contains(&adjective));
-        assert!(VAULT_NAME_ARCHETYPES.contains(&archetype));
-        assert!((1..=VAULT_AVATAR_COUNT as u8).contains(&avatar));
-        (name, avatar)
-    }
-
-    fn copied_native(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
-        assert_eq!(result.status, VaultNativeStatus::Ok);
-        assert!(!result.response.data.is_null());
-        // SAFETY: The Rust-owned result remains live until the paired free below.
-        let bytes = Zeroizing::new(unsafe {
-            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
-        });
-        // SAFETY: This exact successful allocation is returned once.
-        unsafe { crate::vault_mobile_free(result.response) };
-        bytes
-    }
-
-    #[test]
-    fn every_vizor_vault_persona_combination_is_unique_and_within_native_bounds() {
-        let mut names = std::collections::BTreeSet::new();
-        for adjective in 0..VAULT_NAME_ADJECTIVES.len() {
-            for archetype in 0..VAULT_NAME_ARCHETYPES.len() {
-                let name = vault_persona_name(adjective, archetype);
-                assert!(name.is_ascii());
-                assert!(name.chars().count() <= 48);
-                assert!(name.len() <= 128);
-                assert!(!name.chars().any(char::is_control));
-                assert!(names.insert(name));
-            }
-        }
-        assert_eq!(names.len(), 400);
-    }
-
-    #[test]
-    fn wallet_start_addition_metadata_has_no_old_length_fallback() {
-        for bytes in [
-            &[][..],
-            &[2],
-            b"\x022026-11",
-            b"\x022026-11\x00\x00\x00\x00",
-            b"\x022026-11\x00\x00\x00\x00\x00\x00",
-            b"\x022026-11\x01\x00\x03\x17\x74", // Month202612 exceeds setup202611.
-            b"\x012026-11\x02\x00\x06\x65\x80", // Created cannot set an explicit start.
-        ] {
-            assert!(setup_metadata(bytes).is_err());
-        }
-        let (origin, month, start) = setup_metadata(b"\x022026-11\x02\xff\xff\xff\xff").unwrap();
-        assert!(origin == SetupOrigin::Restored);
-        assert_eq!(month, "2026-11");
-        assert!(start == WalletStart::Height(u32::MAX));
-    }
-
-    #[test]
-    fn created_draft_command_14_accepts_exact_13_byte_metadata() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        crate::vault_api::reset_draft();
-        let root = call(0, [&[]; 8]).extra;
-        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let created = crate::vault_custody_create();
-        assert_eq!(created.status, VaultNativeStatus::Ok);
-        let words = copied_native(crate::vault_custody_words(created.lease));
-        assert_eq!(
-            crate::vault_api::prepare_wallet_storage(created.lease, false, &[]).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        let mut quiz = copied_native(crate::vault_custody_quiz_begin(created.lease));
-        for (index, word) in words.chunks_exact(2).enumerate() {
-            assert_eq!(usize::from(quiz[2]), index);
-            let generation = u64::from_be_bytes(quiz[4..12].try_into().unwrap());
-            let option = quiz[12..]
-                .chunks_exact(2)
-                .position(|option| option == word)
-                .unwrap();
-            quiz = copied_native(crate::vault_custody_quiz_choose(
-                created.lease,
-                generation,
-                option as u8,
-            ));
-        }
-        assert_eq!(&quiz[..4], &[1, 4, 23, 3]);
-        assert_eq!(
-            crate::vault_api::prepare_wallet_storage(created.lease, false, &[0; 6]).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-
-        let reserved = call(2, [&root, &doc, &[], &[], &[], &clock(), &[], &[6]]);
-        assert_eq!(reserved.code, OK);
-        let checked = call(
-            3,
-            [
-                &root,
-                &doc,
-                &reserved.counter,
-                b"012345",
-                &[],
-                &clock(),
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(checked.code, PENDING);
-        let authorized = call(
-            4,
-            [
-                &[],
-                &checked.doc,
-                &checked.counter,
-                &[],
-                &[],
-                &[],
-                &checked.token,
-                &[],
-            ],
-        );
-        assert_eq!(authorized.code, OK);
-        let metadata = b"\x012026-11\x00\x00\x00\x00\x00";
-        assert_eq!(metadata.len(), 13);
-        let staged = call(
-            14,
-            [
-                &root,
-                &doc,
-                &checked.counter,
-                &[],
-                &created.lease.bytes,
-                &[],
-                &authorized.token,
-                metadata,
-            ],
-        );
-        assert_eq!(staged.code, PENDING);
-        let done = call(
-            4,
-            [
-                &[],
-                &staged.doc,
-                &staged.counter,
-                &[],
-                &[],
-                &[],
-                &staged.token,
-                &[],
-            ],
-        );
-        assert_eq!(done.code, OK);
-        let presentation = call(11, [&[]; 8]).extra;
-        assert_eq!(presentation.len(), 154);
-        assert_generated_presentation(&presentation);
-        assert_eq!(presentation[132], SetupOrigin::Created as u8);
-        assert_eq!(&presentation[133..141], b"\x012026-11");
-        assert_eq!(&presentation[141..146], &[0; 5]);
-        let preview = call(
-            19,
-            [&[], &[], &[], &[], &[], &[], &presentation[146..154], &[]],
-        );
-        assert_eq!(preview.code, OK);
-        assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn setup_persona_survives_hidden_context_reopen_and_rename() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let original = call(11, [&[]; 8]).extra;
-        let (_, avatar) = assert_generated_presentation(&original);
-
-        call(6, [&[]; 8]);
-        let (opened, unlocked) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
-        assert_eq!(unlocked.code, OK);
-        added.counter = opened.counter;
-        let reopened = call(11, [&[]; 8]).extra;
-        assert_eq!(&reopened[..131], &original[..131]);
-
-        let hidden = crate::vault_passphrase_context_begin();
-        assert_eq!(hidden.status, VaultNativeStatus::Ok);
-        let passphrase = b"hidden";
-        // SAFETY: Both immutable passphrase buffers remain readable for this call.
-        assert_eq!(
-            unsafe {
-                crate::vault_passphrase_context_submit(
-                    hidden.context,
-                    passphrase.as_ptr(),
-                    passphrase.len(),
-                    passphrase.as_ptr(),
-                    passphrase.len(),
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        let hidden_material = material();
-        // SAFETY: The protected fixture remains readable for this call.
-        assert_eq!(
-            unsafe {
-                crate::vault_custody_passphrase_context_prepare(
-                    hidden.context,
-                    hidden_material.as_ptr(),
-                    hidden_material.len(),
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            crate::vault_passphrase_context_commit(hidden.context),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(call(11, [&[]; 8]).code, STALE);
-        let closing = crate::vault_passphrase_context_close_begin();
-        assert_eq!(closing.status, VaultNativeStatus::Ok);
-        assert_eq!(
-            crate::vault_passphrase_context_close_commit(closing.close),
-            VaultNativeStatus::Ok
-        );
-        let after_hidden = call(11, [&[]; 8]).extra;
-        assert_eq!(&after_hidden[..131], &original[..131]);
-
-        let renamed = b"Renamed public fixture";
-        let staged = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &added.counter,
-                &[],
-                renamed,
-                &clock(),
-                &call(15, [&[]; 8]).extra,
-                &[avatar],
-            ],
-        );
-        assert_eq!(staged.code, PENDING);
-        assert_eq!(&call(11, [&[]; 8]).extra[..131], &original[..131]);
-        let committed = call(
-            4,
-            [
-                &[],
-                &staged.doc,
-                &staged.counter,
-                &[],
-                &[],
-                &[],
-                &staged.token,
-                &[],
-            ],
-        );
-        assert_eq!(committed.code, OK);
-        let shown = call(11, [&[]; 8]).extra;
-        assert_eq!(
-            presentation_name_avatar(&shown),
-            ("Renamed public fixture".to_owned(), avatar)
-        );
-
-        call(6, [&[]; 8]);
-        let (_, unlocked) = round(&root, &staged.doc, &staged.counter, b"012345", &[], 1, &[]);
-        assert_eq!(unlocked.code, OK);
-        assert_eq!(
-            presentation_name_avatar(&call(11, [&[]; 8]).extra),
-            ("Renamed public fixture".to_owned(), avatar)
-        );
-        call(6, [&[]; 8]);
-    }
-    fn round(
-        root: &[u8],
-        doc: &[u8],
-        counter: &[u8],
-        pin: &[u8],
-        material: &[u8],
-        kind: u8,
-        auth: &[u8],
-    ) -> (Reply, Reply) {
-        let clock = clock();
-        let reserved = call(2, [root, doc, counter, &[], &[], &clock, auth, &[kind]]);
-        assert_eq!(reserved.code, OK);
-        let prepared = call(
-            3,
-            [
-                root,
-                doc,
-                &reserved.counter,
-                pin,
-                material,
-                &clock,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        let committed = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        if kind == 6 && committed.code == OK {
-            let staged = call(
-                9,
-                [
-                    root,
-                    &prepared.doc,
-                    &prepared.counter,
-                    &[],
-                    material,
-                    &[],
-                    &committed.token,
-                    &[],
-                ],
-            );
-            assert_eq!(staged.code, PENDING);
-            let done = call(
-                4,
-                [
-                    &[],
-                    &staged.doc,
-                    &staged.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[],
-                ],
-            );
-            (staged, done)
-        } else {
-            (prepared, committed)
-        }
-    }
-    #[test]
-    fn activity_abi_is_bounded_and_fenced_to_exact_open_vault() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (_, opened) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(opened.code, OK);
-        let session = call(15, [&[]; 8]).extra;
-        let identity = call(22, [&[]; 8]).extra;
-        let fields = [
-            &[][..],
-            &[],
-            &[],
-            &[],
-            &[1, 0],
-            &[],
-            session.as_slice(),
-            &identity[1..],
-        ];
-        let mut current = fields;
-        current[4] = &[];
-        assert_eq!(call(25, current).code, OK);
-        assert_ne!(call(25, fields).code, OK);
-        let encrypted = call(23, fields);
-        assert_eq!(encrypted.code, OK);
-        assert_eq!(encrypted.extra.len(), 211);
-        let mut decrypt = fields;
-        decrypt[4] = &encrypted.extra;
-        assert_eq!(call(24, decrypt).extra.as_slice(), &[1, 0]);
-        let mut wrong = fields;
-        wrong[7] = &[0; 16];
-        assert_ne!(call(23, wrong).code, OK);
-        wrong = fields;
-        wrong[0] = &[1];
-        assert_ne!(call(23, wrong).code, OK);
-        wrong = fields;
-        wrong[4] = &[0; 212];
-        assert_ne!(call(23, wrong).code, OK);
-        call(6, [&[]; 8]);
-        assert_ne!(call(23, fields).code, OK);
-        assert_ne!(call(24, decrypt).code, OK);
-        assert_ne!(call(25, current).code, OK);
-    }
-
-    fn admit_next_addition() {
-        // Fixture preparation uses the same exact open-selection transfer as native UI.
-        assert_eq!(call(17, [&[]; 8]).code, OK);
-        assert_eq!(call(18, [&[]; 8]).code, OK);
-    }
-    #[test]
-    fn ordinary_selected_payload_requires_fresh_passcode_authorization() {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let unsigned = call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]);
-        assert_eq!(
-            unsigned.code, STALE,
-            "selected secret material must not be returned without fresh passcode approval"
-        );
-        assert!(unsigned.extra.is_empty());
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    fn reveal_prepared(root: &[u8], added: &Reply, pin: &[u8], lease: &[u8]) -> Reply {
-        let now = clock();
-        let selected = call(15, [&[]; 8]);
-        let reserved = call(
-            2,
-            [
-                root,
-                &added.doc,
-                &added.counter,
-                &[],
-                lease,
-                &now,
-                &selected.extra,
-                &[8],
-            ],
-        );
-        assert_eq!(reserved.code, OK);
-        let prepared = call(
-            3,
-            [
-                root,
-                &added.doc,
-                &reserved.counter,
-                pin,
-                &[],
-                &now,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        assert_eq!(prepared.extra.len(), 17);
-        prepared
-    }
-
-    fn reveal_ack(prepared: &Reply) -> Reply {
-        call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        )
-    }
-
-    #[test]
-    fn account_reveal_verifies_both_methods_without_a_read_grant_and_is_one_use() {
-        let _serial = crate::global_c_abi_test_guard();
-        for pin in [b"012345".as_slice(), b"ExactCase1!".as_slice()] {
-            assert_eq!(call(6, [&[]; 8]).code, OK);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], pin, material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            let intent = [0x61; 32];
-            // SAFETY: The fixed public intent is readable for this call.
-            let begun =
-                unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
-            assert_eq!(begun.status, VaultNativeStatus::Ok);
-            let denied = crate::vault_custody_export_finish(begun.lease);
-            assert_eq!(denied.status, VaultNativeStatus::InvalidLease);
-            assert!(denied.response.data.is_null());
-            let prepared = reveal_prepared(&root, &added, pin, &begun.lease.bytes);
-            assert!(gate().unwrap().read.is_none());
-            let ack = reveal_ack(&prepared);
-            assert_eq!(ack.code, OK);
-            assert!(ack.token.iter().all(|b| *b == 0));
-            assert!(ack.extra.is_empty() && ack.doc.is_empty() && ack.counter.is_empty());
-            assert!(gate().unwrap().read.is_none());
-            for token in [&prepared.token, &ack.token] {
-                let read = call(5, [&root, &added.doc, &[], &[], &[], &[], token, &[]]);
-                assert_eq!(read.code, STALE);
-                assert!(read.extra.is_empty());
-            }
-            assert_eq!(reveal_ack(&prepared).code, STALE);
-            let finished = crate::vault_custody_export_finish(begun.lease);
-            assert_eq!(finished.status, VaultNativeStatus::Ok);
-            assert!(!finished.response.data.is_null());
-            // SAFETY: Finish transfers its unique native buffer to the caller.
-            unsafe { crate::vault_mobile_free(finished.response) };
-            assert_eq!(
-                crate::vault_custody_export_finish(begun.lease).status,
-                VaultNativeStatus::InvalidLease
-            );
-        }
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn account_reveal_rejects_foreign_receive_cancelled_tampered_and_late_claims() {
-        let _serial = crate::global_c_abi_test_guard();
-        for failure in 0..7 {
-            assert_eq!(call(6, [&[]; 8]).code, OK);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, _) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            let intent = [0x62; 32];
-            let kind = if failure == 0 { 2 } else { 1 };
-            // SAFETY: The fixed public intent is readable for this call.
-            let begun =
-                unsafe { crate::vault_custody_export_begin(kind, intent.as_ptr(), intent.len()) };
-            assert_eq!(begun.status, VaultNativeStatus::Ok);
-            if failure <= 1 {
-                let selected = call(15, [&[]; 8]);
-                let foreign = [0xFF; 32];
-                let lease = if failure == 0 {
-                    &begun.lease.bytes
-                } else {
-                    &foreign
-                };
-                let rejected = call(
-                    2,
-                    [
-                        &root,
-                        &added.doc,
-                        &added.counter,
-                        &[],
-                        lease,
-                        &clock(),
-                        &selected.extra,
-                        &[8],
-                    ],
-                );
-                assert_ne!(rejected.code, OK);
-                if failure == 0 {
-                    let received = crate::vault_custody_export_finish(begun.lease);
-                    assert_eq!(received.status, VaultNativeStatus::Ok);
-                    // SAFETY: Finish transfers this unique buffer to the caller.
-                    unsafe { crate::vault_mobile_free(received.response) };
-                } else {
-                    assert_eq!(
-                        crate::vault_custody_export_cancel(begun.lease),
-                        VaultNativeStatus::Ok
-                    );
-                }
-                continue;
-            }
-            let mut prepared = reveal_prepared(&root, &added, b"012345", &begun.lease.bytes);
-            match failure {
-                2 => assert_eq!(
-                    crate::vault_custody_export_cancel(begun.lease),
-                    VaultNativeStatus::Ok
-                ),
-                3 => prepared.counter[0] ^= 1,
-                4 => gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1)),
-                5 => {
-                    assert_eq!(call(6, [&[]; 8]).code, OK);
-                }
-                6 => {
-                    assert_eq!(
-                        call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
-                        OK
-                    );
-                }
-                _ => unreachable!(),
-            }
-            assert_ne!(reveal_ack(&prepared).code, OK);
-            assert!(gate().unwrap().read.is_none());
-            assert_eq!(
-                crate::vault_custody_export_finish(begun.lease).status,
-                VaultNativeStatus::InvalidLease
-            );
-            let _ = crate::vault_custody_export_cancel(begun.lease);
-        }
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    fn reauthorize(
-        root: &[u8],
-        doc: &[u8],
-        counter: &[u8],
-        pin: &[u8],
-        intent: &[u8],
-        session: &[u8],
-    ) -> (Reply, Reply) {
-        let now = clock();
-        let reserved = call(2, [root, doc, counter, &[], intent, &now, session, &[7]]);
-        assert_eq!(reserved.code, OK);
-        let prepared = call(
-            3,
-            [
-                root,
-                doc,
-                &reserved.counter,
-                pin,
-                &[],
-                &now,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        let committed = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        (prepared, committed)
-    }
-
-    #[test]
-    fn password_method_and_wallet_id_are_provisional_and_selected_scoped() {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let password = b"ExactCase1!";
-        let (added, done) = round(&root, &empty, &[], password, material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        assert_eq!(added.extra.len(), 17);
-        assert_eq!(added.extra[0], 2);
-        assert!(added.extra[1..].iter().any(|byte| *byte != 0));
-        let selected = call(22, [&[]; 8]);
-        assert_eq!(selected.code, OK);
-        assert_eq!(selected.extra.as_slice(), added.extra.as_slice());
-
-        let session = call(15, [&[]; 8]).extra;
-        let mut intent = [7; 33];
-        intent[0] = 1;
-        let (prepared, grant) = reauthorize(
-            &root,
-            &added.doc,
-            &added.counter,
-            password,
-            &intent,
-            &session,
-        );
-        assert_eq!(prepared.extra.as_slice(), selected.extra.as_slice());
-        assert_eq!(grant.code, OK);
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &grant.token, &[]]).code,
-            OK
-        );
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        assert_eq!(call(22, [&[]; 8]).code, STALE);
-    }
-
-    fn assert_selected_payload_readable(root: &[u8], doc: &[u8], counter: &mut Vec<u8>) {
-        let mut intent = [0x35; 33];
-        intent[0] = 1;
-        let session = call(15, [&[]; 8]).extra;
-        let (prepared, grant) = reauthorize(root, doc, counter, b"012345", &intent, &session);
-        assert_eq!(grant.code, OK);
-        *counter = prepared.counter;
-        let read = call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]);
-        assert_eq!(
-            read.code, OK,
-            "the selected wallet must still permit a fresh authorized read"
-        );
-        assert_eq!(read.extra.as_slice(), material().as_slice());
-        assert_eq!(
-            call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]).code,
-            STALE
-        );
-    }
-
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    #[test]
-    fn read_grant_retirement_clears_the_original_owner_slot() {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut current, done) =
-            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let mut intent = [42; 33];
-        intent[0] = 1;
-        for retirement in 0..4 {
-            let session = call(15, [&[]; 8]).extra;
-            let (next, granted) = reauthorize(
-                &root,
-                &current.doc,
-                &current.counter,
-                b"012345",
-                &intent,
-                &session,
-            );
-            assert_eq!(granted.code, OK);
-            let (address, deadline) = {
-                let gate = gate().unwrap();
-                let (token, auth) = gate.read.as_ref().unwrap();
-                assert_eq!(token.as_slice(), granted.token.as_slice());
-                (token.as_ptr(), auth.deadline)
-            };
-            match retirement {
-                0 => assert_eq!(
-                    call(
-                        5,
-                        [
-                            &root,
-                            &next.doc,
-                            &[],
-                            &[],
-                            &intent,
-                            &[],
-                            &[],
-                            &granted.token
-                        ],
-                    )
-                    .code,
-                    OK,
-                ),
-                1 => assert_eq!(
-                    call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
-                    OK,
-                ),
-                2 => expire_pending(deadline).unwrap(),
-                3 => invalidate_pending(),
-                _ => unreachable!(),
-            }
-            let retired = gate().unwrap();
-            assert!(retired.read.is_none());
-            // SAFETY: The process-wide Gate remains allocated, and its mutex
-            // excludes mutation. Observe storage, never a moved Rust value.
-            let bytes = unsafe { crate::secret_memory::snapshot(address, 32) };
-            assert!(
-                bytes.iter().all(|byte| *byte == 0),
-                "read-grant retirement {retirement} left the original owner slot uncleared",
-            );
-            drop(retired);
-            current = next;
-        }
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn selected_secret_read_grant_requires_durable_ack_and_is_exact_and_one_use() {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut current, done) =
-            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        for purpose in 1..=4 {
-            let mut intent = [42; 33];
-            intent[0] = purpose;
-            let session = call(15, [&[]; 8]).extra;
-            let now = clock();
-            let reservation = call(
-                2,
-                [
-                    &root,
-                    &current.doc,
-                    &current.counter,
-                    &[],
-                    &intent,
-                    &now,
-                    &session,
-                    &[7],
-                ],
-            );
-            assert_eq!(reservation.code, OK);
-            let unacknowledged = call(
-                3,
-                [
-                    &root,
-                    &current.doc,
-                    &current.counter,
-                    b"012345",
-                    &[],
-                    &now,
-                    &reservation.token,
-                    &[],
-                ],
-            );
-            assert_eq!(
-                unacknowledged.code, STALE,
-                "PIN cannot be probed without the persisted reservation"
-            );
-            // Wrong readback consumes the exact reservation; it never grants a payload.
-            assert_eq!(
-                call(
-                    5,
-                    [
-                        &root,
-                        &current.doc,
-                        &[],
-                        &[],
-                        &intent,
-                        &[],
-                        &[],
-                        &reservation.token
-                    ]
-                )
-                .code,
-                STALE
-            );
-            let (next, granted) = reauthorize(
-                &root,
-                &current.doc,
-                &reservation.counter,
-                b"012345",
-                &intent,
-                &session,
-            );
-            assert_eq!(granted.code, OK);
-            assert!(granted.extra.is_empty());
-            let mut other = intent;
-            other[32] ^= 1;
-            assert_eq!(
-                call(
-                    5,
-                    [&root, &next.doc, &[], &[], &other, &[], &[], &granted.token]
-                )
-                .code,
-                STALE
-            );
-            let read = call(
-                5,
-                [
-                    &root,
-                    &next.doc,
-                    &[],
-                    &[],
-                    &intent,
-                    &[],
-                    &[],
-                    &granted.token,
-                ],
-            );
-            assert_eq!(read.code, OK);
-            assert_eq!(read.extra.len(), 80);
-            assert_eq!(
-                call(
-                    5,
-                    [
-                        &root,
-                        &next.doc,
-                        &[],
-                        &[],
-                        &intent,
-                        &[],
-                        &[],
-                        &granted.token
-                    ]
-                )
-                .code,
-                STALE
-            );
-            current = next;
-        }
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn selected_reauthorization_charges_another_wallet_pin_and_rejects_cancel_lock_and_stale_session()
-     {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        admit_next_addition();
-        let (second, done) = round(
-            &root,
-            &first.doc,
-            &first.counter,
-            b"123456",
-            material().as_slice(),
-            6,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        let session = call(15, [&[]; 8]).extra;
-        let binding = call(13, [&[]; 8]).extra;
-        let mut intent = [17; 33];
-        intent[0] = 3;
-        let (mut current, wrong) = reauthorize(
-            &root,
-            &second.doc,
-            &second.counter,
-            b"012345",
-            &intent,
-            &session,
-        );
-        assert_eq!(wrong.code, MISMATCH);
-        assert_ne!(
-            current.counter, second.counter,
-            "wrong selected-wallet PIN must consume the shared budget"
-        );
-        assert!(
-            call(13, [&[]; 8]).extra.as_slice() == binding.as_slice(),
-            "a valid PIN for another wallet must not switch wallets"
-        );
-        let root_record = RootRecord::from_protected_record(&root).unwrap();
-        let failures = |counter: &[u8]| {
-            AttemptBudget::restore(
-                &root_record,
-                Some(counter),
-                true,
-                Clock {
-                    boot: [1; 16],
-                    milliseconds: 0,
-                },
-            )
-            .unwrap()
-            .failures()
-        };
-        assert_eq!(failures(&current.counter), failures(&second.counter) + 1);
-        while failures(&current.counter) < 6 {
-            let (next, wrong) = reauthorize(
-                &root,
-                &current.doc,
-                &current.counter,
-                b"012345",
-                &intent,
-                &session,
-            );
-            assert_eq!(wrong.code, MISMATCH);
-            current = next;
-            if failures(&current.counter) == 6 {
-                assert_eq!(wrong.wait, 60_000);
-            }
-        }
-        // A different native intent still sees the same durable delay.
-        intent[32] ^= 1;
-        assert_eq!(
-            call(
-                2,
-                [
-                    &root,
-                    &current.doc,
-                    &current.counter,
-                    &[],
-                    &intent,
-                    &clock(),
-                    &session,
-                    &[7]
-                ]
-            )
-            .code,
-            DELAYED
-        );
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn selected_read_authorization_cancel_or_lock_never_returns_payload() {
-        let _serial = crate::global_c_abi_test_guard();
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut current, done) =
-            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let mut intent = [31; 33];
-        intent[0] = 4;
-        let session = call(15, [&[]; 8]).extra;
-        let (next, granted) = reauthorize(
-            &root,
-            &current.doc,
-            &current.counter,
-            b"012345",
-            &intent,
-            &session,
-        );
-        assert_eq!(granted.code, OK);
-        current = next;
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
-            OK
-        );
-        assert_eq!(
-            call(
-                5,
-                [
-                    &root,
-                    &current.doc,
-                    &[],
-                    &[],
-                    &intent,
-                    &[],
-                    &[],
-                    &granted.token
-                ]
-            )
-            .code,
-            STALE
-        );
-        let (next, granted) = reauthorize(
-            &root,
-            &current.doc,
-            &current.counter,
-            b"012345",
-            &intent,
-            &session,
-        );
-        assert_eq!(granted.code, OK);
-        current = next;
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        assert_eq!(
-            call(
-                5,
-                [
-                    &root,
-                    &current.doc,
-                    &[],
-                    &[],
-                    &intent,
-                    &[],
-                    &[],
-                    &granted.token
-                ]
-            )
-            .code,
-            STALE
-        );
-        let (opened, done) = round(
-            &root,
-            &current.doc,
-            &current.counter,
-            b"012345",
-            &[],
-            1,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        assert_eq!(
-            call(
-                2,
-                [
-                    &root,
-                    &opened.doc,
-                    &opened.counter,
-                    &[],
-                    &intent,
-                    &clock(),
-                    &session,
-                    &[7]
-                ]
-            )
-            .code,
-            STALE
-        );
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn passphrase_payload_read_requires_the_exact_submitted_native_intent() {
-        let _serial = crate::global_c_abi_test_guard();
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
-        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
-        let ordinary = selection::read_selected(&parsed_document).unwrap();
-        assert!(ordinary.canonical_payload().is_ok());
-        drop(ordinary);
-        let begun = crate::vault_passphrase_context_begin();
-        assert_eq!(begun.status, VaultNativeStatus::Ok);
-        let token = begun.context.bytes;
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
-            STALE
-        );
-        // SAFETY: These public fixture bytes remain unchanged during each bounded call.
-        assert_eq!(
-            unsafe {
-                crate::vault_passphrase_context_submit(
-                    begun.context,
-                    b"hidden".as_ptr(),
-                    6,
-                    b"hidden".as_ptr(),
-                    6,
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        assert!(
-            selection::read_selected(&parsed_document).is_err(),
-            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
-        );
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
-            STALE
-        );
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
-            INVALID
-        );
-        // A protected read token is not authority for presentation or a network binding.
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
-            STALE
-        );
-        assert_eq!(call(11, [&[]; 8]).code, STALE);
-        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
-        assert_eq!(
-            selected.code, OK,
-            "the exact submitted passphrase owner must read its wallet"
-        );
-        assert_eq!(selected.extra.len(), 80);
-        // SAFETY: The selected native packet is retained through this bounded prepare call.
-        assert_eq!(
-            unsafe {
-                crate::vault_custody_passphrase_context_prepare(
-                    begun.context,
-                    selected.extra.as_ptr(),
-                    selected.extra.len(),
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            crate::vault_passphrase_context_commit(begun.context),
-            VaultNativeStatus::Ok
-        );
-        let selected_credential = call(22, [&[]; 8]);
-        assert_eq!(selected_credential.code, OK);
-        assert_eq!(selected_credential.extra.as_slice(), added.extra.as_slice());
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
-            STALE
-        );
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-    #[test]
-    fn cancelled_or_locked_passphrase_read_cannot_keep_payload_authority() {
-        let _serial = crate::global_c_abi_test_guard();
-        for lock in [false, true] {
-            let root_bytes = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(
-                &root_bytes,
-                &empty,
-                &[],
-                b"012345",
-                material().as_slice(),
-                6,
-                &[],
-            );
-            assert_eq!(done.code, OK);
-            let begun = crate::vault_passphrase_context_begin();
-            assert_eq!(begun.status, VaultNativeStatus::Ok);
-            // SAFETY: These public fixture bytes remain immutable for the call.
-            assert_eq!(
-                unsafe {
-                    crate::vault_passphrase_context_submit(
-                        begun.context,
-                        b"hidden".as_ptr(),
-                        6,
-                        b"hidden".as_ptr(),
-                        6,
-                    )
-                },
-                VaultNativeStatus::Ok
-            );
-            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
-            let doc = VaultDocument::open(&root, &added.doc).unwrap();
-            let read =
-                selection::read_selected_for_protected_intent(&doc, Some(begun.context)).unwrap();
-            assert!(read.canonical_payload().is_ok());
-            if lock {
-                assert_eq!(call(6, [&[]; 8]).code, PENDING);
-            } else {
-                assert_eq!(
-                    crate::vault_passphrase_context_cancel(begun.context),
-                    VaultNativeStatus::Ok
-                );
-            }
-            assert!(!read.is_current());
-            assert!(read.canonical_payload().is_err());
-            drop(read);
-            assert_eq!(
-                call(
-                    5,
-                    [
-                        &root_bytes,
-                        &added.doc,
-                        &[],
-                        &[],
-                        &[],
-                        &[],
-                        &begun.context.bytes,
-                        &[]
-                    ]
-                )
-                .code,
-                STALE
-            );
-            assert_eq!(call(6, [&[]; 8]).code, OK);
-        }
-    }
-    #[test]
-    fn network_switch_reads_and_binding_require_the_exact_pending_token() {
-        let _serial = crate::global_c_abi_test_guard();
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
-        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
-        let ordinary = selection::read_selected(&parsed_document).unwrap();
-        assert!(ordinary.canonical_payload().is_ok());
-        drop(ordinary);
-        let binding = call(13, [&[]; 8]).extra;
-        // SAFETY: Public native fixture metadata remains immutable for each bounded call.
-        assert_eq!(
-            unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
-            VaultNativeStatus::Ok
-        );
-        let pending =
-            unsafe { crate::vault_network_switch_begin(2, binding.as_ptr(), binding.len()) };
-        assert_eq!(pending.status, VaultNativeStatus::Ok);
-        assert_eq!(pending.requires_read, 1);
-        let token = pending.token.bytes;
-        assert!(
-            selection::read_selected(&parsed_document).is_err(),
-            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
-        );
-        assert_eq!(call(13, [&[]; 8]).code, STALE);
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
-            STALE
-        );
-        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
-        assert_eq!(
-            selected.code, OK,
-            "the exact network intent must be able to read its selected wallet"
-        );
-        assert_eq!(selected.extra.len(), 80);
-        let bound = call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]);
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &[7; 32], &[]]).code,
-            STALE
-        );
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &[7; 31], &[]]).code,
-            INVALID
-        );
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
-            INVALID
-        );
-        assert_eq!(call(11, [&[]; 8]).code, STALE);
-        assert_eq!(bound.code, OK);
-        assert_eq!(bound.extra.as_slice(), binding.as_slice());
-        assert_eq!(
-            unsafe {
-                crate::vault_network_switch_prepare(
-                    pending.token,
-                    selected.extra.as_ptr(),
-                    selected.extra.len(),
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
-            OK
-        );
-        assert_eq!(
-            crate::vault_network_switch_commit(pending.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(crate::selected_network(), NetworkId::Testnet);
-        assert_eq!(
-            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
-            STALE
-        );
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
-            STALE
-        );
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        // Returning to the already authorized network needs no fresh payload read,
-        // but still proves the same selected wallet under its exact pending intent.
-        // SAFETY: The fixture binding remains immutable throughout this bounded call.
-        let cached =
-            unsafe { crate::vault_network_switch_begin(1, binding.as_ptr(), binding.len()) };
-        assert_eq!(cached.status, VaultNativeStatus::Ok);
-        assert_eq!(cached.requires_read, 0);
-        assert_eq!(
-            call(
-                5,
-                [
-                    &root,
-                    &added.doc,
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                    &cached.token.bytes,
-                    &[]
-                ]
-            )
-            .code,
-            STALE
-        );
-        assert_eq!(
-            call(13, [&[], &[], &[], &[], &[], &[], &cached.token.bytes, &[]]).code,
-            OK
-        );
-        assert_eq!(
-            crate::vault_network_switch_commit(cached.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(crate::selected_network(), NetworkId::Mainnet);
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-    #[test]
-    fn cancelled_network_read_claim_and_lock_never_preserve_payload_authority() {
-        let _serial = crate::global_c_abi_test_guard();
-        for lock in [false, true] {
-            let root_bytes = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(
-                &root_bytes,
-                &empty,
-                &[],
-                b"012345",
-                material().as_slice(),
-                6,
-                &[],
-            );
-            assert_eq!(done.code, OK);
-            let binding = call(13, [&[]; 8]).extra;
-            // SAFETY: The public fixture binding remains valid and unchanged for each call.
-            assert_eq!(
-                unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
-                VaultNativeStatus::Ok
-            );
-            let target = if crate::selected_network() == NetworkId::Mainnet {
-                2
-            } else {
-                1
-            };
-            // SAFETY: The fixture metadata remains immutable for the bounded call.
-            let pending = unsafe {
-                crate::vault_network_switch_begin(target, binding.as_ptr(), binding.len())
-            };
-            assert_eq!(pending.status, VaultNativeStatus::Ok);
-            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
-            let doc = VaultDocument::open(&root, &added.doc).unwrap();
-            let read = selection::read_selected_for_network(&doc, Some(pending.token)).unwrap();
-            assert!(read.canonical_payload().is_ok());
-            if lock {
-                // An in-flight plaintext owner holds the drain, but loses authority immediately.
-                assert_eq!(call(6, [&[]; 8]).code, PENDING);
-            } else {
-                assert_eq!(
-                    crate::vault_network_switch_cancel(pending.token),
-                    VaultNativeStatus::Ok
-                );
-            }
-            assert!(!read.is_current());
-            assert!(read.canonical_payload().is_err());
-            drop(read);
-            assert_eq!(
-                call(
-                    13,
-                    [&[], &[], &[], &[], &[], &[], &pending.token.bytes, &[]]
-                )
-                .code,
-                STALE
-            );
-            assert_eq!(call(6, [&[]; 8]).code, OK);
-        }
-    }
-    #[test]
-    fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
-        let _serial = crate::global_c_abi_test_guard();
-        for malformed_length in [false, true] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            call(6, [&[]; 8]);
-            let mut corrupted = added.counter.clone();
-            if malformed_length {
-                corrupted.truncate(17);
-            } else {
-                corrupted[20] ^= 1;
-            }
-            let now = clock();
-            assert_eq!(
-                call(8, [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[]]).code,
-                OK
-            );
-            let delayed = call(
-                2,
-                [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[1]],
-            );
-            assert_eq!(delayed.code, DELAYED);
-            assert_eq!(delayed.counter.len(), 128);
-            assert_eq!(delayed.token, EMPTY_TOKEN);
-            // The adapter persists this returned checkpoint before showing the delay.
-            let mut later = clock();
-            later[16..].copy_from_slice(&vault_store::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
-            let admitted = call(
-                2,
-                [
-                    &root,
-                    &added.doc,
-                    &delayed.counter,
-                    &[],
-                    &[],
-                    &later,
-                    &[],
-                    &[1],
-                ],
-            );
-            assert_eq!(admitted.code, OK);
-            let checked = call(
-                3,
-                [
-                    &root,
-                    &added.doc,
-                    &admitted.counter,
-                    b"012345",
-                    &[],
-                    &later,
-                    &admitted.token,
-                    &[],
-                ],
-            );
-            assert_eq!(checked.code, PENDING);
-            assert_eq!(
-                call(
-                    4,
-                    [
-                        &[],
-                        &checked.doc,
-                        &checked.counter,
-                        &[],
-                        &[],
-                        &[],
-                        &checked.token,
-                        &[]
-                    ]
-                )
-                .code,
-                OK
-            );
-            // The relaxation is only for auxiliary state, never a damaged custody document.
-            let mut corrupt_doc = added.doc.clone();
-            corrupt_doc[200] ^= 1;
-            assert_eq!(
-                call(
-                    8,
-                    [&root, &corrupt_doc, &corrupted, &[], &[], &now, &[], &[]]
-                )
-                .code,
-                STORAGE
-            );
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn ambiguous_public_slots_are_refused_by_the_actual_abi_without_selection() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../fixtures/mobile/multi-wallet-ambiguous-public.json"
-        ))
-        .unwrap();
-        assert_eq!(fixture["public_fixture_only"], true);
-        let root = Zeroizing::new(hex::decode(fixture["root64_hex"].as_str().unwrap()).unwrap());
-        let doc = hex::decode(fixture["document_hex"].as_str().unwrap()).unwrap();
-        let pin = Zeroizing::new(
-            fixture["public_pin"]["value"]
-                .as_str()
-                .unwrap()
-                .as_bytes()
-                .to_vec(),
-        );
-        let now = clock();
-        let waiting = call(2, [&root, &doc, &[], &[], &[], &now, &[], &[1]]);
-        assert_eq!(waiting.code, DELAYED);
-        assert_eq!(waiting.counter.len(), 128);
-        let mut later = clock();
-        later[16..].copy_from_slice(&vault_store::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
-        let reserved = call(
-            2,
-            [&root, &doc, &waiting.counter, &[], &[], &later, &[], &[1]],
-        );
-        assert_eq!(reserved.code, OK);
-        let refused = call(
-            3,
-            [
-                &root,
-                &doc,
-                &reserved.counter,
-                &pin,
-                &[],
-                &later,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(refused.code, PENDING);
-        assert!(refused.extra.is_empty());
-        assert_eq!(refused.doc, doc);
-        // Even a refused probe durably settles its reserved attempt before its outcome.
-        let settled = call(
-            4,
-            [
-                &[],
-                &refused.doc,
-                &refused.counter,
-                &[],
-                &[],
-                &[],
-                &refused.token,
-                &[],
-            ],
-        );
-        assert_eq!(settled.code, STORAGE);
-        assert!(settled.extra.is_empty());
-        assert!(selection::begin_action().is_err());
-        assert_ne!(
-            call(5, [&root, &doc, &[], &[], &[], &[], &[], &[]]).code,
-            OK
-        );
-        assert_ne!(call(13, [&[]; 8]).code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn abi_persists_restarted_delay_before_reporting_reboot_or_clock_rollback() {
-        use std::io::Write;
-        let _serial = crate::global_c_abi_test_guard();
-        fn at(boot: u8, milliseconds: u64) -> [u8; 24] {
-            let mut bytes = [boot; 24];
-            bytes[16..].copy_from_slice(&milliseconds.to_be_bytes());
-            bytes
-        }
-        fn persist(path: &std::path::Path, bytes: &[u8]) -> Vec<u8> {
-            let temporary = path.with_extension("tmp");
-            let mut file = std::fs::File::create(&temporary).unwrap();
-            file.write_all(bytes).unwrap();
-            file.sync_all().unwrap();
-            drop(file);
-            std::fs::rename(&temporary, path).unwrap();
-            std::fs::File::open(path.parent().unwrap())
-                .unwrap()
-                .sync_all()
-                .unwrap();
-            std::fs::read(path).unwrap()
-        }
-        for (case, boot, start) in [("reboot", 2, 10), ("rollback", 1, 4)] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            call(6, [&[]; 8]);
-            let directory =
-                std::env::temp_dir().join(format!("vault-delay-{}-{case}", std::process::id()));
-            std::fs::create_dir_all(&directory).unwrap();
-            let path = directory.join("attempts.bin");
-            let mut disk = persist(&path, &added.counter);
-            for offset in 0..5 {
-                let now = at(1, 1_000 + offset);
-                let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
-                assert_eq!(reserved.code, OK);
-                disk = persist(&path, &reserved.counter);
-                let checked = call(
-                    3,
-                    [
-                        &root,
-                        &added.doc,
-                        &disk,
-                        b"999999",
-                        &[],
-                        &now,
-                        &reserved.token,
-                        &[],
-                    ],
-                );
-                assert_eq!(checked.code, PENDING);
-                disk = persist(&path, &checked.counter);
-                let done = call(
-                    4,
-                    [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
-                );
-                assert_eq!(done.code, MISMATCH);
-                assert_eq!(
-                    done.wait,
-                    if offset == 4 { 60_000 } else { 0 },
-                    "the triggering wrong PIN carries its committed remaining wait"
-                );
-            }
-            let now = at(boot, start);
-            let delayed = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
-            assert_eq!(delayed.code, DELAYED);
-            assert_eq!(
-                delayed.counter.len(),
-                128,
-                "{case}: changed clock checkpoint must be durably published"
-            );
-            disk = persist(&path, &delayed.counter);
-            let now = at(boot, start + 60_000);
-            let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
-            assert_eq!(
-                reserved.code, OK,
-                "{case}: waiting once must admit a new attempt"
-            );
-            disk = persist(&path, &reserved.counter);
-            let checked = call(
-                3,
-                [
-                    &root,
-                    &added.doc,
-                    &disk,
-                    b"012345",
-                    &[],
-                    &now,
-                    &reserved.token,
-                    &[],
-                ],
-            );
-            assert_eq!(checked.code, PENDING);
-            disk = persist(&path, &checked.counter);
-            let done = call(
-                4,
-                [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
-            );
-            assert_eq!(done.code, OK);
-            call(6, [&[]; 8]);
-            std::fs::remove_dir_all(directory).unwrap();
-        }
-    }
-
-    #[test]
-    fn draft_addition_keeps_original_until_exact_durable_ack() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        crate::vault_api::reset_draft();
-        let root = call(0, [&[]; 8]).extra;
-        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let mut indices = [0; 48];
-        indices[47] = 102;
-        // SAFETY: This immutable public-fixture word packet has exactly 24 u16 indices.
-        let draft = unsafe { crate::vault_custody_restore(indices.as_ptr(), indices.len()) };
-        assert_eq!(draft.status, VaultNativeStatus::Ok);
-        let now = clock();
-        let mut counter = Vec::new();
-        for disposition in ["cancel", "invalid-readback", "commit"] {
-            let reserved = call(2, [&root, &doc, &counter, &[], &[], &now, &[], &[6]]);
-            assert_eq!(reserved.code, OK);
-            counter = reserved.counter;
-            let checked = call(
-                3,
-                [
-                    &root,
-                    &doc,
-                    &counter,
-                    b"012345",
-                    &[],
-                    &now,
-                    &reserved.token,
-                    &[],
-                ],
-            );
-            assert_eq!(checked.code, PENDING);
-            counter = checked.counter;
-            let authorized = call(
-                4,
-                [
-                    &[],
-                    &checked.doc,
-                    &counter,
-                    &[],
-                    &[],
-                    &[],
-                    &checked.token,
-                    &[],
-                ],
-            );
-            assert_eq!(authorized.code, OK);
-            let staged = call(
-                14,
-                [
-                    &root,
-                    &doc,
-                    &counter,
-                    &[],
-                    &draft.lease.bytes,
-                    &[],
-                    &authorized.token,
-                    b"\x022026-11\x02\x00\x06\x65\x80",
-                ],
-            );
-            assert_eq!(staged.code, PENDING);
-            let words = crate::vault_custody_words(draft.lease);
-            assert_eq!(
-                words.status,
-                VaultNativeStatus::Ok,
-                "staging is not consumption"
-            );
-            // SAFETY: Free the exact allocation returned by the native words primitive once.
-            unsafe { crate::vault_mobile_free(words.response) };
-            if disposition == "cancel" {
-                assert_eq!(
-                    call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
-                    OK
-                );
-            } else if disposition == "invalid-readback" {
-                let mut invalid = staged.doc.clone();
-                invalid[30] ^= 1;
-                let refused = call(
-                    4,
-                    [
-                        &[],
-                        &invalid,
-                        &staged.counter,
-                        &[],
-                        &[],
-                        &[],
-                        &staged.token,
-                        &[],
-                    ],
-                );
-                assert_ne!(refused.code, OK);
-                let words = crate::vault_custody_words(draft.lease);
-                assert_eq!(
-                    words.status,
-                    VaultNativeStatus::Ok,
-                    "invalid readback cannot consume draft"
-                );
-                // SAFETY: Free this exact successful native words result once.
-                unsafe { crate::vault_mobile_free(words.response) };
-            } else {
-                let done = call(
-                    4,
-                    [
-                        &[],
-                        &staged.doc,
-                        &staged.counter,
-                        &[],
-                        &[],
-                        &[],
-                        &staged.token,
-                        &[],
-                    ],
-                );
-                assert_eq!(done.code, OK);
-                let presentation = call(11, [&[]; 8]);
-                assert_eq!(presentation.code, OK);
-                assert_eq!(presentation.extra.len(), 154);
-                assert_eq!(&presentation.extra[141..146], b"\x02\x00\x06\x65\x80");
-                assert_eq!(
-                    &presentation.extra[146..154],
-                    call(15, [&[]; 8]).extra.as_slice()
-                );
-                let session = call(15, [&[]; 8]).extra;
-                let preview = call(19, [&[], &[], &[], &[], &[], &[], &session, &[]]);
-                assert_eq!(preview.code, OK);
-                assert_eq!(preview.extra.as_slice(), 419200u32.to_be_bytes());
-                assert!(preview.doc.is_empty() && preview.counter.is_empty());
-                let mut stale = session.clone();
-                stale[0] ^= 1;
-                assert_eq!(
-                    call(19, [&[], &[], &[], &[], &[], &[], &stale, &[]]).code,
-                    STALE
-                );
-                assert_eq!(
-                    call(19, [&[1], &[], &[], &[], &[], &[], &session, &[]]).code,
-                    INVALID
-                );
-                let words = crate::vault_custody_words(draft.lease);
-                assert_ne!(
-                    words.status,
-                    VaultNativeStatus::Ok,
-                    "exact ACK consumes the original draft"
-                );
-                // SAFETY: Native failure buffers are also owned by this one result.
-                unsafe { crate::vault_mobile_free(words.response) };
-            }
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn lock_waits_for_claimed_ack_material_outside_gate() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let now = clock();
-        let reserved = call(
-            2,
-            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[1]],
-        );
-        let prepared = call(
-            3,
-            [
-                &root,
-                &added.doc,
-                &reserved.counter,
-                b"012345",
-                &[],
-                &now,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        // Freeze at the actual claim boundary, before ACK begins deriving/publishing.
-        let (worker, _, _, claimed) = claim(&prepared.token).unwrap();
-        assert_eq!(
-            call(6, [&[]; 8]).code,
-            PENDING,
-            "Lock must drain the detached ACK entropy owner"
-        );
-        drop(claimed);
-        drop(worker);
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-    }
-
-    #[test]
-    fn addition_entry_occupied_store_cannot_reserve_without_a_claimed_permission() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let now = clock();
-        let refused = call(
-            2,
-            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
-        );
-        assert_eq!(refused.code, STALE);
-        assert!(refused.counter.is_empty());
-        assert!(refused.extra.is_empty());
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn addition_entry_pending_permission_requires_claim_before_reservation() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        assert_eq!(call(17, [&[]; 8]).code, OK);
-        let now = clock();
-        let unclaimed = call(
-            2,
-            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
-        );
-        assert_eq!(unclaimed.code, STALE);
-        assert!(unclaimed.counter.is_empty());
-        assert!(unclaimed.token.iter().all(|byte| *byte == 0));
-        assert_eq!(call(18, [&[]; 8]).code, OK);
-        let claimed = call(
-            2,
-            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
-        );
-        assert_eq!(claimed.code, OK);
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-        call(6, [&[]; 8]);
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-    }
-
-    #[test]
-    fn addition_entry_transfers_once_and_preserves_the_admitted_duplicate_retry() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        assert_eq!(call(17, [&[]; 8]).code, OK);
-        assert_eq!(call(13, [&[]; 8]).code, STALE);
-        assert_eq!(call(17, [&[]; 8]).code, STALE);
-        assert_eq!(call(18, [&[]; 8]).code, OK);
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-        let (charged, duplicate) = round(&root, &added.doc, &added.counter, b"012345", &[], 6, &[]);
-        assert_eq!(duplicate.code, DUPLICATE);
-        assert_eq!(charged.doc, added.doc);
-        assert_ne!(charged.counter, added.counter);
-        let (_, done) = round(
-            &root,
-            &charged.doc,
-            &charged.counter,
-            b"123456",
-            material().as_slice(),
-            6,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn recovery_pin_check_charges_once_without_a_draft_and_retires_with_its_owner() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        admit_next_addition();
-        let now = clock();
-        let check = |counter: &[u8], pin: &[u8]| {
-            let reserved = call(
-                2,
-                [&root, &added.doc, counter, &[], &[], &now, &[], &[6, 1]],
-            );
-            assert_eq!(reserved.code, OK);
-            let settled = call(
-                3,
-                [
-                    &root,
-                    &added.doc,
-                    &reserved.counter,
-                    pin,
-                    &[],
-                    &now,
-                    &reserved.token,
-                    &[],
-                ],
-            );
-            assert_eq!(settled.code, PENDING);
-            assert_eq!(settled.doc, added.doc);
-            assert_ne!(settled.counter, counter);
-            let grant = call(
-                4,
-                [
-                    &[],
-                    &settled.doc,
-                    &settled.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &settled.token,
-                    &[],
-                ],
-            );
-            (settled, grant)
-        };
-        let (charged, duplicate) = check(&added.counter, b"012345");
-        assert_eq!(duplicate.code, DUPLICATE);
-        assert_eq!(duplicate.token, EMPTY_TOKEN);
-        let (_, grant) = check(&charged.counter, b"123456");
-        assert_eq!(grant.code, OK);
-        assert_ne!(grant.token, EMPTY_TOKEN);
-        expire_pending(Instant::now() + Duration::from_secs(10_000)).unwrap();
-        {
-            let gate = gate().unwrap();
-            assert_eq!(
-                &gate.addition.as_ref().unwrap().0[..],
-                grant.token.as_slice()
-            );
-            assert!(gate.entry.is_none());
-        }
-        assert_eq!(call(6, [&[]; 8]).code, OK);
-        assert!(gate().unwrap().addition.is_none());
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-    }
-
-    #[test]
-    fn addition_entry_is_untimed_but_lock_revokes_pending_and_claimed_permission() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let mut counter = added.counter;
-        for claim in [false, true] {
-            assert_eq!(call(17, [&[]; 8]).code, OK);
-            expire_pending(Instant::now() + Duration::from_secs(10_000)).unwrap();
-            if claim {
-                assert_eq!(call(18, [&[]; 8]).code, OK);
-            }
-            assert_eq!(call(6, [&[]; 8]).code, OK);
-            assert_eq!(call(18, [&[]; 8]).code, STALE);
-            let (opened, reopened) = round(&root, &added.doc, &counter, b"012345", &[], 1, &[]);
-            assert_eq!(reopened.code, OK);
-            counter = opened.counter;
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn addition_entry_waits_for_the_exact_old_read_and_lock_revokes_its_drain() {
-        let _serial = crate::global_c_abi_test_guard();
-        for cancel in [false, true] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            let document = VaultDocument::open(
-                &RootRecord::from_protected_record(&root).unwrap(),
-                &added.doc,
-            )
-            .unwrap();
-            let read = selection::read_selected(&document).unwrap();
-            assert_eq!(call(17, [&[]; 8]).code, PENDING);
-            assert_eq!(call(18, [&[]; 8]).code, STALE);
-            assert_eq!(call(13, [&[]; 8]).code, STALE);
-            if cancel {
-                assert_eq!(call(6, [&[]; 8]).code, PENDING);
-            }
-            drop(read);
-            if cancel {
-                assert_eq!(call(6, [&[]; 8]).code, OK);
-                assert_eq!(call(17, [&[]; 8]).code, STALE);
-                assert_eq!(call(18, [&[]; 8]).code, STALE);
-            } else {
-                assert_eq!(call(17, [&[]; 8]).code, OK);
-                assert_eq!(call(18, [&[]; 8]).code, OK);
-            }
-            call(6, [&[]; 8]);
-        }
-    }
-
-    #[test]
-    fn addition_entry_refuses_nonempty_fields_and_new_selection_revokes_permission() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        for command in [17, 18] {
-            for index in 0..8 {
-                let mut fields: [&[u8]; 8] = [&[]; 8];
-                fields[index] = &[1];
-                assert_eq!(call(command, fields).code, INVALID);
-                assert_eq!(call(13, [&[]; 8]).code, OK);
-            }
-        }
-        assert_eq!(call(17, [&[]; 8]).code, OK);
-        let (_, reopened) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
-        assert_eq!(reopened.code, OK);
-        assert_eq!(call(18, [&[]; 8]).code, STALE);
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn addition_entry_preserves_active_hidden_support_but_refuses_pending_hidden() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let begun = crate::vault_passphrase_context_begin();
-        assert_eq!(begun.status, VaultNativeStatus::Ok);
-        // SAFETY: Only these fixed public fixture bytes are supplied for this bounded call.
-        assert_eq!(
-            unsafe {
-                crate::vault_passphrase_context_submit(
-                    begun.context,
-                    b"hidden".as_ptr(),
-                    6,
-                    b"hidden".as_ptr(),
-                    6,
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(call(17, [&[]; 8]).code, STALE);
-        let selected = call(
-            5,
-            [
-                &root,
-                &added.doc,
-                &[],
-                &[],
-                &[],
-                &[],
-                &begun.context.bytes,
-                &[],
-            ],
-        );
-        assert_eq!(selected.code, OK);
-        // SAFETY: The native owned public-fixture packet remains live throughout preparation.
-        assert_eq!(
-            unsafe {
-                crate::vault_custody_passphrase_context_prepare(
-                    begun.context,
-                    selected.extra.as_ptr(),
-                    selected.extra.len(),
-                )
-            },
-            VaultNativeStatus::Ok
-        );
-        drop(selected);
-        assert_eq!(
-            crate::vault_passphrase_context_commit(begun.context),
-            VaultNativeStatus::Ok
-        );
-        admit_next_addition();
-        assert_eq!(call(13, [&[]; 8]).code, STALE);
-        let (_, done) = round(
-            &root,
-            &added.doc,
-            &added.counter,
-            b"123456",
-            material().as_slice(),
-            6,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn native_add_change_delete_use_durable_acks_and_fresh_root_reads() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        assert_eq!(root.len(), 64);
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let now = clock();
-        assert_eq!(
-            call(
-                8,
-                [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[]]
-            )
-            .code,
-            OK
-        );
-        let mut corrupt_counter = added.counter.clone();
-        corrupt_counter[20] ^= 1;
-        assert_eq!(
-            call(
-                8,
-                [
-                    &root,
-                    &added.doc,
-                    &corrupt_counter,
-                    &[],
-                    &[],
-                    &now,
-                    &[],
-                    &[]
-                ]
-            )
-            .code,
-            OK
-        );
-        let mut intent = [23; 33];
-        intent[0] = 1;
-        let session = call(15, [&[]; 8]).extra;
-        let (authorized, grant) = reauthorize(
-            &root,
-            &added.doc,
-            &added.counter,
-            b"012345",
-            &intent,
-            &session,
-        );
-        assert_eq!(grant.code, OK);
-        added.counter = authorized.counter;
-        let read = call(
-            5,
-            [&root, &added.doc, &[], &[], &intent, &[], &[], &grant.token],
-        );
-        assert_eq!(read.code, OK);
-        assert!(read.extra.as_slice() == material().as_slice());
-        let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
-        assert_eq!(auth.code, OK);
-        let (changed, done) = round(
-            &root,
-            &old.doc,
-            &old.counter,
-            b"123456",
-            &[],
-            4,
-            &auth.token,
-        );
-        assert_eq!(done.code, OK);
-        let (wrong, refused) = round(
-            &root,
-            &changed.doc,
-            &changed.counter,
-            b"012345",
-            &[],
-            5,
-            &[],
-        );
-        assert_eq!(refused.code, MISMATCH);
-        assert_eq!(wrong.doc, changed.doc);
-        let (removed, done) = round(&root, &wrong.doc, &wrong.counter, b"123456", &[], 5, &[]);
-        assert_eq!(done.code, OK);
-        let doc = VaultDocument::open(
-            &RootRecord::from_protected_record(&root).unwrap(),
-            &removed.doc,
-        )
-        .unwrap();
-        assert_eq!(doc.occupied(), 0);
-        assert!(selection::begin_action().is_err());
-        call(6, [&[]; 8]);
-    }
-    fn staged_action(
-        root: &[u8],
-        doc: &[u8],
-        counter: &[u8],
-        pin: &[u8],
-        kind: u8,
-        auth: &[u8],
-    ) -> Reply {
-        let now = clock();
-        let reserved = call(2, [root, doc, counter, &[], &[], &now, auth, &[kind]]);
-        assert_eq!(reserved.code, OK);
-        let prepared = call(
-            3,
-            [
-                root,
-                doc,
-                &reserved.counter,
-                pin,
-                &[],
-                &now,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        prepared
-    }
-
-    #[test]
-    fn draining_removal_cancel_or_wrong_command_cleans_exact_transition() {
-        let _serial = crate::global_c_abi_test_guard();
-        for command in [10, 3, 4] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            let document = VaultDocument::open(
-                &RootRecord::from_protected_record(&root).unwrap(),
-                &added.doc,
-            )
-            .unwrap();
-            let read = selection::read_selected(&document).unwrap();
-            let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
-            let pending = call(
-                4,
-                [
-                    &[],
-                    &staged.doc,
-                    &staged.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[],
-                ],
-            );
-            assert_eq!(pending.code, PENDING);
-            let stopped = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-            if command == 4 {
-                assert_eq!(
-                    stopped.code, STORAGE,
-                    "bad readback of a possible committed removal must fail closed"
-                );
-            } else {
-                assert_eq!(stopped.code, PENDING);
-            }
-            drop(read);
-            let cleaned = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-            assert_eq!(cleaned.code, OK);
-            assert!(
-                selection::begin_setup().is_ok(),
-                "discarded removal must not leave transition set"
-            );
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let document = VaultDocument::open(
-            &RootRecord::from_protected_record(&root).unwrap(),
-            &added.doc,
-        )
-        .unwrap();
-        let read = selection::read_selected(&document).unwrap();
-        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
-        assert_eq!(
-            call(
-                4,
-                [
-                    &[],
-                    &staged.doc,
-                    &staged.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[]
-                ]
-            )
-            .code,
-            PENDING
-        );
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
-            PENDING
-        );
-        assert!(matches!(
-            gate().unwrap().entry,
-            Some((_, Entry::Cancelling(_)))
-        ));
-        assert_eq!(
-            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            OK
-        );
-        assert!(matches!(
-            gate().unwrap().entry,
-            Some((_, Entry::Cancelling(_)))
-        ));
-        drop(read);
-        // The original cancel callback can be gone; ordinary admission polls its exact ticket.
-        assert_eq!(
-            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
-            OK
-        );
-        assert!(gate().unwrap().entry.is_none());
-        assert!(selection::begin_setup().is_ok());
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn capacity_command_returns_only_a_full_boolean() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let mut document = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let mut counter = Vec::new();
-        for (index, passcode) in [b"100000", b"200000", b"300000", b"400000", b"500000"]
-            .into_iter()
-            .enumerate()
-        {
-            if index != 0 {
-                admit_next_addition();
-            }
-            let (prepared, done) = round(
-                &root,
-                &document,
-                &counter,
-                passcode,
-                material().as_slice(),
-                6,
-                &[],
-            );
-            assert_eq!(done.code, OK);
-            document = prepared.doc;
-            counter = prepared.counter;
-            let hint = call(16, [&[], &document, &[], &[], &[], &[], &[], &[]]);
-            assert_eq!(hint.code, OK);
-            assert_eq!(hint.extra.as_slice(), &[u8::from(index == 4)]);
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn exact_unchanged_document_abort_preserves_selection_without_refunding_counter() {
-        let _serial = crate::global_c_abi_test_guard();
-        for removal in [false, true] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            let staged = if removal {
-                staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
-            } else {
-                call(
-                    12,
-                    [
-                        &root,
-                        &added.doc,
-                        &added.counter,
-                        &[],
-                        b"Public fixture",
-                        &clock(),
-                        &call(15, [&[]; 8]).extra,
-                        &[2],
-                    ],
-                )
-            };
-            assert_eq!(staged.code, PENDING);
-            let mut settled_counter = staged.counter.clone();
-            // Native provides this only while its writer owns exact unchanged disk readback.
-            let closed = call(
-                10,
-                [&[], &added.doc, &[], &[], &[], &[], &staged.token, &[]],
-            );
-            assert_eq!(closed.code, OK);
-            assert!(selection::begin_action().is_ok());
-            assert_selected_payload_readable(&root, &added.doc, &mut settled_counter);
-            assert_eq!(call(13, [&[]; 8]).code, OK);
-            let (removed, done) =
-                round(&root, &added.doc, &settled_counter, b"012345", &[], 5, &[]);
-            assert_eq!(done.code, OK);
-            assert_eq!(
-                call(7, [&[], &removed.doc, &[], &[], &[], &[], &[], &[]])
-                    .extra
-                    .as_slice(),
-                &[0]
-            );
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn mismatched_unwritten_abort_proof_locks_and_reports_storage() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
-        let closed = call(
-            10,
-            [&[], &staged.doc, &[], &[], &[], &[], &staged.token, &[]],
-        );
-        assert_eq!(closed.code, STORAGE);
-        assert!(selection::begin_action().is_err());
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn pre_ack_mutation_cancel_and_wrong_stage_lock_the_old_selection() {
-        let _serial = crate::global_c_abi_test_guard();
-        for command in [10, 3] {
-            for removal in [false, true] {
-                call(6, [&[]; 8]);
-                let root = call(0, [&[]; 8]).extra;
-                let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-                let (added, done) =
-                    round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-                assert_eq!(done.code, OK);
-                let staged = if removal {
-                    staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
-                } else {
-                    call(
-                        12,
-                        [
-                            &root,
-                            &added.doc,
-                            &added.counter,
-                            &[],
-                            b"Public fixture",
-                            &clock(),
-                            &call(15, [&[]; 8]).extra,
-                            &[2],
-                        ],
-                    )
-                };
-                assert_eq!(staged.code, PENDING);
-                assert!(staged.doc != added.doc);
-                // Native may already have published these bytes before cancel reaches Rust.
-                let failed = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-                assert_eq!(
-                    failed.code, STORAGE,
-                    "post-write status cannot be harmless cancellation"
-                );
-                assert!(
-                    selection::begin_action().is_err(),
-                    "a former selected key must be invalidated"
-                );
-                assert!(call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code != OK);
-            }
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn late_changed_publication_failure_locks_old_selected_key() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let staged = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &added.counter,
-                &[],
-                b"Public fixture",
-                &clock(),
-                &call(15, [&[]; 8]).extra,
-                &[2],
-            ],
-        );
-        assert_eq!(staged.code, PENDING);
-        // Simulate a post-write owner revocation without the caller's later full Lock.
-        selection::revoke_action_epoch_for_test();
-        let failed = call(
-            4,
-            [
-                &[],
-                &staged.doc,
-                &staged.counter,
-                &[],
-                &[],
-                &[],
-                &staged.token,
-                &[],
-            ],
-        );
-        assert_eq!(failed.code, STALE);
-        assert!(
-            selection::begin_action().is_err(),
-            "old key must not survive a committed publication failure"
-        );
-        assert!(call(13, [&[]; 8]).code != OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn wrong_new_pin_authorization_token_does_not_consume_the_real_one() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
-        let now = clock();
-        let wrong = call(
-            2,
-            [
-                &root,
-                &old.doc,
-                &old.counter,
-                &[],
-                &[],
-                &now,
-                &[9; 32],
-                &[4],
-            ],
-        );
-        assert_eq!(wrong.code, STALE);
-        let (_, done) = round(
-            &root,
-            &old.doc,
-            &old.counter,
-            b"123456",
-            &[],
-            4,
-            &auth.token,
-        );
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn duplicate_change_retry_preserves_the_original_authorization_deadline() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        admit_next_addition();
-        let (second, done) = round(
-            &root,
-            &first.doc,
-            &first.counter,
-            b"123456",
-            material().as_slice(),
-            6,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        let (authorized, authorization) =
-            round(&root, &second.doc, &second.counter, b"123456", &[], 3, &[]);
-        assert_eq!(authorization.code, OK);
-        let original_deadline = gate().unwrap().change.as_ref().unwrap().1.deadline;
-
-        let (unchanged, duplicate) = round(
-            &root,
-            &authorized.doc,
-            &authorized.counter,
-            b"012345",
-            &[],
-            4,
-            &authorization.token,
-        );
-        assert_eq!(duplicate.code, DUPLICATE);
-        assert_eq!(unchanged.doc, authorized.doc);
-        assert_eq!(
-            gate().unwrap().change.as_ref().unwrap().1.deadline,
-            original_deadline
-        );
-
-        let now = clock();
-        let reserved = call(
-            2,
-            [
-                &root,
-                &unchanged.doc,
-                &unchanged.counter,
-                &[],
-                &[],
-                &now,
-                &duplicate.token,
-                &[4],
-            ],
-        );
-        assert_eq!(reserved.code, OK);
-        let active_gate = gate().unwrap();
-        assert_eq!(active_gate.entry_deadline, Some(original_deadline));
-        assert!(matches!(
-            active_gate.entry.as_ref(),
-            Some((_, Entry::Reserved(Reserved {
-                operation: Operation::Change(Authorization { deadline, .. }),
-                ..
-            }))) if *deadline == original_deadline
-        ));
-        drop(active_gate);
-        expire_pending(original_deadline).unwrap();
-        assert!(gate().unwrap().entry.is_none());
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn expired_authorizations_do_not_block_a_fresh_reservation() {
-        let _serial = crate::global_c_abi_test_guard();
-        for kind in [3, 6] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            if kind == 6 {
-                admit_next_addition();
-            }
-            let (prepared, _) = if kind == 6 {
-                // Authorize only; do not stage the material or consume an original draft.
-                let staged = staged_action(&root, &added.doc, &added.counter, b"123456", 6, &[]);
-                let auth = call(
-                    4,
-                    [
-                        &[],
-                        &staged.doc,
-                        &staged.counter,
-                        &[],
-                        &[],
-                        &[],
-                        &staged.token,
-                        &[],
-                    ],
-                );
-                assert_eq!(auth.code, OK);
-                (staged, auth)
-            } else {
-                round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[])
-            };
-            {
-                let mut gate = gate().unwrap();
-                if let Some((_, auth)) = gate.change.as_mut() {
-                    auth.deadline = Instant::now();
-                }
-                if let Some((_, auth)) = gate.addition.as_mut() {
-                    auth.deadline = Some(Instant::now());
-                }
-            }
-            let now = clock();
-            let next = call(
-                2,
-                [
-                    &root,
-                    &prepared.doc,
-                    &prepared.counter,
-                    &[],
-                    &[],
-                    &now,
-                    &[],
-                    &[kind],
-                ],
-            );
-            if kind == 6 {
-                assert_eq!(
-                    next.code, STALE,
-                    "an expired native add cannot recreate setup authority"
-                );
-                let (opened, unlocked) = round(
-                    &root,
-                    &prepared.doc,
-                    &prepared.counter,
-                    b"012345",
-                    &[],
-                    1,
-                    &[],
-                );
-                assert_eq!(unlocked.code, OK, "expiry must not hold the admission gate");
-                admit_next_addition();
-                let renewed = call(
-                    2,
-                    [
-                        &root,
-                        &opened.doc,
-                        &opened.counter,
-                        &[],
-                        &[],
-                        &now,
-                        &[],
-                        &[6],
-                    ],
-                );
-                assert_eq!(renewed.code, OK);
-            } else {
-                assert_eq!(
-                    next.code, OK,
-                    "expired authorization must not hold admission"
-                );
-            }
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn presentation_input_errors_use_invalid_outcome_without_locking_wallet() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let bad = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &added.counter,
-                &[],
-                b"name\t",
-                &clock(),
-                &call(15, [&[]; 8]).extra,
-                &[2],
-            ],
-        );
-        assert_eq!(bad.code, INVALID);
-        assert_selected_payload_readable(&root, &added.doc, &mut added.counter.clone());
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn native_lock_and_inexact_readback_never_publish_wallet_material() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let prepared = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
-        assert!(
-            matches!(
-                gate().unwrap().entry.as_ref(),
-                Some((
-                    _,
-                    Entry::Prepared(Prepared {
-                        publication: Publication::Open(..),
-                        ..
-                    })
-                ))
-            ),
-            "the ABI reached a real opened entropy owner, not a duplicate check"
-        );
-        let wrong = call(
-            4,
-            [&[], &prepared.doc, &[], &[], &[], &[], &prepared.token, &[]],
-        );
-        assert_eq!(wrong.code, STORAGE);
-        assert!(selection::begin_action().is_err());
-        let prepared = staged_action(&root, &added.doc, &prepared.counter, b"012345", 1, &[]);
-        assert!(matches!(
-            gate().unwrap().entry.as_ref(),
-            Some((
-                _,
-                Entry::Prepared(Prepared {
-                    publication: Publication::Open(..),
-                    ..
-                })
-            ))
-        ));
-        call(6, [&[]; 8]);
-        let stale = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        assert_eq!(stale.code, STALE);
-        assert!(selection::begin_action().is_err());
-    }
-
-    #[test]
-    fn cross_wallet_pin_cannot_remove_selected_or_become_its_new_pin() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        admit_next_addition();
-        let (second, done) = round(
-            &root,
-            &first.doc,
-            &first.counter,
-            b"123456",
-            material().as_slice(),
-            6,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        let second_binding = call(13, [&[]; 8]).extra;
-        call(6, [&[]; 8]);
-        let (opened, done) = round(&root, &second.doc, &second.counter, b"012345", &[], 1, &[]);
-        assert_eq!(done.code, OK);
-        let first_binding = call(13, [&[]; 8]).extra;
-        assert!(first_binding.as_slice() != second_binding.as_slice());
-        let now = clock();
-        for kind in [3, 5] {
-            assert_eq!(
-                call(
-                    2,
-                    [
-                        &root,
-                        &first.doc,
-                        &opened.counter,
-                        &[],
-                        &[],
-                        &now,
-                        &[],
-                        &[kind]
-                    ]
-                )
-                .code,
-                STALE,
-                "an old document cannot authorize a current selected slot"
-            );
-        }
-        assert_eq!(
-            call(5, [&root, &first.doc, &[], &[], &[], &[], &[], &[]]).code,
-            STALE
-        );
-        assert_eq!(
-            call(
-                12,
-                [
-                    &root,
-                    &first.doc,
-                    &opened.counter,
-                    &[],
-                    b"Public fixture",
-                    &clock(),
-                    &[],
-                    &[2]
-                ]
-            )
-            .code,
-            STALE
-        );
-
-        let now = clock();
-        assert_eq!(
-            call(
-                2,
-                [
-                    &root,
-                    &opened.doc,
-                    &opened.counter,
-                    &[],
-                    &[],
-                    &now,
-                    &[],
-                    &[1]
-                ]
-            )
-            .code,
-            STALE,
-            "two wallets must not be selected simultaneously"
-        );
-        let (wrong, denied) = round(&root, &opened.doc, &opened.counter, b"123456", &[], 5, &[]);
-        assert_eq!(denied.code, MISMATCH);
-        assert!(wrong.doc == opened.doc);
-        assert!(call(13, [&[]; 8]).extra.as_slice() == first_binding.as_slice());
-        let (old, auth) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 3, &[]);
-        let (duplicate, retry) = round(
-            &root,
-            &old.doc,
-            &old.counter,
-            b"123456",
-            &[],
-            4,
-            &auth.token,
-        );
-        assert_eq!(retry.code, DUPLICATE);
-        assert!(duplicate.doc == old.doc);
-        let (_, done) = round(
-            &root,
-            &duplicate.doc,
-            &duplicate.counter,
-            b"234567",
-            &[],
-            4,
-            &retry.token,
-        );
-        assert_eq!(done.code, OK);
-        assert!(call(13, [&[]; 8]).extra.as_slice() == first_binding.as_slice());
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn full_capacity_is_terminal_for_the_unused_native_draft() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let mut doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let mut counter = Vec::new();
-        for (index, pin) in [b"012345", b"123456", b"234567", b"345678", b"456789"]
-            .into_iter()
-            .enumerate()
-        {
-            if index != 0 {
-                admit_next_addition();
-            }
-            let (added, done) = round(&root, &doc, &counter, pin, material().as_slice(), 6, &[]);
-            assert_eq!(done.code, OK);
-            doc = added.doc;
-            counter = added.counter;
-        }
-        admit_next_addition();
-        let mut words = [0; 48];
-        words[47] = 102;
-        // SAFETY: Public BIP39 fixture indices, exactly 48 immutable bytes.
-        let draft = unsafe { crate::vault_custody_restore(words.as_ptr(), words.len()) };
-        assert_eq!(draft.status, VaultNativeStatus::Ok);
-        assert!(crate::vault_api::has_draft(Instant::now()));
-        let (_, full) = round(&root, &doc, &counter, b"567890", &[], 6, &[]);
-        assert_eq!(full.code, FULL);
-        assert!(
-            !crate::vault_api::has_draft(Instant::now()),
-            "full capacity must discard only the unused setup draft"
-        );
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn staged_unlock_entropy_expires_before_the_next_abi_call() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
-        assert!(gate().unwrap().entry.is_some());
-        gate().unwrap().entry_deadline = Some(Instant::now());
-        assert_eq!(
-            call(
-                4,
-                [
-                    &[],
-                    &staged.doc,
-                    &staged.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[]
-                ]
-            )
-            .code,
-            STALE
-        );
-        assert!(gate().unwrap().entry.is_none());
-        assert!(selection::begin_action().is_err());
-        let (_, opened) = round(&root, &staged.doc, &staged.counter, b"012345", &[], 1, &[]);
-        assert_eq!(opened.code, OK);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn duplicate_check_preserves_the_real_native_restore_draft() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        admit_next_addition();
-        let mut words = [0u8; 48];
-        words[47] = 102;
-        let draft = unsafe { crate::vault_api::vault_custody_restore(words.as_ptr(), words.len()) };
-        assert_eq!(draft.status, VaultNativeStatus::Ok);
-        assert!(crate::vault_api::has_draft(Instant::now()));
-        let (refused, duplicate) = round(&root, &added.doc, &added.counter, b"012345", &[], 6, &[]);
-        assert_eq!(duplicate.code, DUPLICATE);
-        assert!(crate::vault_api::has_draft(Instant::now()));
-        let clock = clock();
-        let reserve = call(
-            2,
-            [
-                &root,
-                &refused.doc,
-                &refused.counter,
-                &[],
-                &[],
-                &clock,
-                &call(15, [&[]; 8]).extra,
-                &[6],
-            ],
-        );
-        let prepared = call(
-            3,
-            [
-                &root,
-                &refused.doc,
-                &reserve.counter,
-                b"123456",
-                &[],
-                &clock,
-                &reserve.token,
-                &[],
-            ],
-        );
-        let checked = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        assert_eq!(checked.code, OK);
-        assert!(crate::vault_api::has_draft(Instant::now()));
-        let completed = crate::vault_api::vault_custody_complete_restore(draft.lease);
-        assert_eq!(completed.status, VaultNativeStatus::Ok);
-        let material = completed.response;
-        // No secret buffer or error Debug is printed by this assertion.
-        let bytes = unsafe { std::slice::from_raw_parts(material.data, material.len) };
-        let staged = call(
-            9,
-            [
-                &root,
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                bytes,
-                &[],
-                &checked.token,
-                b"\x022026-11\x00\x00\x00\x00\x00",
-            ],
-        );
-        unsafe {
-            vault_mobile_free(material);
-        }
-        assert_eq!(staged.code, PENDING);
-        let done = call(
-            4,
-            [
-                &[],
-                &staged.doc,
-                &staged.counter,
-                &[],
-                &[],
-                &[],
-                &staged.token,
-                &[],
-            ],
-        );
-        assert_eq!(done.code, OK);
-        let shown = call(11, [&[]; 8]);
-        assert_eq!(shown.code, OK);
-        assert_eq!(&shown.extra[132..141], b"\x02\x012026-11");
-        assert!(!crate::vault_api::has_draft(Instant::now()));
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn presentation_write_recovers_missing_attempts_with_maximum_delay() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let session = call(15, [&[]; 8]).extra;
-        let prepared = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &[],
-                &[],
-                b"Public",
-                &clock(),
-                &session,
-                &[2],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        assert_eq!(prepared.counter.len(), 128);
-        let done = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let probe = call(
-            2,
-            [
-                &root,
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &clock(),
-                &[],
-                &[1],
-            ],
-        );
-        assert_eq!(probe.code, DELAYED);
-        assert_eq!(probe.wait, vault_store::multi_wallet::FAILURE_DECAY_MS);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn addition_continuation_recovers_only_an_absent_auxiliary_checkpoint() {
-        let _serial = crate::global_c_abi_test_guard();
-        for absent in [true, false] {
-            call(6, [&[]; 8]);
-            let root = call(0, [&[]; 8]).extra;
-            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-            let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
-            let authorized = call(
-                4,
-                [
-                    &[],
-                    &prepared.doc,
-                    &prepared.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &prepared.token,
-                    &[],
-                ],
-            );
-            assert_eq!(authorized.code, OK);
-            let other = [9; 128];
-            let supplied: &[u8] = if absent { &[] } else { &other };
-            let staged = call(
-                9,
-                [
-                    &root,
-                    &prepared.doc,
-                    supplied,
-                    &[],
-                    material().as_slice(),
-                    &[],
-                    &authorized.token,
-                    &[],
-                ],
-            );
-            if absent {
-                assert_eq!(staged.code, PENDING);
-                assert_eq!(staged.counter, prepared.counter);
-                let done = call(
-                    4,
-                    [
-                        &[],
-                        &staged.doc,
-                        &staged.counter,
-                        &[],
-                        &[],
-                        &[],
-                        &staged.token,
-                        &[],
-                    ],
-                );
-                assert_eq!(done.code, OK);
-                assert_eq!(call(11, [&[]; 8]).code, OK);
-            } else {
-                assert_eq!(staged.code, STALE);
-            }
-        }
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn stale_editor_session_cannot_mutate_even_the_same_reopened_slot() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let old = call(15, [&[]; 8]).extra;
-        assert_eq!(old.len(), 8);
-        assert_eq!(&call(11, [&[]; 8]).extra[146..], old.as_slice());
-        call(6, [&[]; 8]);
-        let (_, done) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
-        assert_eq!(done.code, OK);
-        assert_ne!(call(15, [&[]; 8]).extra, old);
-        let stale = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &added.counter,
-                &[],
-                b"Old",
-                &clock(),
-                &old,
-                &[1],
-            ],
-        );
-        assert_eq!(stale.code, STALE);
-        assert_eq!(call(11, [&[]; 8]).extra[0], 0);
-        call(6, [&[]; 8]);
-    }
-
-    #[test]
-    fn exact_cancellation_and_presentation_ack_preserve_the_selected_wallet() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        let binding = call(13, [&[]; 8]).extra;
-        let (_, old) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
-        assert_eq!(old.code, OK);
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &old.token, &[]]).code,
-            OK
-        );
-        assert_selected_payload_readable(&root, &added.doc, &mut added.counter);
-        assert_eq!(call(13, [&[]; 8]).code, OK);
-        let original_presentation = call(11, [&[]; 8]).extra;
-        let staged = call(
-            12,
-            [
-                &root,
-                &added.doc,
-                &[],
-                &[],
-                b"Public fixture",
-                &clock(),
-                &call(15, [&[]; 8]).extra,
-                &[3],
-            ],
-        );
-        assert_eq!(staged.code, PENDING);
-        let before = call(11, [&[]; 8]);
-        assert_eq!(&before.extra[..131], &original_presentation[..131]);
-        let done = call(
-            4,
-            [
-                &[],
-                &staged.doc,
-                &staged.counter,
-                &[],
-                &[],
-                &[],
-                &staged.token,
-                &[],
-            ],
-        );
-        assert_eq!(done.code, OK);
-        let shown = call(11, [&[]; 8]);
-        assert_eq!(&shown.extra[2..16], b"Public fixture");
-        assert_eq!(shown.extra[130], 3);
-        assert!(binding.as_slice() == call(13, [&[]; 8]).extra.as_slice());
-        call(6, [&[]; 8]);
-        assert_eq!(call(11, [&[]; 8]).code, STALE);
-        let (opened, unlocked) = round(&root, &staged.doc, &added.counter, b"012345", &[], 1, &[]);
-        assert_eq!(unlocked.code, OK);
-        added.counter = opened.counter;
-        admit_next_addition();
-        let clock = clock();
-        let reserve = call(
-            2,
-            [
-                &root,
-                &staged.doc,
-                &added.counter,
-                &[],
-                &[],
-                &clock,
-                &[],
-                &[6],
-            ],
-        );
-        assert_eq!(reserve.code, OK);
-        let foreign = [1u8; 32];
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &foreign, &[]]).code,
-            OK
-        );
-        assert_eq!(
-            call(
-                2,
-                [
-                    &root,
-                    &staged.doc,
-                    &added.counter,
-                    &[],
-                    &[],
-                    &clock,
-                    &[],
-                    &[6]
-                ]
-            )
-            .code,
-            PENDING
-        );
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &reserve.token, &[]]).code,
-            OK
-        );
-        let next = call(
-            2,
-            [
-                &root,
-                &staged.doc,
-                &reserve.counter,
-                &[],
-                &[],
-                &clock,
-                &[],
-                &[6],
-            ],
-        );
-        assert_eq!(next.code, STALE, "exact cancel consumes this add entry");
-        let (_, unlocked) = round(&root, &staged.doc, &reserve.counter, b"012345", &[], 1, &[]);
-        assert_eq!(
-            unlocked.code, OK,
-            "cancel must release admission for a fresh unlock"
-        );
-        call(6, [&[]; 8]);
-    }
-    #[test]
-    fn failed_or_cancelled_unlock_can_retry_without_another_global_lock() {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        let root = call(0, [&[]; 8]).extra;
-        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-        let (wrong, refused) = round(&root, &added.doc, &added.counter, b"999999", &[], 1, &[]);
-        assert_eq!(refused.code, MISMATCH);
-        let (opened, done) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 1, &[]);
-        assert_eq!(done.code, OK);
-        // Keep one real, already-revoked worker alive through a replacement's ACK.
-        let document = VaultDocument::open(
-            &RootRecord::from_protected_record(&root).unwrap(),
-            &opened.doc,
-        )
-        .unwrap();
-        let read = selection::read_selected(&document).unwrap();
-        assert_eq!(call(6, [&[]; 8]).code, PENDING);
-        let now = clock();
-        let reserved = call(
-            2,
-            [
-                &root,
-                &opened.doc,
-                &opened.counter,
-                &[],
-                &[],
-                &now,
-                &[],
-                &[1],
-            ],
-        );
-        assert_eq!(reserved.code, OK);
-        let prepared = call(
-            3,
-            [
-                &root,
-                &opened.doc,
-                &reserved.counter,
-                b"012345",
-                &[],
-                &now,
-                &reserved.token,
-                &[],
-            ],
-        );
-        assert_eq!(prepared.code, PENDING);
-        let pending = call(
-            4,
-            [
-                &[],
-                &prepared.doc,
-                &prepared.counter,
-                &[],
-                &[],
-                &[],
-                &prepared.token,
-                &[],
-            ],
-        );
-        assert_eq!(pending.code, PENDING);
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
-            PENDING
-        );
-        drop(read);
-        assert_eq!(
-            call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
-            OK
-        );
-        let (_, done) = round(
-            &root,
-            &prepared.doc,
-            &prepared.counter,
-            b"012345",
-            &[],
-            1,
-            &[],
-        );
-        assert_eq!(done.code, OK);
-        call(6, [&[]; 8]);
-    }
-}
+mod tests;

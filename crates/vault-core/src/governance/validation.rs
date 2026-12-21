@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use vault_protocol::{AccountCommitment, RequestDigest, RequestId, ReviewHash, SigningRequest};
 use zcash_protocol::{
-    consensus::{BlockHeight, BranchId},
+    consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters as _},
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
 };
 use zeroize::Zeroizing;
@@ -30,7 +30,9 @@ use crate::{
     transaction_effect_hash,
 };
 
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
+// Both TX1 effects versions fix this signature domain because vote-chain verifiers
+// reconstruct the V6 sighash from effects without a snapshot branch ID.
+const TX1_BRANCH: BranchId = BranchId::Nu6_3;
 static SIGNATURES: [SignatureLocation; 1] = [SignatureLocation {
     pool: ReviewPool::Ironwood,
     action_index: 0,
@@ -48,7 +50,7 @@ pub enum GovernanceValidationError {
     Structure,
     #[error("unsupported governance action shape")]
     Shape,
-    #[error("governance snapshot branch does not match")]
+    #[error("governance snapshot or TX1 profile does not match")]
     Snapshot,
     #[error("invalid governance witness context")]
     Context,
@@ -85,6 +87,7 @@ pub struct GovernanceReview {
 /// Frozen voting facts. Construction is complete verification, never a marker
 /// or a caller-supplied summary. There is deliberately no sign/authorize method.
 pub struct ValidatedVotingDelegation {
+    resolved: Option<Box<Pczt>>,
     request: SigningRequest,
     review: GovernanceReview,
     review_hash: ReviewHash,
@@ -97,6 +100,13 @@ pub struct ValidatedVotingDelegation {
 }
 
 impl ValidatedVotingDelegation {
+    pub fn take_revalidated_transaction(&mut self) -> Result<Pczt, GovernanceValidationError> {
+        self.resolved
+            .take()
+            .map(|tx| *tx)
+            .ok_or(GovernanceValidationError::Review)
+    }
+
     pub fn pczt(&self) -> &[u8] {
         self.request.pczt()
     }
@@ -106,7 +116,7 @@ impl ValidatedVotingDelegation {
         self,
         context: &SigningAccountContext,
     ) -> Result<Self, GovernanceValidationError> {
-        let fresh = validate_delegation(context, self.policy, &self.request)?;
+        let fresh = validate_inner(context, self.policy, &self.request, true)?;
         if fresh.review != self.review
             || fresh.review_hash != self.review_hash
             || fresh.bindings != self.bindings
@@ -170,14 +180,24 @@ impl ValidatedVotingDelegation {
         let pczt =
             Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
         let mut signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+        if signer.shielded_sighash() != *self.shielded_sighash() {
+            return Err(GovernanceValidationError::Verification);
+        }
         signer
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
                 0,
-                response.signatures[0].signature,
+                response.signatures[0]
+                    .compact()
+                    .map_err(|_| GovernanceValidationError::Request)?,
             ))
             .map_err(|_| GovernanceValidationError::Verification)?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate_sighash_for_test(&mut self) {
+        self.review.shielded_sighash[0] ^= 1;
     }
 
     #[cfg(test)]
@@ -203,11 +223,20 @@ pub fn validate_delegation(
     policy: SpendPolicy,
     request: &SigningRequest,
 ) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
+    validate_inner(context, policy, request, false)
+}
+
+fn validate_inner(
+    context: &SigningAccountContext,
+    policy: SpendPolicy,
+    request: &SigningRequest,
+    retain_resolved: bool,
+) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
     policy
         .validate()
         .map_err(|_| GovernanceValidationError::Resource)?;
     let export = context.account_export();
-    if export.account_index != 0
+    if export.account_index != context.account_context().account_index().value()
         || request.network != policy.network
         || request.network != export.network
         || request.account_commitment != export.account_commitment
@@ -247,12 +276,11 @@ pub fn validate_delegation(
     let context_bytes = value.len();
     let global = pczt.global();
     let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
-    let branch = BranchId::for_height(
-        &network_params(policy.network),
+    let branch = TX1_BRANCH;
+    if !network_params(policy.network).is_nu_active(
+        NetworkUpgrade::Nu6_3,
         BlockHeight::from_u32(witness.snapshot_height),
-    );
-    if crate::SupportedConsensusBranch::try_from(u32::from(branch)).ok()
-        != Some(policy.consensus_branch)
+    ) || BranchId::from(policy.consensus_branch) != branch
         || *global.consensus_branch_id() != u32::from(branch)
     {
         return Err(GovernanceValidationError::Snapshot);
@@ -290,6 +318,9 @@ pub fn validate_delegation(
         return Err(GovernanceValidationError::Witness);
     }
     let fvk = &context.account_context().orchard_fvk;
+    if fvk.scope_for_address(&recipient).is_some() {
+        return Err(GovernanceValidationError::Witness);
+    }
     let bindings = witness
         .derive_bindings(fvk, &hotkey_receiver)
         .map_err(|_| GovernanceValidationError::Witness)?;
@@ -300,11 +331,10 @@ pub fn validate_delegation(
             return Err(GovernanceValidationError::Witness);
         }
     }
-    if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
-        let mut expected = Zeroizing::new([0; 512]);
-        {
-            let mut destination = &mut expected[..];
-            write!(
+    let mut expected = Zeroizing::new([0; 512]);
+    {
+        let mut destination = &mut expected[..];
+        write!(
                 &mut destination,
                 "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
                 witness.round_name,
@@ -312,7 +342,9 @@ pub fn validate_delegation(
                 bindings.raw_value_zat % 100_000_000
             )
             .map_err(|_| GovernanceValidationError::Witness)?;
-        }
+    }
+    let encrypted = matches!(output.enc_ciphertext(), EncCiphertext::Encrypted(_));
+    if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
         let actual = Zeroizing::new(memo.to_memo());
         if *actual != *expected {
             return Err(GovernanceValidationError::Witness);
@@ -337,8 +369,6 @@ pub fn validate_delegation(
                 || spend.spend_auth_sig().is_some()
                 || *spend.note_version() != NoteVersion::V3
                 || *output.note_version() != NoteVersion::V3
-                || spend.value().map(|v| v.inner()) != Some(1)
-                || output.value().map(|v| v.inner()) != Some(0)
                 || spend.recipient().map(|r| r.to_raw_address_bytes())
                     != Some(fvk.address_at(0u32, Scope::External).to_raw_address_bytes())
                 || spend.rho().map(|r| r.to_bytes()) != Some(bindings.rho)
@@ -360,7 +390,15 @@ pub fn validate_delegation(
                 return Err(custom("governance derivation"));
             }
             let (magnitude, sign) = bundle.value_sum().magnitude_sign();
-            if magnitude != 1 || matches!(sign, Sign::Negative) {
+            let input = spend
+                .value()
+                .ok_or_else(|| custom("missing TX1 input value"))?;
+            let output_value = output
+                .value()
+                .ok_or_else(|| custom("missing TX1 output value"))?;
+            if super::tx1_balance(input.inner(), output_value.inner()) != Some(magnitude)
+                || matches!(sign, Sign::Negative)
+            {
                 return Err(custom("governance balance"));
             }
             action
@@ -369,9 +407,23 @@ pub fn validate_delegation(
             output
                 .verify_note_commitment(spend)
                 .map_err(|_| custom("governance output commitment"))?;
+            if encrypted {
+                let memo = crate::spend::recover_output_memo(action)
+                    .map_err(custom)?
+                    .ok_or_else(|| custom("unrecoverable governance memo"))?;
+                if *memo != *expected {
+                    return Err(custom("governance memo"));
+                }
+            }
             spend
                 .verify_nullifier(Some(fvk))
                 .map_err(|_| custom("governance nullifier"))?;
+            if spend
+                .alpha()
+                .is_some_and(|alpha| alpha.to_bytes() == [0; 32])
+            {
+                return Err(custom("zero spend randomizer"));
+            }
             spend
                 .verify_rk(Some(fvk))
                 .map_err(|_| custom("governance randomized key"))?;
@@ -379,9 +431,7 @@ pub fn validate_delegation(
                 spend
                     .recipient()
                     .ok_or_else(|| custom("governance input recipient"))?,
-                spend
-                    .value()
-                    .ok_or_else(|| custom("governance input value"))?,
+                input,
                 spend.rho().ok_or_else(|| custom("governance input rho"))?,
                 spend
                     .rseed()
@@ -400,6 +450,7 @@ pub fn validate_delegation(
     let shielded_sighash = Signer::new(pczt.clone())
         .map_err(|_| GovernanceValidationError::Verification)?
         .shielded_sighash();
+    let resolved = retain_resolved.then(|| Box::new(pczt.clone()));
     let effect_hash =
         transaction_effect_hash(pczt).map_err(|_| GovernanceValidationError::Verification)?;
     let review = GovernanceReview {
@@ -422,12 +473,13 @@ pub fn validate_delegation(
     };
     let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
     let mut hash = Sha256::new();
-    hash.update(REVIEW_DOMAIN);
+    hash.update(vault_protocol::hash_domains::VOTING_REVIEW);
     hash.update(encoded.as_slice());
     let review_hash = ReviewHash::new(hash.finalize().into());
     let (synthetic_commitment, synthetic_nullifier) =
         synthetic_fact.ok_or(GovernanceValidationError::Verification)?;
     Ok(ValidatedVotingDelegation {
+        resolved,
         request: request.clone(),
         review,
         review_hash,

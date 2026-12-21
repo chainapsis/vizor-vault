@@ -32,7 +32,7 @@ internal class E2EIntakeBudgetInput private constructor(
             check(manifest.getString("schema") == "seal.intake-budget-fixtures.v1")
             check(manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("requestSha256") == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500")
+            check(manifest.getString("requestSha256") == "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee")
             val cases = manifest.getJSONArray("failureCases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == failureIds)
             val expected = if (recovery) manifest.getJSONObject("recovery") else
@@ -45,26 +45,26 @@ internal class E2EIntakeBudgetInput private constructor(
             check(carrier.getString("schema") == "seal.intake-budget-carrier.v1")
             check(carrier.getBoolean("syntheticOnly") && carrier.getString("id") == name)
             val seeds = carrier.getJSONArray("fragments")
-            check(seeds.length() in 1..257)
+            check(seeds.length() in 1..(ResponseLimits.requestUniqueFragments + 1))
             val fragments = List(seeds.length()) { index ->
                 seeds.getString(index).also { frame ->
                     check(frame.isNotEmpty() && frame.all { it.code < 128 })
                     if (!recovery && failureId == "decoded-ascii-limit") {
-                        val prefix = "ur:vv-sign-request/"
+                        val prefix = "ur:vv-round-request/"
                         check(frame == prefix + "x".repeat(4097 - prefix.length))
-                    } else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
+                    } else check(frame.length <= 4096 && E2ECameraFixturePolicy.fragmentError(frame) == null)
                 }
             }
             val indexes = carrier.getJSONArray("schedule")
-            check(indexes.length() in 1..513)
+            check(indexes.length() in 1..1025)
             val schedule = List(indexes.length()) { index ->
                 indexes.getInt(index).also { check(it in fragments.indices) }
             }
-            val expectedAttempts = if (recovery) 104 else expected.getInt("deliveredAttempts")
+            val expectedAttempts = if (recovery) expected.getInt("sourceParts") else expected.getInt("deliveredAttempts")
             check(schedule.size == expectedAttempts)
             check(schedule.zipWithNext().all { (a, b) -> fragments[a] != fragments[b] })
             val sourceParts = if (carrier.isNull("sourceParts")) null else carrier.getInt("sourceParts")
-            check(sourceParts == if (recovery) 104 else if (expected.isNull("sourceParts")) null else expected.getInt("sourceParts"))
+            check(sourceParts == if (expected.isNull("sourceParts")) null else expected.getInt("sourceParts"))
             return E2EIntakeBudgetInput(id, failureId, recovery, expected, sourceParts, fragments, schedule)
         }
 

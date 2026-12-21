@@ -7,73 +7,6 @@ import 'native_client.dart';
 
 enum PrivateOperation { account, addressScan, unifiedScan }
 
-final class WalletSelectionRetirement {
-  WalletSelectionRetirement(this.epoch, {this.forAddition = false});
-  final bool forAddition;
-  final int epoch;
-  final _frame = Completer<bool>();
-
-  Future<bool> get rendered => _frame.future;
-  void acknowledgeFrame({required bool rendered}) {
-    if (!_frame.isCompleted) _frame.complete(rendered);
-  }
-
-  static WalletSelectionRetirement? parse(
-    Object? value, {
-    bool forAddition = false,
-  }) {
-    if (value is! Map ||
-        value.length != 2 ||
-        !value.keys.every(const {'version', 'epoch'}.contains) ||
-        value['version'] is! int ||
-        value['version'] != 1 ||
-        value['epoch'] is! int ||
-        (value['epoch'] as int) < 1) {
-      return null;
-    }
-    return WalletSelectionRetirement(
-      value['epoch'] as int,
-      forAddition: forAddition,
-    );
-  }
-}
-
-enum WalletEntrySurface { home, entryFailure }
-
-final class WalletEntryPresentation {
-  WalletEntryPresentation(this.epoch);
-  final int epoch;
-  final _frame = Completer<WalletEntrySurface?>();
-
-  Future<WalletEntrySurface?> get rendered => _frame.future;
-
-  void acknowledgeFrame({required WalletEntrySurface? surface}) {
-    if (!_frame.isCompleted) _frame.complete(surface);
-  }
-
-  static WalletEntryPresentation? parse(Object? value) {
-    if (value is! Map ||
-        value.length != 2 ||
-        !value.keys.every(const {'version', 'epoch'}.contains) ||
-        value['version'] is! int ||
-        value['version'] != 1 ||
-        value['epoch'] is! int ||
-        (value['epoch'] as int) < 1 ||
-        (value['epoch'] as int) > 0x7fffffffffffffff) {
-      return null;
-    }
-    return WalletEntryPresentation(value['epoch'] as int);
-  }
-}
-
-abstract interface class WalletEntryPresentationClient {
-  Stream<WalletEntryPresentation> get walletEntryPresentations;
-}
-
-abstract interface class WalletSelectionEventClient {
-  Stream<WalletSelectionRetirement> get walletSelectionsRetired;
-}
-
 String newPrivateOperationId() {
   final random = Random.secure();
   return hexBytes(
@@ -112,8 +45,7 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEventClient
-    implements WalletSelectionEventClient, WalletEntryPresentationClient {
+class PlatformPrivacyEventClient {
   PlatformPrivacyEventClient._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'cameraPermissionTicketArmed') {
@@ -134,6 +66,14 @@ class PlatformPrivacyEventClient
       if (call.method == 'privacyRevoked') {
         final event = PrivacyRevocation.parse(call.arguments);
         if (event != null) _events.add(event);
+      } else if (call.method == 'screenshotBlocked') {
+        final args = call.arguments;
+        if (args is Map &&
+            args.length == 1 &&
+            args['version'] is int &&
+            args['version'] == 1) {
+          _screenshotsBlocked.add(null);
+        }
       } else if (call.method == 'connectionPathChanged') {
         _connectionPathChanges.add(call.arguments);
       } else if (call.method == 'sharedSpendEvent') {
@@ -142,27 +82,6 @@ class PlatformPrivacyEventClient
         _unifiedScanEvents.add(call.arguments);
       } else if (call.method == 'selectedScanStateChanged') {
         _selectedScanStateChanges.add(call.arguments);
-      } else if (call.method == 'walletEntryPresentation') {
-        final event = WalletEntryPresentation.parse(call.arguments);
-        if (event == null) return null;
-        final hasListener = _walletEntryPresentations.hasListener;
-        if (hasListener) _walletEntryPresentations.add(event);
-        final surface = hasListener ? await event.rendered : null;
-        return {'version': 1, 'epoch': event.epoch, 'surface': surface?.name};
-      } else if (call.method == 'walletSelectionRetired' ||
-          call.method == 'walletAdditionRetired') {
-        final event = WalletSelectionRetirement.parse(
-          call.arguments,
-          forAddition: call.method == 'walletAdditionRetired',
-        );
-        if (event == null) return null;
-        final hasListener = _walletSelectionsRetired.hasListener;
-        if (hasListener) _walletSelectionsRetired.add(event);
-        return {
-          'version': 1,
-          'epoch': event.epoch,
-          'rendered': hasListener && await event.rendered,
-        };
       }
       return null;
     });
@@ -185,6 +104,7 @@ class PlatformPrivacyEventClient
 
   static final instance = PlatformPrivacyEventClient._();
   static const _channel = PlatformCapabilityClient.channel;
+
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _connectionPathChanges = StreamController<Object?>.broadcast(
     sync: true,
@@ -192,19 +112,16 @@ class PlatformPrivacyEventClient
   Stream<Object?> get connectionPathChanges => _connectionPathChanges.stream;
 
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
+  final _screenshotsBlocked = StreamController<void>.broadcast(sync: true);
+
+  /// iOS only: a screenshot was taken while the native screenshot shield was
+  /// confirmed and no secret surface was open. Informational; native already
+  /// kept the current flow.
+  Stream<void> get screenshotsBlocked => _screenshotsBlocked.stream;
   final _unifiedScanEvents = StreamController<Object?>.broadcast(sync: true);
   final _selectedScanStateChanges = StreamController<Object?>.broadcast(
     sync: true,
   );
-  final _walletSelectionsRetired =
-      StreamController<WalletSelectionRetirement>.broadcast(sync: true);
-
-  final _walletEntryPresentations =
-      StreamController<WalletEntryPresentation>.broadcast(sync: true);
-
-  @override
-  Stream<WalletEntryPresentation> get walletEntryPresentations =>
-      _walletEntryPresentations.stream;
 
   Stream<String> forOperation(PrivateOperation kind) => _events.stream
       .where((event) => event.kind == kind)
@@ -216,8 +133,4 @@ class PlatformPrivacyEventClient
 
   Stream<Object?> get selectedScanStateChanges =>
       _selectedScanStateChanges.stream;
-
-  @override
-  Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
-      _walletSelectionsRetired.stream;
 }

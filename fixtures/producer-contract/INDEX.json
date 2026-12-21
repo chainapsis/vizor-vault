@@ -25,13 +25,13 @@
       "bytes": 15150,
       "sha256": "99d668c1dfd128de972491f6f11a01677f1edaa8083053e6aaf37b3bbcb588ae"
     },
-    "immediate-migration-1-inputs/legacy-request.cbor": {
-      "bytes": 2561,
-      "sha256": "e722caa81e4ceca48b03b94aed9c47d7d12a178d82da5dfe9d7010193d78ea7c"
+    "immediate-migration-1-inputs/request.cbor": {
+      "bytes": 2604,
+      "sha256": "336968b3c5681455d8d0c4ac9cdcc6490c0b712632c8368abb9e8f0da101920e"
     },
     "immediate-migration-1-inputs/manifest.json": {
-      "bytes": 2280,
-      "sha256": "f15d802af740ea8caac22c9e084481cc219dae178ad07e1148cdb09ec6cdd692"
+      "bytes": 2172,
+      "sha256": "6d4080131d63539e06388ec067ad7c8c8dc9018000c98e314ee383f7def3af61"
     },
     "immediate-migration-1-inputs/proven.pczt": {
       "bytes": 19313,
@@ -53,13 +53,13 @@
       "bytes": 59334,
       "sha256": "0146c0cb2f5db478827e71044992a9439b43ca302622c6cfb7b1676c5b102927"
     },
-    "immediate-migration-16-inputs/legacy-request.cbor": {
-      "bytes": 19609,
-      "sha256": "d56a807bc1163d98d8d7fbb856aa9bfae6f0f9643f7e0e12f27c6cb4e95de93b"
+    "immediate-migration-16-inputs/request.cbor": {
+      "bytes": 19652,
+      "sha256": "5ac95585a137826c61b72bc04358a05ec6419b5a13135cbc54b323d3c3db53ce"
     },
     "immediate-migration-16-inputs/manifest.json": {
-      "bytes": 2292,
-      "sha256": "a6ba80414dc5f56722b4a8e79224291aa4d20f7db64e9f6dbbcba678988587f4"
+      "bytes": 2183,
+      "sha256": "d12fe96045410499250c91568ef2a9b261a9d3883c5cf480897c5d9019d0a19e"
     },
     "immediate-migration-16-inputs/proven.pczt": {
       "bytes": 82831,
@@ -81,13 +81,13 @@
       "bytes": 62490,
       "sha256": "e72a8e78887de5c484ff689f9aa61fc678f5fc93c8d0d8b0846a03fe042f7498"
     },
-    "immediate-migration-17-inputs/legacy-request.cbor": {
-      "bytes": 20786,
-      "sha256": "8c5ab82e743cd5678be2226f75c054f56c4cfce1a44c41fdd411a22804c034e9"
+    "immediate-migration-17-inputs/request.cbor": {
+      "bytes": 20829,
+      "sha256": "af33859540b6a9b3bd28ed626de483a25e3135bde6b0be0258bbed66ed18997c"
     },
     "immediate-migration-17-inputs/manifest.json": {
-      "bytes": 2292,
-      "sha256": "78d7626caa46035032b04474cf942bf67a7aa3dbcc78e9ce7a3ffdf4e5f7a9da"
+      "bytes": 2183,
+      "sha256": "145e75ca0812593b2716ba84dc24e420742da326711444fb629477c6f9c1f02d"
     },
     "immediate-migration-17-inputs/proven.pczt": {
       "bytes": 87369,

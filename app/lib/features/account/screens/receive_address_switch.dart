@@ -1,0 +1,270 @@
+part of 'receive_address_screen.dart';
+
+/// My address as two pages under one finger: Shielded, then Quantum-Safe to
+/// its right. Both stay mounted, so neither page is ever empty on the way in.
+/// [page] runs from 0 to 1 and belongs to the screen, which also owns the
+/// choice. At rest only the chosen page is laid out on screen.
+class _AddressPages extends StatefulWidget {
+  const _AddressPages({
+    required this.page,
+    required this.quantumSafe,
+    required this.onChanged,
+    required this.onSettle,
+    required this.shielded,
+    required this.quantum,
+  });
+
+  final AnimationController page;
+  final bool quantumSafe;
+
+  /// Null while the choice cannot change.
+  final ValueChanged<bool>? onChanged;
+
+  /// The finger left. The screen moves [page] to the chosen side.
+  final VoidCallback onSettle;
+  final Widget shielded, quantum;
+
+  @override
+  State<_AddressPages> createState() => _AddressPagesState();
+}
+
+class _AddressPagesState extends State<_AddressPages> {
+  static const _recede = .06;
+  static const _flingVelocity = 365.0;
+  double _travel = 1;
+
+  /// The finger's own position. Under Reduce Motion the pages do not follow it.
+  double? _finger;
+
+  void _start(DragStartDetails _) {
+    if (widget.onChanged == null) return;
+    widget.page.stop();
+    _finger = widget.page.value;
+  }
+
+  void _update(DragUpdateDetails details) {
+    final finger = _finger;
+    if (finger == null || widget.onChanged == null) return;
+    _finger = (finger - (details.primaryDelta ?? 0) / _travel).clamp(0.0, 1.0);
+    if (VaultMotion.reduced(context)) return;
+    widget.page.value = _finger!;
+    _choose(_finger! >= .5);
+  }
+
+  void _end(DragEndDetails details) {
+    final finger = _finger;
+    if (finger == null) return;
+    _finger = null;
+    final velocity = details.primaryVelocity ?? 0;
+    _choose(velocity.abs() >= _flingVelocity ? velocity < 0 : finger >= .5);
+    widget.onSettle();
+  }
+
+  void _cancel() {
+    if (_finger == null) return;
+    _finger = null;
+    widget.onSettle();
+  }
+
+  void _choose(bool quantumSafe) {
+    if (quantumSafe != widget.quantumSafe) widget.onChanged?.call(quantumSafe);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      _travel = box.maxWidth + 24;
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        excludeFromSemantics: true,
+        onHorizontalDragStart: _start,
+        onHorizontalDragUpdate: _update,
+        onHorizontalDragEnd: _end,
+        onHorizontalDragCancel: _cancel,
+        child: AnimatedBuilder(
+          animation: widget.page,
+          builder: (context, _) {
+            final page = widget.page.value;
+            Widget place(Widget child, double offset, bool chosen) {
+              final distance = offset.abs().clamp(0.0, 1.0);
+              return Offstage(
+                offstage: distance == 1,
+                child: ExcludeSemantics(
+                  excluding: !chosen,
+                  child: IgnorePointer(
+                    ignoring: !chosen,
+                    child: Transform.translate(
+                      offset: Offset(offset * _travel, 0),
+                      child: Transform.scale(
+                        scale: 1 - _recede * distance,
+                        child: Opacity(
+                          opacity: 1 - .5 * distance,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return Stack(
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.none,
+              children: [
+                place(widget.shielded, -page, !widget.quantumSafe),
+                place(widget.quantum, 1 - page, widget.quantumSafe),
+              ],
+            );
+          },
+        ),
+      );
+    },
+  );
+}
+
+/// Two equal choices; the selected one sits on the raised surface. When a
+/// label cannot fit on one line beside the other, the choices stack instead.
+class _AddressKindSwitch extends StatelessWidget {
+  const _AddressKindSwitch({
+    required this.quantumSafe,
+    required this.onChanged,
+  });
+
+  final bool quantumSafe;
+  final ValueChanged<bool>? onChanged;
+
+  static const _labels = [
+    ScreenCopy.shieldedAddressKind,
+    ScreenCopy.quantumSafeAddressKind,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    TextStyle styleFor(bool selected) => context.type.callout.copyWith(
+      color: selected ? colors.ink : colors.inkSecondary,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+    Widget option(bool value, String identifier, {bool sliding = false}) {
+      final selected = value == quantumSafe;
+      final label = _labels[value ? 1 : 0];
+      return Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        selected: selected,
+        onPressed: onChanged == null || selected
+            ? null
+            : () => onChanged!(value),
+        child: AnimatedContainer(
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : VaultMotion.base,
+          curve: VaultMotion.easeOut,
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          // In a row one shared thumb slides under the choices instead.
+          decoration: BoxDecoration(
+            color: selected && !sliding ? colors.surface : null,
+            borderRadius: BorderRadius.circular(10),
+            border: selected && !sliding
+                ? Border.all(color: colors.hairline)
+                : null,
+          ),
+          child: AnimatedDefaultTextStyle(
+            duration: VaultMotion.reduced(context)
+                ? Duration.zero
+                : VaultMotion.shortFade,
+            curve: Curves.easeOut,
+            style: styleFor(selected),
+            child: Text(label, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceSunken,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final widest = _labels
+                .map((label) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: label, style: styleFor(true)),
+                    textScaler: scaler,
+                    textDirection: Directionality.of(context),
+                    maxLines: 1,
+                  )..layout();
+                  final width = painter.width;
+                  painter.dispose();
+                  return width;
+                })
+                .reduce(math.max);
+            final side = (constraints.maxWidth - 4) / 2;
+            final shielded = option(
+              false,
+              VaultSemanticIds.receiveAddressShielded,
+            );
+            final quantum = option(
+              true,
+              VaultSemanticIds.receiveAddressQuantumSafe,
+            );
+            if (widest + 24 > side) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [shielded, const SizedBox(height: 4), quantum],
+              );
+            }
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : VaultMotion.shortFade,
+                  curve: Curves.easeOut,
+                  top: 0,
+                  bottom: 0,
+                  left: quantumSafe ? side + 4 : 0,
+                  width: side,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: colors.hairline),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: option(
+                        false,
+                        VaultSemanticIds.receiveAddressShielded,
+                        sliding: true,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: option(
+                        true,
+                        VaultSemanticIds.receiveAddressQuantumSafe,
+                        sliding: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

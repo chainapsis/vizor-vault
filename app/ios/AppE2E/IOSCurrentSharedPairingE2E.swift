@@ -66,9 +66,9 @@ enum IOSCanonicalPairedE2E {
       context?.recordRefusal("native_adoption_status")
     }
   }
-  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32, remainingMs: UInt32) {
+  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32) {
     guard let context, status == UInt32(VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT) else { return }
-    precondition(outcome == 0 && remainingMs == 0)
+    precondition(outcome == 0)
     context.recordRefusal("native_hidden_acknowledgement_status")
   }
   static func recordReview(_ result: VaultRoundReviewResult) { context?.recordReview(result) }
@@ -93,15 +93,15 @@ enum IOSCanonicalPairedE2E {
                                     subdirectory: directory),
           let data = try? Data(contentsOf: url),
           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let frames = value["frames"] as? [String], Context.validCycle(frames, family: VAULT_UR_ROUND_REQUEST.rawValue), frames.count > 1
+          let frames = value["frames"] as? [String], Context.validCycle(frames, family: VaultUrMessageType.roundRequest.rawValue), frames.count > 1
     else { preconditionFailure("Canonical paired bundled request cycle is invalid") }
-    precondition(!Context.validCycle(frames, family: VAULT_UR_ROUND_RESPONSE.rawValue))
+    precondition(!Context.validCycle(frames, family: VaultUrMessageType.roundResponse.rawValue))
     var extraSlash = frames
     extraSlash[0] += "/extra"
-    precondition(!Context.validCycle(extraSlash, family: VAULT_UR_ROUND_REQUEST.rawValue))
+    precondition(!Context.validCycle(extraSlash, family: VaultUrMessageType.roundRequest.rawValue))
     var misordered = frames
     misordered.swapAt(0, 1)
-    precondition(!Context.validCycle(misordered, family: VAULT_UR_ROUND_REQUEST.rawValue))
+    precondition(!Context.validCycle(misordered, family: VaultUrMessageType.roundRequest.rawValue))
   }
 
   private struct Request {
@@ -450,7 +450,7 @@ enum IOSCanonicalPairedE2E {
         !snapshot.vaultBusy && !snapshot.storageCleanupFault && !snapshot.canonicalCleanupFault &&
         !snapshot.unifiedCleanupFault)
       precondition(!bridge.appE2ERetainsSigningRoundResponse(
-        nativeOperationId: request.logicalOperationId, roundIndex: 0))
+        nativeOperationId: request.logicalOperationId))
     }
 
     private func publishComplete() {
@@ -533,7 +533,7 @@ enum IOSCanonicalPairedE2E {
             Self.isDigest(value["requestTransportReceiptSha256"]),
             let hash = value["requestSha256"] as? String, Self.isDigest(hash),
             let frames = value["frames"] as? [String],
-            Self.validCycle(frames, family: VAULT_UR_ROUND_REQUEST.rawValue),
+            Self.validCycle(frames, family: VaultUrMessageType.roundRequest.rawValue),
             Self.integer(value["requestFrameCount"]) == frames.count else {
         throw InputError.code("invalid_request")
       }
@@ -584,7 +584,7 @@ enum IOSCanonicalPairedE2E {
             Self.integer(value["roundIndex"]) == 0,
             value["requestSha256"] as? String == request.requestSha256,
             let frames = value["frames"] as? [String],
-            Self.validCycle(frames, family: VAULT_UR_ROUND_RESPONSE.rawValue),
+            Self.validCycle(frames, family: VaultUrMessageType.roundResponse.rawValue),
             frames.count == responseMatrices.count,
             Self.integer(value["responseFrameCount"]) == frames.count,
             value["responseFramesSha256"] as? String == Self.frameCycleSha256(frames),
@@ -745,18 +745,23 @@ enum IOSCanonicalPairedE2E {
               start: pointer, count: result.metadata_json.len)) else { return [] }
       defer { metadata.close() }
       var frames: [[String: Any]] = []
-      for index in 0..<metadata.count {
+      for index in 0..<metadata.identity.frameCount {
         let frame = vault_round_response_frame(response, UInt32(index))
         defer { vault_mobile_free(frame.modules) }
         guard frame.status == 0, frame.index == UInt32(index),
-              frame.frame_count == UInt32(metadata.count),
+              frame.frame_count == UInt32(metadata.identity.frameCount),
               (21...117).contains(frame.side), frame.side % 4 == 1,
               frame.side <= UInt32(metadata.identity.maxSide),
-              frame.modules.len == Int(frame.side * frame.side),
+              frame.modules.len == (Int(frame.side * frame.side) + 7) / 8,
               let bytes = frame.modules.data else { return [] }
-        let modules = Data(bytes: bytes, count: frame.modules.len)
-        guard modules.allSatisfy({ $0 == 48 || $0 == 49 }),
-              let text = String(data: modules, encoding: .ascii) else { return [] }
+        guard bytes[frame.modules.len - 1] & 0x7f == 0 else { return [] }
+        // Only the synthetic pixel oracle needs the unpacked reference text.
+        var modules = Data(capacity: Int(frame.side * frame.side))
+        for bit in 0..<Int(frame.side * frame.side) {
+          let mask = UInt8(0x80) >> (bit % 8)
+          modules.append(bytes[bit / 8] & mask == 0 ? 48 : 49)
+        }
+        let text = String(decoding: modules, as: UTF8.self)
         frames.append(["index": index, "size": Int(frame.side), "modules": text,
                        "modulesSha256": sha256(modules)])
       }
@@ -788,7 +793,8 @@ enum IOSCanonicalPairedE2E {
           vault_ur_message_type($0.baseAddress, $0.count)
         }
       }
-      let limit = family == VAULT_UR_ROUND_REQUEST.rawValue ? 180 : 32
+      let limit = family == VaultUrMessageType.roundRequest.rawValue
+        ? IOSSigningRoundLimits.requestSourceParts : IOSSigningRoundLimits.maximumFrames
       guard messageType(first) == family, (1...limit).contains(frames.count),
             Set(frames).count == frames.count else { return false }
       return frames.enumerated().allSatisfy { index, frame in

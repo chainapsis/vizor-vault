@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -14,12 +13,18 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show AddressBlock;
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/receive_address_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/address_layout_expectations.dart';
 
 String _publicAddress(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
@@ -27,15 +32,14 @@ String _publicAddress(String seed) =>
 Map<String, Object> _receipt(String seed) => {
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': _publicAddress(seed),
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},
 };
 
-AccountDisplay _display(String seed) => AccountDisplay.fromReceiveAddress(
-  _receipt(seed),
-  lifetime: const UntimedQrLifetime(),
-);
+AccountDisplay _display(String seed) =>
+    AccountDisplay.fromReceiveAddress(_receipt(seed));
 
 class _Presentation implements QrPresentationClient {
   final open = <String>{};
@@ -90,7 +94,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
       expect(find.text(ScreenCopy.showMyAddress), findsNothing);
-      expect(find.text(ScreenCopy.checkAnAddress), findsNothing);
+      expect(
+        vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+        findsNothing,
+      );
       expect(find.text(ScreenCopy.done), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionPageClose), findsOneWidget);
@@ -116,7 +123,7 @@ void main() {
           () => AccountDisplay.fromReceiveAddress({
             ..._receipt('q'),
             ...mutation,
-          }, lifetime: const UntimedQrLifetime()),
+          }),
           throwsA(isA<NativeFailure>()),
         );
       }
@@ -185,7 +192,7 @@ void main() {
           findsOneWidget,
         );
         final checkBefore = tester.getRect(
-          find.text(ScreenCopy.checkAnAddress),
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
         );
         final doneBefore = tester.getRect(find.text(ScreenCopy.done));
         final displayed = controller.accountDisplay!;
@@ -198,7 +205,9 @@ void main() {
           findsNothing,
         );
         expect(
-          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
+          tester.getRect(
+            vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          ),
           checkBefore,
         );
         expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);
@@ -213,9 +222,9 @@ void main() {
     },
   );
 
-  for (final scale in [1.0, 2.0]) {
+  for (final (scale, reduced) in [(1.0, false), (2.0, false), (2.0, true)]) {
     testWidgets(
-      'rotation preserves layout while releasing the exact old presentation at ${scale}x',
+      'rotation preserves layout while releasing the exact old presentation at ${scale}x reduced=$reduced',
       (tester) async {
         tester.view.physicalSize = const Size(393, 852);
         tester.view.devicePixelRatio = 1;
@@ -258,9 +267,13 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: ListenableBuilder(
               listenable: controller,
-              builder: (_, _) => ReceiveAddressScreen(
-                controller: controller,
-                presentationService: presentation,
+              builder: (context, _) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(disableAnimations: reduced),
+                child: ReceiveAddressScreen(
+                  controller: controller,
+                  presentationService: presentation,
+                ),
               ),
             ),
           ),
@@ -268,6 +281,46 @@ void main() {
         await tester.pumpAndSettle();
         final revealed = vaultControl(VaultSemanticIds.receiveAddressValue);
         expect(revealed, findsOneWidget);
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.ensureVisible(revealed);
+          await tester.pumpAndSettle();
+          expectAddressLayout(
+            tester,
+            find.descendant(of: revealed, matching: find.byType(AddressBlock)),
+          );
+        } finally {
+          semantics.dispose();
+        }
+        final qr = find.byType(QrFramePlayer);
+        expect(tester.widget<QrFramePlayer>(qr).maxSide, 312);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
+          scale > 1 ? 200 : inInclusiveRange(200, 312),
+        );
+        final owner = find.text(
+          ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
+        );
+        final ownerRow = find
+            .ancestor(of: owner, matching: find.byType(Row))
+            .first;
+        final addressCard = find
+            .ancestor(of: revealed, matching: find.byType(GroupCard))
+            .first;
+        expect(
+          tester.getTopLeft(addressCard).dy - tester.getBottomLeft(ownerRow).dy,
+          24,
+        );
+        final addressPadding = tester.widget<Padding>(
+          find.ancestor(of: revealed, matching: find.byType(Padding)).first,
+        );
+        expect(addressPadding.padding, const EdgeInsets.all(16));
+        final rotate = vaultControl(VaultSemanticIds.receiveAddressRotate);
+        expect(
+          tester.getTopLeft(rotate).dy - tester.getBottomLeft(addressCard).dy,
+          8,
+        );
+        expect(tester.getCenter(rotate).dx, tester.getCenter(addressCard).dx);
         expect(
           find.text(
             ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
@@ -276,13 +329,23 @@ void main() {
         );
         expect(
           find.text(
-            ScreenCopy.receiveWalletExplanation(controller.homeWalletName),
+            'Every address shown here goes to ${controller.homeWalletName}.',
           ),
           findsNothing,
         );
+        // Check an address sits at the end of the top bar, across from Close.
+        final topBarClose = vaultControl(VaultSemanticIds.actionClose);
         expect(
-          tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
-          lessThan(tester.getTopLeft(find.text(ScreenCopy.done)).dy),
+          tester
+              .getCenter(vaultControl(VaultSemanticIds.homeCheckReceiveAddress))
+              .dy,
+          tester.getCenter(topBarClose).dy,
+        );
+        expect(
+          tester
+              .getCenter(vaultControl(VaultSemanticIds.homeCheckReceiveAddress))
+              .dx,
+          greaterThan(tester.getCenter(revealed).dx),
         );
         final close = vaultControl(VaultSemanticIds.actionClose).hitTestable();
         expect(close, findsOneWidget);
@@ -296,9 +359,18 @@ void main() {
           vaultControl(VaultSemanticIds.receiveAddressRotate),
         );
         final checkBefore = tester.getRect(
-          find.text(ScreenCopy.checkAnAddress),
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
         );
         final doneBefore = tester.getRect(find.text(ScreenCopy.done));
+        final rotateBefore = tester.getRect(rotate);
+        final cardBefore = tester.getRect(addressCard);
+        final plateBefore = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
+        final ownerBefore = tester.getRect(owner);
+        Color? labelColor(String label) =>
+            tester.widget<Text>(find.text(label)).style?.color;
+        final rotateInk = labelColor(ScreenCopy.rotateAddress);
         final scroll = tester
             .state<ScrollableState>(
               find
@@ -312,14 +384,30 @@ void main() {
         await tester.pump();
         expect(revealed, findsNothing);
         expect(oldDisplay.isClosed, isTrue);
+        expect(find.byType(AddressBlock), findsNothing);
+        expect(tester.getRect(find.byType(GroupCard)), cardBefore);
         expect(
-          tester.getTopLeft(find.text(ScreenCopy.done)).dy,
-          greaterThan(
-            tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
-          ),
+          tester.getRect(find.byKey(const ValueKey('qr-plate-square'))),
+          plateBefore,
         );
+        expect(tester.getRect(owner), ownerBefore);
+        expect(tester.getRect(rotate), rotateBefore);
+        expect(labelColor(ScreenCopy.rotateAddress), rotateInk);
+        for (final action in [
+          rotate,
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+        ]) {
+          final semantics = tester.widget<Semantics>(action).properties;
+          expect(semantics.enabled, isFalse);
+          expect(semantics.onTap, isNull);
+          await tester.tap(action);
+        }
+        await tester.pump();
+        expect(controller.stage, AppStage.accountReveal);
         expect(
-          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
+          tester.getRect(
+            vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          ),
           checkBefore,
         );
         expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);
@@ -329,6 +417,34 @@ void main() {
         expect(account.cancellations, [oldId]);
         expect(account.receiveAddressReveals, [oldId]);
         cancellation.complete();
+        for (var tick = 0; tick < 5; tick++) {
+          await tester.pump();
+        }
+        expect(revealed, findsOneWidget);
+        final qrPlayer = tester.widget<QrFramePlayer>(qr);
+        final addressFade = tester.widget<FadeTransition>(
+          find.descendant(of: revealed, matching: find.byType(FadeTransition)),
+        );
+        expect(qrPlayer.frameFade, same(addressFade.opacity));
+        double addressOpacity() => addressFade.opacity.value;
+        expect(tester.widget<QrFramePlayer>(qr).frameOpacity, 0);
+        expect(addressOpacity(), 0);
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.widget<QrFramePlayer>(qr), same(qrPlayer));
+        final opacity = tester.widget<QrFramePlayer>(qr).frameOpacity;
+        expect(opacity, inExclusiveRange(0, 1));
+        expect(addressOpacity(), opacity);
+        final iconMotion = tester.widget<TweenAnimationBuilder<double>>(
+          find.descendant(
+            of: rotate,
+            matching: find.byType(TweenAnimationBuilder<double>),
+          ),
+        );
+        expect(
+          iconMotion.duration,
+          reduced ? Duration.zero : const Duration(milliseconds: 300),
+        );
+        expect(iconMotion.tween.end, .5);
         await tester.pumpAndSettle();
         expect(
           account.reveals,
@@ -338,6 +454,14 @@ void main() {
         expect(presentation.open, {account.receiveAddressReveals.last});
         expect(controller.accountDisplay, same(nextDisplay));
         expect(revealed, findsOneWidget);
+        account.onReceiveAddressReveal = () async =>
+            throw const NativeFailure('vault_unavailable');
+        await tester.tap(rotate);
+        await tester.pumpAndSettle();
+        expect(nextDisplay.isClosed, isTrue);
+        expect(revealed, findsNothing);
+        expect(find.byType(QrFramePlayer), findsNothing);
+        expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
       },
     );
   }

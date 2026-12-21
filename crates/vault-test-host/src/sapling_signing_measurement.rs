@@ -17,18 +17,18 @@ use pczt::{
 };
 use rand::{SeedableRng, rngs::StdRng};
 use sapling::{Node, Note, Rseed, value::NoteValue};
+use secrecy::zeroize::Zeroizing;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
-    signing_round_verification::prepare_round_zero, spend::SpendPolicy,
+    signing_round_verification::prepare_request, spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
+    signing_limits::{ORDINARY_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -47,11 +47,14 @@ use crate::fixture::{
     SYNTHETIC_VAULT_SEED, effect_hash, signer_view_bytes, synthetic_nu6_3_target_height,
 };
 
-#[derive(Clone, Copy, Debug)]
+use crate::retained_response_facts;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Sapling,
     Orchard,
     Ironwood,
+    MigrationIronwood,
     ExternalIronwood,
     Transparent,
     OwnedTransparent,
@@ -65,16 +68,10 @@ pub const APP_CASES: &[(&str, &str)] = &[
 
 /// Packages each current public Sapling cycle alongside the frozen corpus.
 pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<Vec<Value>> {
-    let bytes = load_public_fixture(destination, "round-request.cbor")?;
-    let request = SigningRoundRequest::decode(&bytes)?;
-    let response = load_public_fixture(destination, "public-response.cbor")?;
+    let request = public_case_request(destination)?;
+    let bytes = request.encode()?;
     let original = load_public_fixture(destination, "original.pczt")?;
     let policy = public_fixture_policy(&original)?;
-    let verified = verify_public_case_response(destination, &response)?;
-    ensure!(
-        verified.signature_count == 2 && verified.child_count == 1,
-        "public Sapling signature inventory"
-    );
     let mut words = [0; 24];
     words[23] = 102;
     let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -84,9 +81,16 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         .account_export()
         .map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
-    let prepared = prepare_round_zero(&account, policy, request.clone(), product_limits())
+    let prepared = prepare_request(&account, policy, request.clone(), product_limits())
         .map_err(debug_error)?;
     let review = prepared.review();
+    let response =
+        public_case_response(destination, &request, review.binding())?.encode_sensitive()?;
+    let verified = verify_public_case_response(destination, &response)?;
+    ensure!(
+        verified.signature_count == 2 && verified.child_count == 1,
+        "public Sapling signature inventory"
+    );
     let member = prepared
         .member_reviews()
         .next()
@@ -100,39 +104,46 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         "signerBytes":signer.len(),"signerSha256":hex::encode(Sha256::digest(signer)),
         "effectHash":hex::encode(member.effect_hash),"shieldedSighash":hex::encode(member.shielded_sighash),
         "requiredSignatures":member.required_signatures.iter().map(|s|json!({"pool":format!("{:?}",s.pool).to_lowercase(),"actionIndex":s.action_index})).collect::<Vec<_>>()});
-    let prefix = hex::encode(prepared.projected_prefix_digest());
-    let review_json = json!({"roundIndex":0,"roundDigest":hex::encode(request.round_digest().as_bytes()),"finalRound":true,
-        "projectedPrefixDigest":prefix,"aggregateReviewBinding":hex::encode(review.binding().as_bytes()),
+    let review_json = json!({"requestDigest":hex::encode(request.round_digest().as_bytes()),
+        "aggregateReviewBinding":hex::encode(review.binding().as_bytes()),
         "feeZat":review.fee_zat(),"totalLeavingZat":review.total_leaving_zat(),
         "pools":review.pools().iter().map(|p|json!({"pool":format!("{:?}",p.pool()).to_lowercase(),"inputZat":p.input_zat(),"ownedOutputZat":p.owned_output_zat(),"externalOutputZat":p.external_output_zat(),"netZat":p.net_zat().to_string()})).collect::<Vec<_>>(),
         "verifiedIntermediates":[],"memberReviewHashes":[{"ordinal":0,"reviewHash":hex::encode(member_hash.as_bytes())}],"members":[audit.clone()]});
-    let manifest = request.manifest().context("round-zero manifest")?;
     let case_json = json!({"schema":"vizor-signing-round-verification-case-v1","case":case,"network":"testnet",
         "identityProfile":"base","producer":"sapling_signing_measurement::build_public",
-        "memberCount":1,"roundCount":1,"operationId":hex::encode(manifest.operation_id().as_bytes()),
-        "accountCommitment":hex::encode(export.account_commitment.as_bytes()),"manifestDigest":hex::encode(manifest.digest().as_bytes()),
-        "rounds":[{"roundIndex":0,"requestDigest":hex::encode(request.round_digest().as_bytes()),"prefixDigest":prefix}],
-        "members":[audit],"edges":[],"limits":{"members":40,"facts":5120,"signatures":96,"prefixBytes":71680,"reviewBytes":2787347,"responseItems":40},
+        "memberCount":1,"roundCount":1,"operationId":hex::encode(request.operation_id().as_bytes()),
+        "accountCommitment":hex::encode(export.account_commitment.as_bytes()),
+        "rounds":[{"requestIndex":0,"operationId":hex::encode(request.operation_id().as_bytes()),"requestDigest":hex::encode(request.round_digest().as_bytes())}],
+        "members":[audit],"edges":[],"limits":limit_metadata(),
         "typedTransparentApplication":"not_applicable","originalAndSignerLabelsPreserved":true});
-    let projected = prepared.response_projection(400).map_err(debug_error)?;
+    let projected = prepared
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
+        .map_err(debug_error)?;
     let decoded = vault_protocol::signing_round::SigningRoundResponse::decode(&response)?;
-    let actual = vault_protocol::UrFragmentEncoder::for_signing_round_response(&decoded, 400)?
-        .fragment_count();
+    let actual = vault_protocol::UrFragmentEncoder::for_signing_round_response(
+        &decoded,
+        RESPONSE_FRAGMENT_BYTES,
+    )?
+    .fragment_count();
     ensure!(
         projected.canonical_bytes() == response.len() && projected.fragment_count() == actual,
         "Sapling response projection"
     );
-    let projection = json!({"fragmentDataBytes":400,"projectedCanonicalBytes":projected.canonical_bytes(),"projectedPrimaryFragmentCount":projected.fragment_count(),
-        "actualCanonicalBytes":response.len(),"actualPrimaryFragmentCount":actual,"maximumPrimaryFragments":32});
+    let projection = json!({
+        "fragmentDataBytes": RESPONSE_FRAGMENT_BYTES,
+        "projectedCanonicalBytes": projected.canonical_bytes(),
+        "projectedPrimaryFragmentCount": projected.fragment_count(),
+        "actualCanonicalBytes": response.len(),
+        "actualPrimaryFragmentCount": actual,
+        "maximumPrimaryFragments": ORDINARY_RESPONSE.frames,
+    });
     let mut encoder = vault_protocol::UrFragmentEncoder::for_signing_round_request(&request, 200)?;
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment())
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let expected_frames = if destination == "external-ironwood" {
-        31
-    } else {
-        30
-    };
+    // A single local-ordinal member has 152 bytes of independent framing.
+    ensure!(bytes.len() == signer.len() + 152, "Sapling request framing");
+    let expected_frames = bytes.len().div_ceil(200);
     ensure!(
         frames.len() == expected_frames,
         "public Sapling request frame count"
@@ -157,37 +168,97 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let root = output.join(case);
     std::fs::create_dir(&root)?;
     std::fs::create_dir(root.join("rounds"))?;
-    let entries = vec![
-        (
-            "account-export.cbor",
-            vault_protocol::Message::AccountExport(export).encode()?,
-        ),
-        ("manifest.cbor", manifest.encode()?),
-        ("case.json", serde_json::to_vec_pretty(&case_json)?),
-        ("rounds/000-request.cbor", bytes),
-        ("rounds/000-response.cbor", response),
-        (
-            "rounds/000-review.json",
-            serde_json::to_vec_pretty(&review_json)?,
-        ),
-        (
-            "rounds/000-projection.json",
-            serde_json::to_vec_pretty(&projection)?,
-        ),
-        (
-            "rounds/000-request-frames.json",
-            serde_json::to_vec_pretty(&frames_json)?,
-        ),
+    let account_bytes = vault_protocol::Message::AccountExport(export).encode()?;
+    let case_bytes = serde_json::to_vec_pretty(&case_json)?;
+    let review_bytes = serde_json::to_vec_pretty(&review_json)?;
+    let projection_bytes = serde_json::to_vec_pretty(&projection)?;
+    let frames_bytes = serde_json::to_vec_pretty(&frames_json)?;
+    // Borrow the zeroizing response directly through publication; do not make
+    // an ordinary Vec copy containing the scoped public proof keys.
+    let entries = [
+        ("account-export.cbor", account_bytes.as_slice()),
+        ("case.json", case_bytes.as_slice()),
+        ("rounds/000-request.cbor", bytes.as_slice()),
+        ("rounds/000-response.cbor", response.as_slice()),
+        ("rounds/000-review.json", review_bytes.as_slice()),
+        ("rounds/000-projection.json", projection_bytes.as_slice()),
+        ("rounds/000-request-frames.json", frames_bytes.as_slice()),
     ];
     entries.into_iter().map(|(name,data)| {
-        std::fs::write(root.join(name),&data)?;
-        Ok(json!({"path":format!("{case}/{name}"),"bytes":data.len(),"sha256":hex::encode(Sha256::digest(&data))}))
+        std::fs::write(root.join(name),data)?;
+        Ok(json!({"path":format!("{case}/{name}"),"bytes":data.len(),"sha256":hex::encode(Sha256::digest(data))}))
     }).collect()
 }
 
 /// Real builder output with explicit owned padding and both input scopes.
 pub fn build_public(network: NetworkId, spends: usize, destination: Destination) -> Result<Pczt> {
     build_notes(network, spends, destination, None)
+}
+
+/// [`build_public`] at the synthetic NU7 height.
+pub fn build_public_nu7(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+) -> Result<Pczt> {
+    build_notes_at_height(
+        network,
+        spends,
+        destination,
+        None,
+        crate::fixture::synthetic_nu7_target_height(network)?,
+    )
+}
+
+/// [`build_public_nu7`] spending public notes `notes` instead of the first
+/// ones, so several payments of one request spend distinct notes.
+pub fn build_public_nu7_notes(
+    network: NetworkId,
+    notes: std::ops::Range<usize>,
+    destination: Destination,
+) -> Result<Pczt> {
+    let params = crate::fixture::synthetic_schedule(network);
+    let dfvk = zcash_keys::keys::sapling::spending_key(
+        &SYNTHETIC_VAULT_SEED,
+        params.network_type().coin_type(),
+        zip32::AccountId::ZERO,
+    )
+    .to_diversifiable_full_viewing_key();
+    let provided: Vec<_> = notes.clone().map(|i| public_note(&dfvk, i)).collect();
+    build_notes_at_height(
+        network,
+        notes.len(),
+        destination,
+        Some(provided),
+        crate::fixture::synthetic_nu7_target_height(network)?,
+    )
+}
+
+/// Public note `i` of the account, alternating its external and internal
+/// scopes.
+fn public_note(
+    dfvk: &sapling::zip32::DiversifiableFullViewingKey,
+    i: usize,
+) -> (sapling::keys::FullViewingKey, Note) {
+    let internal = i % 2 == 1;
+    let fvk = if internal {
+        dfvk.to_internal_fvk()
+    } else {
+        dfvk.fvk().clone()
+    };
+    let address = if internal {
+        dfvk.change_address().1
+    } else {
+        dfvk.default_address().1
+    };
+    let mut seed = [0x52; 32];
+    seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
+    let note = Note::from_parts(
+        address,
+        NoteValue::from_raw(1_000_000),
+        Rseed::AfterZip212(seed),
+    );
+    (fvk, note)
 }
 
 fn build_notes(
@@ -223,13 +294,29 @@ fn build_notes_with_version(
     target: u32,
     version: Option<TxVersion>,
 ) -> Result<Pczt> {
+    build_with_paths(
+        network,
+        spends,
+        destination,
+        provided,
+        target,
+        version,
+        None,
+    )
+}
+
+fn build_with_paths(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    provided: Option<Vec<(sapling::keys::FullViewingKey, Note)>>,
+    target: u32,
+    version: Option<TxVersion>,
+    restored: Option<Vec<sapling::MerklePath>>,
+) -> Result<Pczt> {
     ensure!((1..=64).contains(&spends), "public spend count is 1..64");
     let chained = provided.is_some();
-    let params = if network == NetworkId::Mainnet {
-        Network::MainNetwork
-    } else {
-        Network::TestNetwork
-    };
+    let params = crate::fixture::synthetic_schedule(network);
     let dfvk = zcash_keys::keys::sapling::spending_key(
         &SYNTHETIC_VAULT_SEED,
         params.network_type().coin_type(),
@@ -245,47 +332,48 @@ fn build_notes_with_version(
         .unwrap(),
     );
     let mut tree = ShardTree::<_, 32, 16>::new(MemoryShardStore::<Node, u32>::empty(), 100);
-    let notes: Vec<_> = provided.unwrap_or_else(|| {
+    let notes: Vec<_> =
+        provided.unwrap_or_else(|| (0..spends).map(|i| public_note(&dfvk, i)).collect());
+    let input_total: u64 = notes.iter().map(|(_, note)| note.value().inner()).sum();
+    ensure!(notes.len() == spends, "unexpected public input count");
+    let paths = if let Some(paths) = restored {
+        ensure!(paths.len() == spends, "missing restored witness");
+        paths
+    } else {
+        for (_, note) in &notes {
+            tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
+                .unwrap();
+        }
+        tree.checkpoint(target - 1).unwrap();
         (0..spends)
             .map(|i| {
-                let internal = i % 2 == 1;
-                let fvk = if internal {
-                    dfvk.to_internal_fvk()
-                } else {
-                    dfvk.fvk().clone()
-                };
-                let address = if internal {
-                    dfvk.change_address().1
-                } else {
-                    dfvk.default_address().1
-                };
-                let mut seed = [0x52; 32];
-                seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
-                let note = Note::from_parts(
-                    address,
-                    NoteValue::from_raw(1_000_000),
-                    Rseed::AfterZip212(seed),
-                );
-                (fvk, note)
+                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
+                    .unwrap()
+                    .unwrap()
             })
             .collect()
-    });
-    let input_total: u64 = notes.iter().map(|(_, note)| note.value().inner()).sum();
-    for (_, note) in &notes {
-        tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
-            .unwrap();
+    };
+    let root = paths[0].root(Node::from_cmu(&notes[0].1.cmu()));
+    for ((_, note), path) in notes.iter().zip(&paths) {
+        ensure!(
+            path.root(Node::from_cmu(&note.cmu())) == root,
+            "inconsistent witness root"
+        );
     }
-    tree.checkpoint(target - 1).unwrap();
-    let first = tree
-        .witness_at_checkpoint_depth(0.into(), 0)
-        .unwrap()
-        .unwrap();
-    let anchor = first.root(Node::from_cmu(&notes[0].1.cmu())).into();
+    let anchor = root.into();
     let has_orchard = matches!(destination, Destination::Orchard);
     let has_ironwood = matches!(
         destination,
-        Destination::Ironwood | Destination::ExternalIronwood
+        Destination::Ironwood | Destination::MigrationIronwood | Destination::ExternalIronwood
     );
+    let migration = matches!(destination, Destination::MigrationIronwood);
+    let receiving_actions = if migration {
+        1
+    } else if has_orchard || has_ironwood {
+        2
+    } else {
+        0
+    };
     let has_transparent = matches!(
         destination,
         Destination::Transparent
@@ -328,24 +416,20 @@ fn build_notes_with_version(
             orchard_anchor: has_orchard.then(orchard::Anchor::empty_tree),
             ironwood_anchor: has_ironwood.then(orchard::Anchor::empty_tree),
             orchard_padding: BundlePadding::DEFAULT,
-            ironwood_padding: BundlePadding::DEFAULT,
+            ironwood_padding: if migration {
+                BundlePadding::UNPADDED
+            } else {
+                BundlePadding::DEFAULT
+            },
         },
     );
-    for (i, (fvk, note)) in notes.into_iter().enumerate() {
+    for ((fvk, note), path) in notes.into_iter().zip(paths) {
         builder
-            .add_sapling_spend::<StandardFeeRule>(
-                fvk,
-                note,
-                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
-                    .unwrap()
-                    .unwrap(),
-            )
+            .add_sapling_spend::<StandardFeeRule>(fvk, note, path)
             .map_err(|e| anyhow!("public Sapling input: {e:?}"))?;
     }
-    // ZIP317 counts max(S spends, S outputs), plus the two O/I actions.
-    let actions = spends.max(2)
-        + if has_orchard || has_ironwood { 2 } else { 0 }
-        + usize::from(has_transparent);
+    // ZIP317 counts max(S spends, S outputs), plus the actual receiving actions.
+    let actions = spends.max(2) + receiving_actions + usize::from(has_transparent);
     let fee = 5_000 * actions.max(2) as u64;
     let remaining = input_total - fee;
     for (i, address) in [dfvk.default_address().1, dfvk.change_address().1]
@@ -366,7 +450,7 @@ fn build_notes_with_version(
             )
             .map_err(|e| anyhow!("public owned Sapling output: {e:?}"))?;
     }
-    for i in 0..usize::from(has_orchard || has_ironwood) * 2 {
+    for i in 0..receiving_actions {
         let address = if i == 0 && matches!(destination, Destination::ExternalIronwood) {
             foreign
         } else {
@@ -415,9 +499,10 @@ fn build_notes_with_version(
             (a.output().recipient() == &Some(foreign.to_raw_address_bytes())).then_some(i)
         })
         .collect();
-    let address = zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None)
-        .unwrap()
-        .encode(&params);
+    let address =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None, None, None)
+            .unwrap()
+            .encode(&params);
     let mut owned_transparent_derivation = if matches!(destination, Destination::OwnedTransparent) {
         let fingerprint =
             zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED).unwrap();
@@ -516,6 +601,9 @@ pub fn measure_capture_for_branch(
         vault_core::SupportedConsensusBranch::Nu7 => {
             crate::fixture::synthetic_nu7_target_height(network)
         }
+        vault_core::SupportedConsensusBranch::Nu8 => {
+            crate::fixture::synthetic_nu8_target_height(network)
+        }
     }?;
     let original = build_notes_with_version(network, spends, destination, None, target, version)?;
     measure_original(network, spends, destination, original, params, capture)
@@ -528,6 +616,26 @@ fn measure_original(
     original: Pczt,
     params: Option<&Path>,
     capture: Option<&Path>,
+) -> Result<Value> {
+    measure_with_views(
+        network,
+        spends,
+        destination,
+        original,
+        params,
+        capture,
+        None,
+    )
+}
+
+fn measure_with_views(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    original: Pczt,
+    params: Option<&Path>,
+    capture: Option<&Path>,
+    views: Option<&[sapling::keys::FullViewingKey; 2]>,
 ) -> Result<Value> {
     let branch =
         vault_core::SupportedConsensusBranch::try_from(*original.global().consensus_branch_id())
@@ -553,7 +661,7 @@ fn measure_original(
     let export = material.account_export().map_err(debug_error)?;
     let identity = material.process_viewing_identity().map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
-    let base = json!({"limitProfile":"mobile-closed-40-96","limits":{"members":40,"facts":5120,"signatures":96,"prefixBytes":71680,"reviewBytes":2787347,"responseItems":40},"network":format!("{network:?}"),"destination":format!("{destination:?}"),
+    let base = json!({"limitProfile":"mobile-unified","limits":limit_metadata(),"network":format!("{network:?}"),"destination":format!("{destination:?}"),
         "spends":spends,"transactionVersion":original.global().tx_version(),"consensusBranchId":original.global().consensus_branch_id(),"saplingOutputs":original.sapling().outputs().len(),
         "orchardActions":original.orchard().actions().len(),"ironwoodActions":original.ironwood().actions().len(),
         "originalBytes":original_bytes.len(),"signerBytes":signer.len()});
@@ -570,26 +678,15 @@ fn measure_original(
             );
         }
     };
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x75; 32]),
         network,
         export.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )?;
-    let request =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])?;
-    if let Some(root) = capture {
-        std::fs::write(root.join("round-request.cbor"), request.encode()?)?;
-    }
     let limits = product_limits();
     let start = Instant::now();
-    let prepared = match identity.prepare_signing_round_zero(policy, request.clone(), limits) {
+    let prepared = match identity.prepare_signing_request(policy, request.clone(), limits) {
         Ok(v) => v,
         Err(e) => {
             return Ok(
@@ -648,7 +745,7 @@ fn measure_original(
         );
     }
     let projection_start = Instant::now();
-    let projections: Vec<_> = [400, 200, 100]
+    let projections: Vec<_> = [RESPONSE_FRAGMENT_BYTES, 200, 100]
         .into_iter()
         .map(|piece| {
             let p = prepared.response_projection(piece).unwrap();
@@ -665,7 +762,7 @@ fn measure_original(
         .map_err(debug_error)?;
     let sign_ms = sign_start.elapsed().as_secs_f64() * 1000.0;
     let verification_start = Instant::now();
-    let verified = prepare_round_zero(&account, policy, request, limits)
+    let verified = prepare_request(&account, policy, request, limits)
         .map_err(debug_error)?
         .verify_response(completed.canonical_response())
         .map_err(debug_error)?;
@@ -678,7 +775,10 @@ fn measure_original(
     let response = verified.response();
     let verification_ms = verification_start.elapsed().as_secs_f64() * 1000.0;
     let effects = effect_hash(&original_bytes)?;
-    let signed = apply_verified_original(network, &export.canonical_ufvk, original, response)?;
+    let signed = match views {
+        Some(pair) => apply_scoped(pair, original, response)?,
+        None => apply_verified_original(network, &export.canonical_ufvk, original, response)?,
+    };
     let scopes = response.sapling_proof_keys().len();
     let signature_count = response.children()[0].signatures().len();
     let response_bytes = completed.canonical_response().len();
@@ -797,13 +897,44 @@ fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicy> {
     Ok(SpendPolicy::provisional_exact(NetworkId::Testnet, branch))
 }
 
+fn public_case_request(destination: &str) -> Result<SigningRoundRequest> {
+    // Frozen public bytes are hash-checked before extracting transaction facts.
+    // No former request header is admitted by the product decoder.
+    Ok(crate::round_fixture::retained_public_request(
+        &load_public_fixture(destination, "round-request.cbor")?,
+    ))
+}
+
+fn public_case_response(
+    destination: &str,
+    request: &SigningRoundRequest,
+    binding: vault_core::signing_round_verification::SigningRoundReviewBinding,
+) -> Result<vault_protocol::signing_round::SigningRoundResponse> {
+    let bytes = Zeroizing::new(load_public_fixture(destination, "public-response.cbor")?);
+    let facts = retained_response_facts::structural_response(&bytes, request);
+    let keys = facts
+        .sapling_proof_keys()
+        .iter()
+        .map(|key| vault_protocol::ScopedSaplingProofKey::from_bytes(key.scope(), key.key_bytes()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    // Retained signatures authenticate unchanged transaction effects. Only the
+    // current verifier supplies approval authority; the old review is discarded.
+    Ok(
+        vault_protocol::signing_round::SigningRoundResponse::new_with_sapling_proof_keys(
+            request,
+            vault_protocol::ReviewHash::new(*binding.as_bytes()),
+            facts.children().to_vec(),
+            keys,
+        )?,
+    )
+}
+
 pub fn verify_public_case_response(
     destination: &str,
     canonical_response: &[u8],
 ) -> Result<crate::signing_round_verification_fixture::CapturedSigningRoundVerification> {
     let original = load_public_fixture(destination, "original.pczt")?;
-    let request =
-        SigningRoundRequest::decode(&load_public_fixture(destination, "round-request.cbor")?)?;
+    let request = public_case_request(destination)?;
     ensure!(
         request.network() == NetworkId::Testnet && request.children().len() == 1,
         "public fixture round"
@@ -820,7 +951,7 @@ pub fn verify_public_case_response(
         .map_err(debug_error)?;
     let export = material.account_export().map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
-    let verified = prepare_round_zero(
+    let verified = prepare_request(
         &account,
         public_fixture_policy(&original)?,
         request,
@@ -869,6 +1000,18 @@ fn apply_verified_original(
     let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(&params_network, ufvk)
         .map_err(debug_error)?;
     let dfvk = ufvk.sapling().context("selected Sapling viewing key")?;
+    apply_scoped(
+        &[dfvk.fvk().clone(), dfvk.to_internal_fvk()],
+        original,
+        response,
+    )
+}
+
+fn apply_scoped(
+    views: &[sapling::keys::FullViewingKey; 2],
+    original: Pczt,
+    response: &vault_protocol::signing_round::SigningRoundResponse,
+) -> Result<Pczt> {
     let effects =
         crate::fixture::txid_from_io_finalized_pczt(original.clone()).map_err(debug_error)?;
     let original_sighash = Signer::new(original.clone())
@@ -881,23 +1024,17 @@ fn apply_verified_original(
         .update_sapling_with(|mut bundle| {
             for index in 0..bundle.bundle().spends().len() {
                 let spend = &bundle.bundle().spends()[index];
-                let external = spend.verify_nullifier(Some(dfvk.fvk())).is_ok()
-                    && spend.verify_rk(Some(dfvk.fvk())).is_ok();
-                let internal = spend
-                    .verify_nullifier(Some(&dfvk.to_internal_fvk()))
-                    .is_ok()
-                    && spend.verify_rk(Some(&dfvk.to_internal_fvk())).is_ok();
+                let external = spend.verify_nullifier(Some(&views[0])).is_ok()
+                    && spend.verify_rk(Some(&views[0])).is_ok();
+                let internal = spend.verify_nullifier(Some(&views[1])).is_ok()
+                    && spend.verify_rk(Some(&views[1])).is_ok();
                 assert_ne!(external, internal, "exactly one original spend scope");
                 let scope = if external {
                     SaplingProofKeyScope::External
                 } else {
                     SaplingProofKeyScope::Internal
                 };
-                let fvk = if external {
-                    dfvk.fvk().clone()
-                } else {
-                    dfvk.to_internal_fvk()
-                };
+                let fvk = if external { &views[0] } else { &views[1] };
                 let raw = response
                     .sapling_proof_keys()
                     .iter()
@@ -922,9 +1059,12 @@ fn apply_verified_original(
     for signature in response.children()[0].signatures() {
         let index = signature.action_index as usize;
         match signature.pool {
-            PoolId::Sapling => signing.apply_sapling_signature(index, signature.signature.into()),
-            PoolId::Orchard => signing.apply_orchard_signature(index, signature.signature.into()),
-            PoolId::Ironwood => signing.apply_ironwood_signature(index, signature.signature.into()),
+            PoolId::QuantumSafe => return Err(anyhow!("unexpected Bonsai signature")),
+            PoolId::Sapling => signing.apply_sapling_signature(index, signature.compact()?.into()),
+            PoolId::Orchard => signing.apply_orchard_signature(index, signature.compact()?.into()),
+            PoolId::Ironwood => {
+                signing.apply_ironwood_signature(index, signature.compact()?.into())
+            }
             PoolId::Transparent => return Err(anyhow!("unexpected transparent signature")),
         }
         .map_err(|e| anyhow!("apply original signature: {e:?}"))?;
@@ -942,13 +1082,19 @@ fn apply_verified_original(
     Ok(signed)
 }
 
+fn limit_metadata() -> serde_json::Value {
+    use vault_protocol::signing_limits as limits;
+    json!({
+        "members": limits::MEMBERS,
+        "facts": limits::FACTS,
+        "signatures": limits::SIGNATURES,
+        "reviewBytes": limits::ACCOUNTED_REVIEW_BYTES,
+        "responseItems": limits::MEMBERS,
+    })
+}
+
 fn product_limits() -> SigningRoundLimits {
-    let members = 40;
-    let facts = members * 128;
-    let prefix = vault_protocol::MAX_ENVELOPE_BYTES;
-    let member = members * 65536 + vault_protocol::MAX_PCZT_BYTES + 164 * members + 5 * 96;
-    let aggregate = prefix + members * 65536 + 164 * members + 5 * 96 + 3 * 49 + facts * 17;
-    SigningRoundLimits::new(members, facts, 96, prefix, member.max(aggregate), members).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 
 fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {
@@ -988,6 +1134,7 @@ mod tests {
             for branch in [
                 vault_core::SupportedConsensusBranch::Nu6_3,
                 vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     vault_core::SupportedConsensusBranch::Nu6_3 => {
@@ -995,6 +1142,9 @@ mod tests {
                     }
                     vault_core::SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();
@@ -1033,6 +1183,7 @@ mod tests {
             for branch in [
                 vault_core::SupportedConsensusBranch::Nu6_3,
                 vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     vault_core::SupportedConsensusBranch::Nu6_3 => {
@@ -1040,6 +1191,9 @@ mod tests {
                     }
                     vault_core::SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();
@@ -1065,12 +1219,192 @@ mod tests {
         }
     }
 
-    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
-        let params = if network == NetworkId::Mainnet {
-            Network::MainNetwork
-        } else {
-            Network::TestNetwork
+    #[test]
+    fn nu8_single_action_ironwood_migration_signs_for_either_sapling_scope() {
+        let network = NetworkId::Testnet;
+        let target = crate::fixture::synthetic_nu8_target_height(network).unwrap();
+        let params = crate::fixture::synthetic_schedule(network);
+        let dfvk = zcash_keys::keys::sapling::spending_key(
+            &SYNTHETIC_VAULT_SEED,
+            params.network_type().coin_type(),
+            zip32::AccountId::ZERO,
+        )
+        .to_diversifiable_full_viewing_key();
+        for (fvk, address) in [
+            (dfvk.fvk().clone(), dfvk.default_address().1),
+            (dfvk.to_internal_fvk(), dfvk.change_address().1),
+        ] {
+            let note = Note::from_parts(
+                address,
+                NoteValue::from_raw(1_000_000),
+                Rseed::AfterZip212([0x52; 32]),
+            );
+            let destination = Destination::MigrationIronwood;
+            let original =
+                build_notes_at_height(network, 1, destination, Some(vec![(fvk, note)]), target)
+                    .unwrap();
+            assert_eq!(*original.global().tx_version(), 6);
+            assert_eq!(original.sapling().spends().len(), 1);
+            assert_eq!(original.sapling().outputs().len(), 2);
+            assert!(
+                original
+                    .sapling()
+                    .outputs()
+                    .iter()
+                    .all(|output| *output.value() == Some(0))
+            );
+            assert!(original.transparent().inputs().is_empty());
+            assert!(original.transparent().outputs().is_empty());
+            assert!(original.orchard().actions().is_empty());
+            assert_eq!(original.ironwood().actions().len(), 1);
+            pczt::roles::verifier::Verifier::new(original.clone())
+                .with_ironwood::<String, _>(|bundle| {
+                    let action = &bundle.actions()[0];
+                    assert_eq!(action.spend().value().unwrap().inner(), 0);
+                    assert!(action.spend().spend_auth_sig().is_some());
+                    assert_eq!(action.output().value().unwrap().inner(), 985_000);
+                    Ok(())
+                })
+                .unwrap();
+            let proofs = std::env::var_os("VAULT_NU8_SAPLING_PARAMS").map(std::path::PathBuf::from);
+            let result =
+                measure_original(network, 1, destination, original, proofs.as_deref(), None)
+                    .unwrap();
+            if proofs.is_some() {
+                assert!(result["provingMs"].is_number(), "{result}");
+            }
+            assert_eq!(result["admitted"], true, "{result}");
+            assert_eq!(result["signatures"], 1);
+            assert_eq!(result["scopes"], 1);
+        }
+    }
+
+    #[test]
+    fn nu7_and_nu8_sapling_full_signing_proves_extracts_and_exports() {
+        use vault_core::SupportedConsensusBranch;
+
+        let Some(params) =
+            std::env::var_os("VAULT_NU8_SAPLING_PARAMS").map(std::path::PathBuf::from)
+        else {
+            eprintln!("NU8-SAPLING skipped: VAULT_NU8_SAPLING_PARAMS is unset");
+            return;
         };
+        let mut failures = Vec::new();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            for (prefix, branch, target) in [
+                (
+                    "nu7",
+                    SupportedConsensusBranch::Nu7,
+                    crate::fixture::synthetic_nu7_target_height(network).unwrap(),
+                ),
+                (
+                    "nu8",
+                    SupportedConsensusBranch::Nu8,
+                    crate::fixture::synthetic_nu8_target_height(network).unwrap(),
+                ),
+            ] {
+                for (name, version, pools, original) in [
+                    (
+                        "sapling-to-transparent-v5",
+                        5,
+                        [PoolId::Sapling, PoolId::Sapling],
+                        build_notes_with_version(
+                            network,
+                            2,
+                            Destination::Transparent,
+                            None,
+                            target,
+                            Some(TxVersion::V5),
+                        )
+                        .unwrap(),
+                    ),
+                    (
+                        "sapling-to-transparent-v6",
+                        6,
+                        [PoolId::Sapling, PoolId::Sapling],
+                        build_notes_with_version(
+                            network,
+                            2,
+                            Destination::Transparent,
+                            None,
+                            target,
+                            Some(TxVersion::V6),
+                        )
+                        .unwrap(),
+                    ),
+                    (
+                        "sapling-to-external-ironwood-v6",
+                        6,
+                        [PoolId::Sapling, PoolId::Sapling],
+                        build_notes_at_height(
+                            network,
+                            2,
+                            Destination::ExternalIronwood,
+                            None,
+                            target,
+                        )
+                        .unwrap(),
+                    ),
+                    (
+                        "mixed-sapling-ironwood-v6",
+                        6,
+                        [PoolId::Sapling, PoolId::Ironwood],
+                        mixed_original(network, target, 0),
+                    ),
+                ] {
+                    let label = format!("{prefix}/{network:?}/{name}");
+                    assert_eq!(*original.global().tx_version(), version, "{label}");
+                    assert_eq!(
+                        *original.global().consensus_branch_id(),
+                        u32::from(branch),
+                        "{label}"
+                    );
+                    let result =
+                        crate::nu8_export::sign_prove_extract(network, &original, Some(&params));
+                    if branch == SupportedConsensusBranch::Nu8
+                        && name == "mixed-sapling-ironwood-v6"
+                    {
+                        assert_eq!(original.sapling().outputs().len(), 2);
+                        assert_eq!(
+                            result.err().unwrap().to_string(),
+                            "review: UnsupportedSapling",
+                            "{label}"
+                        );
+                        continue;
+                    }
+                    match result {
+                        Ok(signed) => {
+                            assert_eq!(signed.signature_pools, pools, "{label}");
+                            eprintln!(
+                                "NU8-SAPLING {label}: ok v{} pools={:?}",
+                                original.global().tx_version(),
+                                signed.signature_pools
+                            );
+                            crate::nu8_export::export_case(
+                                &format!("{prefix}-{name}-{network:?}"),
+                                network,
+                                &original,
+                                &signed,
+                            )
+                            .unwrap();
+                        }
+                        Err(error) => {
+                            eprintln!("NU8-SAPLING {label}: refused {error:#}");
+                            failures.push(format!("{label}: {error:#}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    fn mixed_builder(
+        network: NetworkId,
+        target: u32,
+        svalue: u64,
+    ) -> Builder<crate::fixture::SyntheticNu8Schedule, ()> {
+        let params = crate::fixture::synthetic_schedule(network);
         let coin = params.network_type().coin_type();
         let s = zcash_keys::keys::sapling::spending_key(
             &SYNTHETIC_VAULT_SEED,
@@ -1153,7 +1487,6 @@ mod tests {
         builder
             .add_ironwood_spend::<StandardFeeRule>(o.clone(), inote, ipath.into())
             .unwrap();
-        let svalue = if new_sapling_funds { 1_500_000 } else { 0 };
         for (i, address) in [s.default_address().1, s.change_address().1]
             .into_iter()
             .enumerate()
@@ -1182,10 +1515,43 @@ mod tests {
                 )
                 .unwrap();
         }
-        let built = builder
-            .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
-            .unwrap();
-        IoFinalizer::new(Creator::build_from_parts(built.pczt_parts).unwrap())
+        builder
+    }
+
+    fn mixed_original(network: NetworkId, target: u32, svalue: u64) -> Pczt {
+        use zcash_protocol::consensus::BranchId;
+        let build = |height, deposit| {
+            mixed_builder(network, height, deposit)
+                .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
+        };
+        let branch =
+            BranchId::for_height(&crate::fixture::synthetic_schedule(network), target.into());
+        let parts = if svalue > 1_000_000 && branch == BranchId::Nu8 {
+            // ZIP 219 stops the normal producer before Vault sees the request.
+            // Also exercise untrusted intake with genuine mixed bundles. Keep
+            // the NU8 envelope and fee, replacing both sides of the transfer
+            // before IO finalization, while no signatures exist.
+            assert!(matches!(
+                build(target, svalue),
+                Err(zcash_primitives::transaction::builder::Error::SaplingDeposit)
+            ));
+            let mut envelope = build(target, 0).unwrap().pczt_parts;
+            let deposit = build(
+                crate::fixture::synthetic_nu7_target_height(network).unwrap(),
+                svalue,
+            )
+            .unwrap()
+            .pczt_parts;
+            assert_eq!(deposit.consensus_branch_id, BranchId::Nu7);
+            assert_eq!(envelope.fee, deposit.fee);
+            envelope.sapling = deposit.sapling;
+            envelope.ironwood = deposit.ironwood;
+            envelope
+        } else {
+            build(target, svalue).unwrap().pczt_parts
+        };
+        assert_eq!(parts.consensus_branch_id, branch);
+        IoFinalizer::new(Creator::build_from_parts(parts).unwrap())
             .finalize_io()
             .unwrap()
     }
@@ -1194,21 +1560,25 @@ mod tests {
     fn mixed_owned_sapling_ironwood_inputs_sign_in_both_supported_eras_without_new_sapling_funding()
     {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            for nu7 in [false, true] {
-                let target = if nu7 {
-                    crate::fixture::synthetic_nu7_target_height(network).unwrap()
-                } else {
-                    synthetic_nu6_3_target_height(network).unwrap()
-                };
-                let original = mixed_original(network, target, false);
-                assert_eq!(
-                    *original.global().consensus_branch_id(),
-                    u32::from(if nu7 {
-                        zcash_protocol::consensus::BranchId::Nu7
-                    } else {
-                        zcash_protocol::consensus::BranchId::Nu6_3
-                    })
-                );
+            for branch in [
+                vault_core::SupportedConsensusBranch::Nu6_3,
+                vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
+            ] {
+                let target = match branch {
+                    vault_core::SupportedConsensusBranch::Nu6_3 => {
+                        synthetic_nu6_3_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu7 => {
+                        crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
+                    }
+                }
+                .unwrap();
+                let original = mixed_original(network, target, 0);
+                assert_eq!(*original.global().consensus_branch_id(), u32::from(branch));
                 let mut words = [0; 24];
                 words[23] = 102;
                 let export = VaultDraft::restore_for_network(&words, network)
@@ -1228,27 +1598,50 @@ mod tests {
                     vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                         .unwrap()
                         .validate_member(
-                            SpendPolicy::provisional_exact(
-                                network,
-                                if nu7 {
-                                    vault_core::SupportedConsensusBranch::Nu7
-                                } else {
-                                    vault_core::SupportedConsensusBranch::Nu6_3
-                                },
-                            ),
+                            SpendPolicy::provisional_exact(network, branch),
                             &request,
                             vault_core::spend::SpendScope::Single,
                         )
                 };
+                let deposit = mixed_original(network, target, 1_500_000);
+                assert_eq!(*deposit.global().consensus_branch_id(), u32::from(branch));
+                assert_eq!(*deposit.sapling().value_sum(), -500_000);
+                assert!(matches!(
+                    validate(deposit.clone()),
+                    Err(vault_core::spend::SpendError::SaplingNewFunds)
+                ));
+                let refused =
+                    measure_original(network, 1, Destination::Ironwood, deposit, None, None)
+                        .unwrap();
+                assert_eq!(refused["admitted"], false, "{refused}");
+                assert_eq!(refused["stage"], "review");
+                assert_eq!(refused["cause"], "SaplingNewFunds");
+
+                if branch == vault_core::SupportedConsensusBranch::Nu8 {
+                    for (output, mixed) in [
+                        (0, original),
+                        (500_000, mixed_original(network, target, 500_000)),
+                    ] {
+                        assert_eq!(mixed.sapling().outputs().len(), 2);
+                        assert_eq!(*mixed.sapling().value_sum(), 1_000_000 - output);
+                        assert!(matches!(
+                            validate(mixed.clone()),
+                            Err(vault_core::spend::SpendError::UnsupportedSapling)
+                        ));
+                        let refused =
+                            measure_original(network, 1, Destination::Ironwood, mixed, None, None)
+                                .unwrap();
+                        assert_eq!(refused["admitted"], false, "{refused}");
+                        assert_eq!(refused["stage"], "review");
+                        assert_eq!(refused["cause"], "UnsupportedSapling");
+                    }
+                    continue;
+                }
                 assert!(
                     validate(original.clone()).is_ok(),
                     "mixed positive validation: {:?}",
                     validate(original.clone()).err()
                 );
-                assert!(matches!(
-                    validate(mixed_original(network, target, true)),
-                    Err(vault_core::spend::SpendError::SaplingNewFunds)
-                ));
                 let params =
                     std::env::var_os("VAULT_SAPLING_MIXED_PARAMS").map(std::path::PathBuf::from);
                 let result = measure_original(
@@ -1266,18 +1659,6 @@ mod tests {
                 }
                 assert_eq!(result["admitted"], true, "{result}");
                 assert_eq!(result["scopes"], 1);
-                let refused = measure_original(
-                    network,
-                    1,
-                    Destination::Ironwood,
-                    mixed_original(network, target, true),
-                    None,
-                    None,
-                )
-                .unwrap();
-                assert_eq!(refused["admitted"], false, "{refused}");
-                assert_eq!(refused["stage"], "review");
-                assert_eq!(refused["cause"], "SaplingNewFunds");
             }
         }
     }
@@ -1289,11 +1670,15 @@ mod tests {
             for branch in [
                 SupportedConsensusBranch::Nu6_3,
                 SupportedConsensusBranch::Nu7,
+                SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
                     SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();
@@ -1373,16 +1758,13 @@ mod tests {
             Pczt::parse(&std::fs::read(root.join("orchard/original.pczt")).unwrap()).unwrap();
         assert_eq!(*original.orchard().value_sum(), (1_980_000, true));
         let bytes = std::fs::read(root.join("orchard/public-response.cbor")).unwrap();
-        let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
+        let request = public_case_request("orchard").unwrap();
+        let response = retained_response_facts::structural_response(&bytes, &request);
         assert_eq!(response.children()[0].signatures().len(), 4);
         assert_eq!(response.sapling_proof_keys().len(), 2);
-        assert_eq!(response.encode_sensitive().unwrap().as_slice(), bytes);
+        assert!(vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).is_err());
         // Pin the historical request's exact policy refusal independently of
         // the response helper, rather than accepting any unrelated error.
-        let request = SigningRoundRequest::decode(
-            &std::fs::read(root.join("orchard/round-request.cbor")).unwrap(),
-        )
-        .unwrap();
         let mut words = [0; 24];
         words[23] = 102;
         let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -1413,11 +1795,29 @@ mod tests {
 
     #[test]
     fn pinned_public_vectors_bind_the_original_and_refuse_changed_signatures() {
-        for destination in ["sapling", "ironwood"] {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/sapling-self-only")
-                .join(destination);
-            let bytes = std::fs::read(root.join("public-response.cbor")).unwrap();
+        for destination in ["sapling", "ironwood", "external-ironwood"] {
+            let request = public_case_request(destination).unwrap();
+            let original = load_public_fixture(destination, "original.pczt").unwrap();
+            let mut words = [0; 24];
+            words[23] = 102;
+            let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+                .unwrap()
+                .complete_restore()
+                .unwrap()
+                .account_export()
+                .unwrap();
+            let account = SigningAccountContext::from_account_export(&export).unwrap();
+            let prepared = prepare_request(
+                &account,
+                public_fixture_policy(&original).unwrap(),
+                request.clone(),
+                product_limits(),
+            )
+            .unwrap();
+            let bytes = public_case_response(destination, &request, prepared.review().binding())
+                .unwrap()
+                .encode_sensitive()
+                .unwrap();
             let receipt = verify_public_case_response(destination, &bytes).unwrap();
             assert_eq!(receipt.child_count, 1);
             assert!(receipt.signature_count >= 2);
@@ -1425,10 +1825,6 @@ mod tests {
                 vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
             // A signature mutation is encoded through the public constructor;
             // all headers and the complete scoped-key list remain unchanged.
-            let request = SigningRoundRequest::decode(
-                &std::fs::read(root.join("round-request.cbor")).unwrap(),
-            )
-            .unwrap();
             let mut signatures = response.children()[0].signatures().to_vec();
             signatures[0].signature[0] ^= 1;
             let keys = response
@@ -1443,7 +1839,6 @@ mod tests {
                 vault_protocol::signing_round::SigningRoundResponse::new_with_sapling_proof_keys(
                     &request,
                     response.aggregate_review_hash(),
-                    response.accepted_prefix_digest(),
                     vec![vault_protocol::signing_round::SigningRoundResponseItem::new(signatures)],
                     keys,
                 )
@@ -1452,22 +1847,27 @@ mod tests {
                 verify_public_case_response(destination, &response.encode_sensitive().unwrap())
                     .is_err()
             );
-            assert_no_sapling_pgk(
-                &Pczt::parse(&std::fs::read(root.join("sanitized-checkpoint.pczt")).unwrap())
+            assert!(
+                verify_public_case_response(
+                    destination,
+                    &load_public_fixture(destination, "public-response.cbor").unwrap()
+                )
+                .is_err()
+            );
+            if destination != "external-ironwood" {
+                assert_no_sapling_pgk(
+                    &Pczt::parse(
+                        &load_public_fixture(destination, "sanitized-checkpoint.pczt").unwrap(),
+                    )
                     .unwrap(),
-            )
-            .unwrap();
+                )
+                .unwrap();
+            }
         }
     }
 
     #[test]
-    fn sapling_parent_note_is_consumed_by_the_exact_continuation() {
-        use std::sync::Arc;
-        use vault_core::signing_round_verification::prepare_round_continuation;
-        use vault_protocol::{
-            logical_manifest::LogicalManifestEdge, signing_round::AcceptedPrefixDigest,
-        };
-
+    fn sapling_parent_note_is_consumed_only_within_the_current_request() {
         let network = NetworkId::Testnet;
         let parent = build_public(network, 1, Destination::Sapling).unwrap();
         let dfvk = zcash_keys::keys::sapling::spending_key(
@@ -1530,90 +1930,80 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let manifest = LogicalSigningManifest::new(
+        let current = SigningRoundRequest::new(
             LogicalOperationId::new([0x79; 32]),
             network,
             export.account_commitment,
             requests
                 .iter()
                 .enumerate()
-                .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
+                .map(|(i, r)| SigningRoundRequestChild::new(i as u32, r.clone()))
                 .collect(),
-            vec![
-                LogicalManifestRound::new(0, 0, 1),
-                LogicalManifestRound::new(1, 1, 2),
-            ],
-            vec![LogicalManifestEdge::new(
-                0,
-                PoolId::Sapling,
-                parent_index as u32,
-                1,
-                PoolId::Sapling,
-                0,
-            )],
-        )
-        .unwrap();
-        let first = SigningRoundRequest::round_zero(
-            manifest.clone(),
-            vec![SigningRoundRequestChild::new(0, requests[0].clone())],
         )
         .unwrap();
         let native = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(network),
-                first.clone(),
+                current.clone(),
                 product_limits(),
             )
             .unwrap();
-        let binding = native.review().binding();
-        let operation = native.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let completed = material().finish_signing_round(operation, &lease).unwrap();
-        let verified = prepare_round_zero(
+        let pure = prepare_request(
             &account,
             SpendPolicy::provisional(network),
-            first,
-            product_limits(),
-        )
-        .unwrap()
-        .verify_response(completed.canonical_response())
-        .unwrap();
-        let (_, pure_prefix) = verified.into_parts();
-        let (_, native_prefix) = completed.into_publication_parts();
-        let next = SigningRoundRequest::later(
-            manifest.operation_id(),
-            network,
-            export.account_commitment,
-            manifest.digest(),
-            1,
-            AcceptedPrefixDigest::new(native_prefix.digest()),
-            vec![SigningRoundRequestChild::new(1, requests[1].clone())],
-        )
-        .unwrap();
-        let native = identity
-            .prepare_signing_round_continuation(
-                SpendPolicy::provisional(network),
-                next.clone(),
-                Arc::new(native_prefix),
-                product_limits(),
-            )
-            .unwrap();
-        let pure = prepare_round_continuation(
-            &account,
-            SpendPolicy::provisional(network),
-            next.clone(),
-            Arc::new(pure_prefix),
+            current.clone(),
             product_limits(),
         )
         .unwrap();
         assert_eq!(native.review(), pure.review());
+        let [intermediate] = native.review().verified_intermediates() else {
+            panic!("one current Sapling dependency")
+        };
+        assert_eq!(intermediate.parent_ordinal(), 0);
+        assert_eq!(intermediate.pool(), PoolId::Sapling);
+        assert_eq!(intermediate.action_index(), parent_index as u32);
+        let binding = native.review().binding();
+        let operation = native.approve(binding).unwrap();
+        let lease = *operation.lease_bytes();
+        let completed = material().finish_signing_round(operation, &lease).unwrap();
+        pure.verify_response(completed.canonical_response())
+            .unwrap();
+
+        let independent = SigningRoundRequest::new(
+            LogicalOperationId::new([0x7a; 32]),
+            network,
+            export.account_commitment,
+            vec![SigningRoundRequestChild::new(0, requests[1].clone())],
+        )
+        .unwrap();
+        let native = identity
+            .prepare_signing_request(
+                SpendPolicy::provisional(network),
+                independent.clone(),
+                product_limits(),
+            )
+            .unwrap();
+        let pure = prepare_request(
+            &account,
+            SpendPolicy::provisional(network),
+            independent.clone(),
+            product_limits(),
+        )
+        .unwrap();
+        assert_eq!(native.review(), pure.review());
+        assert!(native.review().verified_intermediates().is_empty());
+        assert_eq!(native.member_reviews().next().unwrap().0, 0);
         assert!(
-            native
-                .review()
-                .pools()
-                .iter()
-                .any(|p| p.pool() == PoolId::Sapling)
+            pure.verify_response(completed.canonical_response())
+                .is_err()
         );
+        let pure = prepare_request(
+            &account,
+            SpendPolicy::provisional(network),
+            independent.clone(),
+            product_limits(),
+        )
+        .unwrap();
         let binding = native.review().binding();
         let operation = native.approve(binding).unwrap();
         let lease = *operation.lease_bytes();
@@ -1621,16 +2011,9 @@ mod tests {
         let verified = pure
             .verify_response(completed.canonical_response())
             .unwrap();
-        assert_eq!(verified.response().round_index(), 1);
-        // A round-0 response cannot satisfy a continuation's exact bindings.
-        assert!(
-            prepare_round_zero(
-                &account,
-                SpendPolicy::provisional(network),
-                next,
-                product_limits()
-            )
-            .is_err()
+        assert_eq!(
+            verified.response().round_digest(),
+            independent.round_digest()
         );
     }
 
@@ -1647,3 +2030,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recovery;

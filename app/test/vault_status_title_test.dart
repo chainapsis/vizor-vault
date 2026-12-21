@@ -125,7 +125,7 @@ void main() {
           );
           _expectWholeWord(paragraph, title, 'unavailable');
           expect(paragraph.text.style!.height, VaultType.status.height);
-          expect(paragraph.text.style!.fontFamily, VaultType.brandFamily);
+          expect(paragraph.text.style!.fontFamily, VaultType.serifFamily);
           expect(
             paragraph.text.style!.fontFeatures,
             VaultType.status.fontFeatures,

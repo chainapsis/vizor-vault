@@ -14,6 +14,7 @@ pub enum UrMessageType {
     Account = 1,
     RoundRequest = 4,
     RoundResponse = 5,
+    // 8 and 9 are native classification codes for refused headers.
 }
 
 static PCZT_PREFIX: LazyLock<String> = LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:"));
@@ -23,6 +24,7 @@ static GOVERNANCE_KEY: LazyLock<String> =
     LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:governance"));
 
 impl UrMessageType {
+    /// The families carried by [`crate::Message`].
     pub const ALL: [Self; 3] = [Self::Account, Self::RoundRequest, Self::RoundResponse];
 
     pub fn as_str(self) -> &'static str {

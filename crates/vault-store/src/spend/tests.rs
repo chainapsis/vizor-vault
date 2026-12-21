@@ -120,6 +120,23 @@ fn verify_resolved_signer_binding(name: &str, validated: &ValidatedSpend) {
 }
 
 #[test]
+fn shielded_signing_requires_the_reviewed_sighash() {
+    let reviewed = fixture("ordinary-positive-change");
+    let other = fixture("v6-both-input-pools");
+    assert_ne!(reviewed.shielded_sighash(), other.shielded_sighash());
+    let mut pczt = Pczt::parse(other.pczt()).unwrap();
+    pczt.resolve_fields().unwrap();
+    let ask = {
+        let sk = derive_matching_spending_key(reviewed.account_context(), &SEED).unwrap();
+        InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()))
+    };
+    assert!(matches!(
+        finish_revalidated_spend(reviewed, pczt, ask.as_ref(), Vec::new(), Vec::new()),
+        Err(SpendError::ReviewBinding)
+    ));
+}
+
+#[test]
 fn spend_signing_still_rejects_an_invalid_seed() {
     let validated = fixture("ordinary-zero-change");
     assert!(sign_fixture_member(validated, &[0]).is_err());
@@ -210,6 +227,36 @@ fn zero_output_plaintext_without_user_address_is_rejected() {
             .len(),
         3
     );
+}
+
+#[test]
+fn a_zero_value_memo_change_binds_a_different_request_and_review() {
+    let reviewed = |memo: &[u8]| {
+        let (request, account) =
+            zero_output_with_memo(serde_json::json!({"MemoPlaintext": memo}), false);
+        validate_fixture_member(
+            SpendPolicy::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScope::Single,
+        )
+        .unwrap()
+    };
+    let first = reviewed(b"Public memo A");
+    let second = reviewed(b"Public memo B");
+    assert_eq!(first.request_id(), second.request_id());
+    assert_eq!(first.pczt().len(), second.pczt().len());
+    assert_eq!(
+        first
+            .pczt()
+            .iter()
+            .zip(second.pczt())
+            .filter(|(a, b)| a != b)
+            .count(),
+        1
+    );
+    assert_ne!(first.request_digest(), second.request_digest());
+    assert_ne!(first.review_hash(), second.review_hash());
 }
 
 #[test]

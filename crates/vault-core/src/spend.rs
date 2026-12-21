@@ -49,14 +49,21 @@ use zeroize::Zeroizing;
 #[path = "spend/sapling.rs"]
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
+#[path = "spend/shape.rs"]
+mod shape;
+pub use shape::{CompactSignerView, ReviewItemRule, SpendShape, VarintBytes};
+#[path = "spend/v7.rs"]
+pub(crate) mod v7;
 
-pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 3;
-pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
-pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
-pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
-pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = 64;
-pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = 128;
-pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 1;
+pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = vault_protocol::MAX_PCZT_BYTES;
+pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize =
+    vault_protocol::signing_limits::MAX_ACTIONS_PER_POOL;
+pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = vault_protocol::signing_limits::MAX_TOTAL_ACTIONS;
+pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = vault_protocol::MAX_ACTION_SIGNATURES;
+pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = vault_protocol::signing_limits::MAX_REVIEW_ITEMS;
+pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize =
+    vault_protocol::signing_limits::MAX_REVIEW_CBOR_BYTES;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
@@ -65,7 +72,8 @@ const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// This is not an address admission limit. The highest non-hardened index
 /// remains valid and signable; values strictly greater than this boundary are
 /// surfaced to the user because an ordinary restore may not scan that far.
-pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 = 1_000;
+pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 =
+    vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendPolicy {
@@ -143,15 +151,18 @@ pub enum ReviewPool {
     Sapling,
     Orchard,
     Ironwood,
+    /// Signature coordinate only. Coin values belong to Transparent.
+    QuantumSafe,
 }
 
-impl ReviewPool {
-    fn signature_pool(self) -> Option<PoolId> {
-        match self {
-            Self::Orchard => Some(PoolId::Orchard),
-            Self::Ironwood => Some(PoolId::Ironwood),
-            Self::Transparent => Some(PoolId::Transparent),
-            Self::Sapling => Some(PoolId::Sapling),
+impl From<ReviewPool> for PoolId {
+    fn from(pool: ReviewPool) -> Self {
+        match pool {
+            ReviewPool::Transparent => Self::Transparent,
+            ReviewPool::Sapling => Self::Sapling,
+            ReviewPool::Orchard => Self::Orchard,
+            ReviewPool::Ironwood => Self::Ironwood,
+            ReviewPool::QuantumSafe => Self::QuantumSafe,
         }
     }
 }
@@ -167,6 +178,16 @@ pub enum OutputRole {
     ExternalPayment,
     OwnedExternalPayment,
     OwnedInternal,
+    /// A Quantum-Safe output that names this account's receiving key. Review cannot
+    /// prove the key, so the value counts as leaving; signing refuses a false claim.
+    ClaimedOwnPayment,
+}
+
+impl OutputRole {
+    /// Whether the value counts toward the debit that leaves the account.
+    pub const fn leaves_account(self) -> bool {
+        matches!(self, Self::ExternalPayment | Self::ClaimedOwnPayment)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +196,8 @@ pub enum AddressKind {
     Sapling,
     Transparent,
     Tex,
+    /// The single-receiver address of a Quantum-Safe (post-quantum transparent) key.
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +205,8 @@ pub enum ReceiverKind {
     Transparent,
     Sapling,
     Orchard,
+    /// The 32-byte key commitment of a Quantum-Safe output.
+    QuantumSafe,
 }
 
 /// Verified address derivation domain; refund does not assert economic provenance.
@@ -267,6 +292,18 @@ pub struct ResourceUsage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuantumSafeInput {
+    pub receiver_kind: ReceiverKind,
+    pub action_index: u32,
+    pub prevout_txid: [u8; 32],
+    pub prevout_index: u32,
+    pub value_zat: u64,
+    pub commitment: [u8; 32],
+    pub key_index: u32,
+    pub digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendReview {
     pub schema_version: u8,
     pub request_id: [u8; 32],
@@ -281,8 +318,9 @@ pub struct SpendReview {
     pub shielded_sighash: [u8; 32],
     pub inputs: Vec<SpendInput>,
     /// Outpoints and per-input sighashes are distinct from shielded nullifiers.
-    /// Present only in the separately authorized schema-3 operation profile.
+    /// Present only in the separately authorized schema-1 operation profile.
     pub transparent_inputs: Vec<ReviewedTransparentInput>,
+    pub quantum_safe_inputs: Vec<QuantumSafeInput>,
     pub outputs: Vec<SpendOutput>,
     pub opaque_zero_outputs: Vec<OpaqueZeroOutputCount>,
     pub pool_balances: Vec<PoolBalance>,
@@ -303,7 +341,7 @@ pub struct SpendReview {
 
 impl SpendReview {
     pub fn fee_above_standard(&self) -> bool {
-        fee_above_zip317_rev0(self.fee_zat, self.resource_usage.total_actions)
+        self.fee_zat > self.conventional_fee_zat
     }
 }
 
@@ -331,7 +369,14 @@ pub struct SignatureLocation {
     pub action_index: u32,
 }
 
+/// Resolved transaction produced during exact revalidation only.
+pub enum RevalidatedTransaction {
+    Legacy(Box<Pczt>),
+    V7(Box<pczt::v3::Pczt>),
+}
+
 pub struct ValidatedSpend {
+    resolved: Option<RevalidatedTransaction>,
     exact_pczt: Zeroizing<Vec<u8>>,
     policy: SpendPolicy,
     request_id: RequestId,
@@ -342,6 +387,8 @@ pub struct ValidatedSpend {
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReview,
     verified_facts: VerifiedSpendFacts,
+    /// Own Quantum-Safe keys that a version 7 member claims; signing proves them.
+    pq_claims: Vec<crate::bonsai::PqOwnKeyClaim>,
 }
 
 #[cfg(test)]
@@ -362,23 +409,6 @@ fn preflight_spend_bytes_with_transparent(
     if !allow_transparent && !pczt.transparent().inputs().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
     }
-    let sapling_actions = pczt
-        .sapling()
-        .spends()
-        .len()
-        .max(pczt.sapling().outputs().len());
-    let transparent_actions = transparent_logical_actions(&pczt)?;
-    let total_actions = pczt
-        .orchard()
-        .actions()
-        .len()
-        .checked_add(pczt.ironwood().actions().len())
-        .and_then(|value| value.checked_add(transparent_actions))
-        .and_then(|value| value.checked_add(sapling_actions))
-        .ok_or(SpendError::ResourceActions)?;
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
-    }
     Ok(())
 }
 
@@ -386,6 +416,7 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
     match error {
         crate::Error::UnsupportedConsensusBranch => SpendError::UnsupportedConsensusBranch,
         crate::Error::ConsensusBranchExpiry => SpendError::ConsensusBranchExpiry,
+        crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
         crate::Error::PcztTooLarge => SpendError::ResourceBytes(error.to_string()),
         crate::Error::CollectionTooLarge => SpendError::ResourceCollections,
         _ => SpendError::Parse(error.to_string()),
@@ -393,6 +424,11 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
 }
 
 impl ValidatedSpend {
+    /// Transfers the revalidated transaction once, without retaining it during review.
+    pub fn take_revalidated_transaction(&mut self) -> Result<RevalidatedTransaction, SpendError> {
+        self.resolved.take().ok_or(SpendError::ReviewBinding)
+    }
+
     pub fn pczt(&self) -> &[u8] {
         &self.exact_pczt
     }
@@ -434,6 +470,15 @@ impl ValidatedSpend {
     pub fn verified_facts(&self) -> &VerifiedSpendFacts {
         &self.verified_facts
     }
+    /// Whether the exact request is a version 7 transaction (ZIP 374 PCZT version 3).
+    pub fn is_v7(&self) -> bool {
+        v7::is_v3(&self.exact_pczt)
+    }
+    /// Own Quantum-Safe keys the inputs and outputs claim. Signing must prove every one from the
+    /// seed before it signs.
+    pub fn pq_own_key_claims(&self) -> &[crate::bonsai::PqOwnKeyClaim] {
+        v7::claims(self)
+    }
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
@@ -468,17 +513,16 @@ pub(crate) fn verify_spend_response(
         .iter()
         .zip(&validated.review.required_signatures)
     {
-        if signature.pool
-            != required
-                .pool
-                .signature_pool()
-                .ok_or(SpendError::UnsupportedInputPool)?
+        if signature.pool != PoolId::from(required.pool)
             || signature.action_index != required.action_index
         {
             return Err(SpendError::ReviewBinding);
         }
     }
 
+    if validated.is_v7() {
+        return v7::verify_response(validated, response);
+    }
     let pczt = Pczt::parse(&validated.exact_pczt)
         .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
     let pczt = if response
@@ -501,7 +545,10 @@ pub(crate) fn verify_spend_response(
                         .rk()
                         .verify(
                             &validated.review.shielded_sighash,
-                            &signature.signature.into(),
+                            &signature
+                                .compact()
+                                .map_err(|_| pczt::roles::verifier::SaplingError::Custom(()))?
+                                .into(),
                         )
                         .map_err(|_| pczt::roles::verifier::SaplingError::Custom(()))?;
                 }
@@ -514,6 +561,9 @@ pub(crate) fn verify_spend_response(
     };
     let mut signer =
         Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+    if signer.shielded_sighash() != *validated.shielded_sighash() {
+        return Err(SpendError::ReviewBinding);
+    }
     for (signature, required) in response
         .signatures
         .iter()
@@ -530,8 +580,11 @@ pub(crate) fn verify_spend_response(
                         pool: required.pool,
                         action_index: required.action_index,
                     })?;
-                verify_transparent_input_signature(reviewed, &signature.signature)
-                    .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+                verify_transparent_input_signature(
+                    reviewed,
+                    &signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+                )
+                .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
             }
             ReviewPool::Orchard | ReviewPool::Ironwood => {
                 let pool = match required.pool {
@@ -543,10 +596,11 @@ pub(crate) fn verify_spend_response(
                     .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                         pool,
                         usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?,
-                        signature.signature,
+                        signature.compact().map_err(|_| SpendError::ReviewBinding)?,
                     ))
                     .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
             }
+            ReviewPool::QuantumSafe => return Err(SpendError::ReviewBinding),
             ReviewPool::Sapling => {} // Non-mutating original-PCZT check above.
         }
     }
@@ -653,7 +707,14 @@ pub(crate) fn validate_spend_with_transparent_context(
     transparent: &TransparentAccountContext,
     scope: SpendScope,
 ) -> Result<ValidatedSpend, SpendError> {
-    validate_spend_request_with_transparent(policy, request, account, scope, Some(transparent))
+    validate_spend_request_with_transparent(
+        policy,
+        request,
+        account,
+        scope,
+        Some(transparent),
+        false,
+    )
 }
 
 fn validate_spend_request_with_transparent<R: SpendRequestView>(
@@ -662,6 +723,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     account: &AccountContext,
     scope: SpendScope,
     transparent_context: Option<&TransparentAccountContext>,
+    retain_resolved: bool,
 ) -> Result<ValidatedSpend, SpendError> {
     policy.validate()?;
     if request.network() != policy.network || account.network != policy.network {
@@ -671,6 +733,34 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::AccountMismatch);
     }
     request.validate_digest()?;
+    if v7::is_v3(request.pczt()) {
+        let transparent = transparent_context.ok_or(SpendError::WrongRequestProfile)?;
+        if transparent.account_commitment() != account.account_commitment {
+            return Err(SpendError::AccountMismatch);
+        }
+        let v7::V7Analysis {
+            pczt,
+            mut review,
+            facts,
+            pq_claims,
+        } = v7::analyze(policy, request, account, transparent, scope)?;
+        stabilize_review_size(&mut review, policy.max_review_cbor_bytes)?;
+        let review_hash = ReviewHash::new(hash_review(&review)?);
+        return Ok(ValidatedSpend {
+            resolved: retain_resolved.then(|| RevalidatedTransaction::V7(Box::new(pczt))),
+            exact_pczt: Zeroizing::new(request.pczt().to_vec()),
+            policy,
+            request_id: request.request_id(),
+            account_commitment: request.account_commitment(),
+            request_digest: request.request_digest(),
+            review_hash,
+            account: account.clone(),
+            transparent_context: Some(transparent.clone()),
+            review,
+            verified_facts: facts,
+            pq_claims,
+        });
+    }
     bounded::preflight_spend(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
 
@@ -765,27 +855,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::UnsupportedShape("TEX transparent-only source"));
     }
     let transparent_actions = transparent_logical_actions(&pczt)?;
-    let total_actions = orchard
-        .action_count
-        .checked_add(ironwood.action_count)
-        .and_then(|value| value.checked_add(sapling.action_count))
-        .and_then(|v| v.checked_add(transparent_actions))
-        .ok_or(SpendError::ResourceActions)?;
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
-    }
-    let review_items = orchard
-        .action_count
-        .checked_mul(2)
-        .and_then(|value| value.checked_add(ironwood.action_count.checked_mul(2)?))
-        .and_then(|value| value.checked_add(transparent_inputs.len()))
-        .and_then(|value| value.checked_add(pczt.transparent().outputs().len()))
-        .and_then(|value| value.checked_add(sapling.inputs.len()))
-        .and_then(|value| value.checked_add(sapling.outputs.len()))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
 
     let opaque_zero_outputs = [
         (ReviewPool::Orchard, orchard.opaque_zero_output_count),
@@ -827,9 +896,18 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     if required.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(SpendError::DuplicateInput);
     }
-    if required.len() > policy.max_required_signatures {
-        return Err(SpendError::ResourceSignatures);
-    }
+    // The same counts as the structural check, now with every required
+    // signature.
+    let shape = raw_spend_shape(&pczt, required.len())?;
+    policy.check_shape(&shape)?;
+    let total_actions = shape.total_actions().ok_or(SpendError::ResourceActions)?;
+
+    validate_sapling_sources(
+        policy.consensus_branch,
+        !pczt.sapling().outputs().is_empty(),
+        &required,
+        &inputs,
+    )?;
 
     let transparent_output_zat = sum_outputs(&outputs, ReviewPool::Transparent)?;
     let transparent_input_zat = transparent_inputs
@@ -894,6 +972,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         shielded_sighash: sighash,
         inputs,
         transparent_inputs,
+        quantum_safe_inputs: Vec::new(),
         outputs,
         opaque_zero_outputs,
         pool_balances: vec![
@@ -966,6 +1045,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     };
 
     Ok(ValidatedSpend {
+        resolved: retain_resolved.then(|| RevalidatedTransaction::Legacy(Box::new(pczt))),
         exact_pczt: Zeroizing::new(request.pczt().to_vec()),
         policy,
         request_id: request.request_id(),
@@ -976,6 +1056,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         transparent_context: transparent_context.cloned(),
         review,
         verified_facts,
+        pq_claims: Vec::new(),
     })
 }
 
@@ -997,12 +1078,41 @@ fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpe
         &validated.account,
         validated.review.scope.clone(),
         validated.transparent_context.as_ref(),
+        true,
     )?;
     if RevalidationBinding::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);
     }
 
     Ok(fresh)
+}
+
+// Mirror ZIP 219's wallet creation rule per transaction, including padded
+// Sapling outputs. Every transparent input and real shielded spend requires
+// authorization here. Check the analyzed inputs too: absence from the signature
+// list alone is not evidence of a ZIP 318 receiving dummy.
+fn validate_sapling_sources(
+    branch: crate::SupportedConsensusBranch,
+    has_sapling_outputs: bool,
+    required: &[SignatureLocation],
+    shielded_inputs: &[SpendInput],
+) -> Result<(), SpendError> {
+    if branch != crate::SupportedConsensusBranch::Nu8 || !has_sapling_outputs {
+        return Ok(());
+    }
+    if required
+        .iter()
+        .any(|location| location.pool != ReviewPool::Sapling)
+        || shielded_inputs.iter().any(|input| {
+            input.pool != ReviewPool::Sapling
+                && !(input.pool == ReviewPool::Ironwood
+                    && input.authorization == InputAuthorization::PreauthorizedDummy
+                    && input.value_zat == 0)
+        })
+    {
+        return Err(SpendError::UnsupportedSapling);
+    }
+    Ok(())
 }
 
 fn validate_global(policy: SpendPolicy, pczt: &Pczt) -> Result<(), SpendError> {
@@ -1025,7 +1135,10 @@ fn validate_global(policy: SpendPolicy, pczt: &Pczt) -> Result<(), SpendError> {
     policy
         .consensus_branch
         .validate_expiry(policy.network, *global.expiry_height())
-        .map_err(|_| SpendError::ConsensusBranchExpiry)?;
+        .map_err(|error| match error {
+            crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
+            _ => SpendError::ConsensusBranchExpiry,
+        })?;
     if wire.fallback_lock_time != Some(0) {
         return Err(SpendError::UnsupportedShape("fallback lock time"));
     }
@@ -1045,39 +1158,25 @@ fn validate_shape_limits(
     pczt: &Pczt,
     _scope: &SpendScope,
 ) -> Result<(), SpendError> {
-    let orchard = pczt.orchard().actions().len();
-    let ironwood = pczt.ironwood().actions().len();
-    let sapling_spends = pczt.sapling().spends().len();
-    let sapling_outputs = pczt.sapling().outputs().len();
-    if orchard > policy.max_actions_per_pool
-        || ironwood > policy.max_actions_per_pool
-        || sapling_spends > policy.max_actions_per_pool
-        || sapling_outputs > policy.max_actions_per_pool
-    {
-        return Err(SpendError::ResourceActions);
-    }
-    let transparent_outputs = pczt.transparent().outputs().len();
+    // Before analysis only transparent inputs are known to need signatures;
+    // the member check after analysis counts every required signature.
     let transparent_inputs = pczt.transparent().inputs().len();
-    if transparent_inputs > policy.max_required_signatures {
-        return Err(SpendError::ResourceSignatures);
-    }
-    let orchard_items = orchard
-        .checked_mul(2)
-        .ok_or(SpendError::ResourceReviewItems)?;
-    let ironwood_items = ironwood
-        .checked_mul(2)
-        .ok_or(SpendError::ResourceReviewItems)?;
-    let review_items = orchard_items
-        .checked_add(ironwood_items)
-        .and_then(|value| value.checked_add(sapling_spends))
-        .and_then(|value| value.checked_add(sapling_outputs))
-        .and_then(|value| value.checked_add(transparent_inputs))
-        .and_then(|value| value.checked_add(transparent_outputs))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
-    Ok(())
+    policy.check_shape(&raw_spend_shape(pczt, transparent_inputs)?)
+}
+
+/// The counts of `pczt` with `required_signatures` from the caller.
+fn raw_spend_shape(pczt: &Pczt, required_signatures: usize) -> Result<SpendShape, SpendError> {
+    Ok(SpendShape {
+        orchard_actions: pczt.orchard().actions().len(),
+        ironwood_actions: pczt.ironwood().actions().len(),
+        sapling_spends: pczt.sapling().spends().len(),
+        sapling_outputs: pczt.sapling().outputs().len(),
+        transparent_inputs: pczt.transparent().inputs().len(),
+        transparent_outputs: pczt.transparent().outputs().len(),
+        transparent_actions: transparent_logical_actions(pczt)?,
+        required_signatures,
+        ..SpendShape::default()
+    })
 }
 
 fn compact_size_len(value: usize) -> usize {
@@ -1163,7 +1262,7 @@ fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
 /// Reads the already commitment-checked note without changing the PCZT. Mirrors
 /// the pinned PCZT memo-recovery construction, using its public read-only API.
 /// Structural failures are errors, never evidence of unrecoverable ciphertext.
-fn recover_zero_output_memo(
+pub(crate) fn recover_output_memo(
     action: &orchard::pczt::Action,
 ) -> Result<Option<Zeroizing<[u8; 512]>>, &'static str> {
     use orchard::{
@@ -1303,6 +1402,16 @@ fn analyze_pool(
                     && action.spend().spend_auth_sig().is_some()
                     && action.spend().verify_nullifier(None).is_ok()
                     && action.spend().verify_rk(None).is_ok();
+                // A real spend must randomize the selected account's key.
+                // Verified, preauthorized padding has its own dummy identity.
+                if !is_preauthorized_dummy
+                    && action
+                        .spend()
+                        .alpha()
+                        .is_some_and(|alpha| alpha.to_bytes() == [0; 32])
+                {
+                    return Err(custom("zero spend randomizer"));
+                }
                 let hint = one_time_inputs.get(index).copied().flatten();
                 if is_preauthorized_dummy && hint.is_some() {
                     return Err(custom("one-time metadata on dummy input"));
@@ -1408,18 +1517,10 @@ fn analyze_pool(
                     return Err(custom(format!("action {index}: foreign spend")));
                 }
 
-                // Governance metadata is outside the transaction sighash.
-                // Reserve each verified Ironwood delegation action even when
-                // extra payment/padding actions or a different expiry surround
-                // it. Owned zero outputs and preauthorized dummy inputs remain
-                // ordinary payment facts, not a delegation predicate.
+                // Governance metadata is outside the sighash. Reserve the
+                // delegation shape regardless of who controls the hotkey.
                 if pool == ReviewPool::Ironwood
-                    && spend_value == 1
-                    && output_value == 0
-                    && action
-                        .output()
-                        .recipient()
-                        .is_some_and(|recipient| fvk.scope_for_address(&recipient).is_none())
+                    && crate::governance::tx1_balance(spend_value, output_value).is_some()
                 {
                     has_delegation_action = true;
                 }
@@ -1438,7 +1539,7 @@ fn analyze_pool(
                     if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
                         // All note, input, cv_net, cmx and same-expanded-receiver
                         // checks above precede this bounded read-only attempt.
-                        recovered_memo = recover_zero_output_memo(action).map_err(custom)?;
+                        recovered_memo = recover_output_memo(action).map_err(custom)?;
                         if let Some(memo) = recovered_memo.as_ref() {
                             if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
                                 return Err(custom(format!(
@@ -1705,14 +1806,7 @@ fn analyze_transparent_outputs(
                             .encode(&network_params(network)),
                         )
                     }
-                    _ if context.is_some() => {
-                        transparent::address::TransparentAddress::from_script_pubkey(
-                            output.script_pubkey(),
-                        )
-                        .map(|address| {
-                            ZcashAddress::Transparent(address).encode(&network_params(network))
-                        })
-                    }
+                    // P2PKH scripts alone cannot distinguish a TEX declaration.
                     _ => None,
                 };
                 let address = output
@@ -1828,15 +1922,14 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v3");
-    hasher.update([0]);
+    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
 }
 
 type CborError = minicbor::encode::Error<std::convert::Infallible>;
 
-/// Canonical schema-3 review encoding. Fixed arrays avoid map ordering and field-name
+/// Canonical schema-1 review encoding. Fixed arrays avoid map ordering and field-name
 /// ambiguities; enum discriminants are frozen by the schema handoff.
 fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
     if review.schema_version != SPEND_REVIEW_SCHEMA_VERSION {
@@ -1848,6 +1941,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             ReviewPool::Sapling => 1,
             ReviewPool::Orchard => 2,
             ReviewPool::Ironwood => 3,
+            ReviewPool::QuantumSafe => 4,
         }
     }
     fn network(value: ReviewNetwork) -> u8 {
@@ -1867,6 +1961,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             OutputRole::ExternalPayment => 0,
             OutputRole::OwnedExternalPayment => 1,
             OutputRole::OwnedInternal => 2,
+            OutputRole::ClaimedOwnPayment => 3,
         }
     }
     fn address_kind(value: AddressKind) -> u8 {
@@ -1875,6 +1970,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             AddressKind::Sapling => 1,
             AddressKind::Transparent => 2,
             AddressKind::Tex => 3,
+            AddressKind::QuantumSafe => 4,
         }
     }
     fn receiver_kind(value: ReceiverKind) -> u8 {
@@ -1882,6 +1978,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             ReceiverKind::Transparent => 0,
             ReceiverKind::Sapling => 1,
             ReceiverKind::Orchard => 2,
+            ReceiverKind::QuantumSafe => 3,
         }
     }
     fn memo_kind(value: SpendMemoKind) -> u8 {
@@ -1997,7 +2094,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             .u32(review.resource_usage.required_signatures)?
             .u32(review.resource_usage.review_cbor_bytes)?;
         {
-            e.array(review.transparent_inputs.len() as u64)?;
+            e.array((review.transparent_inputs.len() + review.quantum_safe_inputs.len()) as u64)?;
             for input in &review.transparent_inputs {
                 use crate::transparent_inputs::TransparentInputScope;
                 e.array(9)?
@@ -2014,6 +2111,17 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
                     .u32(input.child_index)?
                     .u8(input.sighash_type)?
                     .bytes(&input.sighash)?;
+            }
+            for input in &review.quantum_safe_inputs {
+                e.array(8)?
+                    .u8(receiver_kind(input.receiver_kind))?
+                    .u32(input.action_index)?
+                    .bytes(&input.prevout_txid)?
+                    .u32(input.prevout_index)?
+                    .u64(input.value_zat)?
+                    .bytes(&input.commitment)?
+                    .u32(input.key_index)?
+                    .bytes(&input.digest)?;
             }
         }
         Ok(())
@@ -2054,14 +2162,18 @@ pub enum SpendError {
     SaplingNewFunds,
     #[error("Transactions cannot increase the Orchard pool")]
     OrchardInflow,
+    #[error("a Quantum-Safe payment pays more than one external recipient")]
+    MultipleExternalRecipients,
     #[error("duplicate shielded input")]
     DuplicateInput,
     #[error("unsupported transaction version")]
     UnsupportedTransactionVersion,
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
-    #[error("NU7 transaction expires before this network activates NU7")]
+    #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
+    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    ExpiryOutOfRange,
     #[error("network mismatch")]
     NetworkMismatch,
     #[error("account mismatch")]
@@ -2098,6 +2210,21 @@ pub enum SpendError {
     Protocol(String),
 }
 
+impl SpendError {
+    pub fn is_resource(&self) -> bool {
+        matches!(
+            self,
+            SpendError::ResourceBytes(_)
+                | SpendError::ResourceCollections
+                | SpendError::ResourceActions
+                | SpendError::ResourceSignatures
+                | SpendError::ResourceReviewItems
+                | SpendError::ResourceReviewBytes
+                | SpendError::ResourceAddress
+        )
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn validate_fixture_member(
     policy: SpendPolicy,
@@ -2107,7 +2234,7 @@ pub(crate) fn validate_fixture_member(
 ) -> Result<ValidatedSpend, SpendError> {
     let transparent = TransparentAccountContext::new(
         account,
-        crate::ACCOUNT_INDEX,
+        account.account_index().value(),
         account.fixture_seed_fingerprint.ok_or_else(|| {
             SpendError::TransparentInput("fixture requires a complete account export".to_owned())
         })?,
@@ -2185,6 +2312,93 @@ mod tests {
     use zcash_protocol::consensus::Parameters as _;
 
     #[test]
+    fn nu8_checks_each_real_source_only_when_sapling_outputs_exist() {
+        use crate::SupportedConsensusBranch::{Nu6_3, Nu7, Nu8};
+        let sapling = SignatureLocation {
+            pool: ReviewPool::Sapling,
+            action_index: 0,
+        };
+        assert!(validate_sapling_sources(Nu8, true, std::slice::from_ref(&sapling), &[]).is_ok());
+        for pool in [
+            ReviewPool::Transparent,
+            ReviewPool::Orchard,
+            ReviewPool::Ironwood,
+        ] {
+            let required = [
+                sapling.clone(),
+                SignatureLocation {
+                    pool,
+                    action_index: 0,
+                },
+            ];
+            assert!(matches!(
+                validate_sapling_sources(Nu8, true, &required, &[]),
+                Err(SpendError::UnsupportedSapling)
+            ));
+            assert!(validate_sapling_sources(Nu8, false, &required, &[]).is_ok());
+            for branch in [Nu6_3, Nu7] {
+                assert!(validate_sapling_sources(branch, true, &required, &[]).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn nu8_only_exempts_verified_zero_ironwood_inputs_outside_sapling() {
+        use crate::SupportedConsensusBranch::{Nu7, Nu8};
+        let required = [SignatureLocation {
+            pool: ReviewPool::Sapling,
+            action_index: 0,
+        }];
+        for (pool, authorization, value_zat, allowed) in [
+            (
+                ReviewPool::Ironwood,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                true,
+            ),
+            (
+                ReviewPool::Ironwood,
+                InputAuthorization::PreauthorizedDummy,
+                1,
+                false,
+            ),
+            (ReviewPool::Ironwood, InputAuthorization::Required, 0, false),
+            (ReviewPool::Orchard, InputAuthorization::Required, 0, false),
+            (
+                ReviewPool::Orchard,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                false,
+            ),
+            (ReviewPool::Sapling, InputAuthorization::Required, 1, true),
+            (
+                ReviewPool::Sapling,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                true,
+            ),
+        ] {
+            let inputs = [SpendInput {
+                pool,
+                action_index: 0,
+                value_zat,
+                nullifier: [0; 32],
+                randomized_key: [0; 32],
+                authorization,
+                address_source: AddressSource::Standard,
+            }];
+            let result = validate_sapling_sources(Nu8, true, &required, &inputs);
+            if allowed {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(SpendError::UnsupportedSapling)));
+            }
+            validate_sapling_sources(Nu8, false, &required, &inputs).unwrap();
+            validate_sapling_sources(Nu7, true, &required, &inputs).unwrap();
+        }
+    }
+
+    #[test]
     fn bounded_preflight_distinguishes_malformed_pczt_from_resource_limits() {
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
         for bytes in [b"not a PCZT".as_slice(), b"PCZT\xff\xff\xff\xff".as_slice()] {
@@ -2202,6 +2416,30 @@ mod tests {
             spend_preflight_error(crate::Error::CollectionTooLarge),
             SpendError::ResourceCollections
         );
+    }
+
+    #[test]
+    fn external_transparent_output_requires_its_declaration() {
+        let network = NetworkId::Testnet;
+        let export = crate::public_test_contexts::export(network, "native-payment");
+        let signing =
+            crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+        let pczt = Pczt::parse(include_bytes!(
+            "../../../fixtures/pczt-validation/tex-payment.pczt"
+        ))
+        .unwrap();
+        let context = Some(signing.transparent_context());
+        let declared = analyze_transparent_outputs(network, &pczt, context).unwrap();
+        assert_eq!(declared.review[0].role, OutputRole::ExternalPayment);
+        let stripped = pczt::roles::redactor::Redactor::new(pczt)
+            .redact_transparent_with(|mut bundle| {
+                bundle.redact_outputs(|mut output| output.clear_user_address())
+            })
+            .finish();
+        assert!(matches!(
+            analyze_transparent_outputs(network, &stripped, context),
+            Err(SpendError::InvalidAddress(_))
+        ));
     }
 
     fn fixture_request(name: &str) -> (SigningRequest, AccountContext) {
@@ -2241,13 +2479,19 @@ mod tests {
         let orchard: [u8; 43] = receiver.try_into().unwrap();
         let mut within = None;
         for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
-            let address = Address::try_from_items(vec![
-                Receiver::Orchard(orchard),
-                Receiver::Unknown {
-                    typecode: 16,
-                    data: vec![0x42; unknown_bytes],
-                },
-            ])
+            let address = Address::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Receiver::Orchard(orchard),
+                    Receiver::Unknown {
+                        typecode: 16,
+                        data: vec![0x42; unknown_bytes],
+                    },
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&network_params(network).network_type());
             if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
@@ -2269,6 +2513,7 @@ mod tests {
         let pool = match external.pool {
             ReviewPool::Orchard => "orchard",
             ReviewPool::Ironwood => "ironwood",
+            ReviewPool::QuantumSafe => "quantum_safe",
             _ => unreachable!(),
         };
         json[pool]["actions"][external.action_index as usize]["output"]["user_address"] =
@@ -2304,14 +2549,14 @@ mod tests {
             "preparation-multi-stage-0",
         ] {
             let validated = fixture(name);
-            assert_eq!(validated.review.schema_version, 3, "{name}");
+            assert_eq!(validated.review.schema_version, 1, "{name}");
         }
     }
 
     #[test]
-    fn obsolete_review_schemas_are_not_reinterpreted_as_schema_three() {
+    fn rejects_unknown_review_schemas() {
         let validated = fixture("ordinary-positive-change");
-        for schema in [0, 1, 2, 4, u8::MAX] {
+        for schema in [0, 2, 3, 4, u8::MAX] {
             let mut review = validated.review().clone();
             review.schema_version = schema;
             assert_eq!(encode_review_cbor(&review), Err(SpendError::ReviewBinding));
@@ -2320,7 +2565,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_three_review_hash_has_a_golden_value() {
+    fn spend_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
         assert_eq!(encoded[0], 0x96); // fixed array(22), without a schema-version element
@@ -2332,6 +2577,22 @@ mod tests {
         crate::wire_binding_vectors::assert_vector(
             "spend-review-hash",
             review.review_hash().as_bytes(),
+        );
+        let frozen = include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor.bin");
+        assert_eq!(
+            Sha256::digest(frozen).as_slice(),
+            include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor-sha256.bin")
+        );
+        let domain = vault_protocol::hash_domains::SPEND_REVIEW;
+        assert_eq!(domain.last(), Some(&0));
+        assert_eq!(domain.iter().filter(|&&b| b == 0).count(), 1);
+        assert_eq!(
+            Sha256::new()
+                .chain_update(domain)
+                .chain_update(&encoded)
+                .finalize()
+                .as_slice(),
+            review.review_hash().as_bytes()
         );
         let mut enriched = review.review().clone();
         let input = enriched
@@ -2353,6 +2614,14 @@ mod tests {
         assert_ne!(refund, one_time);
         enriched.inputs[input].address_source = AddressSource::Standard;
         assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
+
+        let mut flag_only = review.review().clone();
+        flag_only.change_index_unusual = !flag_only.change_index_unusual;
+        assert_eq!(encode_review_cbor(&flag_only).unwrap(), encoded);
+        assert_eq!(
+            hash_review(&flag_only).unwrap(),
+            *review.review_hash().as_bytes()
+        );
 
         let mut display_only = review.review().clone();
         let mut zero_output = display_only.outputs[0].clone();
@@ -2382,7 +2651,7 @@ mod tests {
             "transparent zero-value outputs were already part of the frozen v1 preimage",
         );
 
-        display_only.schema_version = 3;
+        display_only.schema_version = 1;
         assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x96); // fixed array(22)
     }
 
@@ -2735,6 +3004,39 @@ mod tests {
             ),
             Err(SpendError::UnsupportedTransactionVersion)
         ));
+    }
+
+    #[test]
+    fn payment_response_checks_the_reviewed_sighash_before_applying_signatures() {
+        let mut validated = fixture("v6-both-input-pools");
+        let signatures = validated
+            .required_signatures()
+            .iter()
+            .map(|location| vault_protocol::ActionSignature {
+                pool: location.pool.into(),
+                action_index: location.action_index,
+                signature: [0; 64].into(),
+            })
+            .collect();
+        let response = SigningResponse::new(
+            validated.request_id,
+            validated.account_commitment,
+            validated.request_digest,
+            validated.review_hash,
+            signatures,
+        )
+        .unwrap();
+        // The coordinates match. With intact facts the placeholder signatures
+        // reach signature verification, but a changed review must fail sooner.
+        assert!(matches!(
+            verify_spend_response(&validated, &response),
+            Err(SpendError::Signing(_))
+        ));
+        validated.review.shielded_sighash[0] ^= 1;
+        assert_eq!(
+            verify_spend_response(&validated, &response),
+            Err(SpendError::ReviewBinding)
+        );
     }
 
     #[test]

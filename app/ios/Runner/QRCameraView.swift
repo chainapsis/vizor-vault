@@ -3,556 +3,6 @@ import Flutter
 import Foundation
 import UIKit
 
-enum IOSQrFrameValidator {
-  static let maximumFragmentBytes = 4096
-
-  static func isValidHandle(_ handle: String) -> Bool {
-    handle.utf8.count == 64 && handle.utf8.allSatisfy {
-      ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102)
-    }
-  }
-
-  static func isValidFragment(_ fragment: String) -> Bool {
-    let bytes = fragment.utf8
-    return !bytes.isEmpty
-      && bytes.count <= maximumFragmentBytes
-      && bytes.allSatisfy { $0 < 128 }
-  }
-}
-
-enum IOSQrCameraResponse {
-  enum Classification: Equatable {
-    case progress
-    case terminal
-    case invalid
-  }
-
-  enum PlatformPublication: Equatable {
-    case publish
-    case suppress
-  }
-
-  static let maximumBytes = 128 * 1024
-
-  static func isAddressAccepted(_ data: Data) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"], let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == "addressAccepted", let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
-  }
-
-  static func isSharedSpendAccepted(_ data: Data) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == "sharedSpendAccepted",
-          let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
-  }
-
-  static func isUnifiedUnsupported(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedUnsupported")
-  }
-
-  static func isUnifiedCandidate(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedCandidate")
-  }
-
-  static func isUnifiedPaused(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedPaused")
-  }
-
-  static func unifiedPaused(handle: String) -> Data {
-    (try? JSONSerialization.data(withJSONObject: [
-      "ok": true, "handle": handle, "status": "unifiedPaused",
-    ])) ?? Data()
-  }
-
-  static func isError(_ data: Data, code: String) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "error"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue else { return false }
-    return value["error"] as? String == code
-  }
-
-  static func platformPublication(
-    _ data: Data,
-    unifiedCaptureOrigin: Bool
-  ) -> PlatformPublication {
-    if isUnifiedCandidate(data) || isUnifiedUnsupported(data) || isUnifiedPaused(data) {
-      return .suppress
-    }
-    guard unifiedCaptureOrigin, classify(data) != .invalid,
-          let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue else {
-      return .publish
-    }
-    return .suppress
-  }
-
-  static func routePlatformPublication(
-    _ data: Data,
-    unifiedCaptureOrigin: Bool,
-    delivered: @escaping () -> Void,
-    publish: (_ delivered: @escaping () -> Void) -> Void
-  ) {
-    guard platformPublication(data, unifiedCaptureOrigin: unifiedCaptureOrigin) == .publish else {
-      delivered()
-      return
-    }
-    publish(delivered)
-  }
-
-  private static func exactStatus(_ data: Data, status: String) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == status,
-          let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
-  }
-
-  static func classify(_ data: Data) -> Classification {
-    guard !data.isEmpty,
-          data.count <= maximumBytes,
-          String(data: data, encoding: .utf8) != nil,
-          let object = try? JSONSerialization.jsonObject(with: data),
-          let dictionary = object as? [String: Any],
-          let ok = dictionary["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID()
-    else { return .invalid }
-    if !ok.boolValue {
-      return .terminal
-    }
-    if isAddressAccepted(data) || isSharedSpendAccepted(data) || isUnifiedCandidate(data) {
-      return .terminal
-    }
-    if isUnifiedUnsupported(data) || isUnifiedPaused(data) { return .progress }
-    if Set(dictionary.keys) == ["ok", "handle", "status"],
-       dictionary["status"] as? String == "addressInvalid",
-       IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") { return .progress }
-    if dictionary["review"] is [String: Any],
-       IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") {
-      return .terminal
-    }
-    guard let status = dictionary["status"] as? String,
-          status == "incomplete" || status == "duplicate",
-          IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? ""),
-          dictionary["uniqueFragments"] is NSNumber,
-          dictionary["expectedFragments"] is NSNumber
-    else { return .invalid }
-    return .progress
-  }
-
-  static func error(_ code: String) -> Data {
-    let allowed = [
-      "camera_inactive",
-      "camera_invalid_frame",
-      "camera_invalid_handle",
-      "camera_native",
-      "camera_permission",
-      "camera_resource_limit",
-      "camera_unavailable",
-    ]
-    let error = allowed.contains(code) ? code : "camera_native"
-    return (try? JSONSerialization.data(withJSONObject: [
-      "ok": false,
-      "error": error,
-    ])) ?? Data(#"{"ok":false,"error":"camera_native"}"#.utf8)
-  }
-}
-
-final class IOSQrFrameAdmission {
-  private let lock = NSLock()
-  private var closed = false
-  private var occupied = false
-
-  func acquire() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !closed, !occupied else { return false }
-    occupied = true
-    return true
-  }
-
-  func release() {
-    lock.lock()
-    occupied = false
-    lock.unlock()
-  }
-
-  func close() {
-    lock.lock()
-    closed = true
-    occupied = false
-    lock.unlock()
-  }
-}
-
-final class IOSQrCaptureLifecycle {
-  private let lock = NSLock()
-  private var closed = false
-  private var paused = false
-
-  @discardableResult
-  func close() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !closed else { return false }
-    closed = true
-    paused = false
-    return true
-  }
-
-  func isClosed() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return closed
-  }
-
-  func canReceive() -> Bool {
-    lock.lock(); defer { lock.unlock() }
-    return !closed && !paused
-  }
-
-  @discardableResult
-  func pause() -> Bool {
-    lock.lock(); defer { lock.unlock() }
-    guard !closed, !paused else { return false }
-    paused = true
-    return true
-  }
-
-  @discardableResult
-  func resume() -> Bool {
-    lock.lock(); defer { lock.unlock() }
-    guard !closed, paused else { return false }
-    paused = false
-    return true
-  }
-
-  func start(
-    startRunning: () -> Void,
-    isRunning: () -> Bool,
-    stopRunning: () -> Void
-  ) {
-    guard !isClosed() else { return }
-    startRunning()
-    // startRunning blocks inside AVFoundation. A close that arrives while it is
-    // in flight takes effect here, on the session queue, before this work item
-    // returns. Physical camera shutdown is asynchronous until that call returns.
-    if isClosed(), isRunning() {
-      stopRunning()
-    }
-  }
-}
-
-enum IOSQrTerminalCameraStop {
-  static func sharedSpend(
-    stopPhysical: (@escaping () -> Void) -> Void,
-    confirmStopped: @escaping () -> Bool,
-    releaseOnFailure: @escaping () -> Void,
-    completion: @escaping (Bool) -> Void
-  ) {
-    stopPhysical {
-      let confirmed = confirmStopped()
-      if !confirmed { releaseOnFailure() }
-      completion(confirmed)
-    }
-  }
-}
-
-private final class IOSQrFrameRelease {
-  private let lock = NSLock()
-  private var callback: (() -> Void)?
-
-  init(_ callback: @escaping () -> Void) {
-    self.callback = callback
-  }
-
-  func run() {
-    lock.lock()
-    let callback = callback
-    self.callback = nil
-    lock.unlock()
-    callback?()
-  }
-
-  deinit {
-    run()
-  }
-}
-
-final class IOSQrFrameCoordinator {
-  typealias Submit = (String, @escaping (Data) -> Void) -> Void
-  typealias Emit = (Data, @escaping () -> Void) -> Void
-  typealias Stop = () -> Void
-  typealias StopAddress = (@escaping () -> Void) -> Void
-  typealias StopSharedSpend = (@escaping () -> Void) -> Void
-  typealias StopUnified = (@escaping () -> Void) -> Void
-  typealias ResourceLimit = () -> Void
-
-  private let submit: Submit
-  private let emit: Emit
-  private let stop: Stop
-  private let stopAddress: StopAddress
-  private let stopSharedSpend: StopSharedSpend
-  private let stopUnified: StopUnified
-  private let onResourceLimit: ResourceLimit
-  private var active = true
-  private var inFlight = false
-  private var generation: UInt64 = 0
-  private var currentRelease: IOSQrFrameRelease?
-  private var addressStopPending = false
-  private var lastSubmittedFragment: String?
-
-  init(
-    submit: @escaping Submit,
-    emit: @escaping Emit,
-    onResourceLimit: @escaping ResourceLimit = {},
-    stop: @escaping Stop,
-    stopAddress: @escaping StopAddress,
-    stopSharedSpend: @escaping StopSharedSpend = { _ in },
-    stopUnified: @escaping StopUnified = { _ in }
-  ) {
-    self.submit = submit
-    self.emit = emit
-    self.onResourceLimit = onResourceLimit
-    self.stop = stop
-    self.stopAddress = stopAddress
-    self.stopSharedSpend = stopSharedSpend
-    self.stopUnified = stopUnified
-  }
-
-  func receive(_ fragment: String, release: @escaping () -> Void = {}) {
-    guard active, !inFlight else {
-      release()
-      return
-    }
-    let bytes = fragment.utf8
-    guard !bytes.isEmpty, bytes.allSatisfy({ $0 < 128 }) else {
-      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
-      return
-    }
-    if bytes.count > IOSQrFrameValidator.maximumFragmentBytes {
-      onResourceLimit()
-      fail("camera_resource_limit", release: IOSQrFrameRelease(release))
-      return
-    }
-    guard IOSQrFrameValidator.isValidFragment(fragment) else {
-      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
-      return
-    }
-    // One bounded fragment belongs to this capture only. A busy frame must not
-    // replace it, and nonconsecutive repeats still reach native flood limits.
-    guard fragment != lastSubmittedFragment else {
-      release()
-      return
-    }
-    lastSubmittedFragment = fragment
-    let releaseOnce = IOSQrFrameRelease(release)
-    currentRelease = releaseOnce
-    inFlight = true
-    let ticket = generation
-    submit(fragment) { [weak self] response in
-      guard let self, self.active, self.generation == ticket else {
-        releaseOnce.run()
-        return
-      }
-      switch IOSQrCameraResponse.classify(response) {
-      case .progress:
-        self.emit(response) { [weak self] in
-          releaseOnce.run()
-          guard let self, self.active, self.generation == ticket else { return }
-          self.currentRelease = nil
-          self.inFlight = false
-        }
-      case .terminal:
-        self.active = false
-        self.inFlight = false
-        self.lastSubmittedFragment = nil
-        self.generation &+= 1
-        if IOSQrCameraResponse.isAddressAccepted(response) {
-          releaseOnce.run()
-          self.currentRelease = nil
-          self.addressStopPending = true
-          let stoppedGeneration = self.generation
-          self.stopAddress { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
-            self.addressStopPending = false
-            self.emit(response) {}
-          }
-          return
-        }
-        if IOSQrCameraResponse.isSharedSpendAccepted(response) {
-          releaseOnce.run()
-          self.currentRelease = nil
-          self.addressStopPending = true
-          let stoppedGeneration = self.generation
-          self.stopSharedSpend { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
-            self.addressStopPending = false
-            self.emit(response) {}
-          }
-          return
-        }
-        if IOSQrCameraResponse.isUnifiedCandidate(response) {
-          releaseOnce.run()
-          self.currentRelease = nil
-          self.addressStopPending = true
-          let stoppedGeneration = self.generation
-          self.stopUnified { [weak self] in
-            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
-            self.addressStopPending = false
-            self.emit(response) {}
-          }
-          return
-        }
-        self.stop()
-        self.emit(response) { [weak self] in
-          releaseOnce.run()
-          self?.currentRelease = nil
-        }
-      case .invalid:
-        self.fail("camera_native", release: releaseOnce)
-      }
-    }
-  }
-
-  func invalidate() {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard active || inFlight || currentRelease != nil || addressStopPending else { return }
-    active = false
-    inFlight = false
-    lastSubmittedFragment = nil
-    generation &+= 1
-    addressStopPending = false
-    currentRelease?.run()
-    currentRelease = nil
-  }
-
-  func resumeTransferred() -> Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard !active, !inFlight, currentRelease == nil, !addressStopPending else { return false }
-    generation &+= 1
-    lastSubmittedFragment = nil
-    active = true
-    return true
-  }
-
-  var canResumeTransferred: Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
-    return !active && !inFlight && currentRelease == nil && !addressStopPending
-  }
-
-  private func fail(_ code: String, release releaseOnce: IOSQrFrameRelease) {
-    currentRelease = releaseOnce
-    active = false
-    inFlight = false
-    lastSubmittedFragment = nil
-    generation &+= 1
-    stop()
-    emit(IOSQrCameraResponse.error(code)) { [weak self] in
-      releaseOnce.run()
-      self?.currentRelease = nil
-    }
-  }
-}
-
-final class IOSQrCameraRegistration {
-  static let permissionChannelName = "com.keplr.vizor.vault/camera"
-  static let viewType = "com.keplr.vizor.vault/qr-camera"
-
-  let viewFactory: IOSQrCameraViewFactory
-  private let permissionChannel: FlutterMethodChannel
-
-  init(messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
-    viewFactory = IOSQrCameraViewFactory(messenger: messenger, bridge: bridge)
-    permissionChannel = FlutterMethodChannel(
-      name: Self.permissionChannelName,
-      binaryMessenger: messenger
-    )
-    permissionChannel.setMethodCallHandler { call, result in
-      guard call.method == "permission" else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      guard call.arguments == nil || call.arguments is NSNull else {
-        result(FlutterError(code: "invalid_argument", message: "Invalid camera permission request.", details: nil))
-        return
-      }
-      bridge.requestCameraPermission { outcome in
-        switch outcome {
-        case .success(let granted): result(granted)
-        case .failure(let failure): result(FlutterError(code: failure.channelCode, message: "Camera access could not be checked.", details: nil))
-        }
-      }
-    }
-  }
-}
-
-final class IOSQrCameraViewFactory: NSObject, FlutterPlatformViewFactory {
-  private let messenger: FlutterBinaryMessenger
-  private let bridge: NativeBridge
-
-  init(messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
-    self.messenger = messenger
-    self.bridge = bridge
-    super.init()
-  }
-
-  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
-    FlutterStandardMessageCodec.sharedInstance()
-  }
-
-  func create(
-    withFrame frame: CGRect,
-    viewIdentifier viewId: Int64,
-    arguments args: Any?
-  ) -> FlutterPlatformView {
-    IOSQrCameraPlatformView(
-      frame: frame,
-      viewId: viewId,
-      arguments: args,
-      messenger: messenger,
-      bridge: bridge
-    )
-  }
-}
-
-/// Immutable capture-epoch delegate. After its consumer is fenced, a late
-/// framework callback can only fail record admission and drop locally.
-private final class IOSQrMetadataProxy: NSObject,
-  AVCaptureMetadataOutputObjectsDelegate
-{
-  let consumer: IOSCaptureConsumer
-  private let receive: (
-    IOSCaptureConsumer, AVCaptureMetadataOutput, [AVMetadataObject], AVCaptureConnection
-  ) -> Void
-
-  init(
-    consumer: IOSCaptureConsumer,
-    receive: @escaping (
-      IOSCaptureConsumer, AVCaptureMetadataOutput, [AVMetadataObject], AVCaptureConnection
-    ) -> Void
-  ) {
-    self.consumer = consumer
-    self.receive = receive
-  }
-
-  func metadataOutput(
-    _ output: AVCaptureMetadataOutput,
-    didOutput metadataObjects: [AVMetadataObject],
-    from connection: AVCaptureConnection
-  ) {
-    receive(consumer, output, metadataObjects, connection)
-  }
-}
-
 /// A capture callback may release the platform view on a worker. The holder
 /// itself may also die there, but its Flutter channel is consumed only on main.
 private final class IOSQrCameraChannelRetirement {
@@ -644,21 +94,38 @@ final class IOSQrTorchSwitch {
   }
 }
 
-final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
-  AVCaptureMetadataOutputObjectsDelegate
-{
-  private let previewView: IOSQrPreviewView
+private final class IOSCameraActionOnce {
+  private let lock = NSLock()
+  private var done = false
+  func run(_ body: @escaping () -> Void) {
+    lock.lock()
+    if done { lock.unlock(); return }
+    done = true
+    lock.unlock()
+    if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
+  }
+}
+
+/// One OS camera endpoint strongly retained by the process camera adapter until
+/// Rust reaches RELEASED or clears the slot. It only performs AVFoundation,
+/// preview, metadata, decoder, torch and channel effects; Rust owns every slot,
+/// phase, pause/resume/fence/rebind/first-frame/close/release decision.
+final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutputObjectsDelegate {
+  #if DEBUG
+  /// Simulator-only hardware stand-in; production state, actions, frames and Rust stay real.
+  static var testSimulateHardware = false
+  #endif
+  private weak var bridge: NativeBridge?
+  private weak var adapter: IOSRustCameraAdapter?
+  let hostCameraId: UInt64
+  private let ownerTicket: UInt64
   private let viewId: Int64
-  private var observedFirstVideoFrame = false
-  private var publishedFirstVideoFrame = false
-  private var firstVideoFrameRetired = false
-  private let handle: String?
   private let unifiedCaptureOrigin: Bool
-  private var cameraAdmission: IOSCameraAdmission?
-  private var cameraUse: IOSVaultStorageGate.Use?
+  private var handle: String
+  private var metadataEpoch: UInt64
+  private let previewView: IOSQrPreviewView
   private let channelRetirement: IOSQrCameraChannelRetirement
   private var channel: FlutterMethodChannel? { channelRetirement.channel }
-  private let bridge: NativeBridge
   private let sessionQueue = DispatchQueue(label: "com.keplr.vizor.vault.qr-camera.session")
   private let metadataQueue = DispatchQueue(label: "com.keplr.vizor.vault.qr-camera.metadata")
   private let captureSession = AVCaptureSession()
@@ -667,364 +134,575 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let metadataOutput = AVCaptureMetadataOutput()
   private let frameAdmission = IOSQrFrameAdmission()
   private let captureLifecycle = IOSQrCaptureLifecycle()
-  private var observers: [NSObjectProtocol] = []
+  private var cameraUse: IOSVaultStorageGate.Use?
+  private var previewAttached = false
+  private var observedFirstVideoFrame = false
+  private var publishedFirstVideoFrame = false
+  private var firstVideoFrameRetired = false
+  private var streamingReported = false
+  private var openedReported = false
   private var startRequested = false
-  private var sourceFenced = false
-  private var sourceSentinelArrived = false
-  private var sourceDrainCompletion: (() -> Void)?
-  private var captureRecord: IOSCaptureCleanupRecord?
-  private var metadataProxy: IOSQrMetadataProxy?
+  private var startupReported = false
+  private let stateLock = NSLock()
+  private var _configured = false
+  private var _paused = false
+  private var _fenced = false
+  private var _ingressSuspended = false
+  private var _closed = false
+  private var starting = false
+  private var disposing = false
+  private var closingPhysical = false
+  private var closeResult: Bool?
+  private var closeWaiters: [(Bool) -> Void] = []
+  #if DEBUG
+  private var _testSessionRunning = false
+  private var _testCloseAttempts = 0
+  #endif
 
-  private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(
-    submit: { [weak self] fragment, completion in
-      guard let self, let admission = self.cameraAdmission else {
-        completion(IOSQrCameraResponse.error("camera_invalid_handle"))
-        return
-      }
-      guard !self.unifiedCaptureOrigin || self.captureRecord != nil else {
-        self.cameraUse?.block()
-        completion(IOSQrCameraResponse.error("camera_inactive"))
-        return
-      }
-      let nativeRecord = self.captureRecord
-      let nativeTicket: IOSCaptureCleanupRecord.Ticket?
-      if let record = nativeRecord {
-        guard let ticket = record.admit(.nativeWork, consumer: record.currentConsumer) else {
-          completion(IOSQrCameraResponse.error("camera_inactive"))
-          return
-        }
-        nativeTicket = ticket
-      } else {
-        nativeTicket = nil
-      }
-      self.bridge.submitScanFrame(
-        admission: admission,
-        fragment: fragment
-      ) { [weak self] response in
-        defer {
-          if let nativeTicket, let nativeRecord {
-            DispatchQueue.main.async { [weak self] in
-              if let self { self.releaseCaptureTicket(nativeTicket, record: nativeRecord) }
-              else { nativeRecord.release(nativeTicket) }
-            }
-          }
-        }
-        guard let self else { completion(response); return }
-        if IOSQrCameraResponse.isUnifiedPaused(response) {
-          completion(response)
-        } else if admission.purpose == .unified,
-                  IOSQrCameraResponse.isError(response, code: "camera_inactive"),
-                  self.bridge.shouldRetainPausedUnifiedCamera(admission),
-                  !self.captureLifecycle.isClosed() {
-          completion(IOSQrCameraResponse.unifiedPaused(handle: admission.handle))
-        } else {
-          completion(response)
-        }
-      }
-    },
-    emit: { [weak self] response, delivered in
-      guard let self else {
-        delivered()
-        return
-      }
-      IOSQrCameraResponse.routePlatformPublication(
-        response,
-        unifiedCaptureOrigin: self.unifiedCaptureOrigin,
-        delivered: delivered
-      ) { delivered in
-        self.channel?.invokeMethod(
-          "result",
-          arguments: FlutterStandardTypedData(bytes: response),
-          result: { _ in delivered() }
-        )
-      }
-    },
-    onResourceLimit: { [weak self] in
-      guard let self, let admission = self.cameraAdmission else { return }
-      _ = self.bridge.rejectSharedSpendCameraResource(admission)
-    },
-    stop: { [weak self] in
-      self?.stopCapture()
-    },
-    stopAddress: { [weak self] stopped in
-      guard let self, let admission = self.cameraAdmission else { return }
-      self.stopCapture { [weak self] in
-        guard let self else { return }
-        if self.bridge.confirmAddressCameraStopped(admission) { stopped() }
-        else { self.coordinator.invalidate() }
-      }
-    },
-    stopSharedSpend: { [weak self] stopped in
-      guard let self, let admission = self.cameraAdmission else { return }
-      if self.unifiedCaptureOrigin {
-        guard let record = self.captureRecord else {
-          self.cameraUse?.block()
-          self.coordinator.invalidate()
-          return
-        }
-        record.closeAndJoin(consumer: record.currentConsumer) { [weak self] result in
-          DispatchQueue.main.async {
-            guard let self, (try? result.get()) != nil,
-                  self.bridge.confirmSharedSpendCameraStopped(admission) else {
-              self?.coordinator.invalidate()
-              return
-            }
-            stopped()
-          }
-        }
-        return
-      }
-      IOSQrTerminalCameraStop.sharedSpend(
-        stopPhysical: { [weak self] completion in
-          self?.stopCapture(releaseAdmission: false, completion: completion)
-        },
-        confirmStopped: { [weak self] in
-          self?.bridge.confirmSharedSpendCameraStopped(admission) == true
-        },
-        releaseOnFailure: { [weak self] in self?.bridge.releaseCamera(admission) },
-        completion: { [weak self] confirmed in
-          guard let self else { return }
-          self.cameraAdmission = nil
-          if confirmed { stopped() }
-          else { self.coordinator.invalidate() }
-        }
-      )
-    },
-    stopUnified: { [weak self] stopped in
-      guard let self, let admission = self.cameraAdmission else { return }
-      if self.bridge.unifiedCandidateRequiresTerminalClose(admission) {
-        self.closeUnifiedCandidate(stopped)
-      } else {
-        self.fenceUnifiedCandidate(stopped)
-      }
-    }
-  )
-
-  convenience init(
-    frame: CGRect, viewId: Int64, arguments: Any?,
-    messenger: FlutterBinaryMessenger, bridge: NativeBridge
-  ) {
-    self.init(viewId: viewId, arguments: arguments, messenger: messenger, bridge: bridge,
-      preview: IOSQrPreviewView(frame: frame))
+  private func sessionRunning() -> Bool {
+    #if DEBUG
+    if Self.testSimulateHardware { return lockedState { _testSessionRunning } }
+    #endif
+    return captureSession.isRunning
   }
 
-  private init(
-    viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger,
-    bridge: NativeBridge, preview: IOSQrPreviewView
-  ) {
-    var reservedUnifiedOrigin = false
-    previewView = preview
-    self.viewId = viewId
+  private func startCaptureSession() {
+    #if DEBUG
+    if Self.testSimulateHardware { lockedState { _testSessionRunning = true }; return }
+    #endif
+    captureSession.startRunning()
+  }
+
+  private func stopCaptureSession() {
+    #if DEBUG
+    if Self.testSimulateHardware { lockedState { _testSessionRunning = false }; return }
+    #endif
+    captureSession.stopRunning()
+  }
+
+  private lazy var coordinator: IOSQrFrameCoordinator = makeCoordinator()
+
+  init(bridge: NativeBridge, adapter: IOSRustCameraAdapter, lease: IOSRustCameraLease,
+       preview: IOSQrPreviewView, messenger: FlutterBinaryMessenger, use: IOSVaultStorageGate.Use) {
     self.bridge = bridge
-    channelRetirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
-      name: "com.keplr.vizor.vault/qr-camera/\(viewId)",
+    self.adapter = adapter
+    self.hostCameraId = lease.cameraId
+    self.ownerTicket = lease.ownerTicket
+    self.viewId = lease.viewId
+    self.unifiedCaptureOrigin = lease.purpose == VAULT_CAMERA_PURPOSE_UNIFIED
+    self.metadataEpoch = lease.consumerEpoch
+    self.handle = lease.handle
+    self.previewView = preview
+    self.channelRetirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
+      name: "com.keplr.vizor.vault/qr-camera/\(lease.viewId)",
       binaryMessenger: messenger
     ))
-    if let dictionary = arguments as? [String: Any], Set(dictionary.keys) == ["handle"],
-       let candidate = dictionary["handle"] as? String,
-       IOSQrFrameValidator.isValidHandle(candidate) {
-      handle = candidate
-      cameraAdmission = bridge.reserveCamera(viewId: viewId, handle: candidate)
-      reservedUnifiedOrigin = cameraAdmission?.purpose == .unified
-      cameraUse = cameraAdmission.flatMap { bridge.acquireCameraUse($0) }
-      if cameraUse == nil, let rejected = cameraAdmission {
-        bridge.releaseCamera(rejected); cameraAdmission = nil
-      }
-    } else {
-      handle = nil
-      cameraAdmission = nil
-    }
-    unifiedCaptureOrigin = reservedUnifiedOrigin
+    self.cameraUse = use
     super.init()
-
-    previewView.backgroundColor = IOSRecoveryStyle.role(0x232828, 0x232828)
-    let previewAttached = previewView.attach(captureSession)
-    if !previewAttached {
-      if unifiedCaptureOrigin, let admission = cameraAdmission {
-        cameraUse?.block(); cameraUse?.close(); cameraUse = nil
-        _ = bridge.failUnifiedCaptureInstallation(admission)
-      } else {
-        cameraAdmission.map(bridge.releaseCamera)
-        cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
-      }
-    }
-    if let admission = cameraAdmission, admission.purpose == .unified,
-       previewAttached {
-      if let source = bridge.unifiedCaptureSource(admission) {
-        let identity = IOSStableCaptureIdentity(
-          root: ObjectIdentifier(self),
-          session: ObjectIdentifier(captureSession),
-          preview: ObjectIdentifier(previewView),
-          token: admission.token,
-          viewId: admission.viewId,
-          generation: admission.generation)
-        let record = IOSCaptureCleanupRecord(
-          identity: identity, source: source,
-          stop: { [self] record in closeCaptureRecord(record) })
-        let proxy = IOSQrMetadataProxy(consumer: source) { [weak self] consumer, output, values, connection in
-          self?.receiveMetadata(
-            consumer: consumer, output: output,
-            metadataObjects: values, connection: connection)
-        }
-        if bridge.installUnifiedCapture(record, admission: admission) {
-          captureRecord = record
-          metadataProxy = proxy
-        } else {
-          cameraUse?.block(); cameraUse?.close(); cameraUse = nil
-          _ = bridge.failUnifiedCaptureInstallation(admission)
-        }
-      } else {
-        cameraUse?.block(); cameraUse?.close(); cameraUse = nil
-        _ = bridge.failUnifiedCaptureInstallation(admission)
-      }
-    }
-    if let cameraAdmission, (!unifiedCaptureOrigin || captureRecord != nil),
-       !bridge.attachCamera(
-         cameraAdmission,
-         close: { [weak self] in self?.invalidateAndStop() },
-         prepareTransfer: { [weak self] selected in
-           guard let self, self.canAcceptTransferredAdmission(selected) else { return nil }
-           return { [self] in self.acceptTransferredAdmission(selected) }
-         },
-         terminalClose: { [weak self] completion in
-           self?.closeTransferredCandidate(completion) ?? completion(false)
-         },
-         releaseCaptureRoot: { [weak self] identity in
-           self?.releaseCaptureRoot(identity) == true
-         }
-       ) {
-      if let record = captureRecord {
-        cameraUse?.block(); cameraUse?.close(); cameraUse = nil
-        failCaptureCleanup(record)
-        _ = bridge.cancelUnifiedCapture(cameraAdmission)
-      } else {
-        bridge.releaseCamera(cameraAdmission)
-        cameraUse?.close(); cameraUse = nil
-        self.cameraAdmission = nil
-      }
-    }
-    if let admission = cameraAdmission, admission.purpose != .unified,
-       !bridge.registerScanPreviewCameraWork(admission) {
-      bridge.releaseCamera(admission); cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
-    }
-    if cameraAdmission != nil, !firstVideoFrameRetired, !captureLifecycle.isClosed() {
-      previewView.observeFirstVideoFrame(session: captureSession) { [weak self] in
-        guard let self, !self.firstVideoFrameRetired, !self.captureLifecycle.isClosed(),
-              self.captureRecord?.isClosing != true, self.captureRecord?.hasFault != true else { return }
-        self.observedFirstVideoFrame = true
-        self.publishFirstVideoFrameIfCurrent()
-      }
-    }
-    installLifecycleObservers()
+    preview.backgroundColor = IOSRecoveryStyle.role(0x232828, 0x232828)
     channel?.setMethodCallHandler { [weak self] call, result in
       self?.handleMethodCall(call, result: result)
     }
   }
 
+  private func lockedState<T>(_ body: () -> T) -> T {
+    stateLock.lock(); defer { stateLock.unlock() }; return body()
+  }
+  private var configured: Bool {
+    get { lockedState { _configured } }
+    set { lockedState { _configured = newValue } }
+  }
+  private var paused: Bool {
+    get { lockedState { _paused } }
+    set { lockedState { _paused = newValue } }
+  }
+  private var fenced: Bool {
+    get { lockedState { _fenced } }
+    set { lockedState { _fenced = newValue } }
+  }
+  private var ingressSuspended: Bool {
+    get { lockedState { _ingressSuspended } }
+    set { lockedState { _ingressSuspended = newValue } }
+  }
+  private var closed: Bool {
+    get { lockedState { _closed } }
+    set { lockedState { _closed = newValue } }
+  }
+
   deinit {
     channelRetirement.retire()
-    observers.forEach(NotificationCenter.default.removeObserver)
     frameAdmission.close()
     captureLifecycle.close()
-    if let cameraAdmission {
-      let owner = bridge
-      if unifiedCaptureOrigin {
-        cameraUse?.block()
-      } else if Thread.isMainThread {
-        owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
-      } else { DispatchQueue.main.async {
-        owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
-      } }
-    }
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
-    let session = captureSession; let use = cameraUse
-    let preview = previewView; let metadataQueue = metadataQueue
-    let owner = bridge; let admission = cameraAdmission
-    if Thread.isMainThread { preview.conceal() }
-    else { DispatchQueue.main.async { preview.conceal() } }
-    let torch = torchSwitch
-    sessionQueue.async { torch.close() }
-    IOSCameraShutdown.stop(on: sessionQueue, use: nil,
-      isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
-        metadataQueue.async {
-          DispatchQueue.main.async {
-            guard preview.detach(session) else {
-              use?.block(); use?.close()
-              return
-            }
-            if session.isRunning { use?.block() }
-            use?.close()
-            if let admission { owner.scanPreviewCameraDrained(admission) }
-          }
+    let use = cameraUse
+    use?.block()
+    use?.close()
+  }
+
+  func attachPreview() -> Bool {
+    precondition(Thread.isMainThread)
+    previewAttached = previewView.attach(captureSession)
+    guard previewAttached else { return false }
+    previewView.observeFirstVideoFrame(session: captureSession) { [weak self] in
+      self?.previewDidRender()
+    }
+    return true
+  }
+
+  private func once(_ completion: @escaping () -> Void) -> () -> Void {
+    let state = IOSCameraActionOnce()
+    return { state.run(completion) }
+  }
+
+  private func onMain(_ body: @escaping () -> Void) {
+    if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
+  }
+
+  private func makeCoordinator() -> IOSQrFrameCoordinator {
+    IOSQrFrameCoordinator(
+      submit: { [weak self] fragment, completion in
+        guard let self else {
+          completion(IOSQrCameraResponse.error("camera_invalid_handle"), 0); return
+        }
+        guard let bridge = self.bridge else {
+          completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
+        }
+        let epoch = self.adapter?.lease?.consumerEpoch ?? 0
+        bridge.submitScanFrame(
+          cameraId: self.hostCameraId, consumerEpoch: epoch, handle: self.handle, fragment: fragment
+        ) { response, claim in
+          completion(response, claim)
+        }
+      },
+      deliver: { [weak self] claim, delivered in
+        guard let self, let bridge = self.bridge else { return }
+        bridge.finishScanFrame(cameraId: self.hostCameraId, claim: claim, delivered: delivered)
+      },
+      emit: { [weak self] response, delivered in
+        guard let self else { delivered(); return }
+        IOSQrCameraResponse.routePlatformPublication(
+          response,
+          unifiedCaptureOrigin: self.unifiedCaptureOrigin,
+          delivered: delivered
+        ) { delivered in
+          self.channel?.invokeMethod(
+            "result",
+            arguments: FlutterStandardTypedData(bytes: response),
+            result: { _ in delivered() }
+          )
+        }
+      },
+      stop: { [weak self] in
+        guard let self, let adapter = self.adapter else { return }
+        adapter.failCamera(cameraId: self.hostCameraId)
+      },
+      stopAddress: { [weak self] stopped in
+        guard let self, let adapter = self.adapter else { stopped(); return }
+        adapter.whenCaptureClosed(cameraId: self.hostCameraId) { ok in
+          if ok { stopped() } else { self.coordinator.invalidate() }
+        }
+      },
+      stopSharedSpend: { [weak self] stopped in
+        guard let self, let adapter = self.adapter else { stopped(); return }
+        adapter.closeAfterTerminalFrame { ok in
+          if ok { stopped() } else { self.coordinator.invalidate() }
+        }
+      },
+      stopUnified: { [weak self] stopped in
+        guard let self, let bridge = self.bridge else { stopped(); return }
+        let ticket = self.ownerTicket
+        bridge.unifiedScans.awaitCameraStop(ownerTicket: ticket) { ok in
+          if ok { stopped() } else { self.coordinator.invalidate() }
         }
       }
+    )
   }
 
-  func view() -> UIView { previewView }
+  // MARK: - Snapshot actions
 
-  #if DEBUG
-  convenience init(
-    testPreview: IOSQrPreviewView, viewId: Int64, arguments: Any?,
-    messenger: FlutterBinaryMessenger, bridge: NativeBridge
-  ) {
-    self.init(viewId: viewId, arguments: arguments, messenger: messenger, bridge: bridge, preview: testPreview)
-  }
-  var testCaptureRecord: IOSCaptureCleanupRecord? { captureRecord }
-  var testCaptureSessionRunning: Bool { captureSession.isRunning }
-
-  func testReceiveDecodedFragment(_ fragment: String) {
+  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
+                           selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
-    coordinator.receive(fragment)
-  }
-
-  func testBindTorchDevice(_ device: IOSQrTorchDevice, completion: @escaping () -> Void) {
-    sessionQueue.async { [weak self] in
-      self?.torchSwitch.bind(device)
-      DispatchQueue.main.async(execute: completion)
+    switch action {
+    case VAULT_CAMERA_ACTION_RUN:
+      performRun(completion: completion)
+    case VAULT_CAMERA_ACTION_PAUSE:
+      performPause(completion: completion)
+    case VAULT_CAMERA_ACTION_RESUME:
+      performResume(completion: completion)
+    case VAULT_CAMERA_ACTION_FENCE:
+      performFence(completion: completion)
+    case VAULT_CAMERA_ACTION_REBIND:
+      performRebind(selectedHandle, completion: completion)
+    case VAULT_CAMERA_ACTION_FIRST_FRAME:
+      publishFirstVideoFrameIfCurrent()
+      completion()
+    case VAULT_CAMERA_ACTION_TORCH:
+      reconcileTorch(completion: completion)
+    case VAULT_CAMERA_ACTION_RELEASE_HOST:
+      releaseHostAction(completion: completion)
+    default:
+      completion()
     }
   }
 
-  func testEnqueueMetadataWork(_ work: @escaping () -> Void) {
-    metadataQueue.async(execute: DispatchWorkItem(block: work))
+  private func performRun(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    guard !closed, !captureLifecycle.isClosed() else { finish(); return }
+    if paused {
+      paused = false
+      if !captureLifecycle.resume() { finish(); return }
+    }
+    if configured {
+      if sessionRunning() { finish(); return }
+      startConfiguredSession(completion: completion)
+      return
+    }
+    if starting { finish(); return }
+    starting = true
+    #if DEBUG
+    if Self.testSimulateHardware {
+      configured = true
+      captureLifecycle.start(
+        startRunning: { [weak self] in self?.startCaptureSession() },
+        isRunning: { [weak self] in self?.sessionRunning() ?? false },
+        stopRunning: { [weak self] in self?.stopCaptureSession() }
+      )
+      startCaptureSession()
+      let running = sessionRunning()
+      starting = false
+      if !closed, !captureLifecycle.isClosed() {
+        if running {
+          if !openedReported {
+            openedReported = true
+            adapter?.hostDidOpen(cameraId: hostCameraId)
+          }
+        } else {
+          reportStartupFailure("camera_unavailable", cleanupFault: false)
+        }
+      }
+      finish()
+      return
+    }
+    #endif
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+      starting = false
+      reportStartupFailure("camera_permission", cleanupFault: false)
+      finish()
+      return
+    }
+    sessionQueue.async { [weak self] in
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
+      if self.captureLifecycle.isClosed() {
+        DispatchQueue.main.async { self.starting = false; finish() }
+        return
+      }
+      guard let device = AVCaptureDevice.default(
+        .builtInWideAngleCamera, for: .video, position: .back
+      ), let input = try? AVCaptureDeviceInput(device: device) else {
+        DispatchQueue.main.async {
+          self.starting = false
+          self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
+        }
+        return
+      }
+      self.torchSwitch.bind(IOSQrTorchDevice(
+        available: { device.hasTorch && device.isTorchAvailable },
+        enabled: { device.isTorchActive },
+        write: { enabled in
+          guard device.hasTorch else { return }
+          try device.lockForConfiguration()
+          defer { device.unlockForConfiguration() }
+          if enabled { try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel) }
+          else { device.torchMode = .off }
+        }))
+      self.torchSwitch.installObservations([
+        device.observe(\.isTorchAvailable, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() },
+        device.observe(\.isTorchActive, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() }
+      ])
+      self.captureSession.beginConfiguration()
+      var configurationCommitted = false
+      defer {
+        if !configurationCommitted { self.captureSession.commitConfiguration() }
+      }
+      guard self.captureSession.canSetSessionPreset(.hd1280x720),
+            self.captureSession.canAddInput(input),
+            self.captureSession.canAddOutput(self.metadataOutput) else {
+        DispatchQueue.main.async {
+          self.starting = false
+          self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
+        }
+        return
+      }
+      self.captureSession.sessionPreset = .hd1280x720
+      self.captureSession.addInput(input)
+      self.captureSession.addOutput(self.metadataOutput)
+      guard self.metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
+        DispatchQueue.main.async {
+          self.starting = false
+          self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
+        }
+        return
+      }
+      self.metadataOutput.setMetadataObjectsDelegate(self, queue: self.metadataQueue)
+      self.metadataOutput.metadataObjectTypes = [.qr]
+      self.captureSession.commitConfiguration()
+      configurationCommitted = true
+      DispatchQueue.main.async { self.configured = true }
+      self.captureLifecycle.start(
+        startRunning: { [weak self] in self?.startCaptureSession() },
+        isRunning: { [weak self] in self?.sessionRunning() ?? false },
+        stopRunning: { [weak self] in self?.stopCaptureSession() }
+      )
+      if self.captureLifecycle.isClosed() {
+        DispatchQueue.main.async { self.starting = false; finish() }
+        return
+      }
+      let running = self.sessionRunning()
+      DispatchQueue.main.async {
+        self.starting = false
+        if !self.closed, !self.captureLifecycle.isClosed() {
+          if running {
+            if !self.openedReported {
+              self.openedReported = true
+              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+            }
+          } else {
+            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          }
+        }
+        finish()
+      }
+    }
   }
-  #endif
+
+  private func startConfiguredSession(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    precondition(Thread.isMainThread)
+    guard !starting, !closed, !captureLifecycle.isClosed() else { finish(); return }
+    starting = true
+    let session = captureSession
+    let output = metadataOutput
+    let queue = metadataQueue
+    sessionQueue.async { [weak self] in
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
+      if self.captureLifecycle.isClosed() {
+        DispatchQueue.main.async { self.starting = false; finish() }
+        return
+      }
+      if !self.paused && !self.fenced {
+        output.setMetadataObjectsDelegate(self, queue: queue)
+      }
+      if !self.sessionRunning() { self.startCaptureSession() }
+      if self.captureLifecycle.isClosed(), self.sessionRunning() { self.stopCaptureSession() }
+      let running = self.sessionRunning() && !self.captureLifecycle.isClosed()
+      DispatchQueue.main.async {
+        self.starting = false
+        if !self.closed, !self.captureLifecycle.isClosed() {
+          if running {
+            if !self.openedReported {
+              self.openedReported = true
+              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+            }
+          } else {
+            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          }
+        }
+        finish()
+      }
+    }
+  }
+
+  private func performPause(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    precondition(Thread.isMainThread)
+    guard !closed, !captureLifecycle.isClosed(), !paused else { finish(); return }
+    guard captureLifecycle.pause() else { finish(); return }
+    paused = true
+    lastTorchState = nil
+    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    let session = captureSession
+    sessionQueue.async { [weak self] in
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
+      self.torchSwitch.turnOff()
+      if self.sessionRunning() { self.stopCaptureSession() }
+      DispatchQueue.main.async(execute: finish)
+    }
+  }
+
+  private func performResume(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    precondition(Thread.isMainThread)
+    guard !closed, !captureLifecycle.isClosed(), paused else { finish(); return }
+    guard captureLifecycle.resume() else { finish(); return }
+    paused = false
+    let output = metadataOutput
+    let queue = metadataQueue
+    let session = captureSession
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { finish(); return }
+      guard !self.closed, !self.captureLifecycle.isClosed(),
+            !self.paused, !self.ingressSuspended else { finish(); return }
+      guard self.coordinator.resumeTransferred() else {
+        self.adapter?.failCamera(cameraId: self.hostCameraId)
+        finish()
+        return
+      }
+      self.sessionQueue.async { [weak self] in
+        guard let self else { DispatchQueue.main.async(execute: finish); return }
+        guard !self.closed, !self.captureLifecycle.isClosed(),
+              !self.paused, !self.ingressSuspended else {
+          DispatchQueue.main.async(execute: finish); return
+        }
+        output.setMetadataObjectsDelegate(self, queue: queue)
+        if !self.sessionRunning() { self.startCaptureSession() }
+        if self.captureLifecycle.isClosed(), self.sessionRunning() { self.stopCaptureSession() }
+        DispatchQueue.main.async {
+          if !self.closed {
+            self.reportFirstFrameIfReady()
+            self.publishFirstVideoFrameIfCurrent()
+            self.refreshTorchState()
+          }
+          finish()
+        }
+      }
+    }
+  }
+
+  private func performFence(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    precondition(Thread.isMainThread)
+    guard !closed, !captureLifecycle.isClosed() else {
+      adapter?.hostDidFence(cameraId: hostCameraId, false); finish(); return
+    }
+    fenced = true
+    ingressSuspended = true
+    let output = metadataOutput
+    let queue = metadataQueue
+    sessionQueue.async { [weak self] in
+      output.setMetadataObjectsDelegate(nil, queue: nil)
+      queue.async {
+        DispatchQueue.main.async {
+          guard let self else { finish(); return }
+          guard !self.closed, !self.captureLifecycle.isClosed() else {
+            self.adapter?.hostDidFence(cameraId: self.hostCameraId, false)
+            finish()
+            return
+          }
+          self.adapter?.hostDidFence(cameraId: self.hostCameraId, true)
+          finish()
+        }
+      }
+    }
+  }
+
+  private func performRebind(_ selectedHandle: String?, completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    guard !closed, !captureLifecycle.isClosed() else {
+      adapter?.hostDidRebind(cameraId: hostCameraId, false)
+      completion()
+      return
+    }
+    if let selectedHandle { handle = selectedHandle }
+    // Rebind keeps ingress closed until Rust processes UNIFIED_SELECTION_SEEN.
+    fenced = true
+    ingressSuspended = true
+    adapter?.hostDidRebind(cameraId: hostCameraId, true)
+    completion()
+  }
+
+  func cameraIngressOpened() {
+    precondition(Thread.isMainThread)
+    guard !closed, !captureLifecycle.isClosed() else { return }
+    lockedState { metadataEpoch = adapter?.lease?.consumerEpoch ?? 0 }
+    ingressSuspended = false
+    fenced = false
+    guard !paused else { return }
+    guard coordinator.resumeTransferred() else {
+      adapter?.failCamera(cameraId: hostCameraId); return
+    }
+    let output = metadataOutput
+    let queue = metadataQueue
+    let session = captureSession
+    sessionQueue.async { [weak self] in
+      guard let self, !self.closed, !self.captureLifecycle.isClosed(),
+            !self.paused, !self.ingressSuspended else { return }
+      output.setMetadataObjectsDelegate(self, queue: queue)
+      if !self.sessionRunning() && self.configured { self.startCaptureSession() }
+    }
+  }
+
+  private func releaseHostAction(completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    let ok = releaseCameraHost()
+    adapter?.hostDidRelease(cameraId: hostCameraId, ok: ok)
+    completion()
+  }
+
+  func releaseCameraHost() -> Bool {
+    precondition(Thread.isMainThread)
+    guard closed else { return false }
+    return previewView.releaseOpaqueHost()
+  }
+
+  func previewDidRender() {
+    onMain { [weak self] in
+      guard let self, !self.closed, !self.captureLifecycle.isClosed() else { return }
+      // The first rendered frame stays observed while paused or fenced; the
+      // later RESUME/FIRST_FRAME retry publishes it instead of dropping it.
+      self.observedFirstVideoFrame = true
+      self.reportFirstFrameIfReady()
+      // A preview that begins rendering after the resume turn still publishes
+      // its first frame instead of leaving Dart's cover in place.
+      self.publishFirstVideoFrameIfCurrent()
+    }
+  }
+
+  private func reportFirstFrameIfReady() {
+    precondition(Thread.isMainThread)
+    guard observedFirstVideoFrame, !streamingReported, !paused, !fenced,
+          !closed, !captureLifecycle.isClosed() else { return }
+    streamingReported = true
+    adapter?.hostDidStream(cameraId: hostCameraId)
+  }
 
   private func publishFirstVideoFrameIfCurrent() {
     precondition(Thread.isMainThread)
     guard observedFirstVideoFrame, !publishedFirstVideoFrame, !firstVideoFrameRetired,
-          !sourceFenced, captureLifecycle.canReceive(),
-          let admission = cameraAdmission, admission.viewId == viewId,
-          bridge.isCameraPresentationCurrent(admission), previewView.isRendering(session: captureSession),
-          let channel else { return }
-    if let record = captureRecord {
-      let identity = record.identity, consumer = record.currentConsumer
-      guard !record.isClosing, !record.hasFault,
-            identity.root == ObjectIdentifier(self), identity.session == ObjectIdentifier(captureSession),
-            identity.preview == ObjectIdentifier(previewView), identity.viewId == viewId,
-            identity.token == admission.token, identity.generation == admission.generation,
-            consumer.handle == admission.handle, metadataProxy?.consumer == consumer else { return }
-      switch (admission.purpose, consumer.purpose) {
-      case (.unified, .unifiedRequestCandidate), (.unified, .unifiedAddress),
-           (.requestReview, .requestReview), (.receiveAddress, .receiveAddress): break
-      default: return
-      }
-    } else if unifiedCaptureOrigin { return }
+          !closed, !captureLifecycle.isClosed(), !paused, !fenced,
+          let bridge, bridge.isCameraPresentationCurrent(cameraId: hostCameraId, handle: handle),
+          previewView.isRendering(session: captureSession), let channel else { return }
     publishedFirstVideoFrame = true
     previewView.stopObservingFirstVideoFrame()
     channel.invokeMethod("firstVideoFrame", arguments: ["version": 1, "viewId": viewId])
     refreshTorchState()
   }
 
+  private func reconcileTorch(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    precondition(Thread.isMainThread)
+    if paused || fenced || closed || captureLifecycle.isClosed() {
+      lastTorchState = nil
+      sessionQueue.async { [weak self] in
+        self?.torchSwitch.turnOff()
+        DispatchQueue.main.async(execute: finish)
+      }
+    } else {
+      refreshTorchState()
+      finish()
+    }
+  }
+
   private func canUseTorch() -> Bool {
     precondition(Thread.isMainThread)
-    guard publishedFirstVideoFrame, !firstVideoFrameRetired, !sourceFenced,
-          captureLifecycle.canReceive(), let admission = cameraAdmission,
-          bridge.isCameraPresentationCurrent(admission) else { return false }
-    if let record = captureRecord {
-      return !record.isClosing && !record.hasFault
-        && record.currentConsumer.handle == admission.handle
-    }
-    return !unifiedCaptureOrigin
+    guard publishedFirstVideoFrame, !firstVideoFrameRetired, !closed,
+          !captureLifecycle.isClosed(), !paused, !fenced,
+          let bridge, bridge.isCameraPresentationCurrent(cameraId: hostCameraId, handle: handle)
+    else { return false }
+    return true
   }
 
   private func refreshTorchState() {
@@ -1049,7 +727,6 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     guard canUseTorch() else {
       result(FlutterError(code: "camera_inactive", message: nil, details: nil)); return
     }
-    let record = captureRecord
     sessionQueue.async { [weak self] in
       guard let self else {
         DispatchQueue.main.async { result(FlutterError(code: "camera_inactive", message: nil, details: nil)) }
@@ -1058,7 +735,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       let replyError: FlutterError?
       do {
         try self.torchSwitch.setEnabled(value.boolValue, current: {
-          self.captureLifecycle.canReceive() && record?.isClosing != true
+          self.captureLifecycle.canReceive() && !self.closed && !self.fenced && !self.paused
         })
         replyError = nil
       } catch IOSQrTorchSwitch.Failure.inactive {
@@ -1073,7 +750,6 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
 
   private func retireFirstVideoFrame() {
     precondition(Thread.isMainThread)
-    // A native-only close need not produce a Flutter lifecycle/dispose event.
     if lastTorchState != nil {
       lastTorchState = nil
       channel?.invokeMethod("torchState", arguments: ["version": 1, "viewId": viewId,
@@ -1083,219 +759,52 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     previewView.stopObservingFirstVideoFrame()
   }
 
-  private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard let current = cameraAdmission,
-          current.purpose == .unified,
-          admission.purpose == .requestReview,
-          current.token == admission.token,
-          current.viewId == admission.viewId,
-          current.generation == admission.generation,
-          current.handle != admission.handle,
-          sourceFenced,
-          bridge.canStartCamera(admission),
-          !captureLifecycle.isClosed() else { return false }
-    cameraAdmission = admission
-    sourceFenced = false
-    guard let record = captureRecord,
-          record.currentConsumer.handle == admission.handle,
-          record.currentConsumer.purpose == .requestReview,
-          coordinator.resumeTransferred() else {
-      coordinator.invalidate()
-      stopCapture(releaseAdmission: false)
-      return false
-    }
-    metadataProxy = IOSQrMetadataProxy(consumer: record.currentConsumer) {
-      [weak self] consumer, output, values, connection in
-      self?.receiveMetadata(
-        consumer: consumer, output: output,
-        metadataObjects: values, connection: connection)
-    }
-    let proxy = metadataProxy
-    sessionQueue.sync {
-      metadataOutput.setMetadataObjectsDelegate(proxy, queue: metadataQueue)
-    }
-    publishFirstVideoFrameIfCurrent()
-    return true
-  }
-
-  private func canAcceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard let current = cameraAdmission else { return false }
-    return current.purpose == .unified && admission.purpose == .requestReview &&
-      current.token == admission.token && current.viewId == admission.viewId &&
-      current.generation == admission.generation && current.handle != admission.handle &&
-      sourceFenced && !captureLifecycle.isClosed() && captureSession.isRunning &&
-      captureSession.outputs.contains(where: { $0 === metadataOutput }) &&
-      coordinator.canResumeTransferred &&
-      bridge.canAcceptTransferredCamera(current, to: admission) &&
-      captureRecord?.currentConsumer.handle == admission.handle
-  }
-
-  private func fenceUnifiedCandidate(_ fenced: @escaping () -> Void) {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard let admission = cameraAdmission,
-          admission.purpose == .unified,
-          !sourceFenced,
-          !captureLifecycle.isClosed() else {
-      emitStartupError("camera_unavailable")
-      return
-    }
-    fenceCaptureSource(admission) { [weak self] in
-      DispatchQueue.main.async {
-        guard let self, self.sourceFenced,
-              self.cameraAdmission == admission,
-              self.bridge.confirmUnifiedCameraFenced(admission) else {
-          self?.invalidateAndStop()
-          return
-        }
-        fenced()
-      }
-    }
-  }
-
-  private func fenceCaptureSource(
-    _ admission: IOSCameraAdmission,
-    completion: @escaping () -> Void
-  ) {
-    precondition(Thread.isMainThread)
-    guard let record = captureRecord,
-          record.fenceSource(record.source) else {
-      invalidateAndStop()
-      return
-    }
-    sourceFenced = true
-    let output = metadataOutput
-    sessionQueue.async { [weak self] in
-      output.setMetadataObjectsDelegate(nil, queue: nil)
-      self?.metadataQueue.async { [weak self] in
-        DispatchQueue.main.async {
-          guard let self, self.captureRecord === record,
-                self.sourceFenced, !self.sourceSentinelArrived,
-                self.sourceDrainCompletion == nil else {
-            self?.invalidateAndStop()
-            return
-          }
-          self.sourceSentinelArrived = true
-          self.sourceDrainCompletion = completion
-          self.finishSourceDrainIfReady(record)
-        }
-      }
-    }
-  }
-
-  private func closeTransferredCandidate(_ completion: @escaping (Bool) -> Void) {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard let admission = cameraAdmission,
-          admission.purpose == .unified,
-          captureRecord != nil,
-          !captureLifecycle.isClosed() else {
-      completion(false)
-      return
-    }
-    let record = captureRecord!
-    record.closeAndJoin(consumer: record.currentConsumer) {
-      completion((try? $0.get()) != nil)
-    }
-  }
-
-  private func closeUnifiedCandidate(_ stopped: @escaping () -> Void) {
-    precondition(Thread.isMainThread)
-    guard let admission = cameraAdmission else {
-      emitStartupError("camera_unavailable"); return
-    }
-    guard bridge.prepareUnifiedAddressCapture(admission), captureRecord != nil else {
-      emitStartupError("camera_unavailable"); return
-    }
-    fenceCaptureSource(admission) { [weak self] in
-      DispatchQueue.main.async {
-        guard let self,
-              self.bridge.closeUnifiedCamera(admission, completion: { [weak self] stop in
-                guard let self else { return }
-                if stop != nil, self.bridge.confirmUnifiedCameraStopped(admission) { stopped() }
-                else { self.bridge.releaseCamera(admission); self.coordinator.invalidate() }
-              }) else {
-          self?.emitStartupError("camera_unavailable")
-          return
-        }
-      }
-    }
-  }
+  // MARK: - Decoder
 
   func metadataOutput(
     _ output: AVCaptureMetadataOutput,
     didOutput metadataObjects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
-    receiveMetadata(
-      consumer: nil, output: output,
-      metadataObjects: metadataObjects, connection: connection)
-  }
-
-  private func receiveMetadata(
-    consumer: IOSCaptureConsumer?,
-    output: AVCaptureMetadataOutput,
-    metadataObjects: [AVMetadataObject],
-    connection: AVCaptureConnection
-  ) {
-    let metadataRecord = captureRecord
-    let metadataTicket: IOSCaptureCleanupRecord.Ticket?
-    if let metadataRecord {
-      guard let consumer,
-            let ticket = metadataRecord.admit(.metadataCallback, consumer: consumer) else { return }
-      metadataTicket = ticket
-    } else {
-      guard !unifiedCaptureOrigin else { return }
-      metadataTicket = nil
-    }
-    defer {
-      if let metadataTicket, let metadataRecord {
-        releaseCaptureTicket(metadataTicket, record: metadataRecord)
-      }
-    }
-    guard captureLifecycle.canReceive(), let code = metadataObjects.first(where: {
+    guard let code = metadataObjects.first(where: {
       ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
     }) as? AVMetadataMachineReadableCodeObject,
-      let fragment = code.stringValue,
-      frameAdmission.acquire()
-    else { return }
+      let fragment = code.stringValue else { return }
+    admitMetadataFragment(fragment)
+  }
+
+  private func admitMetadataFragment(_ fragment: String) {
+    guard !closed, !fenced, !paused, captureLifecycle.canReceive(),
+          frameAdmission.acquire() else { return }
     let admission = frameAdmission
-    let deliveryRecord = captureRecord
-    let deliveryTicket: IOSCaptureCleanupRecord.Ticket?
-    if let deliveryRecord {
-      guard let consumer,
-            let ticket = deliveryRecord.admit(.mainDelivery, consumer: consumer) else {
-        admission.release()
-        return
-      }
-      deliveryTicket = ticket
-    } else {
-      deliveryTicket = nil
+    // Only Rust may discard a duplicate. Borrow contiguous UTF-8 without
+    // retaining a second copy of the QR or a platform duplicate history.
+    let epoch = lockedState { metadataEpoch }
+    let duplicate = fragment.utf8.withContiguousStorageIfAvailable {
+      vault_camera_frame_duplicate(hostCameraId, epoch, $0.baseAddress, $0.count) == 1
     }
+    if duplicate == true { admission.release(); return }
     DispatchQueue.main.async { [weak self] in
-      let releaseDelivery = {
-        admission.release()
-        if let deliveryTicket, let deliveryRecord {
-          if let self { self.releaseCaptureTicket(deliveryTicket, record: deliveryRecord) }
-          else { deliveryRecord.release(deliveryTicket) }
-        }
+      guard let self else { admission.release(); return }
+      guard !self.closed, !self.fenced, !self.paused, self.captureLifecycle.canReceive(),
+            self.adapter?.lease?.consumerEpoch == epoch else {
+        admission.release(); return
       }
-      guard let self else {
-        releaseDelivery()
-        return
-      }
-      guard self.captureLifecycle.canReceive() else {
-        releaseDelivery()
-        return
-      }
-      self.coordinator.receive(fragment, release: releaseDelivery)
+      self.coordinator.receive(fragment, release: { admission.release() })
     }
   }
 
-  private func handleMethodCall(
-    _ call: FlutterMethodCall,
-    result: @escaping FlutterResult
-  ) {
+  #if DEBUG
+  /// Test entry at the metadata output: same flag checks and same coordinator path.
+  func testInjectMetadataFragment(_ fragment: String) {
+    precondition(Thread.isMainThread)
+    admitMetadataFragment(fragment)
+  }
+  #endif
+
+  // MARK: - Channel
+
+  private func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     dispatchPrecondition(condition: .onQueue(.main))
     if call.method == "setTorch" {
       setTorch(call.arguments, result: result)
@@ -1306,357 +815,212 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       return
     }
     guard call.arguments == nil || call.arguments is NSNull else {
-      result(FlutterError(
-        code: "invalid_argument",
-        message: "\(call.method) takes no arguments.",
-        details: nil
-      ))
+      result(FlutterError(code: "invalid_argument",
+        message: "\(call.method) takes no arguments.", details: nil))
       return
     }
     if call.method == "stop" {
       result(nil)
-      invalidateAndStop()
+      disposeCameraView()
       return
     }
-    guard !startRequested else {
-      result(nil)
-      return
-    }
+    guard !startRequested else { result(nil); return }
     startRequested = true
     result(nil)
-    if handle == nil || cameraAdmission.map({ !bridge.canStartCamera($0) }) != false {
-      DispatchQueue.main.async { [weak self] in
-        self?.emitStartupError("camera_invalid_handle")
-      }
-    } else {
-      configureAndStartCapture()
+    guard let adapter else {
+      reportStartupFailure("camera_invalid_handle", cleanupFault: false); return
+    }
+    let status = adapter.requestStart(cameraId: hostCameraId)
+    if status != 0 && status != VaultStatusCode.viewingStale {
+      reportStartupFailure("camera_inactive", cleanupFault: false)
     }
   }
 
-  private func installLifecycleObservers() {
-    observers.append(NotificationCenter.default.addObserver(
-      forName: UIApplication.willResignActiveNotification,
-      object: nil, queue: .main
-    ) { [weak self] _ in
-      guard let self else { return }
-      if self.cameraAdmission?.purpose == .unified { self.pauseUnifiedCapture() }
-      else { self.invalidateAndStop() }
-    })
-    observers.append(NotificationCenter.default.addObserver(
-      forName: NativeBridge.custodyResumed,
-      object: nil, queue: .main
-    ) { [weak self] _ in self?.resumeUnifiedCapture() })
-    for name in [UIApplication.didEnterBackgroundNotification, NativeBridge.custodyAdmission] {
-      observers.append(NotificationCenter.default.addObserver(
-        forName: name,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        self?.invalidateAndStop()
-      })
-    }
+  private func disposeCameraView() {
+    precondition(Thread.isMainThread)
+    guard !disposing else { return }
+    disposing = true
+    adapter?.hostDisposed(cameraId: hostCameraId)
   }
 
-  private func pauseUnifiedCapture() {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard cameraAdmission?.purpose == .unified, captureLifecycle.pause() else { return }
-    lastTorchState = nil
-    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
-    let session = captureSession
-    sessionQueue.async { [self] in
-      torchSwitch.turnOff()
-      if session.isRunning { session.stopRunning() }
-    }
+  func cameraHostDisposed() {
+    // The adapter retains this endpoint strongly until Rust reaches RELEASED or
+    // clears the slot; disposal only reports the view-gone fact.
   }
 
-  private func resumeUnifiedCapture() {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard let admission = cameraAdmission, admission.purpose == .unified,
-          !unifiedCaptureOrigin || captureRecord != nil,
-          bridge.canStartCamera(admission), captureLifecycle.resume() else { return }
-    publishFirstVideoFrameIfCurrent()
-    let output = metadataOutput, queue = metadataQueue, session = captureSession
-    sessionQueue.async { [weak self] in
-      guard let self, !self.captureLifecycle.isClosed() else { return }
-      output.setMetadataObjectsDelegate(self.metadataProxy ?? self, queue: queue)
-      if !session.isRunning { session.startRunning() }
-      if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
-      self.refreshTorchState()
-    }
-  }
-
-  private func configureAndStartCapture() {
-    guard let cameraAdmission, bridge.canStartCamera(cameraAdmission) else {
-      emitStartupError("camera_inactive"); return
-    }
-    guard !unifiedCaptureOrigin || captureRecord != nil else {
-      cameraUse?.block()
-      emitStartupError("camera_inactive")
-      return
-    }
-    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-      DispatchQueue.main.async { [weak self] in
-        self?.emitStartupError("camera_permission")
-      }
-      return
-    }
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      guard !self.captureLifecycle.isClosed() else { return }
-      guard let device = AVCaptureDevice.default(
-        .builtInWideAngleCamera,
-        for: .video,
-        position: .back
-      ), let input = try? AVCaptureDeviceInput(device: device) else {
-        DispatchQueue.main.async { [weak self] in
-          self?.emitStartupError("camera_unavailable")
-        }
-        return
-      }
-
-      self.torchSwitch.bind(IOSQrTorchDevice(
-        available: { device.hasTorch && device.isTorchAvailable },
-        enabled: { device.isTorchActive },
-        write: { enabled in
-          guard device.hasTorch else { return }
-          try device.lockForConfiguration()
-          defer { device.unlockForConfiguration() }
-          if enabled { try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel) }
-          else { device.torchMode = .off }
-        }))
-      self.torchSwitch.installObservations([
-        device.observe(\.isTorchAvailable, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() },
-        device.observe(\.isTorchActive, options: [.new]) { [weak self] _, _ in self?.refreshTorchState() }
-      ])
-      self.captureSession.beginConfiguration()
-      var configurationCommitted = false
-      defer {
-        if !configurationCommitted {
-          self.captureSession.commitConfiguration()
-        }
-      }
-      guard self.captureSession.canSetSessionPreset(.hd1280x720),
-            self.captureSession.canAddInput(input),
-            self.captureSession.canAddOutput(self.metadataOutput)
-      else {
-        DispatchQueue.main.async { [weak self] in
-          self?.emitStartupError("camera_unavailable")
-        }
-        return
-      }
-      self.captureSession.sessionPreset = .hd1280x720
-      self.captureSession.addInput(input)
-      self.captureSession.addOutput(self.metadataOutput)
-      guard self.metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
-        DispatchQueue.main.async { [weak self] in
-          self?.emitStartupError("camera_unavailable")
-        }
-        return
-      }
-      self.metadataOutput.setMetadataObjectsDelegate(
-        self.metadataProxy ?? self, queue: self.metadataQueue)
-      self.metadataOutput.metadataObjectTypes = [.qr]
-      self.captureSession.commitConfiguration()
-      configurationCommitted = true
-      self.captureLifecycle.start(
-        startRunning: self.captureSession.startRunning,
-        isRunning: { self.captureSession.isRunning },
-        stopRunning: self.captureSession.stopRunning
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {
+    precondition(Thread.isMainThread)
+    guard hostCameraId == cameraId else { return }
+    coordinator.invalidate()
+    if !startupReported {
+      startupReported = true
+      channel?.invokeMethod(
+        "result",
+        arguments: FlutterStandardTypedData(bytes: IOSQrCameraResponse.error(
+          refusal == 5 ? "camera_timeout" : "camera_unavailable"))
       )
     }
+    bridge?.cameraRefused(ownerTicket: ownerTicket, refusal: refusal)
   }
 
-  private func emitStartupError(_ code: String) {
-    dispatchPrecondition(condition: .onQueue(.main))
-    guard !captureLifecycle.isClosed() else { return }
+  func reportStartupFailure(_ code: String, cleanupFault: Bool) {
+    precondition(Thread.isMainThread)
+    guard !startupReported, !closed else { return }
+    startupReported = true
     coordinator.invalidate()
     channel?.invokeMethod(
       "result",
-      arguments: FlutterStandardTypedData(
-        bytes: IOSQrCameraResponse.error(code)
-      )
+      arguments: FlutterStandardTypedData(bytes: IOSQrCameraResponse.error(code))
     )
-    stopCapture()
+    adapter?.failCamera(cameraId: hostCameraId, cleanupFault: cleanupFault)
   }
 
-  private func releaseCaptureTicket(
-    _ ticket: IOSCaptureCleanupRecord.Ticket,
-    record: IOSCaptureCleanupRecord
-  ) {
-    record.release(ticket)
-    let finish: () -> Void = { [weak self] in
-      self?.finishSourceDrainIfReady(record)
-      self?.finishCaptureUseIfReady(record)
-    }
-    if Thread.isMainThread { finish() } else { DispatchQueue.main.async { finish() } }
-  }
+  // MARK: - Physical close
 
-  private func finishSourceDrainIfReady(_ record: IOSCaptureCleanupRecord) {
+  func closeCameraPhysically(completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
-    guard captureRecord === record, sourceFenced, sourceSentinelArrived,
-          sourceDrainCompletion != nil else { return }
-    if record.isClosing {
-      sourceDrainCompletion = nil
-      sourceSentinelArrived = false
-      return
-    }
-    guard record.sourceQueueDrained(record.source) else {
-      if record.hasFault { invalidateAndStop() }
-      return
-    }
-    let completion = sourceDrainCompletion
-    sourceDrainCompletion = nil
-    sourceSentinelArrived = false
-    completion?()
-  }
-
-  private func failCaptureCleanup(_ record: IOSCaptureCleanupRecord) {
-    if let admission = cameraAdmission {
-      _ = bridge.quarantineUnifiedCapture(admission)
-    }
-    record.failCleanup()
-    let report = { [weak self] in
-      self?.retireFirstVideoFrame()
-      _ = self?.bridge.reportUnifiedCaptureCleanupFailure(record)
-    }
-    if Thread.isMainThread { report() }
-    else { DispatchQueue.main.async { report() } }
-  }
-
-  private func closeCaptureRecord(_ record: IOSCaptureCleanupRecord) {
-    let close = { [self] in
-      precondition(Thread.isMainThread)
-      guard captureRecord === record,
-            record.identity.root == ObjectIdentifier(self),
-            record.identity.session == ObjectIdentifier(captureSession),
-            record.identity.preview == ObjectIdentifier(previewView) else {
-        failCaptureCleanup(record)
-        return
-      }
-      retireFirstVideoFrame()
-      frameAdmission.close()
-      coordinator.invalidate()
-      guard previewView.concealForCaptureClose(captureSession),
-            record.mark(.mainConcealed, capture: record.identity) else {
-        failCaptureCleanup(record)
-        return
-      }
-      _ = captureLifecycle.close()
-      let session = captureSession
-      let output = metadataOutput
-      sessionQueue.async { [self] in
-        torchSwitch.close()
-        output.setMetadataObjectsDelegate(nil, queue: nil)
-        guard record.mark(.configurationSealed, capture: record.identity) else {
-          failCaptureCleanup(record); return
-        }
-        if session.isRunning { session.stopRunning() }
-        guard !session.isRunning,
-              record.mark(.sessionStopped, capture: record.identity) else {
-          failCaptureCleanup(record); return
-        }
-        metadataQueue.async { [self] in
-          guard record.mark(.metadataSentinel, capture: record.identity) else {
-            failCaptureCleanup(record); return
-          }
-          DispatchQueue.main.async { [self] in
-            guard captureRecord === record,
-                  previewView.detach(session),
-                  record.mark(.previewDetachedOnMain, capture: record.identity) else {
-              failCaptureCleanup(record); return
-            }
-            channelRetirement.retire { [self] in
-              guard record.mark(.channelRetired, capture: record.identity) else {
-                failCaptureCleanup(record); return
-              }
-              finishCaptureUseIfReady(record)
-            }
-          }
-        }
-      }
-    }
-    if Thread.isMainThread { close() } else { DispatchQueue.main.async(execute: close) }
-  }
-
-  private func finishCaptureUseIfReady(_ record: IOSCaptureCleanupRecord) {
-    precondition(Thread.isMainThread)
-    guard captureRecord === record, record.canCloseCaptureUse,
-          let use = cameraUse else { return }
-    cameraUse = nil
-    guard use.closeAfterDrain() else {
-      use.block(); use.close(); failCaptureCleanup(record); return
-    }
-    guard record.mark(.captureUseClosed, capture: record.identity) else {
-      failCaptureCleanup(record); return
-    }
-  }
-
-  private func releaseCaptureRoot(_ identity: IOSStableCaptureIdentity) -> Bool {
-    precondition(Thread.isMainThread)
-    guard let record = captureRecord, record.identity == identity,
-          record.captureClosedAppDrained, record.renderedHiddenAcknowledged,
-          previewView.releaseOpaqueHost() else { return false }
-    metadataProxy = nil
-    cameraAdmission = nil
-    captureRecord = nil
-    return true
-  }
-
-  private func invalidateAndStop() {
-    dispatchPrecondition(condition: .onQueue(.main))
-    coordinator.invalidate()
-    stopCapture()
-  }
-
-  private func stopCapture(releaseAdmission: Bool = true, completion: (() -> Void)? = nil) {
-    dispatchPrecondition(condition: .onQueue(.main))
+    if closed || closeResult == true { completion(true); return }
+    closeWaiters.append(completion)
+    if closingPhysical { return }
+    closingPhysical = true
+    #if DEBUG
+    lockedState { _testCloseAttempts += 1 }
+    #endif
     retireFirstVideoFrame()
-    if let record = captureRecord, let admission = cameraAdmission {
-      frameAdmission.close()
-      if admission.purpose == .unified, !record.isClosing {
-        _ = bridge.cancelUnifiedCapture(admission)
-      } else if !record.isClosing {
-        _ = bridge.cancelUnifiedSelectedCapture(admission)
-        record.closeAndJoin(consumer: record.currentConsumer) { _ in }
-      }
-      record.closeAndJoin(consumer: record.currentConsumer) { result in
-        if (try? result.get()) != nil { completion?() }
-      }
-      return
-    }
-    if unifiedCaptureOrigin {
-      cameraUse?.block()
-      coordinator.invalidate()
-      return
-    }
     frameAdmission.close()
-    previewView.conceal()
-    if let cameraAdmission { bridge.scanPreviewCameraClosing(cameraAdmission) }
-    if releaseAdmission, let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
-    if captureLifecycle.close() {
-      metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    var concealed = true
+    if previewAttached {
+      if unifiedCaptureOrigin {
+        concealed = previewView.concealForCaptureClose(captureSession)
+      } else {
+        previewView.conceal()
+      }
     }
+    _ = captureLifecycle.close()
     let session = captureSession
-    let use = cameraUse; cameraUse = nil
-    let preview = previewView; let metadataQueue = metadataQueue
-    let owner = bridge; let admission = cameraAdmission
-    let torch = torchSwitch
-    sessionQueue.async { torch.close() }
-    IOSCameraShutdown.stop(on: sessionQueue, use: nil,
-      isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
-        metadataQueue.async {
-          DispatchQueue.main.async {
-            guard preview.detach(session) else {
-              use?.block(); use?.close()
-              return
-            }
-            guard !session.isRunning else { use?.block(); use?.close(); return }
-            use?.close()
-            if let admission { owner.scanPreviewCameraDrained(admission) }
-            completion?()
+    let output = metadataOutput
+    let preview = previewView
+    let queue = metadataQueue
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.torchSwitch.close()
+      output.setMetadataObjectsDelegate(nil, queue: nil)
+      if self.sessionRunning() { self.stopCaptureSession() }
+      let stopped = !self.sessionRunning()
+      queue.async {
+        DispatchQueue.main.async {
+          var ok = stopped && concealed
+          if self.previewAttached {
+            if !preview.detach(session) { ok = false }
+          }
+          if ok {
+            // Deliver the terminal response before retiring the view channel:
+            // address/shared-spend acceptance waits for this exact physical close.
+            self.finishPhysicalClose(true)
+            self.coordinator.invalidate()
+            self.channelRetirement.retire()
+          } else {
+            self.finishPhysicalClose(false)
+            self.coordinator.invalidate()
           }
         }
       }
+    }
   }
 
+  #if DEBUG
+  var testCloseAttemptCount: Int { lockedState { _testCloseAttempts } }
+  var testSessionRunning: Bool { sessionRunning() }
+  var testPreviewHidden: Bool { previewView.testPreviewHidden }
+  #endif
+
+  private func finishPhysicalClose(_ success: Bool) {
+    precondition(Thread.isMainThread)
+    guard closeResult != true else { return }
+    var ok = success
+    if ok, let use = cameraUse {
+      cameraUse = nil
+      if !use.closeAfterDrain() {
+        use.block(); use.close(); ok = false
+      }
+    }
+    if !ok { cameraUse?.block() }
+    if ok {
+      closeResult = true
+      closed = true
+      adapter?.reportHiddenOnce(cameraId: hostCameraId)
+    } else {
+      // A failed close is never cached: a later attempt must stop the session.
+      closeResult = nil
+    }
+    closingPhysical = false
+    let waiters = closeWaiters
+    closeWaiters.removeAll()
+    waiters.forEach { $0(ok) }
+  }
+}
+
+final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView {
+  private let previewView: IOSQrPreviewView
+  private let cameraId: UInt64?
+  private weak var bridge: NativeBridge?
+  private var fallbackRetirement: IOSQrCameraChannelRetirement?
+
+  convenience init(
+    frame: CGRect, viewId: Int64, arguments: Any?,
+    messenger: FlutterBinaryMessenger, bridge: NativeBridge
+  ) {
+    self.init(viewId: viewId, arguments: arguments, messenger: messenger, bridge: bridge,
+      preview: IOSQrPreviewView(frame: frame))
+  }
+
+  private init(
+    viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger,
+    bridge: NativeBridge, preview: IOSQrPreviewView
+  ) {
+    previewView = preview
+    self.bridge = bridge
+    fallbackRetirement = nil
+    if let dictionary = arguments as? [String: Any], Set(dictionary.keys) == ["handle"],
+       let candidate = dictionary["handle"] as? String,
+       IOSQrFrameValidator.isValidHandle(candidate),
+       let lease = bridge.cameraAdapter.reserve(
+         bridge: bridge, viewId: viewId, handle: candidate, preview: preview, messenger: messenger)
+    {
+      cameraId = lease.cameraId
+    } else {
+      cameraId = nil
+    }
+    super.init()
+    guard cameraId == nil else { return }
+    let retirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
+      name: "com.keplr.vizor.vault/qr-camera/\(viewId)", binaryMessenger: messenger))
+    retirement.channel?.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(nil); return }
+      if call.method == "start" {
+        result(nil)
+        DispatchQueue.main.async {
+          let data = IOSQrCameraResponse.error("camera_invalid_handle")
+          self.fallbackRetirement?.channel?.invokeMethod(
+            "result", arguments: FlutterStandardTypedData(bytes: data))
+        }
+        return
+      }
+      if call.method == "stop" { result(nil); return }
+      if call.method == "setTorch" {
+        result(FlutterError(code: "camera_inactive", message: nil, details: nil)); return
+      }
+      result(FlutterMethodNotImplemented)
+    }
+    fallbackRetirement = retirement
+  }
+
+  deinit {
+    fallbackRetirement?.retire()
+    guard let cameraId, let adapter = bridge?.cameraAdapter else { return }
+    if Thread.isMainThread { adapter.hostDisposed(cameraId: cameraId) }
+    else { DispatchQueue.main.async { adapter.hostDisposed(cameraId: cameraId) } }
+  }
+
+  func view() -> UIView { previewView }
 }

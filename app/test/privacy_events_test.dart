@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -59,18 +61,24 @@ void main() {
         );
     final accounts = <String>[], addresses = <String>[], unified = <String>[];
     final subscriptions = <StreamSubscription<String>>[
-      PlatformAccountClient().privacyRevocations.listen(accounts.add),
-      PlatformAddressCheckClient().privacyRevocations.listen(addresses.add),
-      PlatformUnifiedScanClient().privacyRevocations.listen(unified.add),
+      PlatformAccountClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(accounts.add),
+      PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(addresses.add),
+      PlatformUnifiedScanClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(unified.add),
     ];
     addTearDown(() async {
       for (final subscription in subscriptions) {
         await subscription.cancel();
       }
     });
-    PlatformAccountClient();
-    PlatformAddressCheckClient();
-    PlatformUnifiedScanClient();
+    PlatformAccountClient(selectedContext: fixtureWalletContext);
+    PlatformAddressCheckClient(selectedContext: fixtureWalletContext);
+    PlatformUnifiedScanClient(selectedContext: fixtureWalletContext);
     for (final kind in ['account', 'addressScan', 'unifiedScan']) {
       await event({'version': 1, 'kind': kind, 'id': id});
     }

@@ -56,6 +56,11 @@ final class NativeFailureInfo {
     'vault_custody_corrupt' => NativeFailureKind.custodyCorrupt,
     'invalid_vault_inventory' => NativeFailureKind.invalidInventory,
     'vault_unavailable' => NativeFailureKind.unavailable,
+    'vault_context_changed' ||
+    'context_changed' => NativeFailureKind.unavailable,
+    'vault_screen_capture_active' ||
+    'vault_screenshot_taken' ||
+    'vault_invalid_input' ||
     'invalid_argument' ||
     'vault_native' ||
     'vault_already_exists' ||
@@ -85,6 +90,15 @@ final class NativeFailureInfo {
     NativeFailureKind.unknown => false,
     NativeFailureKind.networkMismatch || NativeFailureKind.invalidInventory =>
       operation == NativeOperation.inventory,
+    NativeFailureKind.refused
+        when const {
+          'vault_screen_capture_active',
+          'vault_screenshot_taken',
+          'vault_invalid_input',
+        }.contains(failure.code) =>
+      operation == NativeOperation.account ||
+          operation == NativeOperation.phrase ||
+          operation == NativeOperation.passphrase,
     NativeFailureKind.refused
         when !const {
           'invalid_argument',

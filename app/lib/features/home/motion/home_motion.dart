@@ -7,13 +7,13 @@ import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 /// Motion pieces the home padlock brings over from the padlock prototype.
 abstract final class HomeMotion {
   /// iOS-like sheet curve: the key rising in.
-  static const Curve drawer = Cubic(0.32, 0.72, 0, 1);
+  static const Curve drawer = VaultMotion.drawer;
 
   /// Page-level fades.
   static const Duration page = Duration(milliseconds: 320);
 
   /// Exits are quicker than entrances.
-  static const Duration pageExit = Duration(milliseconds: 200);
+  static const Duration pageExit = VaultMotion.disclosure;
 
   /// Gap between staggered items entering together.
   static const Duration stagger = Duration(milliseconds: 50);
@@ -49,21 +49,22 @@ class EntranceFade extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = delay.inMicroseconds / total.inMicroseconds;
     final end = (delay + length).inMicroseconds / total.inMicroseconds;
-    final t = CurvedAnimation(
-      parent: animation,
-      curve: Interval(
-        start.clamp(0.0, 1.0),
-        end.clamp(0.0, 1.0),
-        curve: VaultMotion.easeOut,
+    final t = animation.drive(
+      CurveTween(
+        curve: Interval(
+          start.clamp(0.0, 1.0),
+          end.clamp(0.0, 1.0),
+          curve: VaultMotion.easeOut,
+        ),
       ),
     );
     final still = VaultMotion.reduced(context);
-    return AnimatedBuilder(
-      animation: t,
-      child: child,
-      builder: (context, child) => Opacity(
-        opacity: t.value,
-        child: Transform.translate(
+    return FadeTransition(
+      opacity: t,
+      child: AnimatedBuilder(
+        animation: t,
+        child: child,
+        builder: (context, child) => Transform.translate(
           offset: Offset(0, still ? 0 : (1 - t.value) * offsetY),
           child: child,
         ),

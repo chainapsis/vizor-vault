@@ -15,16 +15,7 @@ pub(crate) enum MemberError {
 impl MemberError {
     pub(crate) fn is_resource(&self) -> bool {
         match self {
-            Self::Spend(error) => matches!(
-                error,
-                SpendError::ResourceBytes(_)
-                    | SpendError::ResourceActions
-                    | SpendError::ResourceCollections
-                    | SpendError::ResourceSignatures
-                    | SpendError::ResourceReviewItems
-                    | SpendError::ResourceReviewBytes
-                    | SpendError::ResourceAddress
-            ),
+            Self::Spend(error) => error.is_resource(),
             Self::Voting(error) => *error == GovernanceValidationError::Resource,
             Self::Validation(error) => *error == SigningRoundPrepareError::ResourceLimit,
         }
@@ -108,10 +99,43 @@ impl RevalidatedSigningMember {
         }
     }
 
+    pub(crate) fn coin_funded(&self) -> bool {
+        self.validated.as_payment().is_some_and(|p| {
+            p.is_v7()
+                && (!p.review().quantum_safe_inputs.is_empty()
+                    || !p.review().transparent_inputs.is_empty())
+        })
+    }
+
+    /// A coin-funded v7 child needs the seed. All other members use prepared keys.
+    pub(crate) fn sign_coins(
+        self,
+        proven: Option<&vault_core::bonsai::ProvenPqOwnKeys<'_>>,
+        review: &vault_core::signing_round_verification::SigningRoundReview,
+        approved: vault_core::signing_round_verification::SigningRoundReviewBinding,
+        ordinal: usize,
+    ) -> Result<MemberSigningState, vault_core::bonsai::PqError> {
+        if !self.coin_funded() {
+            return Ok(MemberSigningState::Pending(self));
+        }
+        let payment = self
+            .validated
+            .into_payment()
+            .map_err(|_| vault_core::bonsai::PqError::Unsupported)?;
+        let approval = review.approved_payment_member(approved, ordinal)?;
+        proven
+            .ok_or(vault_core::bonsai::PqError::NotOwned)?
+            .sign_coin_member(payment, approval)
+            .map(MemberSigningState::Signed)
+    }
+
     pub(crate) fn collect_transparent_children(
         &self,
         children: &mut std::collections::BTreeSet<crate::transparent_inputs::TransparentChildId>,
     ) {
+        if self.coin_funded() {
+            return;
+        }
         if let Some(payment) = self.validated.as_payment() {
             for input in &payment.review().transparent_inputs {
                 children.insert(crate::transparent_inputs::TransparentChildId {
@@ -123,7 +147,22 @@ impl RevalidatedSigningMember {
         }
     }
 
+    /// Own Quantum-Safe keys this member's inputs and outputs claim, for proof before signing.
+    pub(crate) fn collect_pq_own_key_claims(
+        &self,
+        claims: &mut Vec<vault_core::bonsai::PqOwnKeyClaim>,
+    ) {
+        if let Some(payment) = self.validated.as_payment() {
+            claims.extend_from_slice(payment.pq_own_key_claims());
+        }
+    }
+
     pub(crate) fn as_ref(&self) -> &ValidatedMember {
         &self.validated
     }
+}
+
+pub(crate) enum MemberSigningState {
+    Pending(RevalidatedSigningMember),
+    Signed(Vec<vault_protocol::ActionSignature>),
 }

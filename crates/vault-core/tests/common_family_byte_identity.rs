@@ -1,10 +1,14 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
 use pczt::Pczt;
-use vault_protocol::{Message, UrMessageType, logical_manifest::LogicalSigningManifest};
+use vault_protocol::{Message, UrMessageType};
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -37,7 +41,7 @@ fn every_pinned_original_and_signer_pczt_keeps_exact_serialized_bytes() {
 }
 
 #[test]
-fn frozen_account_and_round_envelopes_keep_exact_bytes() {
+fn frozen_accounts_keep_bytes_and_former_chained_envelopes_are_rejected() {
     let root = workspace().join("fixtures/signing-round-v1");
     let mut paths = Vec::new();
     collect(&root, "cbor", &mut paths);
@@ -50,8 +54,6 @@ fn frozen_account_and_round_envelopes_keep_exact_bytes() {
     for path in paths {
         let bytes = fs::read(&path).unwrap();
         if path.file_name().unwrap() == "manifest.cbor" {
-            let manifest = LogicalSigningManifest::decode(&bytes).unwrap();
-            assert_eq!(manifest.encode().unwrap(), bytes, "{}", path.display());
             continue;
         }
         let kind = if path.file_name().unwrap() == "account-export.cbor" {
@@ -74,6 +76,19 @@ fn frozen_account_and_round_envelopes_keep_exact_bytes() {
             );
             UrMessageType::RoundResponse
         };
+        if kind != UrMessageType::Account {
+            assert!(
+                Message::decode_for_ur_type(kind.as_str(), &bytes).is_err(),
+                "old chain authority must reject: {}",
+                path.display()
+            );
+            continue;
+        }
+        assert_eq!(
+            Message::decode_for_ur_type(kind.as_str(), &bytes),
+            Err(vault_protocol::Error::AccountCommitmentMismatch)
+        );
+        let bytes = current_account::encoded(&bytes);
         let decoded = Message::decode_for_ur_type(kind.as_str(), &bytes).unwrap();
         assert_eq!(decoded.encode().unwrap(), bytes, "{}", path.display());
     }

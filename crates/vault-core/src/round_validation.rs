@@ -2,12 +2,10 @@
 //!
 //! These values carry no credential, read grant, approval or signing authority.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use vault_protocol::{
-    ReviewHash, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{LogicalManifestDigest, LogicalManifestRound, LogicalSigningManifest},
-    signing_round::SigningRoundRequest,
+    ReviewHash, SaplingProofKeyScope, SigningRequest, signing_round::SigningRoundRequest,
 };
 
 use crate::{
@@ -15,9 +13,9 @@ use crate::{
     signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
     signing_round_verification::{
-        ComputedPurposePrefix, PreparedRoundState, RoundPrefixState, SigningMemberReview,
-        SigningPurpose, SigningRoundLimits, SigningRoundPrepareError, SigningRoundProjectionError,
-        SigningRoundResponseProjection, SigningRoundReview, map_member_prepare_error,
+        PreparedRoundState, SigningMemberReview, SigningPurpose, SigningRoundLimits,
+        SigningRoundPrepareError, SigningRoundProjectionError, SigningRoundResponseProjection,
+        SigningRoundReview, map_member_prepare_error,
     },
     spend::{SignatureLocation, SpendPolicy, ValidatedSpend},
 };
@@ -136,491 +134,95 @@ impl<'a> From<&'a ValidatedMember> for SigningMemberRef<'a> {
     }
 }
 
-/// A computed candidate or retained validation prefix, never native acceptance.
-pub struct ComputedPrefix {
-    kind: PrefixKind,
-}
-
-enum PrefixKind {
-    Candidate {
-        inner: Box<ComputedPurposePrefix>,
-        manifest_digest: LogicalManifestDigest,
-    },
-    Retained(Arc<RoundPrefixState>),
-}
-
-impl ComputedPrefix {
-    fn inner(&self) -> &ComputedPurposePrefix {
-        match &self.kind {
-            PrefixKind::Candidate { inner, .. } => inner,
-            PrefixKind::Retained(value) => &value.inner,
-        }
-    }
-
-    fn retained(&self) -> Option<&Arc<RoundPrefixState>> {
-        match &self.kind {
-            PrefixKind::Candidate { .. } => None,
-            PrefixKind::Retained(value) => Some(value),
-        }
-    }
-
-    pub fn digest(&self) -> [u8; 32] {
-        self.inner().digest()
-    }
-
-    pub fn canonical_cbor(&self) -> &[u8] {
-        self.inner().canonical_cbor()
-    }
-
-    /// Retains computed graph data. The native owner separately accepts and publishes it.
-    pub fn into_prefix(
-        self,
-        request: SigningRoundRequest,
-        prior: Option<Arc<Self>>,
-    ) -> Result<(Self, Arc<LogicalSigningManifest>), SigningRoundPrepareError> {
-        let PrefixKind::Candidate {
-            inner,
-            manifest_digest,
-        } = self.kind
-        else {
-            return Err(SigningRoundPrepareError::Binding);
-        };
-        let manifest = match prior {
-            Some(prefix) => Arc::clone(
-                &prefix
-                    .retained()
-                    .ok_or(SigningRoundPrepareError::Binding)?
-                    .manifest,
-            ),
-            None => Arc::new(
-                request
-                    .into_round_zero_manifest()
-                    .map_err(|_| SigningRoundPrepareError::Binding)?,
-            ),
-        };
-        if manifest.digest() != manifest_digest {
-            return Err(SigningRoundPrepareError::Binding);
-        }
-        Ok((
-            Self {
-                kind: PrefixKind::Retained(Arc::new(RoundPrefixState {
-                    inner: *inner,
-                    manifest: Arc::clone(&manifest),
-                })),
-            },
-            manifest,
-        ))
-    }
-}
-
-/// An exact request and its immutable member/prefix review facts.
+/// Immutable facts for one independent request; no continuation authority.
 pub struct ValidatedRound {
     state: PreparedRoundState,
-    prior: Option<Arc<ComputedPrefix>>,
 }
-
-type RoundParts = (
+pub type RoundParts = (
     SigningRoundRequest,
     Vec<ValidatedMember>,
-    ComputedPrefix,
-    Option<Arc<ComputedPrefix>>,
     SigningRoundReview,
     SigningRoundLimits,
 );
-
 impl ValidatedRound {
     pub fn review(&self) -> &SigningRoundReview {
         &self.state.review
     }
-
-    pub fn projected_prefix_digest(&self) -> [u8; 32] {
-        self.state.candidate.digest()
-    }
-
-    pub fn final_round(&self) -> bool {
-        self.state.final_round()
-    }
-
-    pub fn round_count(&self) -> usize {
-        self.state.round_count()
-    }
-
     pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
     }
-
     pub fn member_review_hashes(&self) -> impl ExactSizeIterator<Item = (u32, ReviewHash)> + '_ {
         self.state
             .members
             .iter()
             .zip(self.state.request.children())
-            .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
+            .map(|(m, c)| (c.ordinal(), *m.review_hash()))
     }
-
     pub fn members(&self) -> impl ExactSizeIterator<Item = (u32, &ValidatedMember)> {
         self.state
             .members
             .iter()
             .zip(self.state.request.children())
-            .map(|(member, child)| (child.global_ordinal(), member))
+            .map(|(m, c)| (c.ordinal(), m))
     }
-
     pub fn response_projection(
         &self,
         fragment_data_bytes: usize,
     ) -> Result<SigningRoundResponseProjection, SigningRoundProjectionError> {
         self.state.response_projection(fragment_data_bytes)
     }
-
     pub fn into_parts(self) -> RoundParts {
         let PreparedRoundState {
             request,
             members,
-            candidate,
             review,
             limits,
-            prior: _,
         } = self.state;
-        let manifest_digest = request.manifest_digest();
-        (
-            request,
-            members,
-            ComputedPrefix {
-                kind: PrefixKind::Candidate {
-                    inner: Box::new(candidate),
-                    manifest_digest,
-                },
-            },
-            self.prior,
-            review,
-            limits,
-        )
+        (request, members, review, limits)
     }
 }
-
 pub fn prepare(
     context: &SigningAccountContext,
     policy: SpendPolicy,
     request: SigningRoundRequest,
-    prior: Option<Arc<ComputedPrefix>>,
     limits: SigningRoundLimits,
 ) -> Result<ValidatedRound, SigningRoundPrepareError> {
-    let inner_prior = prior
-        .as_ref()
-        .map(|value| {
-            value
-                .retained()
-                .cloned()
-                .ok_or(SigningRoundPrepareError::Binding)
-        })
-        .transpose()?;
-    let state = crate::signing_round_verification::prepare_round(
-        context,
-        policy,
-        request,
-        inner_prior,
-        limits,
-    )?;
-    Ok(ValidatedRound { state, prior })
+    crate::signing_round_verification::prepare_round(context, policy, request, limits)
+        .map(|state| ValidatedRound { state })
 }
-
 pub fn recompute_candidate_review(
     request: &SigningRoundRequest,
-    manifest: &LogicalSigningManifest,
-    round: &LogicalManifestRound,
-    prior: Option<&ComputedPrefix>,
     members: &[(u32, &ValidatedMember)],
     limits: &SigningRoundLimits,
-) -> Result<(ComputedPrefix, SigningRoundReview), SigningRoundPrepareError> {
+) -> Result<SigningRoundReview, SigningRoundPrepareError> {
+    let (facts, signatures, bytes) = members
+        .iter()
+        .try_fold((0usize, 0usize, 0usize), |(f, s, b), (_, m)| {
+            Some((
+                f.checked_add(m.fact_count()?)?,
+                s.checked_add(m.required_signatures().len())?,
+                b.checked_add(m.resource_bytes()?)?,
+            ))
+        })
+        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    if facts > limits.max_facts
+        || signatures > limits.max_signatures
+        || signatures > vault_protocol::MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES
+        || bytes > limits.max_review_bytes
+    {
+        return Err(SigningRoundPrepareError::ResourceLimit);
+    }
     let mut refs = Vec::new();
     refs.try_reserve_exact(members.len())
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     refs.extend(
         members
             .iter()
-            .map(|(ordinal, member)| (*ordinal, SigningMemberRef::from(*member))),
+            .map(|(i, m)| (*i, SigningMemberRef::from(*m))),
     );
-    let (candidate, review) = crate::signing_round_verification::compute_candidate_review(
-        request,
-        manifest,
-        round,
-        prior.map(ComputedPrefix::inner),
-        &refs,
-        limits,
-    )?;
-    Ok((
-        ComputedPrefix {
-            kind: PrefixKind::Candidate {
-                inner: Box::new(candidate),
-                manifest_digest: manifest.digest(),
-            },
-        },
-        review,
-    ))
+    crate::signing_round_verification::compute_candidate_review(request, &refs, limits)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vault_protocol::{Message, UrMessageType};
-
-    fn fixture() -> (
-        SigningAccountContext,
-        SigningRoundRequest,
-        SigningRoundLimits,
-    ) {
-        let Message::AccountExport(export) = Message::decode_for_ur_type(
-            UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"),
-        ).unwrap() else { panic!("synthetic account export") };
-        let context = SigningAccountContext::from_account_export(&export).unwrap();
-        let request = SigningRoundRequest::decode(include_bytes!(
-            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
-        )).unwrap();
-        let limits =
-            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap();
-        (context, request, limits)
-    }
-
-    #[test]
-    fn computed_prefix_rejects_an_unrelated_manifest() {
-        let (context, request, limits) = fixture();
-        let prepared = prepare(
-            &context,
-            SpendPolicy::provisional(request.network()),
-            request.clone(),
-            None,
-            limits,
-        )
-        .unwrap();
-        let (_, _, candidate, _, _, _) = prepared.into_parts();
-        let manifest = request.manifest().unwrap();
-        let unrelated = LogicalSigningManifest::new(
-            vault_protocol::logical_manifest::LogicalOperationId::new([0x93; 32]),
-            manifest.network(),
-            manifest.account_commitment(),
-            manifest.children().to_vec(),
-            manifest.rounds().to_vec(),
-            manifest.edges().to_vec(),
-        )
-        .unwrap();
-        let substituted =
-            SigningRoundRequest::round_zero(unrelated, request.children().to_vec()).unwrap();
-        assert!(matches!(
-            candidate.into_prefix(substituted, None),
-            Err(SigningRoundPrepareError::Binding)
-        ));
-
-        let prepared = prepare(
-            &context,
-            SpendPolicy::provisional(request.network()),
-            request,
-            None,
-            limits,
-        )
-        .unwrap();
-        let (request, _, candidate, prior, _, _) = prepared.into_parts();
-        let digest = candidate.digest();
-        let (retained, _) = candidate.into_prefix(request, prior).unwrap();
-        assert_eq!(retained.digest(), digest);
-    }
-}
-
-#[cfg(test)]
-mod regression_tests {
-    use super::*;
-    use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
-    use vault_protocol::{
-        Message, RequestId, UrMessageType,
-        logical_manifest::{
-            LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-        },
-        signing_round::SigningRoundRequestChild,
-    };
-    mod fixtures {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-support/governance/governance_fixture.rs"
-        ));
-    }
-    mod support {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-support/governance/governance.rs"
-        ));
-    }
-    fn voting_request(f: &fixtures::Fixture) -> SigningRoundRequest {
-        let account = fixtures::account(f);
-        let children: Vec<_> = (0..f.pczts.len())
-            .map(|index| {
-                let mut id = [0x59; 32];
-                id[0] = index as u8;
-                SigningRoundRequestChild::new(
-                    index as u32,
-                    SigningRequest::new(
-                        RequestId::new(id),
-                        account.account_export().network,
-                        account.account_export().account_commitment,
-                        fixtures::decorate(f, index),
-                    )
-                    .unwrap(),
-                )
-            })
-            .collect();
-        let manifest = LogicalSigningManifest::new(
-            LogicalOperationId::new([0x54; 32]),
-            account.account_export().network,
-            account.account_export().account_commitment,
-            children
-                .iter()
-                .map(|child| {
-                    LogicalManifestChild::new(
-                        child.global_ordinal(),
-                        child.request().request_id,
-                        child.request().request_digest,
-                    )
-                })
-                .collect(),
-            vec![LogicalManifestRound::new(0, 0, children.len() as u32)],
-            vec![],
-        )
-        .unwrap();
-        SigningRoundRequest::round_zero(manifest, children).unwrap()
-    }
-
-    fn limits() -> SigningRoundLimits {
-        SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
-    }
-
-    #[test]
-    fn every_voting_member_rejects_a_changed_review_before_native_signing() {
-        for fixture in &fixtures::FIXTURES {
-            assert_eq!(fixture.signatures.len(), fixture.pczts.len());
-            let context = fixtures::account(fixture);
-            let request = voting_request(fixture);
-            for changed in 0..request.children().len() {
-                let mut prepared = prepare(
-                    &context,
-                    SpendPolicy::provisional(request.network()),
-                    request.clone(),
-                    None,
-                    limits(),
-                )
-                .unwrap();
-                prepared.state.members[changed]
-                    .inner
-                    .invalidate_review_hash_for_test();
-                let (_, members, _, _, _, _) = prepared.into_parts();
-                for (index, member) in members.into_iter().enumerate() {
-                    let result = member.revalidate_exact(&context);
-                    assert_eq!(result.is_err(), index == changed);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn payment_member_and_facades_preserve_exact_private_review_data() {
-        let Message::AccountExport(export)=Message::decode_for_ur_type(UrMessageType::Account.as_str(),include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor")).unwrap() else { panic!("account export") };
-        let context = SigningAccountContext::from_account_export(&export).unwrap();
-        let request=SigningRoundRequest::decode(include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap();
-        let policy = SpendPolicy::provisional(request.network());
-        let native = prepare(&context, policy, request.clone(), None, limits()).unwrap();
-        let pure = crate::signing_round_verification::prepare_round_zero(
-            &context,
-            policy,
-            request.clone(),
-            limits(),
-        )
-        .unwrap();
-        assert_eq!(
-            native.state.candidate.canonical_cbor(),
-            pure.state.candidate.canonical_cbor()
-        );
-        assert_eq!(
-            native.state.members[0].required_signatures(),
-            pure.state.members[0].required_signatures()
-        );
-        let mut changed = prepare(&context, policy, request, None, limits()).unwrap();
-        changed.state.members[0]
-            .inner
-            .invalidate_review_hash_for_test();
-        let (_, mut members, _, _, _, _) = changed.into_parts();
-        assert!(members.remove(0).revalidate_exact(&context).is_err());
-    }
-
-    #[test]
-    fn candidate_recomputation_rechecks_an_unproven_future_parent() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet",
-        );
-        let descriptor: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-        let file = descriptor["files"]["request.cbor"]["path"]
-            .as_str()
-            .unwrap_or("request.cbor");
-        let Message::SigningRoundRequest(linked) = Message::decode_for_ur_type(
-            UrMessageType::RoundRequest.as_str(),
-            &std::fs::read(root.join(file)).unwrap(),
-        )
-        .unwrap() else {
-            panic!("round request")
-        };
-        let original = linked.manifest().unwrap();
-        let edge = &original.edges()[0];
-        let manifest = LogicalSigningManifest::new(
-            original.operation_id(),
-            original.network(),
-            original.account_commitment(),
-            original.children().to_vec(),
-            vec![
-                LogicalManifestRound::new(0, 0, 1),
-                LogicalManifestRound::new(1, 1, 2),
-            ],
-            vec![vault_protocol::logical_manifest::LogicalManifestEdge::new(
-                0,
-                vault_protocol::PoolId::Transparent,
-                edge.parent_output_index(),
-                1,
-                vault_protocol::PoolId::Transparent,
-                edge.child_input_index(),
-            )],
-        )
-        .unwrap();
-        let request =
-            SigningRoundRequest::round_zero(manifest, vec![linked.children()[0].clone()]).unwrap();
-        let export = crate::public_test_contexts::export(request.network(), "native-payment");
-        let context = SigningAccountContext::from_account_export(&export).unwrap();
-        crate::signing_round_verification::skip_next_prepare_future_parent_guard_for_test();
-        let prepared = prepare(
-            &context,
-            SpendPolicy::provisional(request.network()),
-            request,
-            None,
-            limits(),
-        )
-        .unwrap();
-        let (request, members, _, prior, _, limits) = prepared.into_parts();
-        let fresh: Vec<_> = members
-            .into_iter()
-            .map(|member| member.revalidate_exact(&context).unwrap())
-            .collect();
-        let refs: Vec<_> = fresh
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (i as u32, m))
-            .collect();
-        let manifest = request.manifest().unwrap();
-        assert!(matches!(
-            recompute_candidate_review(
-                &request,
-                manifest,
-                &manifest.rounds()[0],
-                prior.as_deref(),
-                &refs,
-                &limits
-            ),
-            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
-        ));
-    }
-}
+#[path = "round_validation_tests.rs"]
+mod tests;

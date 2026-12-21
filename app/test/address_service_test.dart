@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,7 +20,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = 'ab' * 32, handle = 'cd' * 32;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockWalletMethods(messenger, channel, null));
   Map<String, dynamic> reply({
     String verdict = 'ownedReceive',
     Map<String, dynamic> overrides = const {},
@@ -48,18 +50,15 @@ void main() {
   };
 
   test('address channel carries only version and id for keyless start and protected verification', () async {
-    final service = PlatformAddressCheckClient();
+    final service = PlatformAddressCheckClient(
+      selectedContext: fixtureWalletContext,
+    );
     final methods = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       return call.method == 'startVaultAddressScan'
-          ? {
-              'version': 1,
-              'id': id,
-              'handle': handle,
-              'lifetime': {'kind': 'untimed'},
-            }
+          ? {'version': 1, 'id': id, 'handle': handle}
           : reply();
     });
     final session = await service.start(id);
@@ -73,7 +72,12 @@ void main() {
       throwsA(isA<NativeFailure>()),
     );
     await expectLater(service.start('invalid'), throwsA(isA<NativeFailure>()));
-    expect(methods, hasLength(2));
+    // A wrong handle reaches native and fails on the handle echo.
+    expect(methods, [
+      'startVaultAddressScan',
+      'verifyVaultAddress',
+      'verifyVaultAddress',
+    ]);
   });
 
   test('all six public native results preserve external internal and not-owned distinctions', () {
@@ -98,7 +102,7 @@ void main() {
     final previous = signerNetworkState;
     var network = 1;
     var epoch = previous.epoch + 1;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       expect(call.method, 'networkState');
       return {'version': 1, 'network': network, 'epoch': epoch};
     });
@@ -174,137 +178,55 @@ void main() {
           throwsA(isA<NativeFailure>()),
         );
       }
-      expect(
-        () => AddressScanSession.fromReply({
-          'version': 1,
-          'id': id,
-          'handle': '0' * 64,
-          'lifetime': {'kind': 'untimed'},
-        }, id),
-        throwsA(isA<NativeFailure>()),
-      );
     },
   );
 
-  test(
-    'closed reducer accepts every domain verdict only with matching evidence',
-    () {
-      final foreignNetwork = kSignerNetwork == 'mainnet'
-          ? 'testnet'
-          : 'mainnet';
-      final cases = <(AddressVerdict, Map<String, dynamic>)>[
-        (
-          AddressVerdict.ownedMixed,
-          {
-            'verdict': 'ownedMixed',
-            'receiverMask': 3,
-            'orchardState': 'ownedReceive',
-            'saplingState': 'absent',
-            'transparentState': 'ownedChange',
-            'searchLimit': 256,
-          },
-        ),
-        (
-          AddressVerdict.inconclusive,
-          {
-            'verdict': 'inconclusive',
-            'addressKind': 'P2PKH',
-            'receiverMask': 2,
-            'orchardState': 'absent',
-            'saplingState': 'absent',
-            'transparentState': 'notFoundInWindow',
-            'searchLimit': 256,
-          },
-        ),
-        (
-          AddressVerdict.partial,
-          {
-            'verdict': 'partial',
-            'receiverMask': 9,
-            'orchardState': 'ownedReceive',
-            'unsupportedMask': 8,
-          },
-        ),
-        (
-          AddressVerdict.mixedMismatch,
-          {
-            'verdict': 'mixedMismatch',
-            'receiverMask': 9,
-            'orchardState': 'foreign',
-            'unsupportedMask': 8,
-          },
-        ),
-        (
-          AddressVerdict.foreign,
-          {
-            'verdict': 'foreign',
-            'addressKind': 'Sapling',
-            'receiverMask': 4,
-            'orchardState': 'absent',
-            'saplingState': 'foreign',
-          },
-        ),
-        (
-          AddressVerdict.ownedReceive,
-          {
-            'verdict': 'ownedReceive',
-            'addressKind': 'Sapling',
-            'receiverMask': 4,
-            'orchardState': 'absent',
-            'saplingState': 'ownedReceive',
-          },
-        ),
-        (
-          AddressVerdict.ownedChange,
-          {
-            'verdict': 'ownedChange',
-            'addressKind': 'Sapling',
-            'receiverMask': 4,
-            'orchardState': 'absent',
-            'saplingState': 'ownedChange',
-          },
-        ),
+  test('address result decodes every domain verdict with its evidence', () {
+    final foreignNetwork = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet';
+    final cases = <(AddressVerdict, Map<String, dynamic>)>[
+      (
+        AddressVerdict.ownedReceive,
+        {
+          'receiverMask': 2,
+          'orchardState': 'absent',
+          'transparentState': 'ownedReceive',
+          'searchLimit': 256,
+        },
+      ),
+      (
+        AddressVerdict.unsupported,
+        {
+          'verdict': 'unsupported',
+          'receiverMask': 8,
+          'orchardState': 'absent',
+          'unsupportedMask': 8,
+        },
+      ),
+      for (final mask in [2, 8])
         (
           AddressVerdict.wrongNetwork,
           {
             'verdict': 'wrongNetwork',
             'detectedNetwork': foreignNetwork,
-            'orchardState': 'notChecked',
-            'saplingState': 'absent',
+            'receiverMask': mask,
+            'orchardState': 'absent',
+            'transparentState': mask == 2 ? 'notChecked' : 'absent',
+            'unsupportedMask': mask & 8,
           },
         ),
-        (
-          AddressVerdict.unavailableNetwork,
-          {
-            'verdict': 'unavailableNetwork',
-            'detectedNetwork': 'regtest',
-            'orchardState': 'notChecked',
-            'saplingState': 'absent',
-          },
-        ),
-      ];
-      for (final (expected, overrides) in cases) {
-        final value = AddressVerification.fromReply(
-          reply(overrides: overrides),
-          id: id,
-          handle: handle,
-        );
-        expect(value.verdict, expected);
-        value.close();
-      }
-
-      for (final overrides in [
+      (
+        AddressVerdict.ownedMixed,
         {
-          'verdict': 'ownedReceive',
-          'receiverMask': 5,
-          'saplingState': 'foreign',
-        },
-        {
-          'verdict': 'wrongNetwork',
-          'detectedNetwork': foreignNetwork,
+          'verdict': 'ownedMixed',
+          'receiverMask': 3,
           'orchardState': 'ownedReceive',
           'saplingState': 'absent',
+          'transparentState': 'ownedChange',
+          'searchLimit': 256,
         },
+      ),
+      (
+        AddressVerdict.inconclusive,
         {
           'verdict': 'inconclusive',
           'addressKind': 'P2PKH',
@@ -312,26 +234,94 @@ void main() {
           'orchardState': 'absent',
           'saplingState': 'absent',
           'transparentState': 'notFoundInWindow',
-          'searchLimit': 0,
+          'searchLimit': 256,
         },
-      ]) {
-        expect(
-          () => AddressVerification.fromReply(
-            reply(overrides: overrides),
-            id: id,
-            handle: handle,
-          ),
-          throwsA(isA<NativeFailure>()),
-        );
-      }
-    },
-  );
+      ),
+      (
+        AddressVerdict.partial,
+        {
+          'verdict': 'partial',
+          'receiverMask': 9,
+          'orchardState': 'ownedReceive',
+          'unsupportedMask': 8,
+        },
+      ),
+      (
+        AddressVerdict.mixedMismatch,
+        {
+          'verdict': 'mixedMismatch',
+          'receiverMask': 9,
+          'orchardState': 'foreign',
+          'unsupportedMask': 8,
+        },
+      ),
+      (
+        AddressVerdict.foreign,
+        {
+          'verdict': 'foreign',
+          'addressKind': 'Sapling',
+          'receiverMask': 4,
+          'orchardState': 'absent',
+          'saplingState': 'foreign',
+        },
+      ),
+      (
+        AddressVerdict.ownedReceive,
+        {
+          'verdict': 'ownedReceive',
+          'addressKind': 'Sapling',
+          'receiverMask': 4,
+          'orchardState': 'absent',
+          'saplingState': 'ownedReceive',
+        },
+      ),
+      (
+        AddressVerdict.ownedChange,
+        {
+          'verdict': 'ownedChange',
+          'addressKind': 'Sapling',
+          'receiverMask': 4,
+          'orchardState': 'absent',
+          'saplingState': 'ownedChange',
+        },
+      ),
+      (
+        AddressVerdict.wrongNetwork,
+        {
+          'verdict': 'wrongNetwork',
+          'detectedNetwork': foreignNetwork,
+          'orchardState': 'notChecked',
+          'saplingState': 'absent',
+        },
+      ),
+      (
+        AddressVerdict.unavailableNetwork,
+        {
+          'verdict': 'unavailableNetwork',
+          'detectedNetwork': 'regtest',
+          'orchardState': 'notChecked',
+          'saplingState': 'absent',
+        },
+      ),
+    ];
+    for (final (expected, overrides) in cases) {
+      final value = AddressVerification.fromReply(
+        reply(overrides: overrides),
+        id: id,
+        handle: handle,
+      );
+      expect(value.verdict, expected);
+      value.close();
+    }
+  });
 
   test('cancel and hidden acknowledgement remain independent of pending authentication', () async {
-    final service = PlatformAddressCheckClient(),
+    final service = PlatformAddressCheckClient(
+          selectedContext: fixtureWalletContext,
+        ),
         pending = Completer<Map<String, dynamic>>();
     final methods = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       if (call.method == 'verifyVaultAddress') return pending.future;
@@ -352,7 +342,8 @@ void main() {
     ]);
     pending.complete(reply());
     (await verification).close();
-    messenger.setMockMethodCallHandler(
+    mockWalletMethods(
+      messenger,
       channel,
       (_) async => {'version': 1, 'status': 'revoked'},
     );
@@ -366,9 +357,15 @@ void main() {
     final addresses = <String>[], accounts = <String>[];
     final unified = <String>[];
     final subscriptions = [
-      PlatformAddressCheckClient().privacyRevocations.listen(addresses.add),
-      PlatformAccountClient().privacyRevocations.listen(accounts.add),
-      PlatformUnifiedScanClient().privacyRevocations.listen(unified.add),
+      PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(addresses.add),
+      PlatformAccountClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(accounts.add),
+      PlatformUnifiedScanClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(unified.add),
     ];
     const codec = StandardMethodCodec();
     for (final kind in ['addressScan', 'account', 'unifiedScan']) {

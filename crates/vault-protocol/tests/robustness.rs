@@ -1,13 +1,22 @@
 //! Generated public inputs only; no custody material or platform adapters.
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "support/retained_round_facts.rs"]
+mod retained;
+#[path = "support/retained_response_facts.rs"]
+mod retained_response_facts;
 #[path = "support/round_messages.rs"]
 mod round_messages;
 use std::time::Duration;
 
 use proptest::prelude::*;
 use vault_protocol::{
-    AccountCommitment, AccountExport, ActionSignature, Error, MAX_ENVELOPE_BYTES,
-    MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, ReceiveStatus,
-    RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType, UrReassembler,
+    AccountCommitment, AccountExport, ActionSignature, Error, MAX_SIGNING_ENVELOPE_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId,
+    ReceiveStatus, RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType,
+    UrReassembler,
 };
 
 fn child(payload: Vec<u8>) -> SigningRequest {
@@ -28,19 +37,19 @@ fn response() -> Message {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [15; 64],
+            signature: [15; 64].into(),
         }],
     )
 }
 
-fn standard_response() -> Message {
+fn round_response() -> Message {
     round_messages::response(
         &request(vec![13; 300]),
         (0..64)
             .map(|index| ActionSignature {
                 pool: PoolId::Ironwood,
                 action_index: index,
-                signature: [15; 64],
+                signature: [15; 64].into(),
             })
             .collect(),
     )
@@ -61,25 +70,29 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                     let path = root.join(network).join(case);
                     cases.push((
                         UrMessageType::Account,
-                        std::fs::read(path.join("account-export.cbor")).unwrap(),
+                        current_account::encoded(
+                            &std::fs::read(path.join("account-export.cbor")).unwrap(),
+                        ),
                     ));
                     for round in 0..if case == "base-ordinary-ironwood" {
                         1
                     } else {
                         2
                     } {
-                        for (kind, suffix) in [
-                            (UrMessageType::RoundRequest, "request"),
-                            (UrMessageType::RoundResponse, "response"),
-                        ] {
-                            cases.push((
-                                kind,
-                                std::fs::read(
-                                    path.join(format!("rounds/{round:03}-{suffix}.cbor")),
-                                )
+                        let mut id = [0x92; 32];
+                        id[0] = cases.len() as u8;
+                        let request = retained::request(
+                            &std::fs::read(path.join(format!("rounds/{round:03}-request.cbor")))
                                 .unwrap(),
-                            ));
-                        }
+                            id,
+                        );
+                        let response = retained_response_facts::structural_response(
+                            &std::fs::read(path.join(format!("rounds/{round:03}-response.cbor")))
+                                .unwrap(),
+                            &request,
+                        );
+                        cases.push((UrMessageType::RoundRequest, request.encode().unwrap()));
+                        cases.push((UrMessageType::RoundResponse, response.encode().unwrap()));
                     }
                 }
             }
@@ -99,7 +112,8 @@ fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
         d.skip().unwrap();
         match kind {
             UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
-            UrMessageType::RoundRequest | UrMessageType::RoundResponse => (2..=10).contains(&key),
+            UrMessageType::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
+            UrMessageType::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
             UrMessageType::Unknown => false,
         }
     })
@@ -115,7 +129,7 @@ proptest! {
         let kind = UrMessageType::ALL[kind];
         if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &bytes) {
             let canonical = decoded.encode().unwrap();
-            prop_assert!(canonical.len() <= MAX_ENVELOPE_BYTES);
+            prop_assert!(canonical.len() <= MAX_SIGNING_ENVELOPE_BYTES);
             prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &canonical).unwrap(), decoded);
             if top_keys_are_known(kind, &bytes) { prop_assert_eq!(canonical, bytes); }
         }
@@ -241,11 +255,11 @@ proptest! {
 
 #[test]
 fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
-    let message = standard_response();
+    let message = round_response();
     let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
     let frame = encoder.next_fragment().unwrap();
     let mut receiver = UrReassembler::new_untimed();
-    for _ in 0..MAX_INGEST_ATTEMPTS {
+    for _ in 0..MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS {
         assert!(receiver.receive(&frame, Duration::ZERO).is_ok());
     }
     assert_eq!(
@@ -344,9 +358,7 @@ proptest! {
 
 #[test]
 fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
-    use vault_protocol::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use vault_protocol::logical_manifest::LogicalOperationId;
     use vault_protocol::signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus,
@@ -356,21 +368,11 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
         vault_protocol::MAX_PCZT_BYTES,
     ] {
         let child = child(vec![13; size]);
-        let manifest = LogicalSigningManifest::new(
-            LogicalOperationId::new([90; 32]),
+        let operation_id = LogicalOperationId::new([90; 32]);
+        let round = SigningRoundRequest::new(
+            operation_id,
             child.network,
             child.account_commitment,
-            vec![LogicalManifestChild::new(
-                0,
-                child.request_id,
-                child.request_digest,
-            )],
-            vec![LogicalManifestRound::new(0, 0, 1)],
-            vec![],
-        )
-        .unwrap();
-        let round = SigningRoundRequest::round_zero(
-            manifest,
             vec![SigningRoundRequestChild::new(0, child)],
         )
         .unwrap();
@@ -449,45 +451,32 @@ fn received_clock_and_fragment_size_boundaries_reset_the_session() {
 }
 
 fn public_round(payload: Vec<u8>) -> Message {
-    use vault_protocol::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use vault_protocol::logical_manifest::LogicalOperationId;
     use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
     let child = child(payload);
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([91; 32]),
-        child.network,
-        child.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
+    let operation_id = LogicalOperationId::new([91; 32]);
     Message::SigningRoundRequest(Box::new(
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-            .unwrap(),
+        SigningRoundRequest::new(
+            operation_id,
+            child.network,
+            child.account_commitment,
+            vec![SigningRoundRequestChild::new(0, child)],
+        )
+        .unwrap(),
     ))
 }
 
 #[test]
-fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing() {
+fn actual_fountain_frames_reach_the_signing_unique_fragment_budget_without_completing() {
     for round in [false, true] {
         let message = if round {
             public_round(vec![9; 45_000])
         } else {
-            standard_response()
+            round_response()
         };
         let body = message.encode().unwrap();
         let mut encoder = ur::Encoder::new(&body, 400, message.ur_type()).unwrap();
-        let limit = if round {
-            vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS
-        } else {
-            vault_protocol::MAX_UNIQUE_FRAGMENTS
-        };
+        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS;
         let mut receiver = UrReassembler::new_untimed();
         let mut admitted = 0;
         let mut refused = false;
@@ -517,21 +506,17 @@ fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing(
 }
 
 #[test]
-fn duplicate_frames_charge_both_cumulative_text_budgets() {
+fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
     for round in [false, true] {
         let message = if round {
             public_round(vec![9; 20_000])
         } else {
-            standard_response()
+            round_response()
         };
         let mut encoder =
             UrFragmentEncoder::new(&message, vault_protocol::MAX_FRAGMENT_DATA_BYTES).unwrap();
         let frame = encoder.next_fragment().unwrap();
-        let limit = if round {
-            vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
-        } else {
-            vault_protocol::MAX_CUMULATIVE_UR_BYTES
-        };
+        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES;
         let mut receiver = UrReassembler::new_untimed();
         for _ in 0..limit / frame.len() {
             assert!(receiver.receive(&frame, Duration::ZERO).is_ok());

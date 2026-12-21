@@ -1,27 +1,46 @@
 //! Native custody, storage, authorization and secret signing for Vizor Vault.
 //! The online Companion depends on vault-core without this crate.
 
+// Host fixture binaries use optimized builds. Never expose their software
+// authorization helpers in a mobile target, even through feature unification.
+#[cfg(all(
+    feature = "test-authorization",
+    any(target_os = "ios", target_os = "android")
+))]
+compile_error!("test-authorization is restricted to host fixtures");
+
+/// Resolved feature state for the mobile library's compile-time boundary.
+pub const TEST_AUTHORIZATION_ENABLED: bool = cfg!(feature = "test-authorization");
+
 pub mod multi_wallet;
 pub mod native_operation;
 pub mod native_vault;
 pub mod passphrase;
-pub mod wallet_start;
 
 mod derivation;
 mod governance;
-mod sapling_key_slot;
+mod inline_key_slot;
 mod signing_member;
 mod spend;
 mod transparent_inputs;
+#[cfg(test)]
+mod zeroize_probe;
 
 #[cfg(feature = "test-authorization")]
 pub mod signing_round_capacity_fixture;
 #[cfg(any(test, feature = "test-authorization"))]
 pub mod synthetic_account;
 
+#[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
+
 #[cfg(test)]
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
@@ -30,22 +49,8 @@ mod wire_binding_vectors;
 pub(crate) use derivation::derive_matching_spending_key;
 pub(crate) use derivation::{derive_sapling_dfvk, derive_spending_key};
 use orchard::keys::FullViewingKey;
-use vault_core::{AccountContext, NetworkId};
-use zcash_protocol::consensus::Network;
-
-fn network_params(network: NetworkId) -> Network {
-    match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    }
-}
-
-fn coin_type(network: NetworkId) -> u32 {
-    match network {
-        NetworkId::Mainnet => 133,
-        NetworkId::Testnet => 1,
-    }
-}
+use vault_core::consensus_parameters::network_parameters as network_params;
+use vault_core::{AccountContext, coin_type};
 
 #[cfg(test)]
 #[path = "../../test-support/public_test_contexts.rs"]

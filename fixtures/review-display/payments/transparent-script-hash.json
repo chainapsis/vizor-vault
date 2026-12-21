@@ -1,0 +1,47 @@
+{
+  "display": {
+    "all_members_internal_move": false,
+    "all_members_shielding": false,
+    "change_index_unusual": false,
+    "discloses_sapling_viewing": true,
+    "external_outgoing_zat": 1985000,
+    "fee_above_standard": false,
+    "fee_zat": 15000,
+    "has_external_payment": true,
+    "has_payment_recipient": true,
+    "internal_output_zat": 0,
+    "members": [
+      {
+        "change_index_unusual": false,
+        "change_zat": 0,
+        "destination_zat": 1985000,
+        "external_debit_zat": 2000000,
+        "external_payment_zat": 1985000,
+        "fee_above_standard": false,
+        "fee_zat": 15000,
+        "internal_outputs": [],
+        "moves_between_pools": true,
+        "orchard_to_ironwood_zat": null,
+        "ordinal": 0,
+        "recipients": [
+          {
+            "action_index": 0,
+            "address": "t2KMxwvfdvFkbVB9j13gWEYXEm2KU7aRx1T",
+            "address_kind": "transparent",
+            "amount_zat": 1985000,
+            "memo_kind": "none",
+            "pool": "transparent",
+            "role": "external_payment"
+          }
+        ],
+        "sapling_move": false,
+        "sapling_spends": true,
+        "unlisted_change_zat": 0
+      }
+    ],
+    "shielded_value_increase_zat": 0,
+    "total_leaving_zat": 2000000,
+    "unlisted_change_zat": 0
+  },
+  "review_path": "independent-native-reviews/payments/transparent-script-hash.json"
+}

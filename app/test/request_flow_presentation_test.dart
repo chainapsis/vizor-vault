@@ -1,13 +1,10 @@
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AmountHero;
+    show AddressBlock, AmountHero, PayeeCard;
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart'
-    show ReviewActionAmount;
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-
-import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -18,9 +15,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart'
+    show SharedRoundReviewReady;
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -103,12 +101,7 @@ Map<String, dynamic> _round(
 ) {
   if (scenario == 'voting-round-2-review') {
     final value = service.votingRoundReview(id);
-    return {
-      ...value,
-      'round_index': 1,
-      'roundCount': 2,
-      'expected_prefix_digest': '56' * 32,
-    };
+    return {...value};
   }
   final value = service.defaultRoundReview(id);
   if (scenario == 'ordinary-response') return value;
@@ -127,12 +120,24 @@ Map<String, dynamic> _round(
     fields['external_debit_zat'] = 50000;
   }
   final member = Map<String, dynamic>.from(_native(fields) as Map)
-    ..['schema_version'] = 3
+    ..['schema_version'] = 1
+    ..['quantum_safe_inputs'] = <Object>[]
     ..['transparent_inputs'] = <Object>[]
     ..['scope'] = {'kind': 'single'}
     ..['review_hash'] = sharedSpendFixtureHandle;
   final outputs = (member['outputs'] as List).cast<Map>();
+  value['network'] = member['network'];
+  value['account_commitment'] = member['account_commitment'];
   value['content'] = {
+    'presentation': {
+      'action': scenario.startsWith('migration-') ? 'move' : 'send',
+      'headline_zat': scenario.startsWith('migration-')
+          ? outputs.single['amount_zat']
+          : member['external_payment_zat'],
+      'recipient_count': outputs
+          .where((o) => o['role'] == 'external_payment')
+          .length,
+    },
     'fee_zat': member['fee_zat'],
     'fee_above_standard': member['fee_above_standard'],
     'change_index_unusual': member['change_index_unusual'],
@@ -157,22 +162,13 @@ Map<String, dynamic> _round(
     ],
     'members': [
       {
-        'global_ordinal': 0,
+        'ordinal': 0,
         'change_index_unusual': member['change_index_unusual'],
         'review': member,
       },
     ],
     'verified_intermediates': <Object>[],
   };
-  if (scenario == 'migration-private-round-1-review') {
-    value['roundCount'] = 2;
-    value['final_round'] = false;
-  } else if (scenario == 'migration-private-round-2-review') {
-    value['round_index'] = 1;
-    value['roundCount'] = 2;
-    value['expected_prefix_digest'] = '56' * 32;
-    value['final_round'] = true;
-  }
   return value;
 }
 
@@ -234,7 +230,7 @@ void main() {
   );
 
   for (final viewport in _viewports) {
-    testWidgets('polish3 visible checking indicator ${viewport.name}', (
+    testWidgets('checking status without a loader ${viewport.name}', (
       tester,
     ) async {
       configureCaptureViewport(
@@ -260,13 +256,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
-      expect(
-        tester.getSize(
-          find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-        ),
-        const Size(36, 36),
-      );
+      expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
       if (_capture) {
         await captureDesignSurface(
           tester,
@@ -346,31 +336,19 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final (fullIntent, compactCaption) = switch (scenario) {
-          'multiple-recipient-review' => (
-            'Slide to send 0.0004 TAZ',
-            'Slide to send 0.0004 TAZ',
-          ),
-          'migration-immediate-single-review' => (
+        final fullIntent = switch (scenario) {
+          'multiple-recipient-review' => 'Slide to send 0.0004 TAZ',
+          'migration-immediate-single-review' =>
             'Slide to move 142.22500001 TAZ',
-            'Move 142.22500001 TAZ',
-          ),
           'migration-private-round-1-review' ||
-          'migration-private-round-2-review' => (
-            'Slide to move 0.0099 TAZ',
-            'Move 0.0099 TAZ',
-          ),
-          'voting-round-2-review' => (
-            'Slide to delegate 0.25 TAZ',
-            'Delegate 0.25 TAZ',
-          ),
-          _ => ('Slide to send 0.002 TAZ', 'Slide to send 0.002 TAZ'),
+          'migration-private-round-2-review' => 'Slide to move 0.0099 TAZ',
+          'voting-round-2-review' => 'Slide to delegate 0.25 TAZ',
+          _ => 'Slide to send 0.002 TAZ',
         };
         final slide = tester.widget<SlideToApprove>(
           find.byType(SlideToApprove),
         );
         expect(slide.label, fullIntent);
-        expect(slide.compactLabel, compactCaption);
         expect(find.bySemanticsLabel(fullIntent), findsOneWidget);
         final renderedCaption = find
             .descendant(
@@ -396,7 +374,6 @@ void main() {
         );
         if (scenario.startsWith('migration-')) {
           expect(renderedCaption, ScreenCopy.slideToSign);
-          expect(find.byType(CurrentAmountHero), findsNothing);
           final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(hero.amount, exactAmount);
           expect(hero.unit, 'TAZ');
@@ -462,7 +439,7 @@ void main() {
               vaultControl(VaultSemanticIds.reviewOutputAddress(index)),
               findsOneWidget,
             );
-            expect(find.byType(VaultChunkedValue), findsOneWidget);
+            expect(find.byType(AddressBlock), findsOneWidget);
             await tester.tap(find.text('Back to summary'));
             await tester.pumpAndSettle();
           }
@@ -503,7 +480,7 @@ void main() {
           expect(find.text('Keep'), findsNothing);
         } else if (scenario == 'migration-private-round-1-review' ||
             scenario == 'migration-private-round-2-review') {
-          expect(find.text('Review transfer'), findsOneWidget);
+          expect(find.text(ScreenCopy.reviewInternalMove), findsOneWidget);
           expect(
             tester
                 .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
@@ -517,30 +494,37 @@ void main() {
                   ? 'Request 1 of 2'
                   : 'Request 2 of 2',
             ),
-            findsOneWidget,
+            findsNothing,
           );
           expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
-          expect(find.text(ScreenCopy.verifiedThisAccount), findsWidgets);
+          expect(find.text('Stays in'), findsOneWidget);
+          expect(find.byType(PayeeCard), findsNothing);
           expect(
             find.byKey(const ValueKey('verified-value-source')),
             findsOneWidget,
           );
         } else if (scenario == 'voting-round-2-review') {
           expect(find.text('Sign vote'), findsOneWidget);
-          expect(find.text('Voting power · Round 2 of 2'), findsOneWidget);
+          expect(find.text('Voting power · Round 2 of 2'), findsNothing);
           expect(
             find.textContaining('Continues the same delegation'),
             findsNothing,
           );
           expect(find.text('Request 2 of 2'), findsNothing);
-          expect(controller.visibleRoundIndex, 1);
+          expect(
+            (controller.review as SharedRoundReviewReady).review.memberCount,
+            2,
+          );
           expect(find.text('No funds are sent'), findsOneWidget);
         }
         if (scenario == 'ordinary-response') {
           await controller.approve();
           await tester.pumpAndSettle();
           expect(controller.phase, RequestPhase.responded);
-          expect(find.text('Part 1 of 2'), findsOneWidget);
+          expect(find.textContaining('Part '), findsNothing);
+          expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
+          expect(find.text(ScreenCopy.signed), findsOneWidget);
           expect(find.textContaining(' .... '), findsNothing);
           expect(find.text('Transaction details'), findsNothing);
         }
@@ -576,10 +560,6 @@ void main() {
               ),
               findsOneWidget,
             );
-            if (scenario == 'migration-immediate-single-review') {
-              expect(find.text('Approve transfer'), findsNothing);
-            }
-            expect(find.text('Approve payment'), findsNothing);
             final scroll = tester
                 .widget<SingleChildScrollView>(
                   find.byKey(const ValueKey('shared-request-scroll')),
@@ -603,14 +583,18 @@ void main() {
           expect(controller.phase, RequestPhase.responded);
           expect(find.text('Signing request'), findsNothing);
           expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-          expect(find.text('Part 1 of 2'), findsOneWidget);
-          final expected = switch (scenario) {
-            'migration-immediate-single-review' => ScreenCopy.scanResponse,
-            'migration-private-round-2-review' => 'Request 2 of 2',
-            'voting-round-2-review' => ScreenCopy.voteResponseStep(2, 2),
-            _ => 'Request 1 of 2',
-          };
-          expect(find.text(expected), findsOneWidget);
+          expect(find.textContaining('Part '), findsNothing);
+          expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
+          expect(find.text(ScreenCopy.signed), findsOneWidget);
+          expect(find.text('Signed 1 of 2'), findsNothing);
+          expect(find.text('Signed 2 of 2'), findsNothing);
+          expect(find.text('Round 2 of 2 · Step 2 of 2'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanNextRequest),
+            findsNothing,
+          );
+          expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
           final scroll = tester
               .widget<SingleChildScrollView>(
                 find.byKey(const ValueKey('shared-request-scroll')),
@@ -625,6 +609,20 @@ void main() {
             scenario.replaceFirst('-review', '-response'),
             flow,
           );
+        }
+        if (controller.phase == RequestPhase.responded) {
+          final displayId = controller.response!.displayId;
+          final help = find.text(ScreenCopy.scanNotWorking);
+          await tester.ensureVisible(help);
+          await tester.tap(help);
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(RegExp(r'^Part [12] of 2$')),
+            viewport.textScale == 1 ? findsOneWidget : findsNothing,
+          );
+          expect(controller.responseSource!.frameCount, 2);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsOneWidget);
+          expect(controller.response!.displayId, displayId);
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

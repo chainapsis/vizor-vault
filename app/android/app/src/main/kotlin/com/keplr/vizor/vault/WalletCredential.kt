@@ -1,5 +1,4 @@
 package com.keplr.vizor.vault
-
 import android.app.Activity
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
@@ -27,10 +26,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import java.util.concurrent.atomic.AtomicBoolean
-
 internal enum class WalletSigningPolicy(val wire: Byte, val channelValue: String) {
     CREDENTIAL(1, "credential"), CREDENTIAL_THEN_BIOMETRICS(2, "credentialThenBiometrics");
-
     companion object {
         fun fromWire(value: Byte) = entries.firstOrNull { it.wire == value }
         fun fromChannel(value: Any?) = entries.firstOrNull { it.channelValue == value }
@@ -42,54 +39,37 @@ internal enum class WalletSigningPolicy(val wire: Byte, val channelValue: String
         }
     }
 }
-
-internal enum class WalletCredentialMethod(val wire: Byte) {
-    PIN(1), PASSWORD(2);
-
-    companion object {
-        fun fromWire(value: Byte): WalletCredentialMethod? = entries.firstOrNull { it.wire == value }
-    }
-}
-
 internal fun walletCredentialMethod(bytes: ByteArray): WalletCredentialMethod? = when {
-    bytes.size == 6 && bytes.all { it.toInt() in 48..57 } -> WalletCredentialMethod.PIN
-    bytes.size in 8..64 && bytes.all { it.toInt() in 0x21..0x7e } &&
+    bytes.size == VaultLimits.PIN_DIGITS && bytes.all { it.toInt() in 48..57 } -> WalletCredentialMethod.PIN
+    bytes.size in VaultLimits.PASSWORD_MIN_BYTES..VaultLimits.PASSWORD_MAX_BYTES && bytes.all { it.toInt() in 0x21..0x7e } &&
         bytes.any { it.toInt().toChar().isLetter() } &&
         bytes.any { it.toInt().toChar().isDigit() } &&
         bytes.any { !it.toInt().toChar().isLetterOrDigit() } -> WalletCredentialMethod.PASSWORD
     else -> null
 }
-
-internal interface WalletCredentialOverlay : AutoCloseable {
-    val blocksUserBack: Boolean
-    fun handleBack(): Boolean
-    fun interrupt(failure: VaultFailure)
-    fun showUnlockBiometrics() = Unit
+internal interface WalletCredentialHandle : AutoCloseable {
+    fun prepareBiometrics(ready: (Boolean) -> Unit)
 }
-
 internal data class WalletCredentialBinding(
     val method: WalletCredentialMethod,
     val walletId: ByteArray,
 ) : AutoCloseable {
     init { require(walletId.size == 16) }
     override fun close() = walletId.fill(0)
-
     companion object {
         fun parse(bytes: ByteArray): WalletCredentialBinding? {
             if (bytes.size != 17) return null
-            val method = WalletCredentialMethod.fromWire(bytes[0]) ?: return null
+            val method = WalletCredentialMethod.entries.firstOrNull { it.wire == bytes[0] } ?: return null
             val id = bytes.copyOfRange(1, 17)
             if (id.all { it == 0.toByte() }) { id.fill(0); return null }
             return WalletCredentialBinding(method, id)
         }
     }
 }
-
-internal fun readSelectedCredentialBinding(): WalletCredentialBinding = WalletNative.call(22).use { reply ->
+internal fun readSelectedCredentialBinding(): WalletCredentialBinding = WalletNative.call(22, *WalletPackets.credentialBinding()).use { reply ->
     if (reply.outcome != 0) throw walletRefusal(reply)
     WalletCredentialBinding.parse(reply.extra) ?: throw VaultFailure(VaultFailureCode.NATIVE)
 }
-
 internal fun strictlyDeleteBiometricBinding(
     aliasId: ByteArray,
     deleteAlias: () -> Unit,
@@ -108,7 +88,6 @@ internal fun strictlyDeleteBiometricBinding(
         aliasId.fill(0)
     }
 }
-
 internal fun strictlyClosePendingBiometricMaterial(
     aliasId: ByteArray,
     walletId: ByteArray?,
@@ -139,27 +118,32 @@ internal fun strictlyClosePendingBiometricMaterial(
     walletId?.fill(0)
     if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
 }
+internal interface BiometricPromptDevice {
+    fun createKey(alias: String): SecretKey
+    fun verifyKey(alias: String, key: SecretKey)
+    fun prompt(signal: CancellationSignal, respond: (Boolean) -> Unit)
+    fun policyWritten()
+}
+
+private fun promptDevice(context: Context): BiometricPromptDevice? =
+    if (BuildConfig.BUILD_TYPE == "e2e") (context as? MainActivity)?.biometricPromptDevice else null
 
 internal object AndroidVaultBiometrics {
-    enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, STORAGE }
-
+    enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, LOCKED_OUT, STORAGE }
     internal fun providerFailure(failure: Exception): Outcome =
         if (failure is UserNotAuthenticatedException) Outcome.UNAVAILABLE else Outcome.STORAGE
-
     internal fun authenticationResult(outcome: Outcome, hasCipher: Boolean): Outcome =
         if (outcome == Outcome.SUCCESS && !hasCipher) Outcome.STORAGE else outcome
-
     internal fun promptFailure(errorCode: Int): Outcome = when (errorCode) {
         BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
         BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> Outcome.CANCELLED
         BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
         BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
-        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> Outcome.UNAVAILABLE
         BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
-        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.UNAVAILABLE
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.LOCKED_OUT
         else -> Outcome.STORAGE
     }
-
     internal fun removalPromptFailure(errorCode: Int): Outcome = when (errorCode) {
         BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
         BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
@@ -172,26 +156,35 @@ internal object AndroidVaultBiometrics {
         BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS -> Outcome.CANCELLED
         else -> Outcome.STORAGE
     }
-
+    /** Maps raw removal prompt error codes for Rust settings DISABLE (review S9). */
+    internal fun settingsRemovalOutcome(errorCode: Int): Int = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> SettingsBiometric.LOCKOUT
+        else -> when (removalPromptFailure(errorCode)) {
+            Outcome.SUCCESS -> SettingsBiometric.SUCCESS
+            Outcome.UNAVAILABLE -> SettingsBiometric.UNAVAILABLE
+            Outcome.LOCKED_OUT -> SettingsBiometric.LOCKOUT
+            Outcome.INVALIDATED -> SettingsBiometric.INVALIDATED
+            Outcome.CANCELLED -> SettingsBiometric.CANCELLED
+            Outcome.NOT_CONFIGURED -> SettingsBiometric.NOT_CONFIGURED
+            Outcome.STORAGE -> SettingsBiometric.STORAGE
+        }
+    }
     private const val PREFIX = "com.keplr.vizor.vault.biometric.v1."
     private const val RECORD_VERSION: Byte = 3
     private const val ALIAS_ID_BYTES = 16
     private const val CHALLENGE_BYTES = 32
     private const val IV_BYTES = 12
-
     fun displayName(context: Context): String {
         val manager = context.packageManager
         return if (manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT) &&
             !manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FACE)) "Fingerprint"
         else "Biometrics"
     }
-
     fun policyChangedFailureCode(context: Context): VaultFailureCode =
         if (displayName(context) == "Fingerprint") VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT
         else VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
-
     enum class Availability { AVAILABLE, NO_HARDWARE, NOT_ENROLLED, LOCKED_OUT, UNAVAILABLE }
-
     /** Presentation only. Authorization continues to use isAvailable and the OS prompt. */
     fun setupAvailability(context: Context): Availability {
         if (isAvailable(context)) return Availability.AVAILABLE
@@ -201,29 +194,20 @@ internal object AndroidVaultBiometrics {
                 .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG),
         )
     }
-
     internal fun classifySetupAvailability(status: Int): Availability = when (status) {
         BiometricManager.BIOMETRIC_SUCCESS -> Availability.AVAILABLE
         BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> Availability.NO_HARDWARE
         BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> Availability.NOT_ENROLLED
         else -> Availability.UNAVAILABLE
     }
-
     /** Lockout is reported by the prompt, never by canAuthenticate. */
-    internal fun classifySetupPromptError(errorCode: Int): Availability = when (errorCode) {
-        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
-        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Availability.LOCKED_OUT
-        else -> Availability.UNAVAILABLE
-    }
-
     fun isAvailable(context: Context): Boolean {
         val visualOverride = context.packageName.endsWith(".e2e") &&
             (context as? Activity)?.intent?.getBooleanExtra("vaultBiometricVisualAvailable", false) == true
-        return visualOverride || android.os.Build.VERSION.SDK_INT >= 31 &&
+        return promptDevice(context) != null || visualOverride || android.os.Build.VERSION.SDK_INT >= 31 &&
             context.getSystemService(BiometricManager::class.java)
                 .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
-
     fun isConfigured(context: Context, walletId: ByteArray): Boolean = try {
         Files.readAttributes(recordPath(context, walletId), java.nio.file.attribute.BasicFileAttributes::class.java)
         true
@@ -232,17 +216,13 @@ internal object AndroidVaultBiometrics {
     } catch (_: Exception) {
         true
     }
-
     fun configuredForSettings(context: Context, walletId: ByteArray): Boolean =
         readRecord(context, walletId)?.use { true } ?: false
-
     fun signingSettings(context: Context, walletId: ByteArray): Pair<WalletSigningPolicy, Boolean> = try {
         readRecord(context, walletId)?.use { it.policy to true } ?: (WalletSigningPolicy.CREDENTIAL to false)
     } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-
     fun signingPolicy(context: Context, walletId: ByteArray): WalletSigningPolicy =
         signingSettings(context, walletId).first
-
     fun configureSigningPolicy(
         context: Context,
         walletId: ByteArray,
@@ -264,7 +244,6 @@ internal object AndroidVaultBiometrics {
                 syncDirectory = syncDirectory, current = current)
         }
     }
-
     fun disable(context: Context, walletId: ByteArray) {
         val aliasId = try {
             readRecord(context, walletId)?.use { it.aliasId.copyOf() }
@@ -292,21 +271,24 @@ internal object AndroidVaultBiometrics {
             },
         )
     }
-
     fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,
         reason: String,
         completed: (Outcome) -> Unit,
     ): CancellationSignal? = authenticate(activity, binding, reason, true, completed)
-
     /** Removal must retain an invalidated binding until its credential fallback succeeds. */
     fun authenticateForRemoval(
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
     ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault", false, completed)
-
+    /** Rust decides whether an INVALIDATED result retires through its explicit work action. */
+    internal fun authenticateCredential(
+        activity: Activity,
+        binding: WalletCredentialBinding,
+        completed: (Outcome) -> Unit,
+    ): CancellationSignal? = authenticate(activity, binding, "Confirm the second step", false, completed)
     private fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,
@@ -323,6 +305,8 @@ internal object AndroidVaultBiometrics {
                 record.close()
                 return invalidated(activity, walletId, retireInvalidated) { walletId.fill(0); completed(it) }
             }
+            promptDevice(activity)?.verifyKey(alias(record.aliasId), key)
+                ?: verifyBiometricKey(key, allowTestProvider(activity))
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, record.iv))
             }
@@ -349,14 +333,14 @@ internal object AndroidVaultBiometrics {
                 walletId.fill(0)
                 completed(providerFailure(failure)); return@promptWithPolicy
             }
-            record.close()
-            val valid = plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
-            plaintext.fill(0)
+            val valid = try {
+                record.close()
+                plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
+            } finally { plaintext.fill(0) }
             if (valid) { walletId.fill(0); completed(Outcome.SUCCESS) }
             else { walletId.fill(0); completed(Outcome.STORAGE) }
         }
     }
-
     fun enroll(
         activity: Activity,
         binding: WalletCredentialBinding,
@@ -380,7 +364,6 @@ internal object AndroidVaultBiometrics {
             null
         }
     }
-
     internal fun completeEnrollment(
         binding: WalletCredentialBinding,
         pending: PendingEnrollment,
@@ -397,7 +380,6 @@ internal object AndroidVaultBiometrics {
         else if ((failure as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
             Outcome.CANCELLED else providerFailure(failure)
     }
-
     /**
      * Performs the system biometric check before setup owns a wallet id. The
      * returned enrollment owns one random per-vault key until command 14 binds
@@ -416,9 +398,8 @@ internal object AndroidVaultBiometrics {
         }
         val aliasId = ByteArray(ALIAS_ID_BYTES).also(SecureRandom()::nextBytes)
         val keyName = alias(aliasId)
-        val allowUnverifiedTestSecurityLevel = activity.packageName.endsWith(".e2e") &&
-            activity.intent.getBooleanExtra("vaultBiometricLifecycleAllowUnverifiedKeystore", false)
-        val key = try { generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
+        val allowUnverifiedTestSecurityLevel = allowTestProvider(activity)
+        val key = try { promptDevice(activity)?.createKey(keyName) ?: generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
         catch (failure: Exception) {
             finishEnrollmentFailure(keyName, aliasId, failure, completed)
             return null
@@ -480,7 +461,6 @@ internal object AndroidVaultBiometrics {
             null
         }
     }
-
     internal class EnrollmentOperation(
         private val aliasId: ByteArray,
         private val keyName: String,
@@ -491,7 +471,6 @@ internal object AndroidVaultBiometrics {
         private var settled = false
         private var transferred = false
         private var cleanupFailed = false
-
         @Synchronized fun attach(value: AutoCloseable) {
             if (!settled) {
                 cancellation = value
@@ -503,7 +482,6 @@ internal object AndroidVaultBiometrics {
                 throw VaultFailure(VaultFailureCode.STORAGE)
             }
         }
-
         @Synchronized fun transfer(
             context: Context?,
             method: WalletCredentialMethod,
@@ -516,7 +494,6 @@ internal object AndroidVaultBiometrics {
             cancellation = null
             return PendingEnrollment(context, method, aliasId, iv, ciphertext)
         }
-
         @Synchronized override fun close() {
             if (settled) {
                 if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -535,7 +512,6 @@ internal object AndroidVaultBiometrics {
             }
         }
     }
-
     internal class PendingEnrollment(
         private val context: Context?,
         val method: WalletCredentialMethod,
@@ -550,7 +526,6 @@ internal object AndroidVaultBiometrics {
         private val settled = AtomicBoolean(false)
         private var cleanupFailed = false
         private var boundWalletId: ByteArray? = null
-
         @Synchronized fun bind(binding: WalletCredentialBinding) {
             check(!settled.get())
             if (binding.method != method) throw VaultFailure(VaultFailureCode.BINDING_MISMATCH)
@@ -566,13 +541,11 @@ internal object AndroidVaultBiometrics {
             else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext,
                 blockCustody, syncDirectory = syncDirectory)
         }
-
         @Synchronized fun commit() {
             check(boundWalletId != null)
             if (!settled.compareAndSet(false, true)) return
             eraseOwnedBytes()
         }
-
         @Synchronized override fun close() {
             if (!settled.compareAndSet(false, true)) {
                 if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -607,7 +580,6 @@ internal object AndroidVaultBiometrics {
                 eraseOwnedBytes()
             }
         }
-
         private fun removeRecordIfOwned(walletId: ByteArray) {
             val exactContext = checkNotNull(context)
             if (!recordOwnedBy(exactContext, walletId)) return
@@ -619,19 +591,16 @@ internal object AndroidVaultBiometrics {
                 throw VaultFailure(VaultFailureCode.STORAGE)
             }
         }
-
         private fun recordOwnedBy(context: Context, walletId: ByteArray): Boolean {
             val current = readRecord(context, walletId)
             return try { current != null && exactEquals(current.aliasId, aliasId) }
             finally { current?.close() }
         }
-
         private fun eraseOwnedBytes() {
             aliasId.fill(0); iv.fill(0); ciphertext.fill(0)
             boundWalletId?.fill(0); boundWalletId = null
         }
     }
-
     private fun prompt(
         activity: Activity,
         cipher: Cipher,
@@ -641,7 +610,6 @@ internal object AndroidVaultBiometrics {
     ): CancellationSignal {
         return promptWithPolicy(activity, cipher, reason, onError, ::promptFailure, completed)
     }
-
     private fun promptWithPolicy(
         activity: Activity, cipher: Cipher, reason: String, onError: ((Int) -> Unit)?,
         failure: (Int) -> Outcome,
@@ -657,8 +625,14 @@ internal object AndroidVaultBiometrics {
             if (cancellation.isCanceled) completed(Outcome.CANCELLED, null)
             else completed(authenticationResult(outcome, authenticated != null), authenticated)
         }
+        promptDevice(activity)?.let { device ->
+            device.prompt(cancellation) { matched ->
+                if (matched) finish(Outcome.SUCCESS, cipher) else finish(Outcome.CANCELLED, null)
+            }
+            return cancellation
+        }
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Unlock Vizor Vault")
+            .setTitle("Authenticate with Vizor Vault")
             .setSubtitle(reason)
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> finish(Outcome.CANCELLED, null) }
@@ -668,18 +642,17 @@ internal object AndroidVaultBiometrics {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     finish(Outcome.SUCCESS, result.cryptoObject?.cipher)
                 }
-
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     finish(failure(errorCode), null, errorCode)
                 }
             })
         return cancellation
     }
-
     private fun generateHardwareKey(name: String, allowUnverifiedTestSecurityLevel: Boolean = false): SecretKey {
         fun generate(strongBox: Boolean): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             val builder = KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setUserAuthenticationRequired(true)
@@ -689,30 +662,39 @@ internal object AndroidVaultBiometrics {
             generator.init(builder.build())
             return generator.generateKey()
         }
-        val key = try { generate(true) } catch (failure: Exception) {
-            try { deleteKeyStrict(name) } catch (_: Exception) {
-                throw VaultFailure(VaultFailureCode.STORAGE)
-            }
-            if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE) throw failure
+        val key = try { generate(true) } catch (_: android.security.keystore.StrongBoxUnavailableException) {
+            deleteKeyStrict(name)
             generate(false)
         }
-        val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
-        val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        if (!allowUnverifiedTestSecurityLevel &&
-            info.securityLevel !in setOf(KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
-                KeyProperties.SECURITY_LEVEL_STRONGBOX)) {
-            deleteKeyStrict(name)
-            throw IllegalStateException("Biometric key is not hardware-backed")
-        }
+        // The caller deletes the new alias on any failure, including provider inspection.
+        verifyBiometricKey(key, allowUnverifiedTestSecurityLevel)
         return key
     }
 
+    private fun allowTestProvider(activity: Activity) = activity.packageName.endsWith(".e2e") &&
+        activity.intent.getBooleanExtra("vaultBiometricLifecycleAllowUnverifiedKeystore", false)
+
+    private fun verifyBiometricKey(key: SecretKey, testProvider: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.STORAGE)
+        val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
+        val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        val encoded = key.encoded
+        encoded?.fill(0)
+        val policy = BiometricKeyPolicy(
+            info.securityLevel, key.algorithm, info.keySize, info.purposes, info.blockModes.toList(),
+            info.encryptionPaddings.toList(), info.origin, encoded == null, info.isUserAuthenticationRequired,
+            info.userAuthenticationType, info.userAuthenticationValidityDurationSeconds,
+            info.isUserAuthenticationRequirementEnforcedBySecureHardware,
+            info.isInvalidatedByBiometricEnrollment, info.isUserAuthenticationValidWhileOnBody,
+            info.isTrustedUserPresenceRequired,
+        )
+        if (!policy.accepted(testProvider)) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
     private fun deleteKeyStrict(name: String) {
         val store = keyStore()
         store.deleteEntry(name)
         if (store.containsAlias(name)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
-
     private fun finishEnrollmentFailure(
         keyName: String,
         aliasId: ByteArray,
@@ -724,7 +706,6 @@ internal object AndroidVaultBiometrics {
         if (cleanup.isFailure) AndroidVaultStorageGate.process.block()
         completed(if (cleanup.isFailure) Outcome.STORAGE else providerFailure(failure), null)
     }
-
     private fun invalidated(
         context: Context,
         walletId: ByteArray,
@@ -734,7 +715,6 @@ internal object AndroidVaultBiometrics {
         completeInvalidation(context, walletId, retire, completed)
         return null
     }
-
     private fun completeInvalidation(
         context: Context,
         walletId: ByteArray,
@@ -750,7 +730,6 @@ internal object AndroidVaultBiometrics {
         walletId.fill(0)
         completed(outcome)
     }
-
     private fun writeRecord(
         context: Context,
         walletId: ByteArray,
@@ -772,9 +751,7 @@ internal object AndroidVaultBiometrics {
             syncDirectory = syncDirectory, current = current) }
         finally { bytes.fill(0) }
     }
-
     internal enum class RecordWriteStage { DIRECTORY_PERSISTED, FILE_SYNCED, REPLACED, DIRECTORY_SYNCED, READ_BACK }
-
     internal fun writeRecordDurably(
         path: Path,
         temporary: Path,
@@ -793,7 +770,7 @@ internal object AndroidVaultBiometrics {
             syncDirectory(checkNotNull(directory.parent))
             stage(RecordWriteStage.DIRECTORY_PERSISTED)
             FileChannel.open(temporary, CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS).use { channel ->
-                val input = ByteBuffer.wrap(bytes)
+                val input = bytes.packetReader()
                 while (input.hasRemaining()) channel.write(input)
                 channel.force(true)
             }
@@ -826,7 +803,6 @@ internal object AndroidVaultBiometrics {
             }
         }
     }
-
     internal fun deleteRecordDurably(
         path: Path,
         blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
@@ -842,7 +818,6 @@ internal object AndroidVaultBiometrics {
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
     }
-
     private class Record(
         val policy: WalletSigningPolicy,
         val aliasId: ByteArray,
@@ -851,7 +826,6 @@ internal object AndroidVaultBiometrics {
     ) : AutoCloseable {
         override fun close() { aliasId.fill(0); iv.fill(0); ciphertext.fill(0) }
     }
-
     private fun readRecord(context: Context, walletId: ByteArray): Record? {
         val bytes = try { Files.readAllBytes(recordPath(context, walletId)) }
         catch (_: NoSuchFileException) { return null }
@@ -869,7 +843,6 @@ internal object AndroidVaultBiometrics {
             )
         } finally { bytes.fill(0) }
     }
-
     private fun recordPath(context: Context, walletId: ByteArray) =
         context.noBackupFilesDir.toPath().resolve("vault-biometric-v1").resolve(hex(walletId))
     private fun recordExists(context: Context, walletId: ByteArray) = recordExists(recordPath(context, walletId))

@@ -3,20 +3,41 @@ package com.keplr.vizor.vault
 import androidx.camera.core.ImageProxy
 import zxingcpp.BarcodeReader
 
-internal fun qrReaderOptions() =
+internal fun qrReaderOptions(thorough: Boolean = true) =
     BarcodeReader.Options(
         formats = setOf(BarcodeReader.Format.QR_CODE),
-        tryHarder = true,
-        tryRotate = true,
-        tryInvert = true,
-        tryDownscale = true,
+        tryHarder = thorough,
+        tryRotate = thorough,
+        tryInvert = thorough,
+        tryDownscale = thorough,
     )
 
-internal class QrFrameDecoder(
-    private val reader: BarcodeReader = BarcodeReader(qrReaderOptions()),
-) {
-    fun decode(image: ImageProxy): String? =
-        reader.read(image)
-            .firstOrNull { it.format == BarcodeReader.Format.QR_CODE }
-            ?.text
+internal class QrFrameDecoder {
+    private val fast = BarcodeReader(qrReaderOptions(thorough = false))
+    private val thorough = BarcodeReader(qrReaderOptions())
+
+    private val cadence = LiveQrCadence()
+
+    // A single capture always gets the full recovery pass. Only the serial
+    // CameraX analyzer has another frame on which to retry a fast miss.
+    fun decode(image: ImageProxy): String? = fast.qr(image) ?: thorough.qr(image)
+
+    fun decodeLive(image: ImageProxy): String? =
+        cadence.decode(fast.qr(image)) { thorough.qr(image) }
+
+    private fun BarcodeReader.qr(image: ImageProxy): String? =
+        read(image).firstOrNull { it.format == BarcodeReader.Format.QR_CODE }?.text
+}
+
+internal class LiveQrCadence {
+    private var missed = false
+
+    fun decode(fast: String?, recover: () -> String?): String? {
+        if (fast != null) {
+            missed = false
+            return fast
+        }
+        missed = !missed
+        return if (missed) null else recover()
+    }
 }

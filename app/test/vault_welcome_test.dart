@@ -1,7 +1,13 @@
+import 'dart:ui' as ui;
+
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
@@ -12,12 +18,155 @@ import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:flutter/rendering.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
 
 import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  for (final addition in [false, true]) {
+    testWidgets(
+      'split Welcome after ${addition ? 'Add wallet' : 'setup interruption'}',
+      (t) async {
+        configureCaptureViewport(t, (
+          name: 'fold',
+          size: const Size(864, 800),
+          textScale: 1.5,
+          brightness: Brightness.light,
+        ));
+        t.view.displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+        addTearDown(t.view.resetDisplayFeatures);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        if (!addition) {
+          rig.empty();
+          rig.vault.setupInterrupted = true;
+        }
+        await rig.app.refreshInventory();
+        if (addition) {
+          rig.app.selectSection(AppSection.settings);
+          await rig.app.addWallet();
+        }
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await t.pumpAndSettle();
+        if (addition) {
+          await t.tap(vaultControl(VaultSemanticIds.setupHowContinue));
+          await t.pumpAndSettle();
+        }
+        for (final target in [
+          if (addition) ...[
+            find.byType(VaultLogoMetal),
+            vaultControl(VaultSemanticIds.actionBack),
+            find.text('Vizor Vault'),
+          ] else
+            find.text('Setup needs attention'),
+          vaultControl(VaultSemanticIds.setupCreate),
+          vaultControl(VaultSemanticIds.setupRestore),
+        ]) {
+          await t.ensureVisible(target);
+          await t.pumpAndSettle();
+          final rect = t.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        expect(
+          vaultControl(VaultSemanticIds.setupRestore).hitTestable(),
+          findsOneWidget,
+        );
+        if (addition) {
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.section, AppSection.settings);
+        } else {
+          expect(rig.vault.setupInterruptionAcknowledgements, 1);
+          await t.tap(vaultControl(VaultSemanticIds.setupRestore));
+          await t.pumpAndSettle();
+          expect(rig.app.setupIntroductionPending, isTrue);
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
+          expect(rig.app.stage, AppStage.welcome);
+          expect(rig.vault.setupInterruptionAcknowledgements, 1);
+        }
+        expect(rig.recovery.calls, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('Welcome keeps both setup routes on one side of a hinge', (
+    t,
+  ) async {
+    configureCaptureViewport(t, (
+      name: 'fold',
+      size: const Size(864, 800),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ));
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    t.view.displayFeatures = const [
+      ui.DisplayFeature(
+        bounds: hinge,
+        type: ui.DisplayFeatureType.hinge,
+        state: ui.DisplayFeatureState.postureHalfOpened,
+      ),
+    ];
+    addTearDown(t.view.resetDisplayFeatures);
+    final rig = RetirementRig()..empty();
+    addTearDown(() async {
+      await t.pumpWidget(const SizedBox.shrink());
+      await rig.dispose();
+    });
+    await rig.app.refreshInventory();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    final create = find.byKey(const ValueKey('welcome-create'));
+    final restore = find.byKey(const ValueKey('welcome-restore'));
+    for (final target in [
+      create,
+      restore,
+      find.byType(AsciiField),
+      find.byType(VaultLogoMetal),
+      find.text('Vizor Vault'),
+      find.text('Offline transaction signer for Vizor Wallet'),
+    ]) {
+      expect(t.getRect(target).right, lessThanOrEqualTo(hinge.left));
+    }
+    expect(t.getRect(create).bottom, lessThan(t.getRect(restore).top));
+    for (final (button, mode) in [
+      (create, RecoveryMode.create),
+      (restore, RecoveryMode.restore),
+    ]) {
+      expect(button.hitTestable(), findsOneWidget);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(rig.app.setupIntroductionPending, isTrue);
+      expect(rig.app.setupMode, mode);
+      expect(rig.recovery.calls, isEmpty);
+      await rig.app.goBack();
+      await t.pumpAndSettle();
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+    }
+  });
+
   for (final viewport in [
     ...captureViewports,
     (
@@ -55,7 +204,6 @@ void main() {
               find.bySemanticsIdentifier(VaultSemanticIds.screenWelcome),
               findsOneWidget,
             );
-            expect(find.text('Haze'), findsNothing);
             expect(find.text('Vizor Vault'), findsOneWidget);
             expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
             final mark = find.byType(VaultLogoMetal);

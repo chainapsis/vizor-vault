@@ -49,12 +49,6 @@ pub fn verify_dynamic_voting_response(
     };
     let context = SigningAccountContext::from_account_export(&pairing).map_err(debug_error)?;
     let request = SigningRoundRequest::decode(request_bytes)?;
-    ensure!(
-        request.round_index() == 0
-            && request.expected_prefix_digest().is_none()
-            && request.manifest().is_some(),
-        "capture is not a round-zero request"
-    );
     let network = match request.network() {
         vault_protocol::NetworkId::Mainnet => "mainnet",
         vault_protocol::NetworkId::Testnet => "testnet",
@@ -63,9 +57,8 @@ pub fn verify_dynamic_voting_response(
         request.children().len() == original_pczts.len(),
         "producer original count differs from request"
     );
-    let limits =
-        SigningRoundLimits::new(2, 4096, 2, 256 * 1024, 256 * 1024, 2).map_err(debug_error)?;
-    let prepared = rounds::prepare_round_zero(
+    let limits = SigningRoundLimits::new(2, 4096, 2, 256 * 1024, 2).map_err(debug_error)?;
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(request.network()),
         request,
@@ -73,8 +66,8 @@ pub fn verify_dynamic_voting_response(
     )
     .map_err(debug_error)?;
     ensure!(
-        prepared.final_round() && prepared.review().purpose() == SigningPurpose::VotingDelegation,
-        "capture is not one complete voting round"
+        prepared.review().purpose() == SigningPurpose::VotingDelegation,
+        "capture is not a voting request"
     );
     ensure!(
         prepared.review().fee_zat() == 0 && prepared.review().total_leaving_zat() == 0,
@@ -140,7 +133,7 @@ pub fn verify_dynamic_voting_response(
                 &pczt::roles::signer::SpendAuthSignature::from_parts(
                     orchard::ValuePool::Ironwood,
                     0,
-                    signature.signature,
+                    signature.compact()?,
                 ),
             )
             .map_err(debug_error)?;

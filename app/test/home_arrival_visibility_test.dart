@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -25,9 +27,43 @@ class _Effects implements HomePresentationClient {
 }
 
 void main() {
+  testWidgets('padlock preload waits for credential checks after entrance', (
+    tester,
+  ) async {
+    PadlockPreload.debugReset();
+    final previous = PadlockPreload.debugLoad;
+    var loads = 0;
+    PadlockPreload.debugLoad = () {
+      loads++;
+      return Completer<LoadedPadlock>().future;
+    };
+    addTearDown(() {
+      PadlockPreload.debugReset();
+      PadlockPreload.debugLoad = previous;
+    });
+    PadlockPreload.start(after: PadlockPreload.afterEntrance);
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(loads, 0);
+    PadlockPreload.setCredentialChecking(true);
+    await tester.pump(const Duration(seconds: 1));
+    expect(loads, 0);
+    PadlockPreload.setCredentialChecking(false);
+    await tester.pump();
+    expect(loads, 1);
+  });
+
   testWidgets(
     'concealed first Home waits before offering the network warning',
     (tester) async {
+      // Exercise the late-load path without depending on host GPU/file I/O.
+      PadlockPreload.debugReset();
+      final previousLoader = PadlockPreload.debugLoad;
+      final loading = Completer<LoadedPadlock>();
+      PadlockPreload.debugLoad = () => loading.future;
+      addTearDown(() {
+        PadlockPreload.debugLoad = previousLoader;
+        PadlockPreload.debugReset();
+      });
       tester.view.physicalSize = const Size(393, 852);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -82,14 +118,17 @@ void main() {
       );
       expect(completed, 0);
       expect(offers, 0);
+      await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(completed, 1);
-      expect(offers, 1);
+      expect(offers, 0);
       expect(
         vaultControl(VaultSemanticIds.homeConnectionWarning).hitTestable(),
         findsOneWidget,
       );
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      expect(offers, 1);
       expect(tester.getSize(find.byKey(const ValueKey('online'))), slot.size);
       warning.value = false;
       await tester.pump();
@@ -139,14 +178,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Semantics &&
-            widget.properties.identifier == 'vault.home.connect_banner',
-      ),
-      findsNothing,
-    );
     final connect = vaultControl(VaultSemanticIds.homeConnectWallet);
     expect(connect, findsOneWidget);
     await tester.ensureVisible(connect);

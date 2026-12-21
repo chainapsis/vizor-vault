@@ -1,10 +1,10 @@
 //! Current typed message maps. Security hashes use separate semantic preimages.
 use super::*;
-use crate::logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest};
+use crate::logical_manifest::LogicalOperationId;
 use crate::map_cbor::{Fields, Schema, fields};
 use crate::signing_round::{
-    AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild,
-    SigningRoundResponse, SigningRoundResponseItem,
+    SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+    SigningRoundResponseItem,
 };
 use minicbor::{Decoder, Encoder, encode::Write};
 macro_rules! enc {
@@ -12,26 +12,26 @@ macro_rules! enc {
         $value.map_err(|_| Error::CborEncode)?
     };
 }
-fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
+pub(crate) fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
     enc!(e.u8(k));
     Ok(())
 }
-fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
+pub(crate) fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.bytes(v));
     Ok(())
 }
-fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
+pub(crate) fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.u64(v));
     Ok(())
 }
-fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
+pub(crate) fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
     enc!(e.map(count));
     Ok(())
 }
 
-fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
+pub(crate) fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)?
@@ -43,27 +43,30 @@ fn number(f: &Fields<'_>, k: u8) -> Result<u64, Error> {
         .u64()
         .map_err(|_| Error::CborDecode)
 }
-fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
+pub(crate) fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
     u8::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
 fn index(f: &Fields<'_>, k: u8) -> Result<u32, Error> {
     u32::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
-fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
+pub(crate) fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)
 }
-fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
+pub(crate) fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
     let mut d = Decoder::new(bytes);
     let count = d
         .array()
         .map_err(|_| Error::CborDecode)?
         .ok_or(Error::IndefiniteCbor)?;
-    if count > max as u64 {
+    if count > max as u64 || count > (bytes.len() - d.position()) as u64 {
         return Err(Error::ResourceLimit);
     }
-    let mut result = Vec::with_capacity(count as usize);
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(count as usize)
+        .map_err(|_| Error::ResourceLimit)?;
     for _ in 0..count {
         let a = d.position();
         d.skip().map_err(|_| Error::CborDecode)?;
@@ -92,20 +95,43 @@ impl Drop for DecodedSignatures {
         }
     }
 }
-fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
+pub(crate) fn signature_count(bytes: &[u8], maximum: usize) -> Result<usize, Error> {
+    let count = Decoder::new(bytes)
+        .array()
+        .map_err(|_| Error::CborDecode)?
+        .ok_or(Error::IndefiniteCbor)?;
+    let count = usize::try_from(count).map_err(|_| Error::ResourceLimit)?;
+    if count == 0 || count > maximum {
+        return Err(Error::ActionSignatureCount(count));
+    }
+    Ok(count)
+}
+
+pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
-    // Allocate once for the bounded count. Growing the vector would move the
-    // inline signatures and free the old allocation without zeroizing it.
-    let mut result = DecodedSignatures(Vec::with_capacity(values.len()));
+    // Reserve only the bounded tuple count. Each signature owns its bytes.
+    let mut result = DecodedSignatures(Vec::new());
+    result
+        .0
+        .try_reserve_exact(values.len())
+        .map_err(|_| Error::ResourceLimit)?;
     for value in values {
         let mut d = Decoder::new(value);
         if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
             return Err(Error::CborShape);
         }
+        let pool = PoolId::try_from(d.u8().map_err(|_| Error::CborDecode)?)?;
+        let action_index = d.u32().map_err(|_| Error::CborDecode)?;
+        let raw = d.bytes().map_err(|_| Error::CborDecode)?;
+        if raw.len() != pool.signature_bytes() {
+            return Err(Error::InvalidFixedLength {
+                expected: pool.signature_bytes(),
+            });
+        }
         result.0.push(ActionSignature {
-            pool: PoolId::try_from(d.u8().map_err(|_| Error::CborDecode)?)?,
-            action_index: d.u32().map_err(|_| Error::CborDecode)?,
-            signature: read_fixed(&mut d)?,
+            pool,
+            action_index,
+            signature: raw.into(),
         });
     }
     validate_action_signatures(&result.0)?;
@@ -116,8 +142,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
         Message::AccountExport(a) => {
             start(
                 e,
-                5 + u64::from(a.display_name.is_some())
-                    + u64::from(a.wallet_start_height.is_some()),
+                5 + u64::from(a.display_name.is_some()) + 2 * u64::from(a.pq_keys.is_some()),
             )?;
             uint(e, 2, a.network as u64)?;
             uint(e, 3, a.account_index.into())?;
@@ -129,51 +154,42 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
                 key(e, 21)?;
                 enc!(e.str(name));
             }
-            if let Some(height) = a.wallet_start_height {
-                uint(e, 22, height.into())?;
+            if let Some(keys) = &a.pq_keys {
+                key(e, 23)?;
+                keys.encode_value(e)?;
+                digest(e, 24, keys.binding_signature().ok_or(Error::CborShape)?)?;
             }
         }
-        Message::SigningRoundRequest(r) => {
-            start(
-                e,
-                7 + u64::from(r.manifest.is_some()) + u64::from(r.expected_prefix_digest.is_some()),
-            )?;
-            digest(e, 2, r.operation_id.as_bytes())?;
-            uint(e, 3, r.network as u64)?;
-            digest(e, 4, r.account_commitment.as_bytes())?;
-            digest(e, 5, r.manifest_digest.as_bytes())?;
-            if let Some(manifest) = &r.manifest {
-                digest(e, 6, &manifest.encode()?)?;
-            }
-            uint(e, 7, r.round_index.into())?;
-            if let Some(prefix) = r.expected_prefix_digest {
-                digest(e, 8, prefix.as_bytes())?;
-            }
-            key(e, 9)?;
-            enc!(e.array(r.children.len() as u64));
-            for child in &r.children {
-                enc!(e.map(4));
-                uint(e, 1, child.global_ordinal.into())?;
-                digest(e, 2, child.request.request_id.as_bytes())?;
-                digest(e, 3, child.request.pczt())?;
-                digest(e, 4, child.request.request_digest.as_bytes())?;
-            }
-            digest(e, 10, r.round_digest.as_bytes())?;
-        }
+        Message::SigningRoundRequest(r) => crate::signing_round::encode_request_body(e, r)?,
         Message::SigningRoundResponse(r) => crate::signing_round::encode_response_parts(e, r)?,
     }
     Ok(())
 }
 
 pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error> {
-    if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
+    decode_pending(kind, body, false)
+}
+
+pub(crate) fn decode_pending(
+    kind: UrMessageType,
+    body: &[u8],
+    pending_bonsai: bool,
+) -> Result<Message, Error> {
+    let limits = if pending_bonsai {
+        kind.codec_limits()
+    } else {
+        kind.admission()
+    };
+    if body.is_empty() || body.len() > limits.envelope_bytes {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     let schema = match kind {
         UrMessageType::Account => Schema::Account,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
-        UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
+        UrMessageType::Unknown => {
+            return Err(Error::UnsupportedRequest);
+        }
     };
     let f = fields(body, schema)?;
     match kind {
@@ -201,10 +217,13 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                     }
                     a.display_name = Some(name.to_owned());
                 }
-                if f.get(22).is_some() {
-                    let height = index(&f, 22)?;
-                    validate_wallet_start_height(a.network, Some(height))?;
-                    a.wallet_start_height = Some(height);
+                if let Some(value) = f.get(23) {
+                    a.pq_keys = Some(
+                        crate::pq_keys::AccountPqKeys::decode_value(value)?
+                            .with_binding_signature(fixed(&f, 24)?),
+                    );
+                } else if f.get(24).is_some() {
+                    return Err(Error::CborShape);
                 }
                 Ok(())
             })();
@@ -219,62 +238,55 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::RoundRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
-            let manifest = f
-                .get(6)
-                .map(|raw| {
-                    Decoder::new(raw)
-                        .bytes()
-                        .map_err(|_| Error::CborDecode)
-                        .and_then(LogicalSigningManifest::decode)
-                })
-                .transpose()?;
-            let prefix = f
-                .get(8)
-                .map(|raw| {
-                    Decoder::new(raw)
-                        .bytes()
-                        .map_err(|_| Error::CborDecode)
-                        .and_then(|v| {
-                            v.try_into()
-                                .map(AcceptedPrefixDigest::new)
-                                .map_err(|_| Error::InvalidFixedLength { expected: 32 })
-                        })
-                })
-                .transpose()?;
+            let items = array_values(f.require(9)?, signing_limits::MEMBERS)?;
             let mut children = Vec::new();
-            for raw in array_values(f.require(9)?, MAX_SIGNING_ROUND_MEMBERS)? {
+            children
+                .try_reserve_exact(items.len())
+                .map_err(|_| Error::ResourceLimit)?;
+            let mut total = 0usize;
+            for raw in items {
                 let item = fields(raw, Schema::RoundChild)?;
+                let pczt = bytes(&item, 3)?;
+                validate_pczt(pczt)?;
+                total = total.checked_add(pczt.len()).ok_or(Error::ResourceLimit)?;
+                if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
+                    return Err(Error::ResourceLimit);
+                }
                 let request = SigningRequest::new(
                     RequestId(fixed(&item, 2)?),
                     network,
                     account,
-                    bytes(&item, 3)?.to_vec(),
+                    sensitive::copy_bytes(pczt)?,
                 )?;
                 if request.request_digest.0 != fixed(&item, 4)? {
                     return Err(Error::RequestDigestMismatch);
                 }
                 children.push(SigningRoundRequestChild::new(index(&item, 1)?, request));
             }
-            let value = SigningRoundRequest::from_parts(
+            let value = SigningRoundRequest::new(
                 LogicalOperationId::new(fixed(&f, 2)?),
                 network,
                 account,
-                LogicalManifestDigest::new(fixed(&f, 5)?),
-                manifest,
-                index(&f, 7)?,
-                prefix,
                 children,
             )?;
-            if value.round_digest.as_bytes() != &fixed::<32>(&f, 10)? {
-                return Err(Error::InvalidSigningRound("round digest"));
-            }
-            value.validate_against_embedded_manifest()?;
             Ok(Message::SigningRoundRequest(Box::new(value)))
         }
         UrMessageType::RoundResponse => {
             let account = AccountCommitment(fixed(&f, 4)?);
+            let items = array_values(f.require(10)?, signing_limits::MEMBERS)?;
+            let mut total = 0usize;
+            for raw in &items {
+                let count = signature_count(raw, MAX_ACTION_SIGNATURES)?;
+                total = total.checked_add(count).ok_or(Error::ResourceLimit)?;
+                if total > signing_limits::SIGNATURES {
+                    return Err(Error::ActionSignatureCount(total));
+                }
+            }
             let mut children = Vec::new();
-            for raw in array_values(f.require(10)?, MAX_SIGNING_ROUND_MEMBERS)? {
+            children
+                .try_reserve_exact(items.len())
+                .map_err(|_| Error::ResourceLimit)?;
+            for raw in items {
                 children.push(SigningRoundResponseItem::new(read_signatures(raw)?));
             }
             let mut sapling_proof_keys = Vec::new();
@@ -300,18 +312,19 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 }
             }
             let value = SigningRoundResponse {
+                pending_bonsai,
                 operation_id: LogicalOperationId::new(fixed(&f, 2)?),
                 network: NetworkId::try_from(small(&f, 3)?)?,
                 account_commitment: account,
-                manifest_digest: LogicalManifestDigest::new(fixed(&f, 5)?),
-                round_index: index(&f, 6)?,
                 round_digest: SigningRoundDigest::new(fixed(&f, 7)?),
                 aggregate_review_hash: ReviewHash(fixed(&f, 8)?),
-                accepted_prefix_digest: AcceptedPrefixDigest::new(fixed(&f, 9)?),
                 children,
                 sapling_proof_keys,
             };
             crate::signing_round::validate_response_shape(&value)?;
+            if body.len() > value.limit().bytes {
+                return Err(Error::EnvelopeTooLarge(body.len()));
+            }
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
         UrMessageType::Unknown => Err(Error::UnsupportedRequest),
@@ -328,7 +341,7 @@ mod signature_allocation_tests {
             .map(|action_index| ActionSignature {
                 pool: PoolId::Orchard,
                 action_index,
-                signature: [0x5a; 64],
+                signature: [0x5a; 64].into(),
             })
             .collect();
         let mut e = Encoder::new(Vec::new());

@@ -22,8 +22,9 @@ void main() {
     final phrase = RecordingPhraseService();
     final app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       phraseService: phrase,
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),

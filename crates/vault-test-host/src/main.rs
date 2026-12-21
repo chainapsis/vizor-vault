@@ -1,3 +1,4 @@
+mod preseeded;
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
@@ -16,6 +17,13 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("preseeded-e2e-wallet-fixture") => {
+            let directory = PathBuf::from(args.next().context("expected fixture directory")?);
+            if args.next().is_some() {
+                bail!("expected only a fixture directory");
+            }
+            preseeded::write_fixture(&directory)
+        }
         Some("byte-boundary-fixtures") => {
             let destination = args
                 .next()
@@ -66,7 +74,7 @@ fn run() -> Result<()> {
             }
             vault_test_host::shared_spend_fixture::verify_response(&read_mobile_response(path)?)?;
             println!(
-                "Shared response: schema-2 review, exact original signatures, proofs, finalization and unchanged effects passed (public fixture only)."
+                "Shared response: exact original signatures, proofs, finalization and unchanged effects passed (public fixture only)."
             );
             Ok(())
         }
@@ -569,7 +577,7 @@ fn run() -> Result<()> {
             }
         }
         _ => bail!(
-            "usage: vault-test-host <companion-account-vectors <destination.json> | qr-fixture [destination] | round-qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-account-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-account-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-account-export-frames <decoded-frames.json> <account-export.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: vault-test-host <companion-account-vectors <destination.json> | qr-fixture [destination] | round-qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-account-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-account-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-account-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-account-export-frames <decoded-frames.json> <account-export.cbor> | verify-account-context-frames <decoded-frames.json> <account-export.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }
@@ -595,7 +603,7 @@ fn read_mobile_response(path: PathBuf) -> Result<Vec<u8>> {
     // Fixed public fixtures: this CLI never accepts a production account/key.
     let mut bytes = Vec::new();
     fs::File::open(path)?
-        .take(vault_protocol::MAX_ENVELOPE_BYTES as u64 + 1)
+        .take(vault_protocol::MAX_SIGNING_ENVELOPE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }

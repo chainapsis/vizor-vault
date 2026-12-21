@@ -2,37 +2,48 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
+import '../../../core/design/widgets/vault_identity.dart';
+import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
-import '../../../core/copy/shell_copy.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/design_tokens.dart'
+    show VaultMotion, VaultSizing;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/ascii_field.dart';
-import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast.dart';
 import '../native/home_presentation_client.dart';
 import '../motion/home_motion.dart';
 import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
+import '../widgets/home_column.dart';
+import '../widgets/home_shortcut_cards.dart';
+import '../widgets/key_disintegration.dart';
 import '../widgets/lock_framing.dart';
 import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
 import '../widgets/padlock_look.dart';
 import '../widgets/padlock_preload.dart';
+
+part 'home_arrival.dart';
+part 'home_layout.dart';
+part 'home_padlock.dart';
 
 /// Freezes cosmetic work while Home is an obscured scanner backdrop or blocked.
 class HomeVisibility extends InheritedWidget {
@@ -75,11 +86,9 @@ class HomeContent extends StatefulWidget {
     this.firstRun = false,
     this.onArrivalComplete,
     this.effects,
-    this.isHidden = false,
+    this.isTestnet = false,
     this.scrollStorageKey,
-    this.passphraseClose,
     this.warning,
-    this.autoShowWarning = true,
     this.admittedWithRisk = false,
     this.scanBusy = false,
   });
@@ -90,15 +99,13 @@ class HomeContent extends StatefulWidget {
   final FutureOr<void> Function()? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final VoidCallback? passphraseClose;
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
-  final bool autoShowWarning;
   final bool admittedWithRisk;
   final bool scanBusy;
 
-  final bool firstRun, isHidden;
+  final bool firstRun, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
   static const hintText = 'Slide up\nto unlock Vizor Vault';
@@ -109,8 +116,6 @@ class HomeContent extends StatefulWidget {
 
 class _HomeContentState extends State<HomeContent>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  static const double _fovY = 25 * vm.degrees2Radians;
-
   /// Home layout entrance.
   static const Duration _entranceTotal = Duration(milliseconds: 600);
 
@@ -127,10 +132,6 @@ class _HomeContentState extends State<HomeContent>
   /// always there.
   static const Duration _introWaitMax = Duration(milliseconds: 700);
 
-  /// How far each part rises as the ring reaches it: further the lower it
-  /// sits.
-  static const List<double> _introRise = [12, 18, 24];
-
   // ---- Loading ---------------------------------------------------------------
 
   /// How long the lock may take before its outline stands in for it. Under
@@ -144,20 +145,8 @@ class _HomeContentState extends State<HomeContent>
   static const Duration _presentIn = Duration(milliseconds: 560);
   static const Duration _presentOut = Duration(milliseconds: 320);
 
-  /// How far below its resting place the key waits while hidden: two and a
-  /// half lock-heights, comfortably off the bottom of the screen.
-  static const double _keyHiddenDrop =
-      2.5 * (LockFraming.lockTop - LockFraming.lockBottom);
-
-  /// Moves the key in depth so its blade lines up with the keyway (the
-  /// export has it 0.207 behind the plug's axis; tilting would show it).
-  static const double _keyAlignDepth = 0.207;
-
   /// On-screen height of the closed lock (body bottom to shackle top).
   static const double _lockSlotHeight = 286;
-
-  /// Gap between the resting key's bow and the "Slide up" hint.
-  static const double _hintGap = 32;
 
   static final SpringDescription _spring = SpringDescription.withDampingRatio(
     mass: 1,
@@ -180,6 +169,7 @@ class _HomeContentState extends State<HomeContent>
   bool _shown = false;
   bool _arrivalFinished = false;
   bool _scanOpening = false;
+  bool _relocking = false;
   int _scanEpoch = 0;
   Timer? _scanTimer;
 
@@ -194,6 +184,7 @@ class _HomeContentState extends State<HomeContent>
   bool _reduceMotion = false;
 
   Node? _key;
+  KeyDisintegration? _keyDisintegration;
   Node? _shackle;
   vm.Vector3 _keyRestPosition = vm.Vector3.zero();
   vm.Quaternion _keyRestRotation = vm.Quaternion.identity();
@@ -229,6 +220,9 @@ class _HomeContentState extends State<HomeContent>
 
   /// 0 = home, 1 = key presented and ready to drag.
   late final AnimationController _present = AnimationController(vsync: this)
+    ..addListener(_applyPose);
+
+  late final AnimationController _keyExit = AnimationController(vsync: this)
     ..addListener(_applyPose);
 
   late final CurvedAnimation _keyArrive = CurvedAnimation(
@@ -280,64 +274,6 @@ class _HomeContentState extends State<HomeContent>
 
   double _dragStartValue = 0;
   double _dragUpward = 0;
-
-  /// The network warning has been raised for the time the phone has been
-  /// online. Put away, it does not come back by itself until the phone has
-  /// been offline in between.
-  bool _gateOffered = false;
-
-  /// It is due, but another screen or sheet is in front of home.
-  bool _gatePending = false;
-
-  LockFraming get _framing {
-    final viewport = _viewport.isEmpty ? const Size(402, 874) : _viewport;
-    final slot =
-        _renderedSlot() ??
-        _slotRect ??
-        Rect.fromCenter(
-          center: Offset(viewport.width / 2, viewport.height * 0.4),
-          width: 186,
-          height: _lockSlotHeight,
-        );
-    final framedSlot = Rect.lerp(slot, _keySlot ?? slot, _present.value)!;
-    return LockFraming.solve(viewport: viewport, slot: framedSlot, fovY: _fovY);
-  }
-
-  Rect _keySlotFor(Rect slot) {
-    final hint = TextPainter(
-      text: TextSpan(
-        text: HomeContent._hintVisualText,
-        style: context.type.body.copyWith(fontWeight: FontWeight.w600),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: _viewport.width);
-    final keySpan =
-        (LockFraming.lockTop - UnlockMotion.keyRestBottom) /
-        (LockFraming.lockTop - LockFraming.lockBottom);
-    final bottom =
-        _viewport.height -
-        math.max(12, MediaQuery.paddingOf(context).bottom - 8);
-    var top = slot.top;
-    var height = (bottom - top - _hintGap - hint.height) / keySpan;
-    if (height < 160) {
-      top = math.min(top, MediaQuery.paddingOf(context).top + 68);
-      height = (bottom - top - _hintGap - hint.height) / keySpan;
-    }
-    hint.dispose();
-    if (height >= slot.height) return slot;
-    height = height.clamp(80, slot.height);
-    return Rect.fromLTWH(
-      slot.center.dx - slot.width * height / slot.height / 2,
-      top,
-      slot.width * height / slot.height,
-      height,
-    );
-  }
-
-  /// Finger travel (logical px) that slides the key all the way in, so the
-  /// key tracks the finger 1:1 on screen.
-  double get _insertTravel => UnlockMotion.keyInsertDistance * _framing.scale;
 
   @override
   void initState() {
@@ -457,12 +393,6 @@ class _HomeContentState extends State<HomeContent>
   @override
   void didUpdateWidget(covariant HomeContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.warning == null) {
-      _gateOffered = false;
-      _gatePending = false;
-    } else if (oldWidget.warning == null && _arrivalFinished) {
-      _scheduleGate();
-    }
     if (widget.onScan == null && _stage == _Stage.locked) _resetToHome();
   }
 
@@ -492,13 +422,16 @@ class _HomeContentState extends State<HomeContent>
       _scanTimer?.cancel();
       _lastFrame = null;
       _stopEffects();
-      if (!_scanOpening && _stage != _Stage.home) _resetToHome();
+      if (!_scanOpening && (_stage != _Stage.home || _relocking)) {
+        _resetToHome();
+      }
       return;
     }
     if (!wasShown && _scanOpening) {
       _scanOpening = false;
-      _resetToHome();
+      _returnToHome();
     }
+    if (reduced && _relocking) _resetToHome();
     if (!_effectsPrepared && !_preparingEffects) unawaited(_prepareEffects());
     if (_ready && !_lockFade.isCompleted) _lockFade.forward();
     if (reduced) {
@@ -520,9 +453,6 @@ class _HomeContentState extends State<HomeContent>
     if (!_entranceStarted && _intro) {
       _introTimer?.cancel();
       _introTimer = Timer(_introWaitMax, _lockLate);
-    }
-    if (_gatePending || (_arrivalFinished && widget.warning != null)) {
-      _scheduleGate();
     }
   }
 
@@ -547,35 +477,7 @@ class _HomeContentState extends State<HomeContent>
       if (_intro && !_arrival.isCompleted) return;
       setState(() => _arrivalFinished = true);
       if (widget.firstRun) widget.onArrivalComplete?.call();
-      _scheduleGate();
     });
-  }
-
-  /// Raises the network warning after this frame: never while building.
-  void _scheduleGate() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _offerGate());
-
-  /// Raises the network warning once for each time the phone is found
-  /// online, and only over home itself.
-  void _offerGate() {
-    if (!mounted ||
-        !_shown ||
-        !_arrivalFinished ||
-        !widget.autoShowWarning ||
-        _gateOffered ||
-        widget.warning == null ||
-        widget.admittedWithRisk) {
-      return;
-    }
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) {
-      _gatePending = true;
-      return;
-    }
-    _gateOffered = true;
-    _gatePending = false;
-    // Nobody asked for this sheet: it has to be noticed.
-    Haptics.warning();
-    widget.warning?.call();
   }
 
   @override
@@ -591,6 +493,7 @@ class _HomeContentState extends State<HomeContent>
     _lockFade.dispose();
     _keyArrive.dispose();
     _present.dispose();
+    _keyExit.dispose();
     _insert.dispose();
     _unlock.dispose();
     _homeScroll.dispose();
@@ -612,6 +515,7 @@ class _HomeContentState extends State<HomeContent>
         return;
       }
       _scene = padlock.scene;
+      _keyDisintegration = padlock.keyDisintegration;
       _sceneMade = true;
       setState(() => _look = padlock.look);
       _bindParts(padlock.model);
@@ -704,105 +608,7 @@ class _HomeContentState extends State<HomeContent>
         });
   }
 
-  // ---- Camera and pose -------------------------------------------------------
-
-  /// The camera for this frame: framed so the lock fills the home slot, then
-  /// orbited by the current tilt.
-  PerspectiveCamera _cameraAt(Duration elapsed) {
-    final previous = _lastFrame;
-    _lastFrame = elapsed;
-    if (_shown && !_reduceMotion) {
-      _tilt.tick(
-        previous == null ? 0 : (elapsed - previous).inMicroseconds / 1e6,
-      );
-    }
-    if (_reduceMotion) return _camera();
-    if (!_intro) return _camera(yaw: _tilt.yaw, pitch: _tilt.pitch);
-    // The first home: the lock turns in, swells, hangs and drops.
-    final t = _arrivalTime;
-    return _camera(
-      yaw: _tilt.yaw + HomeIntroMotion.yawAt(t),
-      pitch: _tilt.pitch,
-      zoom: HomeIntroMotion.scaleAt(t),
-    );
-  }
-
-  /// flutter_scene looks along +Z; the model's front faces the -Z side.
-  /// [zoom] draws the lock larger (over 1) or smaller, about its middle, by
-  /// bringing the camera closer or taking it away.
-  PerspectiveCamera _camera({
-    double yaw = 0,
-    double pitch = 0,
-    double zoom = 1,
-  }) {
-    final framing = _framing;
-    final target = vm.Vector3(framing.lookAtX, framing.lookAtY, 0);
-    final d = framing.distance / zoom;
-    return PerspectiveCamera(
-      fovRadiansY: _fovY,
-      target: target,
-      position:
-          target +
-          vm.Vector3(
-            d * math.sin(yaw) * math.cos(pitch),
-            d * math.sin(pitch),
-            -d * math.cos(yaw) * math.cos(pitch),
-          ),
-    );
-  }
-
-  /// Finds the moving parts by their Blender object names, remembers where
-  /// they rest, and gives each part its finish from the look file.
-  void _bindParts(Node model) {
-    _look?.applyToModel(model);
-    final key = model.getChildByName('KEY');
-    final shackle = model.getChildByName('SHACKLE');
-    if (key == null || shackle == null) {
-      throw StateError('padlock.glb needs nodes named KEY and SHACKLE.');
-    }
-    _key = key;
-    _shackle = shackle;
-    // flutter_scene mirrors glTF's Z (front) into its own -Z on import.
-    _keyRestPosition =
-        key.position - vm.Vector3(0, UnlockMotion.keyStartDrop, _keyAlignDepth);
-    _keyRestRotation = key.rotation;
-    _shackleRestPosition = shackle.position;
-    _applyPose();
-  }
-
-  void _applyPose() {
-    final key = _key;
-    final shackle = _shackle;
-    if (key == null || shackle == null) return;
-    final pose = UnlockMotion.pose(
-      insert: _insert.value,
-      unlock: _unlock.value,
-    );
-    // While hidden the key waits off the bottom of the screen.
-    final framing = _framing;
-    final hiddenDrop = _viewport.isEmpty
-        ? _keyHiddenDrop
-        : math.max(
-            _keyHiddenDrop,
-            (_viewport.height +
-                    32 -
-                    framing.screenY(UnlockMotion.keyRestTop, _viewport)) /
-                framing.scale,
-          );
-    final hidden = (1 - _present.value) * hiddenDrop;
-    key.position = _keyRestPosition + vm.Vector3(0, pose.keyLift - hidden, 0);
-    key.rotation =
-        _keyRestRotation *
-        vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), pose.keyTurn);
-    shackle.position =
-        _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
-  }
-
-  /// Scroll offsets change the paint transform without changing layout size.
-  /// Read that transform when the scene paints so its camera and the slot use
-  /// the same frame, including a restored scroll offset or a moving header.
-  Rect? _renderedSlot() =>
-      renderedLockSlot(slotKey: _lockSlot, viewportKey: _viewportKey);
+  (Size, TextScaler, _Stage, EdgeInsets)? _slotLayout;
 
   void _measureSlot() {
     if (!mounted) return;
@@ -831,6 +637,12 @@ class _HomeContentState extends State<HomeContent>
       return;
     }
     // Fit the key to the current scrolled slot before its first moving frame.
+    if (_relocking) {
+      _relocking = false;
+      _scanEpoch++;
+      _insert.stop();
+    }
+    UnlockMotion.restoreKey(insert: _insert, keyExit: _keyExit);
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -863,6 +675,7 @@ class _HomeContentState extends State<HomeContent>
   // ---- Stage 1: drag the key in ---------------------------------------------
 
   void _onDragStart(DragStartDetails details) {
+    if (_relocking) _presentKey();
     if (_stage != _Stage.locked) return;
     _insert.stop();
     _dragStartValue = _insert.value.clamp(0.0, 1.0);
@@ -928,7 +741,9 @@ class _HomeContentState extends State<HomeContent>
       _openScanner();
       return;
     }
-    _unlock.forward(from: 0).then((_) {
+    _soundFired = false;
+    _shackleHapticFired = false;
+    _unlock.forward().then((_) {
       if (!mounted || !_shown || _stage != _Stage.unlocking) return;
       setState(() => _stage = _Stage.unlocked);
       _scanTimer = Timer(UnlockMotion.scanDelay, _openScanner);
@@ -937,7 +752,9 @@ class _HomeContentState extends State<HomeContent>
 
   void _onUnlockTick() {
     final t = _unlock.value;
-    if (!_soundFired && t >= UnlockMotion.soundCuePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_soundFired &&
+        t >= UnlockMotion.soundCuePoint) {
       _soundFired = true;
       if (_shown && _soundAvailable) {
         unawaited(
@@ -947,7 +764,9 @@ class _HomeContentState extends State<HomeContent>
         );
       }
     }
-    if (!_shackleHapticFired && t >= UnlockMotion.shackleReleasePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_shackleHapticFired &&
+        t >= UnlockMotion.shackleReleasePoint) {
       _shackleHapticFired = true;
       // Full-power clunk + rumble + landing hit, on the shackle popping.
       unawaited(Haptics.unlock());
@@ -969,24 +788,53 @@ class _HomeContentState extends State<HomeContent>
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && _shown && epoch == _scanEpoch) {
         _scanOpening = false;
-        _resetToHome();
+        _returnToHome();
       }
     }
   }
 
   void _resetToHome() {
+    _relocking = false;
     _scanEpoch++;
     _scanTimer?.cancel();
-    _unlock.stop();
-    _insert.stop();
-    _present.stop();
-    _unlock.value = 0;
-    _insert.value = 0;
-    _present.value = 0;
+    UnlockMotion.retire(
+      unlock: _unlock,
+      insert: _insert,
+      present: _present,
+      keyExit: _keyExit,
+    );
     _soundFired = false;
     _shackleHapticFired = false;
     _stopEffects();
     setState(() => _stage = _Stage.home);
+  }
+
+  void _returnToHome() {
+    if (!_shown || _reduceMotion) {
+      _resetToHome();
+      return;
+    }
+    final epoch = ++_scanEpoch;
+    _scanTimer?.cancel();
+    _unlock.stop();
+    _insert.stop();
+    _present.stop();
+    _keyExit.stop();
+    _stopEffects();
+    _relocking = true;
+    setState(() => _stage = _Stage.home);
+    unawaited(
+      UnlockMotion.relock(
+        unlock: _unlock,
+        insert: _insert,
+        present: _present,
+        keyExit: _keyExit,
+        duration: _presentOut,
+        isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
+      ).then((_) {
+        if (mounted && epoch == _scanEpoch) _relocking = false;
+      }),
+    );
   }
 
   void _onAccessibilityUnlock() {
@@ -998,7 +846,7 @@ class _HomeContentState extends State<HomeContent>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measureSlot());
+
     // The lock is lit for the look file's light grey; in dark mode the page
     // follows the app instead.
     final background = c.isDark ? c.canvas : (_look?.background ?? c.canvas);
@@ -1018,6 +866,18 @@ class _HomeContentState extends State<HomeContent>
           body: LayoutBuilder(
             builder: (context, constraints) {
               _viewport = constraints.biggest;
+              final layout = (
+                _viewport,
+                MediaQuery.textScalerOf(context),
+                _stage,
+                MediaQuery.paddingOf(context),
+              );
+              if (_slotLayout != layout) {
+                _slotLayout = layout;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _measureSlot(),
+                );
+              }
               final locked = _stage == _Stage.locked;
               return Semantics(
                 container: locked,
@@ -1087,818 +947,4 @@ class _HomeContentState extends State<HomeContent>
       ),
     );
   }
-
-  /// How far down the field of characters reaches, as a share of the screen,
-  /// and how strong it is (a share of the ink): faint, a texture behind the
-  /// wallet, thinned out before the lock.
-  static const double _asciiShare = 0.36;
-  static const double _asciiStrength = 0.14;
-
-  /// The field of characters across the top of home, as on Welcome. It
-  /// arrives with the rest of home: on the first home, where the ring passes.
-  Widget _asciiTop() {
-    final c = context.colors;
-    return IgnorePointer(
-      child: TickerMode(
-        enabled: _shown,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: double.infinity,
-            height: MediaQuery.sizeOf(context).height * _asciiShare,
-            child: AsciiField(
-              color: c.ink.withValues(alpha: _asciiStrength),
-              // Quieter behind the clock and the status icons.
-              quietTop: MediaQuery.paddingOf(context).top + VaultSpace.md,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Where the lock is on screen: where the first home's ring starts.
-  Offset get _lockCentre =>
-      _slotRect?.center ?? Offset(_viewport.width / 2, _viewport.height * 0.4);
-
-  /// How far the ring must run to have passed every corner of the screen.
-  double get _waveReach {
-    final o = _lockCentre;
-    final far = math.max(
-      math.max(o.distance, (o - Offset(_viewport.width, 0)).distance),
-      math.max(
-        (o - Offset(0, _viewport.height)).distance,
-        (o - _viewport.bottomRight(Offset.zero)).distance,
-      ),
-    );
-    return far + HomeIntroMotion.waveEdge;
-  }
-
-  /// On the first home, home is shown only where the ring has passed: out
-  /// from the lock, with a soft edge. Nothing of it can be touched before
-  /// the lock lands.
-  Widget _revealed(Widget layout) {
-    if (!_intro) return layout;
-    return AnimatedBuilder(
-      animation: _arrival,
-      child: layout,
-      builder: (context, child) {
-        final wave = _ready ? HomeIntroMotion.waveAt(_arrivalTime) : null;
-        if (wave != null && wave >= 1) return child!;
-        final radius = (wave ?? 0) * _waveReach;
-        return IgnorePointer(
-          ignoring: wave == null,
-          child: ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (bounds) => radius < 1
-                ? const LinearGradient(
-                    colors: [Colors.transparent, Colors.transparent],
-                  ).createShader(bounds)
-                : RadialGradient(
-                    center: Alignment(
-                      (_lockCentre.dx / bounds.width) * 2 - 1,
-                      (_lockCentre.dy / bounds.height) * 2 - 1,
-                    ),
-                    radius: radius / bounds.shortestSide,
-                    colors: const [
-                      Colors.white,
-                      Colors.white,
-                      Colors.transparent,
-                    ],
-                    stops: [
-                      0,
-                      math.max(0, 1 - HomeIntroMotion.waveEdge / radius),
-                      1,
-                    ],
-                  ).createShader(bounds),
-            child: child,
-          ),
-        );
-      },
-    );
-  }
-
-  /// The ring itself: a soft band in the ink running out from the lock as
-  /// it lands, fading as it goes.
-  Widget _shockRing() {
-    final c = context.colors;
-    return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: _arrival,
-        builder: (context, _) {
-          final wave = _ready ? HomeIntroMotion.waveAt(_arrivalTime) : null;
-          if (wave == null || wave >= 1) return const SizedBox.shrink();
-          return CustomPaint(
-            painter: _ShockRing(
-              centre: _lockCentre,
-              radius: wave * _waveReach - HomeIntroMotion.waveEdge / 2,
-              color: c.ink.withValues(alpha: 0.12 * (1 - wave)),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  /// The wallet, an empty slot the 3D lock is framed into, Scan request and
-  /// the two shortcuts. Clears out of the way when the key rises.
-  Widget _homeLayout() {
-    final c = context.colors;
-    final t = context.type;
-    final blocked = widget.warning != null && !widget.admittedWithRisk;
-    final passphrase = widget.isHidden || widget.passphraseClose != null;
-
-    Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
-      animation: _present,
-      dy: leaveDy,
-      still: _reduceMotion,
-      child: !widget.animateEntrance
-          ? child
-          : _intro
-          ? EntranceFade(
-              animation: _entrance,
-              total: HomeIntroMotion.total,
-              delay: HomeIntroMotion.uiDelays[index],
-              length: HomeIntroMotion.uiLength,
-              offsetY: _introRise[index],
-              child: child,
-            )
-          : EntranceFade(
-              animation: _entrance,
-              total: _entranceTotal,
-              delay: HomeMotion.stagger * index,
-              child: child,
-            ),
-    );
-
-    return IgnorePointer(
-      ignoring: _stage != _Stage.home,
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => EdgeFade.whenScrollable(
-            child: SingleChildScrollView(
-              key: widget.scrollStorageKey,
-              controller: _homeScroll,
-              physics: const ClampingScrollPhysics(),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
-                    child: Column(
-                      children: [
-                        // Reserve the hidden-vault notice inside the header
-                        // gap. Closing it must not move the framed lock.
-                        NotificationListener<SizeChangedLayoutNotification>(
-                          onNotification: (_) {
-                            WidgetsBinding.instance.addPostFrameCallback(
-                              (_) => _measureSlot(),
-                            );
-                            return true;
-                          },
-                          child: SizeChangedLayoutNotifier(
-                            child: Column(
-                              children: [
-                                enter(
-                                  0,
-                                  _header(passphrase: passphrase),
-                                  leaveDy: -8,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // The lock is drawn by the 3D scene behind, framed to
-                        // exactly this box: its height sets the lock's size
-                        // (and the key's, which shares the camera).
-                        KeyedSubtree(
-                          key: const ValueKey('home-lock-artwork'),
-                          child: SizedBox(
-                            key: _lockSlot,
-                            width: 186,
-                            height: _lockSlotHeight,
-                            child: _loadError != null
-                                ? Center(
-                                    child: Text(
-                                      'The lock could not be drawn.',
-                                      textAlign: TextAlign.center,
-                                      style: t.footnote.copyWith(
-                                        color: c.inkSecondary,
-                                      ),
-                                    ),
-                                  )
-                                : _skeletonDue
-                                // In quickly, out quicker; gone before the
-                                // lock fades in.
-                                ? TweenAnimationBuilder<double>(
-                                    tween: Tween(
-                                      begin: 0,
-                                      end: _skeletonShown ? 1 : 0,
-                                    ),
-                                    duration: _skeletonShown
-                                        ? VaultMotion.base
-                                        : VaultMotion.quick,
-                                    curve: VaultMotion.easeOut,
-                                    builder: (context, shown, child) =>
-                                        Opacity(opacity: shown, child: child),
-                                    child: TickerMode(
-                                      enabled: _shown,
-                                      child: const LockSkeleton(),
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                        ...[
-                          const SizedBox(height: 36),
-                          enter(
-                            1,
-                            VaultToastAnchor(
-                              edge: VaultToastEdge.dock,
-                              child: _scanOrOnline(blocked: blocked),
-                            ),
-                            leaveDy: 16,
-                          ),
-                        ],
-                        const Spacer(),
-                        const SizedBox(height: 24),
-                        enter(2, _tiles()),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _tiles() {
-    final width =
-        MediaQuery.sizeOf(context).width -
-        MediaQuery.paddingOf(context).horizontal -
-        48;
-    final stack =
-        width < 312 || MediaQuery.textScalerOf(context).scale(17) > 20.4;
-    final cardWidth = stack ? width : (width - 11) / 2;
-    final connect = _ActionCard(
-      icon: VaultIcons.qrCode,
-      label: 'Connect Vizor Wallet',
-      identifier: VaultSemanticIds.homeConnectWallet,
-      width: cardWidth,
-      onPressed: widget.onConnect,
-    );
-    final address = _ActionCard(
-      icon: VaultIcons.download,
-      label: 'My address',
-      identifier: VaultSemanticIds.homeShowMyAddress,
-      width: cardWidth,
-      onPressed: widget.onAddress,
-    );
-    return stack
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [connect, const SizedBox(height: 11), address],
-          )
-        : Row(
-            children: [
-              Expanded(child: connect),
-              const SizedBox(width: 11),
-              Expanded(child: address),
-            ],
-          );
-  }
-
-  /// The wallet's picture and name, with settings beside them. The
-  /// passphrase wallet stands in for the wallet while it's open, with a way
-  /// to close it.
-  Widget _header({required bool passphrase}) {
-    final c = context.colors;
-    final t = context.type;
-    final name = widget.name;
-    // Level with the picture: the two round things on the top line.
-    const gearTop = -4.0;
-
-    final header = SizedBox(
-      width: double.infinity,
-      child: Stack(
-        alignment: Alignment.topCenter,
-        clipBehavior: Clip.none,
-        children: [
-          Padding(
-            // Room for the settings button on both sides, so the name stays
-            // centred and never runs under it.
-            padding: const EdgeInsets.symmetric(
-              horizontal: _GearButton.size + 12,
-            ),
-            child: Column(
-              children: [
-                SizedBox.square(
-                  dimension: _avatarSize,
-                  child: Swap(child: widget.avatar),
-                ),
-                const SizedBox(height: _nameGap),
-                Swap(
-                  child: Semantics(
-                    key: ValueKey(name),
-                    identifier: VaultSemanticIds.homeWalletName,
-                    header: true,
-                    child: Text(
-                      name,
-                      textAlign: TextAlign.center,
-                      style: t.headline.copyWith(color: c.ink),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: gearTop,
-            right: -4,
-            child: _GearButton(onPressed: widget.onSettings),
-          ),
-        ],
-      ),
-    );
-
-    // Below the settings button, so it can use the full width.
-    return VaultToastAnchor(
-      child: Column(
-        children: [
-          header,
-          Visibility(
-            visible: passphrase,
-            maintainState: true,
-            maintainAnimation: true,
-            maintainSize: true,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Closes when Vizor Vault locks.',
-                    style: t.callout.copyWith(color: c.inkSecondary),
-                  ),
-                  Pressable(
-                    semanticLabel: 'Close hidden vault now',
-                    scale: 0.94,
-                    onPressed: widget.passphraseClose == null
-                        ? null
-                        : () {
-                            Haptics.tap();
-                            widget.passphraseClose!.call();
-                          },
-                    builder: (context, pressed) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 8,
-                      ),
-                      child: Text(
-                        'Close now',
-                        style: t.callout.copyWith(
-                          color: pressed ? c.inkSecondary : c.ink,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static const double _avatarSize = 40;
-  static const double _nameGap = 12;
-
-  /// The warning occupies Scan's slot only until it is explicitly ignored.
-  Widget _scanOrOnline({required bool blocked}) {
-    void openGate() => widget.warning?.call();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // The button's height either way, so nothing under it moves.
-        SizedBox(
-          height: _actionHeight,
-          child: Swap(
-            child: widget.scanBusy
-                ? Center(
-                    key: const ValueKey('home-scan-busy'),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox.square(
-                          dimension: 16,
-                          child: VaultMotion.reduced(context)
-                              ? const VaultIcon(VaultGlyph.hourglass, size: 16)
-                              : const CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(ShellCopy.loading),
-                      ],
-                    ),
-                  )
-                : blocked
-                ? Center(
-                    key: const ValueKey('online'),
-                    child: widget.firstRun && !_arrivalFinished
-                        ? const SizedBox.shrink()
-                        : _NetworkStrip(onPressed: openGate),
-                  )
-                : SizedBox(
-                    key: const ValueKey('scan'),
-                    width: 243,
-                    child: VaultButton(
-                      label: 'Scan request',
-                      identifier: VaultSemanticIds.actionScanRequest,
-                      onPressed: widget.onScan == null ? null : _presentKey,
-                    ),
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// A main button's height.
-  static const double _actionHeight = 54;
-
-  /// The lane behind the resting key, the way it slides: shown and gone
-  /// with the hint.
-  Widget _keyLane() => AnimatedBuilder(
-    animation: Listenable.merge([_insert, _keyArrive, _present]),
-    child: const KeyLane(),
-    builder: (context, child) {
-      final framing = _framing;
-      final top =
-          framing.screenY(UnlockMotion.keyRestTop, _viewport) - _laneOver;
-      final bottom =
-          framing.screenY(UnlockMotion.keyRestBottom, _viewport) + _laneUnder;
-      final centre = _slotRect?.center.dx ?? _viewport.width / 2;
-      final opacity = _stage == _Stage.locked
-          ? _keyArrive.value * UnlockMotion.hintOpacity(_insert.value)
-          : 0.0;
-      return Positioned(
-        left: centre - KeyLane.width / 2,
-        top: top,
-        width: KeyLane.width,
-        height: bottom - top,
-        child: IgnorePointer(
-          child: TickerMode(
-            enabled: _shown && opacity > 0,
-            child: Opacity(opacity: opacity, child: child),
-          ),
-        ),
-      );
-    },
-  );
-
-  /// How far the lane reaches past the key's tip, and past its bow.
-  static const double _laneOver = 28;
-  static const double _laneUnder = 20;
-
-  Widget _hint() => AnimatedBuilder(
-    animation: Listenable.merge([_insert, _keyArrive, _present]),
-    child: Text(
-      HomeContent._hintVisualText,
-      semanticsLabel: HomeContent.hintText,
-      textAlign: TextAlign.center,
-      style: context.type.body.copyWith(
-        fontWeight: FontWeight.w600,
-        color: context.colors.inkSecondary,
-      ),
-    ),
-    builder: (context, child) {
-      final keyBottom = _framing.screenY(UnlockMotion.keyRestBottom, _viewport);
-      final opacity = _stage == _Stage.locked
-          ? _keyArrive.value * UnlockMotion.hintOpacity(_insert.value)
-          : 0.0;
-      return Positioned(
-        left: 0,
-        right: 0,
-        top: keyBottom + _hintGap,
-        child: IgnorePointer(
-          child: Opacity(opacity: opacity, child: child),
-        ),
-      );
-    },
-  );
-
-  Widget _backButton() {
-    final visible = _stage == _Stage.locked;
-    return SafeArea(
-      child: Padding(
-        // Keep the prototype's 40 pt circle at x12 / safeTop+4 while the
-        // surrounding 48 pt hit region extends four points on each side.
-        padding: const EdgeInsets.only(left: 8),
-        child: AnimatedOpacity(
-          // Gone the moment the unlock starts; there's nothing to go back to.
-          opacity: visible ? 1 : 0,
-          duration: VaultMotion.quick,
-          curve: VaultMotion.easeOut,
-          child: FadeTransition(
-            opacity: _keyArrive,
-            child: IgnorePointer(
-              ignoring: !visible,
-              child: BackChevron(onPressed: _dismissKey),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A shortcut card: symbol top-right, label bottom-left.
-class _ActionCard extends StatelessWidget {
-  const _ActionCard({
-    required this.icon,
-    required this.label,
-    this.identifier,
-    required this.width,
-    this.onPressed,
-  });
-
-  final IconData icon;
-  final double width;
-  final String label;
-  final String? identifier;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final t = context.type;
-    final text = TextPainter(
-      text: TextSpan(
-        text: label.replaceAll('Vizor Wallet', 'Vizor\u00A0Wallet'),
-        style: t.body.copyWith(fontWeight: FontWeight.w500),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: math.max(1, width - 32));
-    final height = math.max(134.0, 14 + 24 + 12 + text.height + 17);
-    text.dispose();
-    return Pressable(
-      identifier: identifier,
-      semanticLabel: label,
-      onPressed: onPressed,
-      builder: (context, pressed) => AnimatedContainer(
-        duration: VaultMotion.press,
-        curve: VaultMotion.easeOut,
-        height: height,
-        decoration: ShapeDecoration(
-          color: onPressed == null
-              ? c.surfaceSunken
-              : c.isDark
-              ? (pressed ? c.surfacePressed : c.surface)
-              : (pressed ? c.canvas : c.surface),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          shadows: c.isDark ? null : _surfaceShadow,
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 14,
-              right: 14,
-              child: Icon(
-                icon,
-                size: 24,
-                color: onPressed == null ? c.inkSecondary : c.ink,
-              ),
-            ),
-            Positioned(
-              left: 16,
-              // Held inside the card, so a longer label wraps to a second
-              // line and never runs off its edge.
-              right: 16,
-              bottom: 17,
-              child: BalancedText(
-                label,
-                style: t.body.copyWith(
-                  color: onPressed == null ? c.inkSecondary : c.ink,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static const _surfaceShadow = VaultShadows.surface;
-}
-
-/// The round settings button in the header, in the shortcut cards' finish.
-class _GearButton extends StatelessWidget {
-  const _GearButton({required this.onPressed});
-
-  final VoidCallback? onPressed;
-
-  static const double size = 40;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Pressable(
-      identifier: VaultSemanticIds.settingsEntry,
-      semanticLabel: 'Settings',
-      scale: 0.92,
-      onPressed: onPressed,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: AnimatedContainer(
-            duration: VaultMotion.press,
-            curve: VaultMotion.easeOut,
-            width: size,
-            height: size,
-            decoration: ShapeDecoration(
-              color: c.isDark
-                  ? (pressed ? c.surfacePressed : c.surface)
-                  : (pressed ? c.canvas : c.surface),
-              shape: const CircleBorder(),
-              shadows: c.isDark ? null : _ActionCard._surfaceShadow,
-            ),
-            child: Icon(
-              VaultIcons.settings,
-              size: 22,
-              color: onPressed == null ? c.inkSecondary : c.ink,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WarnDot extends StatelessWidget {
-  const _WarnDot({required this.color});
-
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-  }
-}
-
-/// The unacknowledged online warning. Opens the network sheet.
-class _NetworkStrip extends StatelessWidget {
-  const _NetworkStrip({required this.onPressed});
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Pressable(
-      identifier: VaultSemanticIds.homeConnectionWarning,
-      semanticLabel:
-          'This phone is online. Turn on Airplane mode before you sign.',
-      scale: 0.97,
-      onPressed: onPressed,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: ShapeDecoration(
-          color: c.warnSoft,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _WarnDot(color: c.warn),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    // Short, so the strip stays one line: the sheet it
-                    // opens says the rest.
-                    TextSpan(
-                      text: 'Online',
-                      style: TextStyle(
-                        color: c.ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    TextSpan(text: '\u00A0· Turn on Airplane mode'),
-                  ],
-                ),
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(color: c.inkSecondary),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Fades and nudges a home element out of the way as [animation] runs
-/// 0 → 1 (the key arriving), and back as it reverses.
-class _LeaveWith extends StatelessWidget {
-  const _LeaveWith({
-    required this.animation,
-    required this.dy,
-    required this.still,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final double dy;
-  final bool still;
-  final Widget child;
-
-  static const Curve _curve = Interval(0, 0.55, curve: VaultMotion.easeOut);
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      child: child,
-      builder: (context, child) {
-        final t = _curve.transform(animation.value);
-        return Opacity(
-          opacity: 1 - t,
-          child: Transform.translate(
-            offset: Offset(0, still ? 0 : dy * t),
-            child: child,
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// A soft ring of [color] at [radius] around [centre]: the first home's
-/// wave, as it runs out from the lock.
-class _ShockRing extends CustomPainter {
-  const _ShockRing({
-    required this.centre,
-    required this.radius,
-    required this.color,
-  });
-
-  final Offset centre;
-  final double radius;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (radius <= 0) return;
-    canvas.drawCircle(
-      centre,
-      radius,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = HomeIntroMotion.ringWidth
-        ..color = color
-        ..maskFilter = const MaskFilter.blur(
-          BlurStyle.normal,
-          HomeIntroMotion.ringSoftness,
-        ),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ShockRing old) =>
-      old.centre != centre || old.radius != radius || old.color != color;
-}
-
-/// Fades its child in once, when first built.
-class PassphraseWalletAvatar extends StatelessWidget {
-  const PassphraseWalletAvatar({super.key});
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 40,
-    height: 40,
-    decoration: BoxDecoration(
-      color: context.colors.darkCard,
-      shape: BoxShape.circle,
-    ),
-    child: Icon(
-      VaultIcons.password,
-      size: 22,
-      color: context.colors.onDarkCard,
-    ),
-  );
 }

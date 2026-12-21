@@ -1,10 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import '../theme/design_tokens.dart';
 
 /// A committed-value toggle: a temporary input fence keeps its idle paint.
 class VaultSettingsToggle extends StatefulWidget {
@@ -24,33 +23,16 @@ class VaultSettingsToggle extends StatefulWidget {
 }
 
 class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
-  Timer? _progressDelay;
-  bool _showProgress = false, _showFocus = false;
+  bool _showFocus = false;
   double? _drag;
 
-  bool get _enabled => widget.available && widget.onChanged != null;
-
-  @override
-  void initState() {
-    super.initState();
-    _updateProgress();
-  }
-
-  void _updateProgress() {
-    _progressDelay?.cancel();
-    _showProgress = false;
-    if (widget.changing) {
-      _progressDelay = Timer(const Duration(milliseconds: 300), () {
-        if (mounted) setState(() => _showProgress = true);
-      });
-    }
-  }
+  bool get _enabled =>
+      !widget.changing && widget.available && widget.onChanged != null;
 
   @override
   void didUpdateWidget(VaultSettingsToggle oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_enabled || oldWidget.value != widget.value) _drag = null;
-    if (oldWidget.changing != widget.changing) _updateProgress();
   }
 
   void _request(bool value) {
@@ -123,20 +105,19 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
                   // This wrapper owns gestures, including directional drag.
                   ExcludeFocus(
                     child: IgnorePointer(
-                      child: Switch.adaptive(
-                        value: widget.value,
-                        activeTrackColor: context.colors.ok,
-                        onChanged: widget.available ? (_) {} : null,
+                      child: AnimatedOpacity(
+                        opacity: widget.changing ? .55 : 1,
+                        duration: VaultMotion.reduced(context)
+                            ? Duration.zero
+                            : VaultMotion.feedback,
+                        child: Switch.adaptive(
+                          value: widget.value,
+                          activeTrackColor: context.colors.ok,
+                          onChanged: widget.available ? (_) {} : null,
+                        ),
                       ),
                     ),
                   ),
-                  if (_showProgress)
-                    const IgnorePointer(
-                      child: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -145,10 +126,4 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
       ),
     ),
   );
-
-  @override
-  void dispose() {
-    _progressDelay?.cancel();
-    super.dispose();
-  }
 }

@@ -32,11 +32,27 @@ final class SharedResponseFrameSource implements QrFrameSource {
   final List<QrFrame> _issued = [];
   bool _closed = false;
   Completer<void>? _loading;
+  bool _covered = false;
+  int _coverGeneration = 0;
+  int _loadGeneration = 0;
+
+  // The covered screen removes the player. Its replacement can mount before
+  // the original native read drains, but must never overlap that read.
+  void cover() {
+    _covered = true;
+    _coverGeneration++;
+    _eraseFrames();
+  }
+
+  void resume() => _covered = false;
 
   bool get canAdvanceDensity =>
-      !_closed && _density < response.coarserFrameCounts.length;
+      !_covered &&
+      !_closed &&
+      _density < 1 &&
+      _density < response.coarserFrameCounts.length;
 
-  /// Keeps the display and its lifetime, but retires this player's matrices.
+  /// Keeps the display owner, but retires this player's matrices.
   SharedResponseFrameSource? advanceDensity() {
     if (!canAdvanceDensity) return null;
     close();
@@ -54,25 +70,40 @@ final class SharedResponseFrameSource implements QrFrameSource {
       ? response.frameCount
       : response.coarserFrameCounts[_density - 1];
 
+  /// Only the first cycle has them.
+  @override
+  int get repairFrameCount => _density == 0 ? response.repairFrameCount : 0;
+
   @override
   bool get isClosed => _closed;
 
   @override
-  Future<QrFrame> load(int index) async {
+  Future<QrFrame> load(int position) async {
     if (_closed) throw const NativeFailure('response_closed');
-    if (index < 0 || index >= frameCount) {
+    if (_covered) throw const NativeFailure('inactive');
+    if (position < 0 || position >= frameCount + repairFrameCount) {
       throw const NativeFailure('invalid_qr_frame_index');
+    }
+    final generation = _coverGeneration;
+    if (_loading case final pending? when _loadGeneration != generation) {
+      await pending.future;
+      if (_closed) throw const NativeFailure('response_closed');
+      if (generation != _coverGeneration) throw const NativeFailure('inactive');
     }
     _issued.removeWhere((frame) => frame.isClosed);
     if (_issued.length >= 2) {
       throw const NativeFailure('response_frame_busy');
     }
     if (_loading != null) throw const NativeFailure('response_frame_busy');
+    _loadGeneration = generation;
     final load = _loading = Completer<void>();
-    final slot = _frameOffset + index;
+    final slot = position < frameCount
+        ? _frameOffset + position
+        : response.repairSlot + position - frameCount;
     try {
       if (_previousLoad case final previous?) await previous;
       if (_closed) throw const NativeFailure('response_closed');
+      if (generation != _coverGeneration) throw const NativeFailure('inactive');
       final result = await service.responseFrame(response.id, response, slot);
       if (_closed) {
         result.close();
@@ -85,11 +116,15 @@ final class SharedResponseFrameSource implements QrFrameSource {
         result.close();
         throw const NativeFailure('invalid_shared_spend_frame');
       }
+      if (generation != _coverGeneration) {
+        result.close();
+        throw const NativeFailure('inactive');
+      }
       _issued.removeWhere((frame) => frame.isClosed);
       _issued.add(result.frame);
       return result.frame;
-    } on NativeFailure {
-      close();
+    } on NativeFailure catch (failure) {
+      if (failure.code != 'inactive') close();
       rethrow;
     } catch (_) {
       close();
@@ -104,6 +139,10 @@ final class SharedResponseFrameSource implements QrFrameSource {
   /// controller. A frame returned after this point is erased without exposure.
   void close() {
     _closed = true;
+    _eraseFrames();
+  }
+
+  void _eraseFrames() {
     for (final frame in _issued) {
       frame.close();
     }

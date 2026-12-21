@@ -191,6 +191,21 @@ class NativeCompilerTests(unittest.TestCase):
                 self.assertIn("--release", actual["args"])
                 self.assertNotIn("--features", actual["args"])
 
+                home = base / "cargo home"
+                home.mkdir()
+                (home / "config.toml").write_text('[build]\nrustc-wrapper = "/tools/sccache"\n')
+                env.update(CARGO_HOME=str(home), CARGO_TARGET_DIR=str(base / "external target"))
+                env.pop("RUSTC_WRAPPER")
+                env.pop("CARGO_BUILD_RUSTC_WRAPPER", None)
+                for supplied_wrapper, expected in [({}, "/tools/sccache"),
+                                                    ({"CARGO_BUILD_RUSTC_WRAPPER": "/override"}, "/override"),
+                                                    ({"RUSTC_WRAPPER": ""}, "")]:
+                    subprocess.run(["bash", str(scripts / "build-mobile-native.sh"), lane, "clippy"],
+                                   cwd=project, env={**env, **supplied_wrapper}, check=True)
+                    actual = json.loads(capture.read_text())
+                    self.assertEqual(actual["env"]["VAULT_NATIVE_INHERITED_RUSTC_WRAPPER"], expected)
+                    self.assertIn(env["CARGO_TARGET_DIR"], actual["args"])
+
 
 if __name__ == "__main__":
     unittest.main()

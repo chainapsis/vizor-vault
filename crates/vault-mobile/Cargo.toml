@@ -9,6 +9,10 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+# Explicitly restricted to testable iOS Simulator builds; never a device runtime.
+native-test-isolation = []
+
 [dependencies]
 # OS randomness for one-use handles, tokens and receive-address diversifier indices. rust-random; MIT OR Apache-2.0.
 getrandom = "0.4"
@@ -28,20 +32,21 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Clears owned secret and private buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = "1.9.1"
+# Domain-separated display projection of the selected public account commitment.
+# Already pinned in this workspace. RustCrypto; MIT OR Apache-2.0.
+sha2 = "=0.10.9"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # JNI bindings for the Android native bridge entry points. jni-rs; MIT OR Apache-2.0.
 jni = { version = "0.21", default-features = false }
-# openat, renameat2 and unlinkat for the fixed-name Android vault files. rust-lang; MIT OR Apache-2.0.
+
+[target.'cfg(unix)'.dependencies]
+# openat, renameat, unlinkat and file sync for fixed-name native storage files. rust-lang; MIT OR Apache-2.0.
 libc = "=0.2.189"
 
 [dev-dependencies]
 # Parses and updates synthetic PCZT fixtures in tests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.1.0-rc9.1", default-features = false, features = ["signer"] }
-# File descriptor and FIFO setup for the vault file removal tests. rust-lang; MIT OR Apache-2.0.
-libc = "=0.2.189"
-# SHA-256 of fixture bytes in tests. RustCrypto; MIT OR Apache-2.0.
-sha2 = "=0.10.9"
+pczt = { workspace = true, features = ["signer"] }
 # Synthetic seed and PCZT fixture builders; also enables vault-store test-authorization for test builds only. This workspace.
 vault-test-host = { path = "../vault-test-host" }
 
