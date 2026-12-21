@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailsLink;
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
@@ -111,7 +113,7 @@ void main() {
         final support = find.byType(VaultSupportDetails);
         final link = find.descendant(
           of: support,
-          matching: find.byType(TextButton),
+          matching: find.byType(DetailsLink),
         );
         expect(
           tester.getTopLeft(find.text('Public action')).dy -

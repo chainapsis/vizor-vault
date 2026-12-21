@@ -95,11 +95,7 @@ void main() {
           find.ancestor(of: row, matching: find.byType(VaultSupportActions)),
           findsOneWidget,
         );
-        final button = find.descendant(
-          of: row,
-          matching: find.byType(TextButton),
-        );
-        final data = t.getSemantics(button).getSemanticsData();
+        final data = t.getSemantics(row).getSemanticsData();
         expect(data.label, 'Details for support');
         expect(data.flagsCollection.isButton, isTrue);
         expect(data.hasAction(SemanticsAction.tap), isTrue);

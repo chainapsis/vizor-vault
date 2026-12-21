@@ -10,6 +10,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailsLink;
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
@@ -64,7 +66,7 @@ void main() {
       await tester.pumpAndSettle();
       final link = find.descendant(
         of: find.byType(VaultSupportDetails),
-        matching: find.byType(TextButton),
+        matching: find.byType(DetailsLink),
       );
       final action = find.byKey(const ValueKey('support-first-action'));
       expect(tester.getTopLeft(action).dy - tester.getBottomLeft(link).dy, 16);

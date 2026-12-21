@@ -66,16 +66,13 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
   @override
   Widget build(BuildContext context) {
     final inline = VaultSheetScope.contains(context);
-    final link = Semantics(
+    final link = DetailsLink(
+      label: ScreenCopy.detailsForSupport,
+      identifier: VaultSemanticIds.reviewSupportDetails,
+      onPressed: inline
+          ? () => setState(() => _expanded = !_expanded)
+          : () => _open(context),
       expanded: inline ? _expanded : null,
-      child: DetailsLink(
-        label: ScreenCopy.detailsForSupport,
-        identifier: VaultSemanticIds.reviewSupportDetails,
-        onPressed: inline
-            ? () => setState(() => _expanded = !_expanded)
-            : () => _open(context),
-        expanded: inline ? _expanded : null,
-      ),
     );
     if (!inline) return link;
     return Column(

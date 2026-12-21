@@ -1068,7 +1068,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final compression = (missing / capacity).clamp(0.0, 1.0);
     final clearOfNavigation =
         (width + 48 - VaultLogoMetal.promptSize) / 2 >= 68;
-    final overlap = frame.isSetup || !clearOfNavigation
+    // Keep the editing target below navigation when a large-text heading
+    // still needs to scroll after all available compression.
+    final needsBar =
+        _builtIn == true &&
+        missing > capacity + 52 + 20 &&
+        media.textScaler.scale(16) > 24;
+    final overlap = frame.isSetup || !clearOfNavigation || needsBar
         ? 0.0
         : (missing - capacity).clamp(0.0, 52.0);
     final logo = frame.isSetup

@@ -145,7 +145,7 @@ class RecoveryGuide extends StatelessWidget {
             ],
           ),
           if (controller.canOpenRetirement) ...[
-            const SizedBox(height: VaultSpace.lg),
+            const SizedBox(height: VaultSpace.md),
             const SectionLabel(ScreenCopy.danger),
             GroupCard(
               children: [
@@ -205,7 +205,10 @@ class _RecoveryStep extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.all(VaultSpace.md),
+          padding: const EdgeInsets.symmetric(
+            horizontal: VaultSpace.md,
+            vertical: VaultSpace.sm,
+          ),
           child: Row(
             children: [
               Container(

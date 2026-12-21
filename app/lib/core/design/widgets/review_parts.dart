@@ -449,6 +449,7 @@ class DetailsLink extends StatelessWidget {
       child: Pressable(
         identifier: identifier,
         semanticLabel: label,
+        expanded: expanded,
         onPressed: onPressed,
         builder: (context, pressed) => ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),

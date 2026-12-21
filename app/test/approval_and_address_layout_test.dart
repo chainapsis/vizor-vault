@@ -283,6 +283,8 @@ void main() {
                       ? keyboard + 16
                       : navigation == 48
                       ? navigation + 16
+                      : navigation == 34
+                      ? 34
                       : 16);
               final expectedBottom =
                   expectedViewportBottom - VaultSheetTokens.bottom;
