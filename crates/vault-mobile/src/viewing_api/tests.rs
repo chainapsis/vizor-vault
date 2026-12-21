@@ -324,7 +324,7 @@ fn install_public_selected_slot(payload: &[u8]) -> [u8; 16] {
 }
 
 #[test]
-fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
+fn passphrase_account_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     let _serial = crate::global_c_abi_test_guard();
     let payload = payload();
     let id = install_public_selected_slot(&payload);
@@ -389,11 +389,11 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
         .unwrap()
     };
     assert_eq!(&extra_display[10..], expected_hidden_name.as_bytes());
-    // While the extra-word vault is open, the standard log can be neither written nor read.
+    // While the passphrase-account vault is open, the standard log can be neither written nor read.
     assert!(wallet_selection::activity_is_current_foreground(&session, &id).is_err());
     assert!(wallet_selection::activity_append_foreground(&session, &id, &base, signed).is_err());
     assert!(wallet_selection::activity_read_foreground(&session, &id, &base, day).is_err());
-    // The extra-word log follows the same rules but lives only in the hidden context.
+    // The passphrase-account log follows the same rules but lives only in the hidden context.
     assert_eq!(
         wallet_selection::hidden_activity_read_foreground(&session, &binding, day)
             .unwrap()
@@ -427,14 +427,14 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
         wallet_selection::selected_display_identity(&session, &restored_generation).unwrap(),
         base_display
     );
-    // The standard log is unchanged by anything the extra-word vault did.
+    // The standard log is unchanged by anything the passphrase-account vault did.
     assert_eq!(
         wallet_selection::activity_read_foreground(&session, &id, &base, day)
             .unwrap()
             .as_slice(),
         &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]
     );
-    // Reopening the extra-word vault starts an empty log.
+    // Reopening the passphrase-account vault starts an empty log.
     open_hidden(&payload, b"public extra word", b"public extra word");
     // Work queued for the closed context must not reach the reopened one.
     assert!(

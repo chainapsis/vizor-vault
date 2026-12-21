@@ -748,7 +748,7 @@ impl ProtectedSlot {
             && (owner.flows.operation.busy()
                 || owner.settings.biometric_settings.busy()
                 || owner.settings.presentation_write.busy()
-                || owner.flows.extra_word.active()
+                || owner.flows.passphrase_account.active()
                 || owner.flows.addition.active()
                 || owner.flows.setup.addition_running())
         {

@@ -61,47 +61,49 @@ void main() {
     });
   });
 
-  testWidgets('extra-word suggestions stay suppressed with dismiss available', (
-    tester,
-  ) async {
-    final input = VaultPasswordController.extraWord(), focus = FocusNode();
-    addTearDown(input.dispose);
-    addTearDown(focus.dispose);
-    await _mount(
-      tester,
-      VaultSecretTextField(
-        label: 'Extra word',
-        controller: input,
-        focusNode: focus,
-        enabled: true,
-        showPasswordSuggestions: false,
-      ),
-    );
-    focus.requestFocus();
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-    await tester.pumpAndSettle();
-    expect(
-      calls.where((call) => call.method == 'prepareSecretInput'),
-      hasLength(1),
-    );
-    expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
-    expect(
-      tester
-          .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
-          .enabled,
-      isTrue,
-    );
-    expect(calls.any((call) => call.method == 'update'), isFalse);
-    tester.testTextInput.enterText('Public fixture');
-    await tester.pump();
-    await _dismiss(tester);
-    expect(focus.hasFocus, isFalse);
-    expect(
-      input.isEmpty,
-      isFalse,
-      reason: 'Dismiss does not submit or erase input',
-    );
-  });
+  testWidgets(
+    'passphrase-account suggestions stay suppressed with dismiss available',
+    (tester) async {
+      final input = VaultPasswordController.passphraseAccount(),
+          focus = FocusNode();
+      addTearDown(input.dispose);
+      addTearDown(focus.dispose);
+      await _mount(
+        tester,
+        VaultSecretTextField(
+          label: 'Extra word',
+          controller: input,
+          focusNode: focus,
+          enabled: true,
+          showPasswordSuggestions: false,
+        ),
+      );
+      focus.requestFocus();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'prepareSecretInput'),
+        hasLength(1),
+      );
+      expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+      expect(
+        tester
+            .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+            .enabled,
+        isTrue,
+      );
+      expect(calls.any((call) => call.method == 'update'), isFalse);
+      tester.testTextInput.enterText('Public fixture');
+      await tester.pump();
+      await _dismiss(tester);
+      expect(focus.hasFocus, isFalse);
+      expect(
+        input.isEmpty,
+        isFalse,
+        reason: 'Dismiss does not submit or erase input',
+      );
+    },
+  );
 
   testWidgets(
     'shown dismiss stays steady through an open keyboard resize and field switch',
@@ -182,7 +184,7 @@ void main() {
   ) async {
     final first = FocusNode(), imported = FocusNode();
     final password = VaultPasswordController(),
-        word = VaultPasswordController.extraWord();
+        word = VaultPasswordController.passphraseAccount();
     for (final value in [first, imported, password, word]) {
       addTearDown(value.dispose);
     }
@@ -308,7 +310,8 @@ void main() {
         if (call.method == 'prepareSecretInput') await ready.future;
         return null;
       });
-      final input = VaultPasswordController.extraWord(), focus = FocusNode();
+      final input = VaultPasswordController.passphraseAccount(),
+          focus = FocusNode();
       addTearDown(input.dispose);
       addTearDown(focus.dispose);
       var enabled = true;
@@ -375,8 +378,8 @@ void main() {
         }
         return null;
       });
-      final primary = VaultPasswordController.extraWord(),
-          confirmation = VaultPasswordController.extraWord();
+      final primary = VaultPasswordController.passphraseAccount(),
+          confirmation = VaultPasswordController.passphraseAccount();
       final first = FocusNode(), second = FocusNode();
       for (final value in [primary, confirmation, first, second]) {
         addTearDown(value.dispose);
@@ -449,7 +452,8 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.extraWord(), focus = FocusNode();
+    final input = VaultPasswordController.passphraseAccount(),
+        focus = FocusNode();
     addTearDown(input.dispose);
     addTearDown(focus.dispose);
     var action = TextInputAction.next;
@@ -509,7 +513,7 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.extraWord();
+    final input = VaultPasswordController.passphraseAccount();
     addTearDown(input.dispose);
     await _mount(
       tester,

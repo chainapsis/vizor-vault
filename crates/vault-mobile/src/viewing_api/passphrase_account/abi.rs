@@ -1,9 +1,9 @@
 use super::*;
 
-/// Starts one untimed extra-word input flow on a live `VAULT_WORK_CREDENTIAL`
+/// Starts one untimed passphrase-account input flow on a live `VAULT_WORK_CREDENTIAL`
 /// ticket. The 300-second attempt deadline starts only on an accepted submit.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_begin(
+pub extern "C" fn vault_passphrase_account_begin(
     ticket: u64,
     now_ms: u64,
     facts: u32,
@@ -23,54 +23,58 @@ pub extern "C" fn vault_extra_word_begin(
         if facts & VAULT_FACT_CLEANUP_FAULT != 0
             || owner.lifecycle.session_control.cleanup_faulted()
         {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_STORAGE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE);
         }
         match admission::decide_start(&owner, facts) {
             VAULT_ADMISSION_OK => {}
-            VAULT_ADMISSION_STORAGE => return refused_result(VAULT_EXTRA_WORD_OUTCOME_STORAGE),
-            VAULT_ADMISSION_INACTIVE => return refused_result(VAULT_EXTRA_WORD_OUTCOME_INACTIVE),
-            _ => return refused_result(VAULT_EXTRA_WORD_OUTCOME_BUSY),
+            VAULT_ADMISSION_STORAGE => {
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE);
+            }
+            VAULT_ADMISSION_INACTIVE => {
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE);
+            }
+            _ => return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY),
         }
         if facts & VAULT_FACT_UNCOVERED == 0 {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE);
         }
         if !owner
             .lifecycle
             .private_work
             .live_kind(ticket, VAULT_WORK_CREDENTIAL)
         {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE);
         }
-        if owner.blocks_extra_word() {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_BUSY);
+        if owner.blocks_passphrase_account() {
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY);
         }
         if owner.selection.base_ready.is_none() {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE);
         }
         let capability = match mint_capability() {
             Ok(value) => value,
-            Err(_) => return refused_result(VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE),
+            Err(_) => return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE),
         };
-        let flow = ExtraWordFlow::new(ticket, capability, now_ms);
-        let result = result_for(&flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
-        owner.flows.extra_word.flow = Some(flow);
+        let flow = PassphraseAccountFlow::new(ticket, capability, now_ms);
+        let result = result_for(&flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
+        owner.flows.passphrase_account.flow = Some(flow);
         result
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_snapshot(ticket: u64) -> VaultExtraWordSnapshot {
+pub extern "C" fn vault_passphrase_account_snapshot(ticket: u64) -> VaultPassphraseAccountSnapshot {
     catch_unwind(|| {
         let Ok(owner) = healthy_lock() else {
-            return VaultExtraWordSnapshot::default();
+            return VaultPassphraseAccountSnapshot::default();
         };
         owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_ref()
             .filter(|flow| flow.ticket == ticket && ticket != 0)
-            .map(ExtraWordFlow::snapshot)
+            .map(PassphraseAccountFlow::snapshot)
             .unwrap_or_default()
     })
     .unwrap_or_default()
@@ -83,7 +87,10 @@ pub extern "C" fn vault_extra_word_snapshot(ticket: u64) -> VaultExtraWordSnapsh
 /// # Safety
 /// `out` must be valid for writing 32 bytes for the duration of this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_extra_word_token(ticket: u64, out: *mut u8) -> VaultNativeStatus {
+pub unsafe extern "C" fn vault_passphrase_account_token(
+    ticket: u64,
+    out: *mut u8,
+) -> VaultNativeStatus {
     catch_unwind(AssertUnwindSafe(|| {
         if ticket == 0 || out.is_null() {
             return VaultNativeStatus::InvalidInput;
@@ -94,7 +101,7 @@ pub unsafe extern "C" fn vault_extra_word_token(ticket: u64, out: *mut u8) -> Va
         };
         let Some(flow) = owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_ref()
             .filter(|flow| flow.ticket == ticket)
@@ -117,7 +124,7 @@ pub unsafe extern "C" fn vault_extra_word_token(ticket: u64, out: *mut u8) -> Va
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
-/// Submits one extra-word pair against the exact one-use capability.
+/// Submits one passphrase-account pair against the exact one-use capability.
 ///
 /// # Safety
 /// `token` must remain valid for `token_len` bytes, and each nonempty input
@@ -125,7 +132,7 @@ pub unsafe extern "C" fn vault_extra_word_token(ticket: u64, out: *mut u8) -> Va
 /// during this call. A zero-length input may use a null pointer. Native clears
 /// its mutable source buffers on return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_extra_word_submit(
+pub unsafe extern "C" fn vault_passphrase_account_submit(
     ticket: u64,
     token: *const u8,
     token_len: usize,
@@ -159,21 +166,21 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             let admitted = owner.lifecycle.auto_lock.admitted();
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
             if flow.phase != Phase::Input || flow.cancel_reason.is_some() {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, now_ms);
             }
             if !live || flow.retired {
-                let result = result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                let result = result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, now_ms);
                 flow.wipe_capability();
-                owner.flows.extra_word.flow = None;
+                owner.flows.passphrase_account.flow = None;
                 return result;
             }
             if facts & VAULT_FACT_FOREGROUND == 0 || facts & VAULT_FACT_UNCOVERED == 0 || !admitted
@@ -188,10 +195,10 @@ pub unsafe extern "C" fn vault_extra_word_submit(
                 Some(result_for(flow, reason.outcome(), now_ms))
             } else {
                 let Some(stored) = flow.capability.as_ref() else {
-                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                    return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, now_ms);
                 };
                 if !constant_time_equal(stored.as_slice(), supplied_token) {
-                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                    return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, now_ms);
                 }
                 // One-use capability is spent and zeroized before reading any input.
                 flow.wipe_capability();
@@ -207,15 +214,15 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             };
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             if flow.phase != Phase::Input || flow.retired || flow.cancel_reason.is_some() {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, now_ms);
             }
             flow.now_ms = now_ms;
             flow.retry_feedback = feedback;
@@ -228,12 +235,12 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             flow.retry_at_ms = 0;
             flow.retry_delay_ms = RETRY_FIRST_MS;
             flow.phase = Phase::RetryCleanup;
-            flow.action = VAULT_EXTRA_WORD_ACTION_CANCEL;
+            flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_CANCEL;
             flow.bump();
-            result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms)
+            result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms)
         };
         if first_len > MAX_RAW_PASSPHRASE_BYTES || confirmation_len > MAX_RAW_PASSPHRASE_BYTES {
-            return enter_retry(VAULT_EXTRA_WORD_FEEDBACK_LIMIT);
+            return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_LIMIT);
         }
         let first = if first_len == 0 {
             Zeroizing::new(Vec::new())
@@ -252,15 +259,15 @@ pub unsafe extern "C" fn vault_extra_word_submit(
         let passphrase = match passphrase_context::parse_passphrase_pair(first, confirmation) {
             Ok(value) => value,
             Err(VaultNativeStatus::PassphraseMismatch) => {
-                return enter_retry(VAULT_EXTRA_WORD_FEEDBACK_MISMATCH);
+                return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_MISMATCH);
             }
             Err(VaultNativeStatus::InvalidInput) => {
-                return enter_retry(VAULT_EXTRA_WORD_FEEDBACK_INVALID);
+                return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID);
             }
             Err(VaultNativeStatus::ResourceLimit) => {
-                return enter_retry(VAULT_EXTRA_WORD_FEEDBACK_LIMIT);
+                return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_LIMIT);
             }
-            Err(_) => return enter_retry(VAULT_EXTRA_WORD_FEEDBACK_INVALID),
+            Err(_) => return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID),
         };
         let Some(deadline) = now_ms.checked_add(ATTEMPT_TIMEOUT_MS) else {
             return invalid_result();
@@ -269,23 +276,25 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             Ok(token) => token,
             Err(status) => {
                 let (phase, outcome) = match status {
-                    VaultNativeStatus::Pending => (Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_BUSY),
-                    VaultNativeStatus::ViewingUnavailable | VaultNativeStatus::Unavailable => {
-                        (Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE)
+                    VaultNativeStatus::Pending => {
+                        (Phase::Failed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY)
                     }
-                    _ => (Phase::Failed, VAULT_EXTRA_WORD_OUTCOME_STORAGE),
+                    VaultNativeStatus::ViewingUnavailable | VaultNativeStatus::Unavailable => {
+                        (Phase::Failed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE)
+                    }
+                    _ => (Phase::Failed, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE),
                 };
                 let Ok(mut owner) = healthy_lock() else {
                     return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                 };
                 let Some(flow) = owner
                     .flows
-                    .extra_word
+                    .passphrase_account
                     .flow
                     .as_mut()
                     .filter(|flow| flow.ticket == ticket)
                 else {
-                    return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                    return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
                 };
                 if flow.phase != Phase::Input || flow.cancel_reason.is_some() {
                     let reply = flow.current_reply();
@@ -302,7 +311,7 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             }
         });
         let mut abort_token = Some(context_token);
-        let mut abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+        let mut abort_reply = refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
         {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
@@ -310,28 +319,28 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             let live = owner.lifecycle.private_work.live(ticket);
             if let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             {
                 if flow.phase != Phase::Input || flow.cancel_reason.is_some() {
-                    abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+                    abort_reply = refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED);
                 } else if !live || flow.retired {
                     flow.wipe_capability();
-                    owner.flows.extra_word.flow = None;
-                    abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+                    owner.flows.passphrase_account.flow = None;
+                    abort_reply = refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED);
                 } else {
                     flow.context_token = abort_token.take();
                     flow.context_drained = false;
                     flow.context_active = false;
-                    flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+                    flow.feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
                     flow.attempt_deadline_ms = Some(deadline);
                     flow.now_ms = now_ms;
                     flow.phase = Phase::Preparing;
-                    flow.action = VAULT_EXTRA_WORD_ACTION_PREPARE;
+                    flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE;
                     flow.bump();
-                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+                    return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
                 }
             }
         }
@@ -351,7 +360,7 @@ pub unsafe extern "C" fn vault_extra_word_submit(
 /// `payload` must remain valid, readable, and unchanged for exactly `len`
 /// bytes during this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_extra_word_prepare(
+pub unsafe extern "C" fn vault_passphrase_account_prepare(
     ticket: u64,
     revision: u32,
     payload: *const u8,
@@ -388,22 +397,22 @@ unsafe fn prepare_inner(
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_mut()
             .filter(|flow| flow.ticket == ticket)
         else {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
         };
         flow.now_ms = now_ms;
         if flow.phase != Phase::Preparing
             || flow.revision != revision
-            || flow.action != VAULT_EXTRA_WORD_ACTION_PREPARE
+            || flow.action != VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE
         {
-            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+            return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
         }
         if flow.retired {
-            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
+            return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
         }
         if !live || flow.cancel_reason.is_some() {
             if flow.cancel_reason.is_none() {
@@ -411,8 +420,10 @@ unsafe fn prepare_inner(
             }
             immediate = Some(result_for(
                 flow,
-                flow.cancel_reason
-                    .map_or(VAULT_EXTRA_WORD_OUTCOME_INACTIVE, CancelReason::outcome),
+                flow.cancel_reason.map_or(
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE,
+                    CancelReason::outcome,
+                ),
                 now_ms,
             ));
         } else if flow
@@ -420,12 +431,20 @@ unsafe fn prepare_inner(
             .is_some_and(|deadline| now_ms >= deadline)
         {
             flow.enter_cancelling(CancelReason::Expired, now_ms);
-            immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_EXPIRED, now_ms));
+            immediate = Some(result_for(
+                flow,
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
+                now_ms,
+            ));
         } else if let Some(token) = flow.context_token.as_ref() {
             context_bytes = Zeroizing::new(**token);
         } else {
             flow.enter_cancelling(CancelReason::Storage, now_ms);
-            immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STORAGE, now_ms));
+            immediate = Some(result_for(
+                flow,
+                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE,
+                now_ms,
+            ));
         }
     }
     if let Some(result) = immediate {
@@ -449,19 +468,19 @@ unsafe fn prepare_inner(
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_mut()
             .filter(|flow| flow.ticket == ticket)
         else {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
         };
         flow.now_ms = now_ms;
         if flow.phase != Phase::Preparing || flow.revision != revision {
             return result_for(flow, flow.current_reply(), now_ms);
         }
         if flow.retired && flow.phase != Phase::Cancelling {
-            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
+            return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
         }
         if !live || flow.cancel_reason.is_some() {
             if flow.cancel_reason.is_none() {
@@ -476,9 +495,9 @@ unsafe fn prepare_inner(
             true
         } else if status == VaultNativeStatus::Ok {
             flow.phase = Phase::Committing;
-            flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+            flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT;
             flow.bump();
-            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+            return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
         } else {
             let reason = match status {
                 VaultNativeStatus::Unavailable | VaultNativeStatus::ViewingUnavailable => {
@@ -502,7 +521,7 @@ unsafe fn prepare_inner(
 /// window; a failed commit cancels once and only latches a fault if its
 /// cleanup remains unproved.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_commit(
+pub extern "C" fn vault_passphrase_account_commit(
     ticket: u64,
     revision: u32,
     now_ms: u64,
@@ -521,22 +540,22 @@ pub extern "C" fn vault_extra_word_commit(
             let live = owner.lifecycle.private_work.live(ticket);
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
             if flow.phase != Phase::Committing
                 || flow.revision != revision
-                || flow.action != VAULT_EXTRA_WORD_ACTION_COMMIT
+                || flow.action != VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT
             {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
             }
             if flow.retired {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_INACTIVE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
             }
             if !live || flow.cancel_reason.is_some() {
                 if flow.cancel_reason.is_none() {
@@ -544,8 +563,10 @@ pub extern "C" fn vault_extra_word_commit(
                 }
                 immediate = Some(result_for(
                     flow,
-                    flow.cancel_reason
-                        .map_or(VAULT_EXTRA_WORD_OUTCOME_INACTIVE, CancelReason::outcome),
+                    flow.cancel_reason.map_or(
+                        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE,
+                        CancelReason::outcome,
+                    ),
                     now_ms,
                 ));
             } else if flow
@@ -553,14 +574,22 @@ pub extern "C" fn vault_extra_word_commit(
                 .is_some_and(|deadline| now_ms >= deadline)
             {
                 flow.enter_cancelling(CancelReason::Expired, now_ms);
-                immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_EXPIRED, now_ms));
+                immediate = Some(result_for(
+                    flow,
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
+                    now_ms,
+                ));
             } else if flow.retry_at_ms > now_ms {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
             } else if let Some(token) = flow.context_token.as_ref() {
                 context_bytes = Zeroizing::new(**token);
             } else {
                 flow.enter_cancelling(CancelReason::CommitFailed, now_ms);
-                immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STORAGE, now_ms));
+                immediate = Some(result_for(
+                    flow,
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE,
+                    now_ms,
+                ));
             }
         };
         if let Some(result) = immediate {
@@ -589,12 +618,12 @@ pub extern "C" fn vault_extra_word_commit(
             let live = owner.lifecycle.private_work.live(ticket);
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
             if flow.phase == Phase::Cancelling
@@ -619,18 +648,18 @@ pub extern "C" fn vault_extra_word_commit(
             } else if flow.phase != Phase::Committing || flow.revision != revision {
                 (false, false, flow.current_reply())
             } else if status == VaultNativeStatus::Ok {
-                flow.set_terminal(Phase::Opened, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+                flow.set_terminal(Phase::Opened, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED);
                 return result_for(flow, flow.outcome, now_ms);
             } else if status == VaultNativeStatus::Pending {
                 let delay = flow.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
                 flow.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
                 flow.retry_at_ms = now_ms.saturating_add(delay);
-                flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+                flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT;
                 flow.bump();
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
             } else {
                 flow.enter_cancelling(CancelReason::CommitFailed, now_ms);
-                (true, true, VAULT_EXTRA_WORD_OUTCOME_STORAGE)
+                (true, true, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE)
             }
         };
         let (_, drain, reply) = finish;
@@ -638,7 +667,7 @@ pub extern "C" fn vault_extra_word_commit(
             if let Ok(mut owner) = healthy_lock() {
                 work_ended(&mut owner, ticket);
             }
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE);
         }
         if drain {
             drain_context_step(ticket, now_ms);
@@ -654,12 +683,12 @@ pub(super) fn finalize_after_worker(ticket: u64, reply: u32, now_ms: u64) -> Vau
     };
     let Some(flow) = owner
         .flows
-        .extra_word
+        .passphrase_account
         .flow
         .as_ref()
         .filter(|flow| flow.ticket == ticket)
     else {
-        return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+        return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
     };
     let reply = if reply != 0 {
         reply
@@ -672,7 +701,7 @@ pub(super) fn finalize_after_worker(ticket: u64, reply: u32, now_ms: u64) -> Vau
 /// Reports an authentication/host failure (cancelled, denied, unavailable, or
 /// storage) during preparing or committing; drains by wake before terminal.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_fail(
+pub extern "C" fn vault_passphrase_account_fail(
     ticket: u64,
     revision: u32,
     outcome: u32,
@@ -684,10 +713,10 @@ pub extern "C" fn vault_extra_word_fail(
 
 fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLifecycleResult {
     let reason = match outcome {
-        VAULT_EXTRA_WORD_OUTCOME_CANCELLED => CancelReason::AuthCancelled,
-        VAULT_EXTRA_WORD_OUTCOME_DENIED => CancelReason::Denied,
-        VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE => CancelReason::Unavailable,
-        VAULT_EXTRA_WORD_OUTCOME_STORAGE => CancelReason::Storage,
+        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED => CancelReason::AuthCancelled,
+        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED => CancelReason::Denied,
+        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE => CancelReason::Unavailable,
+        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE => CancelReason::Storage,
         _ => return invalid_result(),
     };
     if ticket == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
@@ -699,12 +728,12 @@ fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLif
         };
         let Some(flow) = owner
             .flows
-            .extra_word
+            .passphrase_account
             .flow
             .as_mut()
             .filter(|flow| flow.ticket == ticket)
         else {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
         };
         flow.now_ms = now_ms;
         if flow.phase.terminal() {
@@ -712,7 +741,7 @@ fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLif
         }
         if flow.revision != revision || !matches!(flow.phase, Phase::Preparing | Phase::Committing)
         {
-            return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+            return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
         }
         flow.enter_cancelling(reason, now_ms);
         true
@@ -726,7 +755,10 @@ fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLif
 
 /// User cancel. Wipes capability and drains any pending open by wake.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_cancel(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+pub extern "C" fn vault_passphrase_account_cancel(
+    ticket: u64,
+    now_ms: u64,
+) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
@@ -741,15 +773,15 @@ pub extern "C" fn vault_extra_word_cancel(ticket: u64, now_ms: u64) -> VaultLife
             };
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
                 let outcome = if owner.lifecycle.session_control.cleanup_faulted() {
-                    VAULT_EXTRA_WORD_OUTCOME_STORAGE
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE
                 } else {
-                    VAULT_EXTRA_WORD_OUTCOME_ABSENT
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT
                 };
                 return refused_result(outcome);
             };
@@ -777,11 +809,11 @@ pub extern "C" fn vault_extra_word_cancel(ticket: u64, now_ms: u64) -> VaultLife
     })
 }
 
-/// User close of a hidden wallet: closes the active extra-word input and
+/// User close of a hidden wallet: closes the active passphrase-account input and
 /// drains any pending open FIRST, and only after confirmed cleanup starts the
 /// hidden-context close via `session::request_close`.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+pub extern "C" fn vault_passphrase_account_close(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
@@ -800,13 +832,17 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
             if owner.lifecycle.session_control.cleanup_faulted() {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_STORAGE);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE);
             }
-            match owner.flows.extra_word.flow.as_mut() {
+            match owner.flows.passphrase_account.flow.as_mut() {
                 Some(flow) if flow.ticket == ticket && flow.active() && !flow.retired => {
                     flow.now_ms = now_ms;
                     if flow.phase == Phase::ClosingContext {
-                        ClosePath::Already(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms))
+                        ClosePath::Already(result_for(
+                            flow,
+                            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE,
+                            now_ms,
+                        ))
                     } else {
                         flow.close_after_cleanup = true;
                         flow.enter_cancelling(CancelReason::User, now_ms);
@@ -815,7 +851,7 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                     }
                 }
                 Some(flow) if flow.active() => {
-                    ClosePath::Already(refused_result(VAULT_EXTRA_WORD_OUTCOME_BUSY))
+                    ClosePath::Already(refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY))
                 }
                 _ => ClosePath::CloseContextNow,
             }
@@ -836,12 +872,12 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                 };
                 let (close_ticket, had_context) = match requested {
                     Ok(value) => value,
-                    Err(_) => return refused_result(VAULT_EXTRA_WORD_OUTCOME_STORAGE),
+                    Err(_) => return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE),
                 };
                 owner.lifecycle.session_control.close_granted(close_ticket);
                 if let Some(flow) = owner
                     .flows
-                    .extra_word
+                    .passphrase_account
                     .flow
                     .as_mut()
                     .filter(|flow| flow.ticket == ticket)
@@ -849,16 +885,16 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                     flow.now_ms = now_ms;
                     flow.close_ticket = close_ticket;
                     flow.phase = Phase::ClosingContext;
-                    flow.action = VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT;
+                    flow.action = VAULT_PASSPHRASE_ACCOUNT_ACTION_CLOSE_CONTEXT;
                     flow.close_terminal = None;
                     flow.close_asked = had_context;
                     flow.wipe_context_token();
                     flow.context_active = false;
                     flow.context_drained = true;
                     flow.outcome = if had_context {
-                        VAULT_EXTRA_WORD_OUTCOME_NONE
+                        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE
                     } else {
-                        VAULT_EXTRA_WORD_OUTCOME_ABSENT
+                        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT
                     };
                     flow.bump();
                     let mut result = result_for(flow, flow.outcome, now_ms);
@@ -886,7 +922,7 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
 
 /// Acknowledges delivery of the exact active snapshot revision.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_ack(
+pub extern "C" fn vault_passphrase_account_ack(
     ticket: u64,
     revision: u32,
     now_ms: u64,
@@ -898,19 +934,19 @@ pub extern "C" fn vault_extra_word_ack(
             };
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket && ticket != 0)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             if flow.revision == revision {
                 flow.unacked = false;
                 flow.resend = false;
             }
             flow.now_ms = now_ms;
-            result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms)
+            result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms)
         };
         #[cfg(test)]
         AFTER_ACK_LOCK.with(|hook| {
@@ -929,7 +965,7 @@ pub extern "C" fn vault_extra_word_ack(
 /// Confirms native finished closing/wiping its input editors (or retiring the
 /// owner). `facts` carries `VAULT_FACT_CLEANUP_FAULT` if erasure failed.
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_extra_word_effects_done(
+pub extern "C" fn vault_passphrase_account_effects_done(
     ticket: u64,
     revision: u32,
     facts: u32,
@@ -959,19 +995,22 @@ pub extern "C" fn vault_extra_word_effects_done(
                         crate::viewing_api::SessionLifecycle {
                             session_control, ..
                         },
-                    flows: crate::viewing_api::FlowOwners { extra_word, .. },
+                    flows:
+                        crate::viewing_api::FlowOwners {
+                            passphrase_account, ..
+                        },
                     ..
                 } = &mut *owner;
-                let Some(flow) = extra_word
+                let Some(flow) = passphrase_account
                     .flow
                     .as_mut()
                     .filter(|flow| flow.ticket == ticket)
                 else {
-                    return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                    return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
                 };
                 flow.now_ms = now_ms;
                 if flow.revision != revision {
-                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+                    return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
                 }
                 let was_uncertain = flow.cleanup_uncertain;
                 flow.cleanup_uncertain = true;
@@ -986,7 +1025,11 @@ pub extern "C" fn vault_extra_word_effects_done(
                     Phase::Opened => {
                         flow.unacked = false;
                         flow.resend = false;
-                        immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_OPENED, now_ms));
+                        immediate = Some(result_for(
+                            flow,
+                            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED,
+                            now_ms,
+                        ));
                     }
                     Phase::ClosingContext => {
                         immediate = Some(result_for(flow, flow.current_reply(), now_ms));
@@ -995,14 +1038,14 @@ pub extern "C" fn vault_extra_word_effects_done(
                     // gone; drain and only then write the terminal state.
                     Phase::Input | Phase::Preparing | Phase::Committing => {
                         flow.cleanup_uncertain = true;
-                        flow.outcome = VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN;
+                        flow.outcome = VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN;
                         flow.close_after_cleanup = false;
                         flow.enter_cancelling(CancelReason::Destroy, now_ms);
                         flow.input_cleanup_done = true;
                         work = true;
                     }
                     Phase::Cancelling | Phase::RetryCleanup => {
-                        flow.outcome = VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN;
+                        flow.outcome = VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN;
                         flow.input_cleanup_done = true;
                         work = true;
                     }
@@ -1012,10 +1055,13 @@ pub extern "C" fn vault_extra_word_effects_done(
                         } else {
                             Phase::Failed
                         };
-                        flow.set_terminal(phase, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+                        flow.set_terminal(
+                            phase,
+                            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
+                        );
                         immediate = Some(result_for(
                             flow,
-                            VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN,
+                            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN,
                             now_ms,
                         ));
                     }
@@ -1033,16 +1079,16 @@ pub extern "C" fn vault_extra_word_effects_done(
             };
             let Some(flow) = owner
                 .flows
-                .extra_word
+                .passphrase_account
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+                return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
             if flow.revision != revision {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
             }
             if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
                 flow.input_cleanup_done = true;
@@ -1054,7 +1100,7 @@ pub extern "C" fn vault_extra_word_effects_done(
                 flow.resend = false;
                 false
             } else {
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+                return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE, now_ms);
             }
         };
         if advance {
@@ -1069,7 +1115,7 @@ pub extern "C" fn vault_extra_word_effects_done(
 /// # Safety
 /// `root` must remain readable and unchanged for `len` bytes during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_extra_word_prepare_from_root(
+pub unsafe extern "C" fn vault_passphrase_account_prepare_from_root(
     ticket: u64,
     revision: u32,
     root: *const u8,
@@ -1085,12 +1131,12 @@ pub unsafe extern "C" fn vault_extra_word_prepare_from_root(
         {
             return invalid_result();
         }
-        let snapshot = vault_extra_word_snapshot(ticket);
+        let snapshot = vault_passphrase_account_snapshot(ticket);
         if snapshot.ticket != ticket
             || snapshot.revision != revision
-            || snapshot.action != VAULT_EXTRA_WORD_ACTION_PREPARE
+            || snapshot.action != VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE
         {
-            return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
+            return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE);
         }
         // SAFETY: caller lends the checked 64-byte root until this function returns.
         let root = unsafe { std::slice::from_raw_parts(root, len) };
@@ -1102,10 +1148,10 @@ pub unsafe extern "C" fn vault_extra_word_prepare_from_root(
             Err(status) => {
                 let outcome = match status {
                     VaultNativeStatus::InvalidHandle | VaultNativeStatus::ViewingStale => {
-                        VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+                        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED
                     }
-                    VaultNativeStatus::Pending => VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE,
-                    _ => VAULT_EXTRA_WORD_OUTCOME_STORAGE,
+                    VaultNativeStatus::Pending => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE,
+                    _ => VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE,
                 };
                 fail_inner(ticket, revision, outcome, now_ms)
             }

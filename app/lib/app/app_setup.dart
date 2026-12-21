@@ -111,8 +111,8 @@ extension _SetupActions on AppController {
     await setupFlow.continueFlow();
   }
 
-  void _handleExtraWordChanged() {
-    if (extraWords.cleanupUncertain) {
+  void _handlePassphraseAccountChanged() {
+    if (passphraseAccounts.cleanupUncertain) {
       _setupCleanupFault = true;
       _blockAfterCleanup();
     }

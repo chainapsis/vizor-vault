@@ -246,7 +246,7 @@ pub(crate) struct ActivityEvent {
     pub(crate) count: u8,
 }
 
-/// The open extra-word vault keeps its log only in this process, inside the active
+/// The open passphrase-account vault keeps its log only in this process, inside the active
 /// hidden context, so closing the context, Lock or process exit drops and erases it.
 /// Every command presents the context's viewing generation, which changes on each hidden
 /// open and close, so work queued for one context cannot reach a later one.

@@ -33,7 +33,7 @@ const PACKETS: &[Packet] = &[
     packet!(SettingsPrompt, method: u32, feedback: u32, reserved: u32, reserved2: u32, delay_ms: u64),
     packet!(PresentationWriteSnapshot, ticket: u64, action: u32, revision: u32, outcome: u32, flags: u32, retry_delay_ms: u64),
     packet!(SetupSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, mode: u32, method: u32, feedback: u32, round: u32, tries_left: u32, quiz_end: u32, cleanup: u32, refusal: u32, flags: u32, saving_revision: u32, reserved: u32, retry_delay_ms: u64, public_phase: u32, public_revision: u32, permitted_actions: u32),
-    packet!(ExtraWordSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, feedback: u32, flags: u32, close_ticket: u64, reserved: u64, retry_delay_ms: u64),
+    packet!(PassphraseAccountSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, feedback: u32, flags: u32, close_ticket: u64, reserved: u64, retry_delay_ms: u64),
     packet!(AdditionSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, flags: u32, reserved: u32, retry_delay_ms: u64),
     packet!(PermissionSnapshot, ticket: u64, phase: u32, request_code: u32, outcome: u32),
     packet!(SessionSnapshotResult, status: VaultNativeStatus, selection: u32, hidden: u32, fault: u32, revision: u64, generation: u64, kind: u32, flags: u32),
@@ -149,12 +149,18 @@ pub(super) fn header(source: &str) -> String {
                 ("SetupSnapshot", "retry_delay_ms") => {
                     " /* 0 run now; >0 wait this long, then WAKE */"
                 }
-                ("ExtraWordSnapshot", "phase") => " /* VAULT_EXTRA_WORD_PHASE_* */",
-                ("ExtraWordSnapshot", "action") => " /* VAULT_EXTRA_WORD_ACTION_* */",
-                ("ExtraWordSnapshot", "outcome") => " /* VAULT_EXTRA_WORD_OUTCOME_* */",
-                ("ExtraWordSnapshot", "feedback") => " /* VAULT_EXTRA_WORD_FEEDBACK_* */",
-                ("ExtraWordSnapshot", "flags") => " /* VAULT_EXTRA_WORD_FLAG_* */",
-                ("ExtraWordSnapshot", "retry_delay_ms") => {
+                ("PassphraseAccountSnapshot", "phase") => " /* VAULT_PASSPHRASE_ACCOUNT_PHASE_* */",
+                ("PassphraseAccountSnapshot", "action") => {
+                    " /* VAULT_PASSPHRASE_ACCOUNT_ACTION_* */"
+                }
+                ("PassphraseAccountSnapshot", "outcome") => {
+                    " /* VAULT_PASSPHRASE_ACCOUNT_OUTCOME_* */"
+                }
+                ("PassphraseAccountSnapshot", "feedback") => {
+                    " /* VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_* */"
+                }
+                ("PassphraseAccountSnapshot", "flags") => " /* VAULT_PASSPHRASE_ACCOUNT_FLAG_* */",
+                ("PassphraseAccountSnapshot", "retry_delay_ms") => {
                     " /* 0 run now; >0 wait this long, then WAKE */"
                 }
                 ("AdditionSnapshot", "phase") => " /* VAULT_ADDITION_PHASE_* */",

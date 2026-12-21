@@ -1935,15 +1935,15 @@ final class AppFlowUITests: XCTestCase {
 
     openSettings()
     tap(identifier: "vault.passphrase.entry")
-    wait(identifier: "vault.screen.extra_word")
+    wait(identifier: "vault.screen.passphrase_account")
     // The page compares the raw entries. Rust normalizes the word they share.
-    rejectMismatchedExtraWords(nfkd: true)
-    fillFlutterExtraWordFixture(nfkd: true)
-    wait(identifier: "vault.extraWord.submit", requireEnabled: true)
+    rejectMismatchedPassphraseAccounts(nfkd: true)
+    fillFlutterPassphraseAccountFixture(nfkd: true)
+    wait(identifier: "vault.passphraseAccount.submit", requireEnabled: true)
     let opened = journeySignal("hidden-opened")
-    tap(identifier: "vault.extraWord.submit")
+    tap(identifier: "vault.passphraseAccount.submit")
     wait(for: [opened.expectation], timeout: 15)
-    waitForExtraWordVaultSettings()
+    waitForPassphraseAccountVaultSettings()
     wait(identifier: "vault.passphrase.entry", requireEnabled: true)
 
     tap(identifier: "vault.action.back")
@@ -5411,12 +5411,12 @@ final class AppFlowUITests: XCTestCase {
 
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
   // deliberately retains a word-grid screenshot, which this lane forbids.
-  private func fillFlutterExtraWordFixture(mismatch: Bool = false, nfkd: Bool = false) {
+  private func fillFlutterPassphraseAccountFixture(mismatch: Bool = false, nfkd: Bool = false) {
     let prefix = nfkd ? "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase"
       : "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture"
     for (role, suffix) in [
-      ("vault.extraWord.primary", "primary"),
-      ("vault.extraWord.confirmation", mismatch ? "mismatch-confirmation" : "confirmation"),
+      ("vault.passphraseAccount.primary", "primary"),
+      ("vault.passphraseAccount.confirmation", mismatch ? "mismatch-confirmation" : "confirmation"),
     ] {
       tap(identifier: role)
       let name = prefix + "-" + suffix
@@ -5428,15 +5428,15 @@ final class AppFlowUITests: XCTestCase {
 
   /// Differing entries keep Open disabled. Leaves and reopens the page, so the
   /// next fill starts from empty fields.
-  private func rejectMismatchedExtraWords(nfkd: Bool = false) {
-    fillFlutterExtraWordFixture(mismatch: true, nfkd: nfkd)
-    let open = element(identifier: "vault.extraWord.submit")
+  private func rejectMismatchedPassphraseAccounts(nfkd: Bool = false) {
+    fillFlutterPassphraseAccountFixture(mismatch: true, nfkd: nfkd)
+    let open = element(identifier: "vault.passphraseAccount.submit")
     XCTAssertTrue(open.exists)
     XCTAssertFalse(open.isEnabled, "Differing entries must not open a vault")
     tap(identifier: "vault.action.back")
     wait(identifier: "vault.screen.settings")
     tap(identifier: "vault.passphrase.entry")
-    wait(identifier: "vault.screen.extra_word")
+    wait(identifier: "vault.screen.passphrase_account")
   }
 
   func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
@@ -5463,10 +5463,10 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     openSettings()
     tap(identifier: "vault.passphrase.entry")
-    let first = element(identifier: "vault.extraWord.primary")
-    let confirmation = element(identifier: "vault.extraWord.confirmation")
+    let first = element(identifier: "vault.passphraseAccount.primary")
+    let confirmation = element(identifier: "vault.passphraseAccount.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10) && confirmation.exists)
-    fillFlutterExtraWordFixture()
+    fillFlutterPassphraseAccountFixture()
     let literal = " public café passphrase "
     let fieldsPublishPlain = [first, confirmation].contains { ($0.value as? String)?.contains(literal) == true }
     XCTAssertFalse(fieldsPublishPlain, "Neither secure passphrase field may publish the public probe as its value")
@@ -5506,10 +5506,10 @@ final class AppFlowUITests: XCTestCase {
     func openHidden(returnHome: Bool = true) {
       openSettings()
       tap(identifier: "vault.passphrase.entry")
-      wait(identifier: "vault.screen.extra_word")
-      fillFlutterExtraWordFixture()
-      tap(identifier: "vault.extraWord.submit")
-      waitForExtraWordVaultSettings()
+      wait(identifier: "vault.screen.passphrase_account")
+      fillFlutterPassphraseAccountFixture()
+      tap(identifier: "vault.passphraseAccount.submit")
+      waitForPassphraseAccountVaultSettings()
       guard returnHome else { return }
       tap(identifier: "vault.action.back")
       waitForPassphraseHome(baseVaultID: baseVaultID)
@@ -5563,10 +5563,10 @@ final class AppFlowUITests: XCTestCase {
 
     openSettings()
     tap(identifier: "vault.passphrase.entry")
-    wait(identifier: "vault.screen.extra_word")
-    fillFlutterExtraWordFixture()
-    tap(identifier: "vault.extraWord.submit")
-    waitForExtraWordVaultSettings()
+    wait(identifier: "vault.screen.passphrase_account")
+    fillFlutterPassphraseAccountFixture()
+    tap(identifier: "vault.passphraseAccount.submit")
+    waitForPassphraseAccountVaultSettings()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     tap(identifier: "vault.action.back")
     waitForPassphraseHome(baseVaultID: baseVaultID)
@@ -5605,21 +5605,21 @@ final class AppFlowUITests: XCTestCase {
 
     openSettings()
     tap(identifier: "vault.passphrase.entry")
-    wait(identifier: "vault.screen.extra_word")
+    wait(identifier: "vault.screen.passphrase_account")
     recordDesignScreen("passphrase-overlay-light.png")
 
-    let first = element(identifier: "vault.extraWord.primary")
-    let confirmation = element(identifier: "vault.extraWord.confirmation")
+    let first = element(identifier: "vault.passphraseAccount.primary")
+    let confirmation = element(identifier: "vault.passphraseAccount.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     XCTAssertTrue(confirmation.exists)
-    rejectMismatchedExtraWords()
+    rejectMismatchedPassphraseAccounts()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("mismatch")
 
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    fillFlutterExtraWordFixture()
-    tap(identifier: "vault.extraWord.submit")
-    waitForExtraWordVaultSettings()
+    fillFlutterPassphraseAccountFixture()
+    tap(identifier: "vault.passphraseAccount.submit")
+    waitForPassphraseAccountVaultSettings()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("opened")
 
@@ -5676,15 +5676,15 @@ final class AppFlowUITests: XCTestCase {
     wait("Unlock passphrase account")
     XCTAssertTrue(element("Your 24 words and an extra word open another vault. The extra word isn't saved, and a typo opens an empty vault. It closes when you leave the app.").exists)
     XCTAssertFalse(element("Any extra word opens a vault. A typo opens an empty one.").exists)
-    let first = element(identifier: "vault.extraWord.primary")
+    let first = element(identifier: "vault.passphraseAccount.primary")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    let open = element(identifier: "vault.extraWord.submit")
+    let open = element(identifier: "vault.passphraseAccount.submit")
     XCTAssertFalse(open.isEnabled)
     recordDesignScreen("fidelity-passphrase-form.png")
     first.tap()
     tapPublicFixtureKeyboardText("public probe")
     XCTAssertFalse(open.isEnabled)
-    let confirmation = element(identifier: "vault.extraWord.confirmation")
+    let confirmation = element(identifier: "vault.passphraseAccount.confirmation")
     confirmation.tap()
     tapPublicFixtureKeyboardText("public probe")
     XCTAssertTrue(open.isEnabled)
@@ -5700,7 +5700,7 @@ final class AppFlowUITests: XCTestCase {
     let entry = element(identifier: "vault.passphrase.entry")
     XCTAssertTrue(entry.waitForExistence(timeout: 10))
     XCTAssertTrue(entry.isHittable)
-    XCTAssertFalse(element(identifier: "vault.extraWord.primary").exists)
+    XCTAssertFalse(element(identifier: "vault.passphraseAccount.primary").exists)
     XCTAssertFalse(element("Hidden vault opened.").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
@@ -6786,14 +6786,14 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
   }
 
-  private func waitForExtraWordVaultSettings() {
+  private func waitForPassphraseAccountVaultSettings() {
     let submit = app.descendants(matching: .any).matching(
-      NSPredicate(format: "identifier == %@", "vault.extraWord.submit")).firstMatch
+      NSPredicate(format: "identifier == %@", "vault.passphraseAccount.submit")).firstMatch
     XCTAssertTrue(submit.waitForNonExistence(timeout: 15))
     wait(identifier: "vault.screen.settings")
   }
 
-  /// Home names no mode: an extra-word vault shows its own derived name and ID.
+  /// Home names no mode: an passphrase-account vault shows its own derived name and ID.
   private func waitForPassphraseHome(baseVaultID: String) {
     wait(identifier: "vault.screen.home")
     XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)

@@ -296,7 +296,7 @@ fn sentinel_setupsnapshot() {
     assert_eq!(value.android_packet().as_slice(), &[145, 34, 51, 68, 85, 102, 119, 0, 144, 32, 48, 65, 16, 32, 48, 66, 144, 32, 48, 67, 16, 32, 48, 68, 144, 32, 48, 69, 16, 32, 48, 70, 144, 32, 48, 71, 16, 32, 48, 72, 144, 32, 48, 73, 16, 32, 48, 74, 144, 32, 48, 75, 16, 32, 48, 76, 144, 32, 48, 77, 16, 32, 48, 78, 144, 32, 48, 79, 0, 0, 0, 0, 145, 34, 51, 68, 85, 102, 119, 16, 144, 32, 48, 81, 16, 32, 48, 82, 144, 32, 48, 83]);
 }
 
-impl crate::VaultExtraWordSnapshot {
+impl crate::VaultPassphraseAccountSnapshot {
     pub(crate) fn android_packet(&self) -> [u8; 56] {
         let mut out = [0; 56];
         let value: u64 = self.ticket;
@@ -323,21 +323,21 @@ impl crate::VaultExtraWordSnapshot {
     }
 }
 const _: () = {
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, ticket) == 0);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, phase) == 8);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, action) == 12);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, revision) == 16);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, outcome) == 20);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, feedback) == 24);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, flags) == 28);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, close_ticket) == 32);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, reserved) == 40);
-    assert!(std::mem::offset_of!(crate::VaultExtraWordSnapshot, retry_delay_ms) == 48);
-    assert!(std::mem::size_of::<crate::VaultExtraWordSnapshot>() == 56);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, ticket) == 0);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, phase) == 8);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, action) == 12);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, revision) == 16);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, outcome) == 20);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, feedback) == 24);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, flags) == 28);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, close_ticket) == 32);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, reserved) == 40);
+    assert!(std::mem::offset_of!(crate::VaultPassphraseAccountSnapshot, retry_delay_ms) == 48);
+    assert!(std::mem::size_of::<crate::VaultPassphraseAccountSnapshot>() == 56);
 };
 #[test]
-fn sentinel_extrawordsnapshot() {
-    let value = crate::VaultExtraWordSnapshot {
+fn sentinel_passphraseaccountsnapshot() {
+    let value = crate::VaultPassphraseAccountSnapshot {
         ticket: 10457977653291284224,
         phase: 2418028609,
         action: 270544962,

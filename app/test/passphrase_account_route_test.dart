@@ -5,24 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
-import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
-import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_account_contract.dart';
+import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 
-final class _Client implements ExtraWordInputClient {
-  final admission = Completer<ExtraWordInput>();
+final class _Client implements PassphraseAccountInputClient {
+  final admission = Completer<PassphraseAccountInput>();
   final terminal = Completer<bool>();
-  final submitted = Completer<ExtraWordInput?>();
+  final submitted = Completer<PassphraseAccountInput?>();
   Completer<void>? cancellation;
   int submits = 0, cancels = 0;
   @override
-  Future<ExtraWordInput> begin(String id) => admission.future;
+  Future<PassphraseAccountInput> begin(String id) => admission.future;
   @override
   Future<bool> awaitOpened(String id) => terminal.future;
   @override
-  Future<ExtraWordInput?> submit(
+  Future<PassphraseAccountInput?> submit(
     String id,
     CredentialToken token,
-    ExtraWordPayload payload,
+    PassphraseAccountPayload payload,
   ) {
     ++submits;
     final bytes = token.take();
@@ -39,17 +39,20 @@ final class _Client implements ExtraWordInputClient {
 
 CredentialToken _token() =>
     CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!;
-ExtraWordInput _input([ExtraWordFeedback feedback = ExtraWordFeedback.none]) =>
-    ExtraWordInput(_token(), feedback);
-ExtraWordPayload _payload() =>
-    ExtraWordPayload(Uint8List.fromList([65]), Uint8List.fromList([65]));
+PassphraseAccountInput _input([
+  PassphraseAccountFeedback feedback = PassphraseAccountFeedback.none,
+]) => PassphraseAccountInput(_token(), feedback);
+PassphraseAccountPayload _payload() => PassphraseAccountPayload(
+  Uint8List.fromList([65]),
+  Uint8List.fromList([65]),
+);
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
-  late ExtraWordRouteController route;
+  late PassphraseAccountRouteController route;
   late _Client client;
   setUp(() {
-    route = ExtraWordRouteController();
+    route = PassphraseAccountRouteController();
     client = _Client();
   });
   tearDown(() => route.dispose());
@@ -59,21 +62,21 @@ void main() {
     () async {
       final opened = route.run('operation', client);
       route.admit();
-      expect(route.phase, ExtraWordPhase.preparing);
+      expect(route.phase, PassphraseAccountPhase.preparing);
       client.admission.complete(_input());
       await _flush();
       var retired = false;
       route.registerInputRetirement(route.revision, () => retired = true);
       final submit = route.submit(_payload());
       expect(retired, isTrue);
-      expect(route.phase, ExtraWordPhase.checking);
+      expect(route.phase, PassphraseAccountPhase.checking);
       expect(route.inputEnabled, isFalse);
       client.submitted.complete(null);
       await submit;
       client.terminal.complete(true);
       expect(await opened, isTrue);
       expect(route.presented, isTrue);
-      expect(route.phase, ExtraWordPhase.checking);
+      expect(route.phase, PassphraseAccountPhase.checking);
       route.release();
       expect(route.presented, isFalse);
     },
@@ -86,10 +89,10 @@ void main() {
     await _flush();
     final revision = route.revision;
     final submit = route.submit(_payload());
-    client.submitted.complete(_input(ExtraWordFeedback.mismatch));
+    client.submitted.complete(_input(PassphraseAccountFeedback.mismatch));
     await submit;
     expect(route.revision, revision + 1);
-    expect(route.feedback, ExtraWordFeedback.mismatch);
+    expect(route.feedback, PassphraseAccountFeedback.mismatch);
     expect(route.inputEnabled, isTrue);
     await route.cancel();
     expect(await opened, isFalse);

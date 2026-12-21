@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
-import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_account_contract.dart';
+import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -12,10 +12,10 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const codec = StandardMethodCodec();
   final id = 'a'.padLeft(64, '0');
-  late ExtraWordRouteController route;
+  late PassphraseAccountRouteController route;
   late PlatformPassphraseClient client;
   setUp(() {
-    route = ExtraWordRouteController();
+    route = PassphraseAccountRouteController();
     client = PlatformPassphraseClient(route);
   });
   tearDown(() {
@@ -38,7 +38,7 @@ void main() {
         (_) async => codec.encodeSuccessEnvelope(input(1, 'none')),
       );
       final admitted = await client.begin(id);
-      expect(admitted.feedback, ExtraWordFeedback.none);
+      expect(admitted.feedback, PassphraseAccountFeedback.none);
       final owned = admitted.token.take();
       expect(owned, everyElement(1));
       owned.fillRange(0, owned.length, 0);
@@ -50,16 +50,16 @@ void main() {
     ByteData? packet;
     messenger.setMockMessageHandler(credentialChannelName, (value) async {
       packet = value;
-      expect(codec.decodeMethodCall(value!).method, 'extraWord.submit');
+      expect(codec.decodeMethodCall(value!).method, 'passphraseAccount.submit');
       return codec.encodeSuccessEnvelope(input(2, 'mismatch'));
     });
     final a = Uint8List.fromList([65]), b = Uint8List.fromList([66]);
     final reply = await client.submit(
       id,
       CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!,
-      ExtraWordPayload(a, b),
+      PassphraseAccountPayload(a, b),
     );
-    expect(reply!.feedback, ExtraWordFeedback.mismatch);
+    expect(reply!.feedback, PassphraseAccountFeedback.mismatch);
     final owned = reply.token.take();
     expect(owned, everyElement(2));
     owned.fillRange(0, owned.length, 0);

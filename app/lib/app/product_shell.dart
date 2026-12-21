@@ -34,8 +34,8 @@ import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
-import '../features/wallet/screens/extra_word_screen.dart';
-import '../features/wallet/state/extra_word_route_controller.dart';
+import '../features/wallet/screens/passphrase_account_screen.dart';
+import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import '../features/address_check/state/address_controller.dart'
     show AddressPhase;
@@ -302,9 +302,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _performBack({bool resetSetup = false}) async {
-    if (controller.extraWords.presented) {
-      if (controller.extraWords.phase == ExtraWordPhase.checking) return;
-      await controller.extraWords.cancel();
+    if (controller.passphraseAccounts.presented) {
+      if (controller.passphraseAccounts.phase ==
+          PassphraseAccountPhase.checking) {
+        return;
+      }
+      await controller.passphraseAccounts.cancel();
       return;
     }
     if (controller.setupFlow.active) {
@@ -450,7 +453,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.addresses.phase == AddressPhase.verifying;
 
   Object get _pageIdentity {
-    if (controller.extraWords.presented) return 'extra-word';
+    if (controller.passphraseAccounts.presented) return 'passphrase-account';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
     if (controller.waitingForReceiveAddress || controller.returningToShell) {
       return AppStage.shell;
@@ -500,8 +503,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         AppStage.storageBlocked,
       }.contains(controller.stage);
 
-  bool get _allowsIosEdgeBack => controller.extraWords.presented
-      ? controller.extraWords.inputEnabled
+  bool get _allowsIosEdgeBack => controller.passphraseAccounts.presented
+      ? controller.passphraseAccounts.inputEnabled
       : controller.setupFlow.publicFrame != null
       ? _setupBackAvailable
       : switch (controller.stage) {
@@ -598,7 +601,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
-              !controller.extraWords.presented &&
+              !controller.passphraseAccounts.presented &&
               ((controller.hasWalletAdditionRoute &&
                       controller.stage == AppStage.welcome &&
                       !controller.showingAdditionIntroduction) ||
@@ -618,9 +621,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
-            _ when controller.extraWords.presented => ExtraWordScreen(
-              controller: controller.extraWords,
-            ),
+            _ when controller.passphraseAccounts.presented =>
+              PassphraseAccountScreen(
+                controller: controller.passphraseAccounts,
+              ),
             _ when controller.recoveryClosing => _welcome(resetPending: true),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),

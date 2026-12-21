@@ -1,4 +1,4 @@
-//! JNI relays for the Rust setup, extra-word and addition owners, plus the
+//! JNI relays for the Rust setup, passphrase-account and addition owners, plus the
 //! minimal Rust credential child used by setup. No decision lives here: every
 //! export returns the bounded public snapshot/result or forwards native bytes.
 
@@ -381,15 +381,15 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupErased<'loca
 }
 
 // ---------------------------------------------------------------------------
-// Extra-word owner.
+// Passphrase-account owner.
 // ---------------------------------------------------------------------------
 
-fn extra_snapshot_bytes(value: crate::VaultExtraWordSnapshot) -> [u8; 56] {
+fn extra_snapshot_bytes(value: crate::VaultPassphraseAccountSnapshot) -> [u8; 56] {
     value.android_packet()
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSnapshot<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountSnapshot<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -397,14 +397,14 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSnapshot
     catch_unwind(AssertUnwindSafe(|| {
         snapshot_packet(
             &env,
-            &extra_snapshot_bytes(crate::vault_extra_word_snapshot(ticket as u64)),
+            &extra_snapshot_bytes(crate::vault_passphrase_account_snapshot(ticket as u64)),
         )
     }))
     .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -413,7 +413,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordBegin<'l
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = match (u64::try_from(now_ms), u32::try_from(facts)) {
-            (Ok(now_ms), Ok(facts)) => crate::vault_extra_word_begin(ticket as u64, now_ms, facts),
+            (Ok(now_ms), Ok(facts)) => {
+                crate::vault_passphrase_account_begin(ticket as u64, now_ms, facts)
+            }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
         lifecycle_result(&env, &result)
@@ -422,7 +424,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordBegin<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordToken<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountToken<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -430,14 +432,14 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordToken<'l
     let mut out = Zeroizing::new([0u8; 32]);
     let status = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `out` is a live writable 32-byte local for this call.
-        unsafe { crate::vault_extra_word_token(ticket as u64, out.as_mut_ptr()) }
+        unsafe { crate::vault_passphrase_account_token(ticket as u64, out.as_mut_ptr()) }
     }))
     .unwrap_or(VaultNativeStatus::Internal);
     token_packet(&env, status, out.as_slice())
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSubmit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountSubmit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -462,7 +464,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSubmit<'
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: bounded token/direct buffers live through this call.
             unsafe {
-                crate::vault_extra_word_submit(
+                crate::vault_passphrase_account_submit(
                     ticket as u64,
                     token.as_ptr(),
                     token.len(),
@@ -482,7 +484,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSubmit<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSelectedPayload<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountSelectedPayload<
+    'local,
+>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -493,7 +497,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSelected
             return token_packet(&env, VaultNativeStatus::InvalidInput, &[]);
         };
         let (status, payload) = catch_unwind(AssertUnwindSafe(|| {
-            crate::viewing_api::extra_word_selected_payload(ticket as u64, root.as_slice())
+            crate::viewing_api::passphrase_account_selected_payload(ticket as u64, root.as_slice())
         }))
         .unwrap_or(Err(VaultNativeStatus::Internal))
         .map(|value| (VaultNativeStatus::Ok, value))
@@ -504,7 +508,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordSelected
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordPrepare<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountPrepare<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -527,7 +531,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordPrepare<
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: exact 80-byte direct payload for this call.
             unsafe {
-                crate::vault_extra_word_prepare(
+                crate::vault_passphrase_account_prepare(
                     ticket as u64,
                     revision,
                     payload.as_ptr(),
@@ -543,7 +547,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordPrepare<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCommit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountCommit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -553,7 +557,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCommit<'
     catch_unwind(AssertUnwindSafe(|| {
         let result = match (u32::try_from(revision), u64::try_from(now_ms)) {
             (Ok(revision), Ok(now_ms)) => {
-                crate::vault_extra_word_commit(ticket as u64, revision, now_ms)
+                crate::vault_passphrase_account_commit(ticket as u64, revision, now_ms)
             }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
@@ -563,7 +567,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCommit<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordFail<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountFail<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -578,7 +582,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordFail<'lo
             u64::try_from(now_ms),
         ) {
             (Ok(revision), Ok(outcome), Ok(now_ms)) => {
-                crate::vault_extra_word_fail(ticket as u64, revision, outcome, now_ms)
+                crate::vault_passphrase_account_fail(ticket as u64, revision, outcome, now_ms)
             }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
@@ -588,7 +592,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordFail<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCancel<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountCancel<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -596,7 +600,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCancel<'
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = match u64::try_from(now_ms) {
-            Ok(now_ms) => crate::vault_extra_word_cancel(ticket as u64, now_ms),
+            Ok(now_ms) => crate::vault_passphrase_account_cancel(ticket as u64, now_ms),
             Err(_) => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
         lifecycle_result(&env, &result)
@@ -605,7 +609,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordCancel<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordClose<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountClose<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -613,7 +617,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordClose<'l
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = match u64::try_from(now_ms) {
-            Ok(now_ms) => crate::vault_extra_word_close(ticket as u64, now_ms),
+            Ok(now_ms) => crate::vault_passphrase_account_close(ticket as u64, now_ms),
             Err(_) => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
         lifecycle_result(&env, &result)
@@ -622,7 +626,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordClose<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordAck<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountAck<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -632,7 +636,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordAck<'loc
     catch_unwind(AssertUnwindSafe(|| {
         let result = match (u32::try_from(revision), u64::try_from(now_ms)) {
             (Ok(revision), Ok(now_ms)) => {
-                crate::vault_extra_word_ack(ticket as u64, revision, now_ms)
+                crate::vault_passphrase_account_ack(ticket as u64, revision, now_ms)
             }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
@@ -642,7 +646,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordAck<'loc
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordEffectsDone<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccountEffectsDone<
+    'local,
+>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     ticket: jlong,
@@ -657,7 +663,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordEffectsD
             u64::try_from(now_ms),
         ) {
             (Ok(revision), Ok(facts), Ok(now_ms)) => {
-                crate::vault_extra_word_effects_done(ticket as u64, revision, facts, now_ms)
+                crate::vault_passphrase_account_effects_done(ticket as u64, revision, facts, now_ms)
             }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };

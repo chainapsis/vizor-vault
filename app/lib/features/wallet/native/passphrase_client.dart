@@ -7,8 +7,8 @@ import '../../../core/native/privacy_event_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_channel_exchange.dart';
 import '../../../core/native/secret_payload.dart';
-import '../state/extra_word_route_controller.dart';
-import 'extra_word_contract.dart';
+import '../state/passphrase_account_route_controller.dart';
+import 'passphrase_account_contract.dart';
 
 enum PassphraseOutcome { opened, cancelled }
 
@@ -18,13 +18,13 @@ abstract interface class PassphraseClient {
   Future<void> close(String id);
 }
 
-/// Flutter owns transient extra-word input and adopts one-use capabilities.
+/// Flutter owns transient passphrase-account input and adopts one-use capabilities.
 /// Native/Rust retain normalization, authentication and context selection.
 final class PlatformPassphraseClient
-    implements PassphraseClient, ExtraWordInputClient {
+    implements PassphraseClient, PassphraseAccountInputClient {
   PlatformPassphraseClient(this.presentation, {BinaryMessenger? messenger})
     : _messenger = messenger ?? ServicesBinding.instance.defaultBinaryMessenger;
-  final ExtraWordRouteController presentation;
+  final PassphraseAccountRouteController presentation;
   final BinaryMessenger _messenger;
   static const _codec = StandardMethodCodec();
   static const _channel = PlatformCapabilityClient.channel;
@@ -114,7 +114,7 @@ final class PlatformPassphraseClient
         adopt,
       );
 
-  ExtraWordInput _input(Map value) {
+  PassphraseAccountInput _input(Map value) {
     try {
       if (!credentialKeys(value, {
             'version',
@@ -127,14 +127,14 @@ final class PlatformPassphraseClient
         throw const NativeFailure('vault_storage');
       }
       final token = CredentialToken.parse(value['token']);
-      final feedback = ExtraWordFeedback.values
+      final feedback = PassphraseAccountFeedback.values
           .where((v) => v.name == value['feedback'])
           .firstOrNull;
       if (token == null || feedback == null) {
         token?.dispose();
         throw const NativeFailure('vault_storage');
       }
-      return ExtraWordInput(token, feedback);
+      return PassphraseAccountInput(token, feedback);
     } finally {
       final borrowed = value['token'];
       if (borrowed is Uint8List) borrowed.fillRange(0, borrowed.length, 0);
@@ -142,14 +142,14 @@ final class PlatformPassphraseClient
   }
 
   @override
-  Future<ExtraWordInput> begin(String id) async =>
-      _call('extraWord.begin', id, _input);
+  Future<PassphraseAccountInput> begin(String id) async =>
+      _call('passphraseAccount.begin', id, _input);
 
   @override
-  Future<ExtraWordInput?> submit(
+  Future<PassphraseAccountInput?> submit(
     String id,
     CredentialToken token,
-    ExtraWordPayload payload,
+    PassphraseAccountPayload payload,
   ) async {
     ByteData packet;
     Uint8List? capability;
@@ -157,7 +157,7 @@ final class PlatformPassphraseClient
       capability = token.take();
       packet = payload.encodeOnce(
         (first, confirmation) => _codec.encodeMethodCall(
-          MethodCall('extraWord.submit', {
+          MethodCall('passphraseAccount.submit', {
             ..._arguments(id),
             'token': capability,
             'primary': first,
@@ -180,7 +180,7 @@ final class PlatformPassphraseClient
 
   @override
   Future<bool> awaitOpened(String id) async {
-    return _call('extraWord.await', id, (value) {
+    return _call('passphraseAccount.await', id, (value) {
       if (!credentialKeys(value, {'version', 'id', 'status'}) ||
           !const {'opened', 'cancelled'}.contains(value['status'])) {
         throw const NativeFailure('vault_storage');
@@ -191,7 +191,7 @@ final class PlatformPassphraseClient
 
   @override
   Future<void> cancelInput(String id) async {
-    await _call('extraWord.cancel', id, (value) {
+    await _call('passphraseAccount.cancel', id, (value) {
       if (!credentialKeys(value, {'version', 'id', 'status'}) ||
           !const {'closed', 'absent'}.contains(value['status'])) {
         throw const NativeFailure('vault_storage');

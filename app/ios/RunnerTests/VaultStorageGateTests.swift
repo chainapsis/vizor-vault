@@ -38,7 +38,7 @@ final class VaultStorageGateTests: XCTestCase {
   }
 
   func testRecoveryFamiliesLatchBeforeApplyingFailedActionsAndAcks() {
-    for family in [RustOwnerRelay.Outcomes.setup, .addition, .extraWord] {
+    for family in [RustOwnerRelay.Outcomes.setup, .addition, .passphraseAccount] {
       for reply in [UInt32(3), family.storage, family.uncertain] {
         let gate = IOSVaultStorageGate()
         var res = VaultLifecycleResult()
@@ -67,7 +67,7 @@ final class VaultStorageGateTests: XCTestCase {
     var result = VaultLifecycleResult()
     result.reply = 3
     for storage in [VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_ADDITION_OUTCOME_STORAGE,
-                    VAULT_EXTRA_WORD_OUTCOME_STORAGE, VAULT_SETUP_OUTCOME_STORAGE] {
+                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE, VAULT_SETUP_OUTCOME_STORAGE] {
       result.status = 0
       XCTAssertEqual(result.ownerReply(storage: storage), 3)
       result.status = 1

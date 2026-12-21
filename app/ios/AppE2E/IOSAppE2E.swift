@@ -4905,7 +4905,7 @@ enum IOSAppE2E {
 
   // The UI actor focuses each public field separately. Literal newline is
   // text insertion, not a substitute for pressing the keyboard's Next key.
-  private static func fillExtraWordPublicFixture(value: String, notification: String) {
+  private static func fillPassphraseAccountPublicFixture(value: String, notification: String) {
     guard let root = NativeBridge.shared.selectedAuthorizationPresentationSource()?.viewIfLoaded?.window else {
       preconditionFailure("Public input host is absent")
     }
@@ -4934,7 +4934,7 @@ enum IOSAppE2E {
       "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-mismatch-confirmation": "Cafe\u{301}",
     ]
     if let value = publicInputs[raw] {
-      DispatchQueue.main.async { fillExtraWordPublicFixture(value: value, notification: raw) }
+      DispatchQueue.main.async { fillPassphraseAccountPublicFixture(value: value, notification: raw) }
       return
     }
     guard passphraseE2E else { return }

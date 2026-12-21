@@ -289,7 +289,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             match found {
                 Some(index) => {
                     registry.pending.swap_remove(index);
-                    super::extra_word::work_ended(&mut viewing, ticket);
+                    super::passphrase_account::work_ended(&mut viewing, ticket);
                     super::addition_flow::work_ended(&mut viewing, ticket);
                     super::network::protected_switch::work_ended(&mut viewing, ticket);
                     super::reveal_flow::work_ended(&mut viewing, ticket);

@@ -42,7 +42,7 @@ import '../core/native/privacy_event_client.dart';
 import '../core/native/session_state.dart';
 import '../features/settings/native/auto_lock_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
-import '../features/wallet/state/extra_word_route_controller.dart';
+import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/setup/native/recovery_client.dart';
 import '../features/setup/state/setup_flow_controller.dart';
 import '../features/wallet/native/retirement_client.dart';
@@ -174,8 +174,9 @@ class AppController extends ChangeNotifier {
       camera: addressCameraService,
       waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
     );
-    _passphrase = passphraseService ?? PlatformPassphraseClient(extraWords);
-    extraWords.addListener(_extraWordChanged);
+    _passphrase =
+        passphraseService ?? PlatformPassphraseClient(passphraseAccounts);
+    passphraseAccounts.addListener(_passphraseAccountChanged);
     _scanHandoff = ScanHandoffOwner(
       requests: requests,
       addresses: addresses,
@@ -208,7 +209,7 @@ class AppController extends ChangeNotifier {
   void _connectionObservationChanged() => _handleConnectionObservationChanged();
   void _recordHomeConnectionEvents() => _handleRecordHomeConnectionEvents();
   void _forwardSetupFlowChange() => _handleForwardSetupFlowChange();
-  void _extraWordChanged() => _handleExtraWordChanged();
+  void _passphraseAccountChanged() => _handlePassphraseAccountChanged();
   void _publishChange() => notifyListeners();
 
   final VaultController signer;
@@ -311,7 +312,7 @@ class AppController extends ChangeNotifier {
   bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
   late final PassphraseClient _passphrase;
-  final extraWords = ExtraWordRouteController();
+  final passphraseAccounts = PassphraseAccountRouteController();
 
   SessionState? get _session => sessionProjection.session;
   int get _sessionRevision => sessionProjection.sessionRevision;
@@ -506,7 +507,7 @@ class AppController extends ChangeNotifier {
   bool get basePersonaNameFailed => displayOwner.basePersonaNameFailed;
   bool get canManagePassphraseWallet =>
       !busy &&
-      !extraWords.cleanupUncertain &&
+      !passphraseAccounts.cleanupUncertain &&
       hasLockedVault &&
       stage == AppStage.shell &&
       !addresses.hasOwner &&

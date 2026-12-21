@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
+import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -12,12 +12,12 @@ void main() {
   const id = 'abababababababababababababababababababababababababababababababab';
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  late ExtraWordRouteController route;
+  late PassphraseAccountRouteController route;
   late PlatformPassphraseClient service;
   Matcher fails(String code) =>
       throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
   setUp(() {
-    route = ExtraWordRouteController();
+    route = PassphraseAccountRouteController();
     service = PlatformPassphraseClient(route);
   });
   tearDown(() {
@@ -32,7 +32,7 @@ void main() {
         final call = codec.decodeMethodCall(packet!);
         expect(call.arguments, {'version': 1, 'id': id});
         return codec.encodeSuccessEnvelope(
-          call.method == 'extraWord.begin'
+          call.method == 'passphraseAccount.begin'
               ? {
                   'version': 1,
                   'id': id,
@@ -58,7 +58,7 @@ void main() {
       for (final status in ['closed', 'absent']) {
         messenger.setMockMessageHandler(credentialChannelName, (packet) async {
           final call = codec.decodeMethodCall(packet!);
-          expect(call.method, 'extraWord.cancel');
+          expect(call.method, 'passphraseAccount.cancel');
           expect(call.arguments, {'version': 1, 'id': id});
           return codec.encodeSuccessEnvelope({
             'version': 1,

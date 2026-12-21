@@ -24,7 +24,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         val appPrivacyCover: AppPrivacyCover
         var pendingSetupInterruption: RecoverySetupInterruption?
         var wordDisplay: WordDisplayOwner?
-        var extraWordInput: ExtraWordRelay?
+        var passphraseAccountInput: PassphraseAccountRelay?
         var additionFlow: AdditionRelay?
         var recoveryStarting: Boolean
         var recoveryFault: Boolean
@@ -68,7 +68,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                 if (!valid) {
                     result.error("invalid_argument", "Invalid vault close request.", null)
                 } else {
-                    val overlay = host.extraWordInput?.takeIf { it.id == id }
+                    val overlay = host.passphraseAccountInput?.takeIf { it.id == id }
                     if (overlay != null) {
                         overlay.closeWallet { cleanup, reply ->
                             if (reply == LifecycleReply.BUSY)
@@ -97,10 +97,10 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             return
         }
         scope.committed = true
-        // The Rust extra-word close entry owns the one session close path even
+        // The Rust passphrase-account close entry owns the one session close path even
         // when no input flow remains on this ticket.
         val ticket = scope.owner.privateWork?.ticket ?: 1L
-        val opened = runCatching { NativeBridge.extraWordClose(ticket, SystemClock.elapsedRealtime()) }.getOrNull()
+        val opened = runCatching { NativeBridge.passphraseAccountClose(ticket, SystemClock.elapsedRealtime()) }.getOrNull()
         val decoded = opened?.let(::decodeLifecycle) ?: LifecycleResult.lost
         host.applyNativeResult(decoded)
         if (decoded.reply == LifecycleReply.NOT_OPEN || decoded.reply == LifecycleReply.CLOSED) {
@@ -121,7 +121,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
     }
 
     fun interruptWords() {
-        host.extraWordInput?.let { extra -> extra.onLifecycleInterrupt() }
+        host.passphraseAccountInput?.let { extra -> extra.onLifecycleInterrupt() }
         if (host.setupFlow?.snapshot()?.get("phase") == SetupBackupPhase.RESTORE_INPUT.wire) interruptSetupFlow()
         host.wordDisplay?.takeIf { !it.isTerminal }?.let {
             host.appPrivacyCover.protectForOsTransition()
@@ -311,14 +311,14 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                     else relay.onNativeChanged()
                 }
             }
-            ScopeKind.PASSPHRASE -> host.extraWordInput?.onScopeRetired(reason)
+            ScopeKind.PASSPHRASE -> host.passphraseAccountInput?.onScopeRetired(reason)
             ScopeKind.WALLET -> host.additionFlow?.onScopeRetired(reason)
             else -> Unit
         }
     }
 
     fun onLifecycleOwnersEnd() {
-        host.extraWordInput?.onLifecycleEnd()
+        host.passphraseAccountInput?.onLifecycleEnd()
         host.additionFlow?.onLifecycleEnd()
         host.setupFlow?.onLifecycleEnd()
     }
@@ -326,7 +326,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
     fun dispatchNativeOwnerEffects(owner: Int) {
         when (owner) {
             DirtyOwner.SETUP -> host.setupFlow?.onNativeChanged()
-            DirtyOwner.EXTRA_WORD -> host.extraWordInput?.onNativeChanged()
+            DirtyOwner.PASSPHRASE_ACCOUNT -> host.passphraseAccountInput?.onNativeChanged()
             DirtyOwner.ADDITION -> host.additionFlow?.onNativeChanged()
         }
     }

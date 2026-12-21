@@ -47,9 +47,9 @@ struct IOSWalletContext: Equatable {
   var fields: [String: Any] { ["kind": kind.rawValue, "generation": String(generation)] }
 }
 
-/// Thin main-thread relay for `vault_extra_word_*`. Rust owns the capability,
+/// Thin main-thread relay for `vault_passphrase_account_*`. Rust owns the capability,
 /// retry cleanup, attempt deadline, commit retries, cancellation and close.
-final class IOSExtraWordInputOwner {
+final class IOSPassphraseAccountInputOwner {
   typealias Reply = ([String: Any]) -> Void
   let id: String
   let ticket: UInt64
@@ -89,22 +89,22 @@ final class IOSExtraWordInputOwner {
 
   static func outcomeFailure(_ outcome: UInt32) -> IOSVaultFailure {
     switch outcome {
-    case VAULT_EXTRA_WORD_OUTCOME_CANCELLED, VAULT_EXTRA_WORD_OUTCOME_STALE,
-         VAULT_EXTRA_WORD_OUTCOME_CLOSED, VAULT_EXTRA_WORD_OUTCOME_ABSENT: return .cancelled
-    case VAULT_EXTRA_WORD_OUTCOME_BUSY: return .busy
-    case VAULT_EXTRA_WORD_OUTCOME_INACTIVE: return .inactive
-    case VAULT_EXTRA_WORD_OUTCOME_EXPIRED: return .expired
-    case VAULT_EXTRA_WORD_OUTCOME_DENIED: return .denied
-    case VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE: return .unavailable
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE,
+         VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT: return .cancelled
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY: return .busy
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE: return .inactive
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED: return .expired
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED: return .denied
+    case VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE: return .unavailable
     default: return .storage
     }
   }
 
   private static func feedbackString(_ feedback: UInt32) -> String {
     switch feedback {
-    case VAULT_EXTRA_WORD_FEEDBACK_MISMATCH: return "mismatch"
-    case VAULT_EXTRA_WORD_FEEDBACK_INVALID: return "invalid"
-    case VAULT_EXTRA_WORD_FEEDBACK_LIMIT: return "limit"
+    case VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_MISMATCH: return "mismatch"
+    case VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID: return "invalid"
+    case VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_LIMIT: return "limit"
     default: return "none"
     }
   }
@@ -112,8 +112,8 @@ final class IOSExtraWordInputOwner {
   func begin(facts: UInt32, _ reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     beginReply = reply
-    let res = vault_extra_word_begin(ticket, IOSMonotonicClock.milliseconds(), facts)
-    let outcome = res.ownerReply(storage: VAULT_EXTRA_WORD_OUTCOME_STORAGE)
+    let res = vault_passphrase_account_begin(ticket, IOSMonotonicClock.milliseconds(), facts)
+    let outcome = res.ownerReply(storage: VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE)
     if outcome != 0 && Self.outcomeFailure(outcome) == .storage { storageOwner.block() }
     lifecycle.apply(res)
     if outcome != 0 {
@@ -152,7 +152,7 @@ final class IOSExtraWordInputOwner {
     var res = VaultLifecycleResult()
     _ = first.withBytes { p in
       _ = confirmation.withBytes { c in
-        res = vault_extra_word_submit(ticket, tokenBytes.pointer, 32, p.baseAddress, p.count,
+        res = vault_passphrase_account_submit(ticket, tokenBytes.pointer, 32, p.baseAddress, p.count,
                                       c.baseAddress, c.count, now, facts)
       }
     }
@@ -171,14 +171,14 @@ final class IOSExtraWordInputOwner {
     precondition(Thread.isMainThread)
     if retired { reply(["version": 1, "id": id, "status": "absent"]); return }
     cancelReplies.append(reply)
-    applyChecked(vault_extra_word_cancel(ticket, IOSMonotonicClock.milliseconds()))
+    applyChecked(vault_passphrase_account_cancel(ticket, IOSMonotonicClock.milliseconds()))
     drain()
   }
 
   func closeContext(_ reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     closeReply = reply
-    applyChecked(vault_extra_word_close(ticket, IOSMonotonicClock.milliseconds()))
+    applyChecked(vault_passphrase_account_close(ticket, IOSMonotonicClock.milliseconds()))
     drain()
   }
 
@@ -192,30 +192,30 @@ final class IOSExtraWordInputOwner {
   }
 
   private func applyChecked(_ result: VaultLifecycleResult) {
-    RustOwnerRelay(.extraWord).apply(result, block: failBridge) { lifecycle.apply($0) }
+    RustOwnerRelay(.passphraseAccount).apply(result, block: failBridge) { lifecycle.apply($0) }
   }
 
   func drain() {
     precondition(Thread.isMainThread)
     guard !retired, !working else { return }
-    let snap = vault_extra_word_snapshot(ticket)
+    let snap = vault_passphrase_account_snapshot(ticket)
     guard snap.ticket == ticket else { failBridge(); return }
     guard snap.retry_delay_ms == 0 else { return }
     let now = IOSMonotonicClock.milliseconds()
     switch snap.action {
-    case VAULT_EXTRA_WORD_ACTION_INPUT:
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT:
       guard beginReply != nil || submitReply != nil else { return }
       let bytes = IOSWalletBytes(count: 32)
       defer { bytes.erase() }
-      let status = vault_extra_word_token(ticket, bytes.pointer)
-      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
+      let status = vault_passphrase_account_token(ticket, bytes.pointer)
+      applyChecked(vault_passphrase_account_ack(ticket, snap.revision, now))
       guard status == 0 else { failBridge(); return }
       let cb = beginReply ?? submitReply
       beginReply = nil; submitReply = nil
       cb?(["version": 1, "id": id, "status": "input",
            "feedback": Self.feedbackString(snap.feedback),
            "token": FlutterStandardTypedData(bytes: Data(bytesNoCopy: bytes.pointer, count: 32, deallocator: .none))])
-    case VAULT_EXTRA_WORD_ACTION_PREPARE:
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE:
       let sr = submitReply; submitReply = nil
       sr?(["version": 1, "id": id, "status": "accepted"])
       working = true
@@ -228,7 +228,7 @@ final class IOSExtraWordInputOwner {
             guard let base = root.baseAddress, root.count == IOSWalletRootQueries.recordBytes else {
               throw IOSVaultFailure.storage
             }
-            prepared = vault_extra_word_prepare_from_root(
+            prepared = vault_passphrase_account_prepare_from_root(
               self.ticket, revision, base, root.count, IOSMonotonicClock.milliseconds())
           }
           return prepared
@@ -239,31 +239,31 @@ final class IOSExtraWordInputOwner {
           case .success(let res): self.applyChecked(res)
           case .failure(let error):
             let f = (error as? IOSVaultFailure) ?? .storage
-            let code: UInt32 = f == .cancelled ? VAULT_EXTRA_WORD_OUTCOME_CANCELLED
-              : f == .denied ? VAULT_EXTRA_WORD_OUTCOME_DENIED
-              : f == .unavailable ? VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE : VAULT_EXTRA_WORD_OUTCOME_STORAGE
-            self.applyChecked(vault_extra_word_fail(self.ticket, revision, code, IOSMonotonicClock.milliseconds()))
+            let code: UInt32 = f == .cancelled ? VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED
+              : f == .denied ? VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED
+              : f == .unavailable ? VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE : VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE
+            self.applyChecked(vault_passphrase_account_fail(self.ticket, revision, code, IOSMonotonicClock.milliseconds()))
           }
           self.drain()
         }
       }
-    case VAULT_EXTRA_WORD_ACTION_COMMIT:
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT:
       working = true
       let revision = snap.revision
       worker.async {
-        let res = vault_extra_word_commit(self.ticket, revision, IOSMonotonicClock.milliseconds())
+        let res = vault_passphrase_account_commit(self.ticket, revision, IOSMonotonicClock.milliseconds())
         DispatchQueue.main.async {
           self.working = false
           self.applyChecked(res)
           self.drain()
         }
       }
-    case VAULT_EXTRA_WORD_ACTION_CANCEL:
-      applyChecked(vault_extra_word_effects_done(ticket, snap.revision, 0, now))
-      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_CANCEL:
+      applyChecked(vault_passphrase_account_effects_done(ticket, snap.revision, 0, now))
+      applyChecked(vault_passphrase_account_ack(ticket, snap.revision, now))
       drain()
-    case VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT:
-      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_CLOSE_CONTEXT:
+      applyChecked(vault_passphrase_account_ack(ticket, snap.revision, now))
       if snap.close_ticket != 0, let cb = closeReply {
         closeReply = nil
         var closeRes = VaultLifecycleResult()
@@ -277,18 +277,18 @@ final class IOSExtraWordInputOwner {
           }
         }
       }
-    case VAULT_EXTRA_WORD_ACTION_RETIRE:
-      let uncertain = RustOwnerRelay.Outcomes.extraWord.failed(snap.outcome)
+    case VAULT_PASSPHRASE_ACCOUNT_ACTION_RETIRE:
+      let uncertain = RustOwnerRelay.Outcomes.passphraseAccount.failed(snap.outcome)
       if uncertain { storageOwner.block() }
-      applyChecked(vault_extra_word_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
-      applyChecked(vault_extra_word_ack(ticket, snap.revision, now))
-      let result: Result<Void, IOSVaultFailure> = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED ? .success(())
+      applyChecked(vault_passphrase_account_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
+      applyChecked(vault_passphrase_account_ack(ticket, snap.revision, now))
+      let result: Result<Void, IOSVaultFailure> = snap.outcome == VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED ? .success(())
         : .failure(Self.outcomeFailure(snap.outcome))
-      let opened = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED
-      let closed = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CLOSED
-      let absent = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_ABSENT
+      let opened = snap.outcome == VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED
+      let closed = snap.outcome == VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED
+      let absent = snap.outcome == VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT
       let terminal: [String: Any] = opened ? ["version": 1, "id": id, "status": "opened"]
-        : snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CANCELLED ? ["version": 1, "id": id, "status": "cancelled"]
+        : snap.outcome == VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED ? ["version": 1, "id": id, "status": "cancelled"]
         : Self.failure(id, Self.outcomeFailure(snap.outcome))
       let br = beginReply; let sr = submitReply; let ar = awaitReply
       let crs = cancelReplies; let clr = closeReply

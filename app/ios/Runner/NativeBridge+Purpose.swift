@@ -446,7 +446,7 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault closure.")); return
       }
-      if let owner = routing.extraWordInput, owner.hasWork {
+      if let owner = routing.passphraseAccountInput, owner.hasWork {
         owner.closeContext { reply in
           if reply["status"] as? String == "failed" {
             let code = (reply["code"] as? String) ?? "vault_storage"

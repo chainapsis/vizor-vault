@@ -115,14 +115,14 @@ internal class VaultNativePacketsSentinelTest {
         assertEquals(270544978L, value.publicRevision.toLong())
         assertEquals(-1876938669L, value.permittedActions.toLong())
     }
-    @Test fun decodeExtraWordSnapshot() {
+    @Test fun decodePassphraseAccountSnapshot() {
         val bytes = "9122334455667700902030411020304290203043102030449020304510203046112233445566770791223344556677081122334455667709".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         for (length in listOf(bytes.size - 1, bytes.size + 1)) {
             val bad = bytes.copyOf(length)
-            assertNull(ExtraWordSnapshotPacket.decode(bad))
+            assertNull(PassphraseAccountSnapshotPacket.decode(bad))
             assertArrayEquals(ByteArray(length), bad)
         }
-        val value = requireNotNull(ExtraWordSnapshotPacket.decode(bytes))
+        val value = requireNotNull(PassphraseAccountSnapshotPacket.decode(bytes))
         assertArrayEquals(ByteArray(bytes.size), bytes)
         assertEquals(-7988766420418267392L, value.ticket.toLong())
         assertEquals(-1876938687L, value.phase.toLong())

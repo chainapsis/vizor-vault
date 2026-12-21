@@ -12,12 +12,12 @@ import io.flutter.embedding.android.FlutterView
 
 /** Public fixtures only. Drives the actual Flutter input client, never native
  * session/capability state. No screenshots, clipboard or retained AX tree. */
-internal class ExtraWordUi(private val actor: Instrumentation, private val activity: Activity) {
+internal class PassphraseAccountUi(private val actor: Instrumentation, private val activity: Activity) {
     companion object {
-        const val SCREEN = "vault.screen.extra_word"
-        const val PRIMARY = "vault.extraWord.primary"
-        const val CONFIRMATION = "vault.extraWord.confirmation"
-        const val SUBMIT = "vault.extraWord.submit"
+        const val SCREEN = "vault.screen.passphrase_account"
+        const val PRIMARY = "vault.passphraseAccount.primary"
+        const val CONFIRMATION = "vault.passphraseAccount.confirmation"
+        const val SUBMIT = "vault.passphraseAccount.submit"
     }
     init {
         val info = actor.uiAutomation.serviceInfo
@@ -41,7 +41,7 @@ internal class ExtraWordUi(private val actor: Instrumentation, private val activ
             val bounds = android.graphics.Rect().also(field::getBoundsInScreen)
             val visible = android.graphics.Rect()
             actor.runOnMainSync { activity.window.decorView.getWindowVisibleDisplayFrame(visible) }
-            check(field.isVisibleToUser && visible.contains(bounds)) { "Public extra-word control is outside keyboard viewport" }
+            check(field.isVisibleToUser && visible.contains(bounds)) { "Public passphrase-account control is outside keyboard viewport" }
             evidence.put(id, org.json.JSONObject().put("bounds", bounds.toShortString())
                 .put("viewport", visible.toShortString()).put("reachable", true))
         }
@@ -134,6 +134,6 @@ internal class ExtraWordUi(private val actor: Instrumentation, private val activ
             if (predicate()) return
             SystemClock.sleep(25)
         }
-        error("Flutter extra-word public control did not settle")
+        error("Flutter passphrase-account public control did not settle")
     }
 }

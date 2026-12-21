@@ -18,7 +18,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val privateWorkEffects: PrivateWorkEffects
     protected abstract var walletFlow: NativeWalletAction?
     protected abstract val wordDisplay: WordDisplayOwner?
-    protected abstract val extraWordInput: ExtraWordRelay?
+    protected abstract val passphraseAccountInput: PassphraseAccountRelay?
     protected abstract val additionFlow: AdditionRelay?
     protected abstract val recoveryStarting: Boolean
     protected abstract var accountRevealId: String?
@@ -193,7 +193,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             DirtyOwner.REVEAL -> accountObservation?.nativeChanged()
             DirtyOwner.SWITCH -> activeSwitch?.nativeChanged()
             DirtyOwner.SETTINGS, DirtyOwner.PRESENTATION -> credentialOperations?.slotChanged(owner)
-            DirtyOwner.SETUP, DirtyOwner.EXTRA_WORD, DirtyOwner.ADDITION -> activity.setupSession.dispatchNativeOwnerEffects(owner)
+            DirtyOwner.SETUP, DirtyOwner.PASSPHRASE_ACCOUNT, DirtyOwner.ADDITION -> activity.setupSession.dispatchNativeOwnerEffects(owner)
             DirtyOwner.PERMISSION -> activity.scanSession.permissionChanged()
             DirtyOwner.ADDRESS_FLOW -> activity.addressScans.effect(ScanSignal.FLOW_CHANGED)
             DirtyOwner.UNIFIED_FLOW -> activity.unifiedScans.effect(ScanSignal.UNIFIED_CHANGED)

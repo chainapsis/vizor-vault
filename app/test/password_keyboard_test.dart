@@ -37,7 +37,7 @@ void main() {
       expect(editor.editPassword(65), isFalse);
       for (final other in [
         VaultPasswordController.recoveryWord(),
-        VaultPasswordController.extraWord(),
+        VaultPasswordController.passphraseAccount(),
       ]) {
         expect(other.editPassword(65), isFalse);
         other.dispose();

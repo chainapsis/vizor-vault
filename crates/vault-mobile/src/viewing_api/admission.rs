@@ -16,7 +16,7 @@ use super::{ViewingOwner, owner};
 pub const VAULT_ADMIT_START: u32 = 1;
 /// Public settings and inventory. It takes no storage root.
 pub const VAULT_ADMIT_READ: u32 = 2;
-/// A user closing the open extra-word vault. Background retirement never asks.
+/// A user closing the open passphrase-account vault. Background retirement never asks.
 pub const VAULT_ADMIT_CLOSE: u32 = 3;
 /// The next step of the signing round or scan that already owns the root.
 pub const VAULT_ADMIT_RESUME: u32 = 4;
@@ -107,7 +107,7 @@ impl ViewingOwner {
                 || self.settings.biometric_settings.active()
                 || self.settings.presentation_write.active()
                 || self.flows.setup.busy()
-                || self.flows.extra_word.active()
+                || self.flows.passphrase_account.active()
                 || self.flows.addition.active()
                 || self.flows.words.view().is_some()
                 || self.selection.wallet_transition,

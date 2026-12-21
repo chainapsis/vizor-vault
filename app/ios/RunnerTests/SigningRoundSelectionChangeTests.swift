@@ -1,7 +1,7 @@
 import XCTest
 @testable import Runner
 
-/// Closing the extra-word wallet replaces the selected wallet while the vault
+/// Closing the passphrase-account wallet replaces the selected wallet while the vault
 /// stays unlocked. It must not run beneath an open signing round: the round
 /// owns the single storage root from scan through response display, so the
 /// close is refused before Rust is asked to change the selection, and it is
@@ -9,19 +9,19 @@ import XCTest
 extension SharedSpendTests {
   enum SelectionChangeStage { case acknowledging, reviewRead, responseDisplay }
 
-  func testExtraWordCloseBeforeTheRoundCommitsIsRefusedAndKeepsTheRoundOnItsWallet() {
-    checkExtraWordClose(during: .acknowledging)
+  func testPassphraseAccountCloseBeforeTheRoundCommitsIsRefusedAndKeepsTheRoundOnItsWallet() {
+    checkPassphraseAccountClose(during: .acknowledging)
   }
 
-  func testExtraWordCloseWhileTheReviewReadIsOutstandingIsRefusedBeforeAnyReviewPublishes() {
-    checkExtraWordClose(during: .reviewRead)
+  func testPassphraseAccountCloseWhileTheReviewReadIsOutstandingIsRefusedBeforeAnyReviewPublishes() {
+    checkPassphraseAccountClose(during: .reviewRead)
   }
 
-  func testExtraWordCloseDuringResponseDisplayIsRefusedUntilTheRoundEnds() {
-    checkExtraWordClose(during: .responseDisplay)
+  func testPassphraseAccountCloseDuringResponseDisplayIsRefusedUntilTheRoundEnds() {
+    checkPassphraseAccountClose(during: .responseDisplay)
   }
 
-  private func checkExtraWordClose(during stage: SelectionChangeStage,
+  private func checkPassphraseAccountClose(during stage: SelectionChangeStage,
                                    file: StaticString = #filePath, line: UInt = #line) {
     let closeId = String(repeating: "cd", count: 32)
     let gate = IOSVaultStorageGate()
@@ -34,7 +34,7 @@ extension SharedSpendTests {
       let f = IOSSigningRoundFake(self, gate: gate, effects: workEffects, retireRoot: { _ in retiredRoots += 1 })
       let rounds = f.rounds
       f.holdsPrepare = true; f.holdsReview = true
-      let fixture = VaultTests.extraWordCloseBridgeFixture(rounds, storageGate: gate, workEffects: workEffects)
+      let fixture = VaultTests.passphraseAccountCloseBridgeFixture(rounds, storageGate: gate, workEffects: workEffects)
       bridge = fixture.0; closeBegins = fixture.1
       peer.configure(fixture.0, presenter: nil); fixture.0.didBecomeActive()
 
@@ -89,7 +89,7 @@ extension SharedSpendTests {
         XCTAssertEqual(closeBegins(), 0, file: file, line: line)
       }
 
-      // Flutter ends the open request before it closes the extra-word wallet.
+      // Flutter ends the open request before it closes the passphrase-account wallet.
       var terminated: Any?
       peer.call("terminateSigningOperation", arguments: ["version": 1, "id": id]) { terminated = $0 }
       XCTAssertEqual((terminated as? [String: Any])?["status"] as? String, "closed", file: file, line: line)
@@ -97,7 +97,7 @@ extension SharedSpendTests {
       XCTAssertNil(gate.currentOwner, "Terminating the round releases its storage root", file: file, line: line)
     }
 
-    let closed = expectation(description: "extra-word close after the round ends")
+    let closed = expectation(description: "passphrase-account close after the round ends")
     var reply: Any?
     onMain {
       peer.call("closePassphraseWallet", arguments: ["version": 1, "id": closeId]) { reply = $0; closed.fulfill() }

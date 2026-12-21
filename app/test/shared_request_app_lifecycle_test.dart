@@ -296,7 +296,7 @@ void main() {
         ? 'review'
         : 'signed response';
     test(
-      'extra-word wallet closes its $display on background during grace and resumes at the base vault',
+      'passphrase-account wallet closes its $display on background during grace and resumes at the base vault',
       () async {
         final app = rig.app;
         app.autoLock.delay = AutoLockDelay.thirtySeconds;

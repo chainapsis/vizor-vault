@@ -575,8 +575,8 @@ fn addition_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycle
 }
 
 fn extra_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
-    let revision = crate::vault_extra_word_snapshot(ticket).revision;
-    crate::vault_extra_word_effects_done(ticket, revision, facts, now_ms)
+    let revision = crate::vault_passphrase_account_snapshot(ticket).revision;
+    crate::vault_passphrase_account_effects_done(ticket, revision, facts, now_ms)
 }
 
 fn inject_addition_flow(ticket: u64, painted: bool, now_ms: u64) {
@@ -601,14 +601,17 @@ fn owners_refuse_each_other_while_active() {
     let extra_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
+        crate::vault_passphrase_account_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
         0
     );
     assert_eq!(
         vault_addition_begin(addition_ticket, 0, 1_000, SHARED_FACTS).reply,
         VAULT_ADDITION_OUTCOME_BUSY
     );
-    assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_001).reply, 0);
+    assert_eq!(
+        crate::vault_passphrase_account_cancel(extra_ticket, 1_001).reply,
+        0
+    );
     extra_effects_done(extra_ticket, 0, 1_002);
     assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
     assert_eq!(
@@ -655,8 +658,8 @@ fn owners_refuse_each_other_while_active() {
     );
     let second_extra = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        crate::vault_extra_word_begin(second_extra, 1_004, SHARED_FACTS).reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+        crate::vault_passphrase_account_begin(second_extra, 1_004, SHARED_FACTS).reply,
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY
     );
     assert_eq!(vault_work_end(second_extra), VaultNativeStatus::Ok);
     assert_eq!(
@@ -681,10 +684,10 @@ fn two_pending_owners_are_acknowledged_independently() {
     let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_ne!(extra_ticket, 0);
     assert_ne!(addition_ticket, 0);
-    let extra_begin = crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS);
+    let extra_begin = crate::vault_passphrase_account_begin(extra_ticket, 1_000, SHARED_FACTS);
     assert_eq!(extra_begin.reply, 0);
     assert_ne!(
-        extra_begin.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        extra_begin.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PASSPHRASE_ACCOUNT,
         0
     );
     assert_eq!(
@@ -692,34 +695,37 @@ fn two_pending_owners_are_acknowledged_independently() {
         VAULT_ADDITION_OUTCOME_BUSY
     );
     inject_addition_flow(addition_ticket, true, 1_000);
-    let extra_snap = crate::vault_extra_word_snapshot(extra_ticket);
+    let extra_snap = crate::vault_passphrase_account_snapshot(extra_ticket);
     let addition_snap = vault_addition_snapshot(addition_ticket);
     assert_eq!(
         extra_snap.action,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_ACTION_INPUT
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT
     );
     assert_eq!(addition_snap.action, VAULT_ADDITION_ACTION_CHECK_CAPACITY);
     // An old ack changes nothing; the exact ack clears only its own owner and
     // the other owner still has a pending action.
-    let old = crate::vault_extra_word_ack(extra_ticket, extra_snap.revision + 1, 1_001);
+    let old = crate::vault_passphrase_account_ack(extra_ticket, extra_snap.revision + 1, 1_001);
     assert_ne!(
         old.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
-    assert_ne!(old.dirty_owners & VAULT_DIRTY_EXTRA_WORD, 0);
-    let extra_acked = crate::vault_extra_word_ack(extra_ticket, extra_snap.revision, 1_001);
+    assert_ne!(old.dirty_owners & VAULT_DIRTY_PASSPHRASE_ACCOUNT, 0);
+    let extra_acked = crate::vault_passphrase_account_ack(extra_ticket, extra_snap.revision, 1_001);
     assert_ne!(
         extra_acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
-    assert_eq!(extra_acked.dirty_owners & VAULT_DIRTY_EXTRA_WORD, 0);
+    assert_eq!(extra_acked.dirty_owners & VAULT_DIRTY_PASSPHRASE_ACCOUNT, 0);
     assert_eq!(vault_addition_snapshot(addition_ticket), addition_snap);
     let addition_acked = vault_addition_ack(addition_ticket, addition_snap.revision, 1_002);
     assert_eq!(
         addition_acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
-    assert_eq!(crate::vault_extra_word_snapshot(extra_ticket), extra_snap);
+    assert_eq!(
+        crate::vault_passphrase_account_snapshot(extra_ticket),
+        extra_snap
+    );
     // Cleanup both owners through their own terminal retire confirmations.
     assert_eq!(
         vault_addition_cancel(addition_ticket, 1_001).reply,
@@ -730,10 +736,13 @@ fn two_pending_owners_are_acknowledged_independently() {
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
-    assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_003).reply, 0);
+    assert_eq!(
+        crate::vault_passphrase_account_cancel(extra_ticket, 1_003).reply,
+        0
+    );
     assert_eq!(
         extra_effects_done(extra_ticket, 0, 1_004).reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
 }
@@ -751,7 +760,7 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
     let extra_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
+        crate::vault_passphrase_account_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
         0
     );
     assert_eq!(
@@ -776,18 +785,18 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
     );
     let retry_rev = vault_addition_snapshot(addition_ticket).revision;
     assert_eq!(retry_rev, tr_snap.revision + 1);
-    // Acking the addition while the extra-word owner is still pending returns
-    // the extra-word dirty bit; the wake belongs to the addition retry timer.
+    // Acking the addition while the passphrase-account owner is still pending returns
+    // the passphrase-account dirty bit; the wake belongs to the addition retry timer.
     let addition_ack = vault_addition_ack(addition_ticket, retry_rev, 1_002);
     assert_ne!(
-        addition_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        addition_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PASSPHRASE_ACCOUNT,
         0
     );
     assert_eq!(addition_ack.wake_ms, 10);
-    // Acking the extra-word owner while the addition has a pending timer
+    // Acking the passphrase-account owner while the addition has a pending timer
     // still carries that other owner's earliest wake in the direct result.
-    let extra_rev = crate::vault_extra_word_snapshot(extra_ticket).revision;
-    let extra_ack = crate::vault_extra_word_ack(extra_ticket, extra_rev, 1_002);
+    let extra_rev = crate::vault_passphrase_account_snapshot(extra_ticket).revision;
+    let extra_ack = crate::vault_passphrase_account_ack(extra_ticket, extra_rev, 1_002);
     assert_eq!(
         extra_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
@@ -810,7 +819,10 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
-    assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_023).reply, 0);
+    assert_eq!(
+        crate::vault_passphrase_account_cancel(extra_ticket, 1_023).reply,
+        0
+    );
     extra_effects_done(extra_ticket, 0, 1_024);
     assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
 }
@@ -1104,7 +1116,7 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     let extra_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
+        crate::vault_passphrase_account_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
         0
     );
     assert_eq!(
@@ -1117,13 +1129,13 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
         detached.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
-    let extra = crate::vault_extra_word_snapshot(extra_ticket);
+    let extra = crate::vault_passphrase_account_snapshot(extra_ticket);
     assert_eq!(
         extra.phase,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_PHASE_CANCELLING
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLING
     );
     assert_eq!(
-        extra.flags & crate::viewing_api::extra_word::VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
+        extra.flags & crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_FLAG_CAPABILITY_READY,
         0
     );
     let addition = vault_addition_snapshot(addition_ticket);
@@ -1132,7 +1144,7 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     // Both owners clean up through their own confirmations and tickets.
     assert_eq!(
         extra_effects_done(extra_ticket, 0, 1_011).reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE
     );
     assert_eq!(
         addition_effects_done(addition_ticket, 0, 1_012).reply,

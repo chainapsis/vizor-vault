@@ -182,7 +182,7 @@ open class MainActivity : FlutterActivity() {
         override var walletFlowKind: Int? by activity::walletFlowKind
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
-        override val extraWordInput: ExtraWordRelay? get() = activity.extraWordInput
+        override val passphraseAccountInput: PassphraseAccountRelay? get() = activity.passphraseAccountInput
         override val additionFlow: AdditionRelay? get() = activity.additionFlow
         override val recoveryStarting: Boolean get() = activity.recoveryStarting
         override var recoveryFault: Boolean by activity::recoveryFault
@@ -335,7 +335,7 @@ open class MainActivity : FlutterActivity() {
     private var walletFlowKind:Int?=null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
-    private var extraWordInput: ExtraWordRelay? = null
+    private var passphraseAccountInput: PassphraseAccountRelay? = null
     private var additionFlow: AdditionRelay? = null
     // Lifecycle callbacks and channel completions must see the same owners after an engine change.
     internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
@@ -351,7 +351,7 @@ open class MainActivity : FlutterActivity() {
         override var pendingSetupInterruption: RecoverySetupInterruption? by this@MainActivity::pendingSetupInterruption
         override val wordCoverHeld get() = this@MainActivity.appPrivacyCover.held
         override var wordDisplay: WordDisplayOwner? by this@MainActivity::wordDisplay
-        override var extraWordInput: ExtraWordRelay? by this@MainActivity::extraWordInput
+        override var passphraseAccountInput: PassphraseAccountRelay? by this@MainActivity::passphraseAccountInput
         override var additionFlow: AdditionRelay? by this@MainActivity::additionFlow
         override var recoveryStarting: Boolean by this@MainActivity::recoveryStarting
         override var recoveryFault: Boolean by this@MainActivity::recoveryFault

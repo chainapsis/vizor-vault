@@ -6,10 +6,10 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
-  func testCleanExtraWordRetirementDoesNotReportStorageFailure() {
-    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_CLOSED), .cancelled)
-    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_ABSENT), .cancelled)
-    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_STORAGE), .storage)
+  func testCleanPassphraseAccountRetirementDoesNotReportStorageFailure() {
+    XCTAssertEqual(IOSPassphraseAccountInputOwner.outcomeFailure(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED), .cancelled)
+    XCTAssertEqual(IOSPassphraseAccountInputOwner.outcomeFailure(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT), .cancelled)
+    XCTAssertEqual(IOSPassphraseAccountInputOwner.outcomeFailure(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE), .storage)
   }
 
   func testScreenLockAdviceIsConfigurationOnlyAndUnknownOnOtherFailures() {

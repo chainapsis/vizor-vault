@@ -21,34 +21,34 @@ import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_account_contract.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
-import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
+import 'package:vizor_vault/features/wallet/screens/passphrase_account_screen.dart';
+import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
-class _Client implements ExtraWordInputClient {
+class _Client implements PassphraseAccountInputClient {
   int begins = 0, submits = 0, cancels = 0;
-  ExtraWordFeedback? retryFeedback;
+  PassphraseAccountFeedback? retryFeedback;
   Completer<void>? submitGate, cancelGate;
   final terminal = Completer<bool>();
   @override
-  Future<ExtraWordInput> begin(String id) async {
+  Future<PassphraseAccountInput> begin(String id) async {
     ++begins;
-    return ExtraWordInput(
+    return PassphraseAccountInput(
       CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!,
-      ExtraWordFeedback.none,
+      PassphraseAccountFeedback.none,
     );
   }
 
   @override
-  Future<ExtraWordInput?> submit(
+  Future<PassphraseAccountInput?> submit(
     String id,
     CredentialToken token,
-    ExtraWordPayload payload,
+    PassphraseAccountPayload payload,
   ) async {
     ++submits;
     final bytes = token.take();
@@ -56,7 +56,7 @@ class _Client implements ExtraWordInputClient {
     payload.encodeOnce((first, second) => ByteData(1));
     await submitGate?.future;
     if (retryFeedback case final feedback?) {
-      return ExtraWordInput(
+      return PassphraseAccountInput(
         CredentialToken.parse(Uint8List.fromList(List.filled(32, 2)))!,
         feedback,
       );
@@ -77,7 +77,7 @@ void main() {
   const limitMessage = 'This passphrase is too long. Enter a shorter one.';
   const spaceMessage =
       'The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.';
-  Future<(ExtraWordRouteController, _Client)> mountInput(
+  Future<(PassphraseAccountRouteController, _Client)> mountInput(
     WidgetTester tester, {
     bool settle = true,
   }) async {
@@ -85,7 +85,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.viewInsets = const FakeViewPadding(bottom: 316);
     addTearDown(tester.view.reset);
-    final route = ExtraWordRouteController(), client = _Client();
+    final route = PassphraseAccountRouteController(), client = _Client();
     unawaited(route.run('public-bound-feedback', client));
     route.admit();
     addTearDown(() {
@@ -95,7 +95,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        home: ExtraWordScreen(controller: route),
+        home: PassphraseAccountScreen(controller: route),
       ),
     );
     if (settle) {
@@ -154,7 +154,7 @@ void main() {
           ),
         );
         final native = CredentialOperationActor();
-        final route = ExtraWordRouteController();
+        final route = PassphraseAccountRouteController();
         final client = _Client();
         final privacy = PrivacyCoverController(native, clearInput: () {});
         const first = PrivacyCover(1, 1, PrivacyState.open);
@@ -172,7 +172,7 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: AppPrivacyScope(
               privacy: privacy,
-              child: ExtraWordScreen(controller: route),
+              child: PassphraseAccountScreen(controller: route),
             ),
           ),
         );
@@ -302,7 +302,7 @@ void main() {
       final app = tester
           .widget<ProductShell>(find.byType(ProductShell))
           .controller;
-      final opened = app.extraWords.run('app-draft', client);
+      final opened = app.passphraseAccounts.run('app-draft', client);
       await tester.pumpAndSettle();
       await enter(tester, 'Passphrase', 'Example');
       await enter(tester, 'Confirm passphrase', 'Example');
@@ -334,23 +334,23 @@ void main() {
       }
       await tester.pump();
       if (leave == 'inactive') {
-        expect(app.extraWords.inputEnabled, isTrue);
+        expect(app.passphraseAccounts.inputEnabled, isTrue);
         expect(fields.first.controller.length, 7);
         expect(fields.last.controller.length, 7);
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
-        expect(app.extraWords.inputEnabled, isTrue);
+        expect(app.passphraseAccounts.inputEnabled, isTrue);
         expect(fields.first.controller.length, 7);
-        await app.extraWords.cancel();
+        await app.passphraseAccounts.cancel();
       } else {
-        expect(app.extraWords.inputEnabled, isFalse);
+        expect(app.passphraseAccounts.inputEnabled, isFalse);
         expect(fields.every((field) => field.controller.isEmpty), isTrue);
         expect(client.cancels, 1);
       }
       expect(await opened, isFalse);
-      app.extraWords.release();
+      app.passphraseAccounts.release();
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -386,39 +386,40 @@ void main() {
     );
   });
 
-  testWidgets('screenshot sheet over extra-word entry keeps typed input', (
-    tester,
-  ) async {
-    final (_, client) = await mountInput(tester);
-    await enter(tester, 'Passphrase', 'public fixture');
-    await enter(tester, 'Confirm passphrase', 'public fixture');
-    final context = tester.element(find.byType(ExtraWordScreen));
-    unawaited(
-      showVaultDetailsSheet<void>(
-        context,
-        title: ShellCopy.screenshotBlockedTitle,
-        child: const Note(ShellCopy.screenshotBlockedBody),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
-    Navigator.of(context).pop();
-    await tester.pumpAndSettle();
-    expect(find.text(ShellCopy.screenshotBlockedTitle), findsNothing);
-    await tester.ensureVisible(openButton());
-    await tester.tap(openButton());
-    await tester.pump();
-    expect(client.submits, 1);
-    client.terminal.complete(true);
-    await tester.pumpAndSettle();
-  });
+  testWidgets(
+    'screenshot sheet over passphrase-account entry keeps typed input',
+    (tester) async {
+      final (_, client) = await mountInput(tester);
+      await enter(tester, 'Passphrase', 'public fixture');
+      await enter(tester, 'Confirm passphrase', 'public fixture');
+      final context = tester.element(find.byType(PassphraseAccountScreen));
+      unawaited(
+        showVaultDetailsSheet<void>(
+          context,
+          title: ShellCopy.screenshotBlockedTitle,
+          child: const Note(ShellCopy.screenshotBlockedBody),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+      expect(find.text(ShellCopy.screenshotBlockedTitle), findsNothing);
+      await tester.ensureVisible(openButton());
+      await tester.tap(openButton());
+      await tester.pump();
+      expect(client.submits, 1);
+      client.terminal.complete(true);
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets(
     'Open keeps the frame and masks; retry replaces only field owners',
     (tester) async {
       final (route, client) = await mountInput(tester);
       client.submitGate = Completer<void>();
-      client.retryFeedback = ExtraWordFeedback.mismatch;
+      client.retryFeedback = PassphraseAccountFeedback.mismatch;
       const fixture = 'Public 😀 fixture';
       await enter(tester, 'Passphrase', fixture);
       await enter(tester, 'Confirm passphrase', fixture);
@@ -648,7 +649,7 @@ void main() {
     'space and mismatch feedback remain reachable above the keyboard dock',
     (tester) async {
       final (_, client) = await mountInput(tester);
-      client.retryFeedback = ExtraWordFeedback.mismatch;
+      client.retryFeedback = PassphraseAccountFeedback.mismatch;
       await enter(tester, 'Passphrase', ' Public fixture ');
       await enter(tester, 'Confirm passphrase', ' Public fixture ');
       await reachFeedback(tester, spaceMessage);
@@ -670,7 +671,7 @@ void main() {
         (tester) async {
           final semantics = tester.ensureSemantics();
           final native = CredentialOperationActor();
-          final route = ExtraWordRouteController();
+          final route = PassphraseAccountRouteController();
           final client = _Client();
           final privacy = PrivacyCoverController(native, clearInput: () {});
           const tuple = PrivacyCover(1, 1, PrivacyState.open);
@@ -681,7 +682,7 @@ void main() {
               theme: buildAppTheme(brightness).copyWith(platform: platform),
               home: AppPrivacyScope(
                 privacy: privacy,
-                child: ExtraWordScreen(controller: route),
+                child: PassphraseAccountScreen(controller: route),
               ),
             ),
           );

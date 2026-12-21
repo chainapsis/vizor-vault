@@ -175,7 +175,7 @@ pub(super) fn begin_inner(
     {
         return invalid_input();
     }
-    if owner.flows.extra_word.active() || owner.flows.addition.active() {
+    if owner.flows.passphrase_account.active() || owner.flows.addition.active() {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL

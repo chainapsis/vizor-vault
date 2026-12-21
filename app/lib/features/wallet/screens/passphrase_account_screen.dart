@@ -22,23 +22,24 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_payload.dart';
-import '../native/extra_word_contract.dart';
-import '../state/extra_word_route_controller.dart';
+import '../native/passphrase_account_contract.dart';
+import '../state/passphrase_account_route_controller.dart';
 
-class ExtraWordScreen extends StatefulWidget {
-  const ExtraWordScreen({super.key, required this.controller});
-  final ExtraWordRouteController controller;
+class PassphraseAccountScreen extends StatefulWidget {
+  const PassphraseAccountScreen({super.key, required this.controller});
+  final PassphraseAccountRouteController controller;
   @override
-  State<ExtraWordScreen> createState() => _ExtraWordScreenState();
+  State<PassphraseAccountScreen> createState() =>
+      _PassphraseAccountScreenState();
 
   static Widget frame(
     BuildContext context,
-    ExtraWordRouteController controller,
+    PassphraseAccountRouteController controller,
     List<Widget> fields, {
     VoidCallback? submit,
     bool warning = false,
     bool tooLong = false,
-  }) => _ExtraWordScreenState.frame(
+  }) => _PassphraseAccountScreenState.frame(
     context,
     controller,
     fields,
@@ -48,10 +49,10 @@ class ExtraWordScreen extends StatefulWidget {
   );
 }
 
-class _ExtraWordScreenState extends State<ExtraWordScreen>
+class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     with WidgetsBindingObserver {
   PrivacyCoverController? _privacy;
-  _ExtraWordInputs? _inputs;
+  _PassphraseAccountInputs? _inputs;
   int? _selectionEpochAtAdmission;
   bool _firstEntry = true;
   bool _inactive =
@@ -70,7 +71,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
   }
 
   @override
-  void didUpdateWidget(ExtraWordScreen oldWidget) {
+  void didUpdateWidget(PassphraseAccountScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_routeChanged);
@@ -183,7 +184,10 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     } else if (_inputs == null || _inputs!.revision != controller.revision) {
       _dropInputs();
       _selectionEpochAtAdmission = _privacy?.current?.selectionEpoch;
-      final inputs = _ExtraWordInputs(controller.revision, _inputChanged);
+      final inputs = _PassphraseAccountInputs(
+        controller.revision,
+        _inputChanged,
+      );
       _inputs = inputs;
       inputs.unregister = controller.registerInputRetirement(
         inputs.revision,
@@ -240,7 +244,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     try {
       first = inputs.first.takeBytes();
       second = inputs.confirmation.takeBytes();
-      final payload = ExtraWordPayload(first, second);
+      final payload = PassphraseAccountPayload(first, second);
       first = second = null;
       unawaited(widget.controller.submit(payload));
     } catch (_) {
@@ -277,7 +281,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
             child: VaultSecretTextField(
               key: ValueKey((inputs.revision, 'primary')),
               label: 'Passphrase',
-              identifier: 'vault.extraWord.primary',
+              identifier: 'vault.passphraseAccount.primary',
               showPasswordSuggestions: false,
               controller: inputs.first,
               enabled: !_covered,
@@ -298,7 +302,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
             child: VaultSecretTextField(
               key: ValueKey((inputs.revision, 'confirmation')),
               label: 'Confirm passphrase',
-              identifier: 'vault.extraWord.confirmation',
+              identifier: 'vault.passphraseAccount.confirmation',
               showPasswordSuggestions: false,
               controller: inputs.confirmation,
               enabled: !_covered,
@@ -316,8 +320,8 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       warning: editing && inputs.first.hasSpaceWarning,
       tooLong:
           editing &&
-          (!inputs.first.extraWordWithinLimit ||
-              !inputs.confirmation.extraWordWithinLimit),
+          (!inputs.first.passphraseAccountWithinLimit ||
+              !inputs.confirmation.passphraseAccountWithinLimit),
     );
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
@@ -329,26 +333,26 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 
   static Widget frame(
     BuildContext context,
-    ExtraWordRouteController controller,
+    PassphraseAccountRouteController controller,
     List<Widget> fields, {
     VoidCallback? submit,
     bool warning = false,
     bool tooLong = false,
   }) {
-    final checking = controller.phase == ExtraWordPhase.checking;
+    final checking = controller.phase == PassphraseAccountPhase.checking;
     final message = tooLong
         ? 'This passphrase is too long. Enter a shorter one.'
         : switch (controller.feedback) {
-            ExtraWordFeedback.none => null,
-            ExtraWordFeedback.mismatch =>
+            PassphraseAccountFeedback.none => null,
+            PassphraseAccountFeedback.mismatch =>
               'The entries do not match. Enter the passphrase again.',
-            ExtraWordFeedback.invalid =>
+            PassphraseAccountFeedback.invalid =>
               'This passphrase cannot be used. Enter it again.',
-            ExtraWordFeedback.limit =>
+            PassphraseAccountFeedback.limit =>
               'This passphrase is too long. Enter a shorter one.',
           };
     return Semantics(
-      identifier: 'vault.screen.extra_word',
+      identifier: 'vault.screen.passphrase_account',
       container: true,
       explicitChildNodes: true,
       child: StepScaffold(
@@ -400,7 +404,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         ],
         actions: [
           VaultButton(
-            identifier: 'vault.extraWord.submit',
+            identifier: 'vault.passphraseAccount.submit',
             label: checking ? 'Unlocking…' : 'Unlock',
             onPressed: submit,
           ),
@@ -411,15 +415,15 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
 }
 
 /// The admitted field slots, replaced on every retry while the page stays put.
-class _ExtraWordInputs {
-  _ExtraWordInputs(this.revision, this.changed) {
+class _PassphraseAccountInputs {
+  _PassphraseAccountInputs(this.revision, this.changed) {
     first.addListener(changed);
     confirmation.addListener(changed);
   }
   final int revision;
   final VoidCallback changed;
-  final first = VaultPasswordController.extraWord();
-  final confirmation = VaultPasswordController.extraWord();
+  final first = VaultPasswordController.passphraseAccount();
+  final confirmation = VaultPasswordController.passphraseAccount();
   final firstFocus = FocusNode(), confirmationFocus = FocusNode();
   VoidCallback? unregister;
   Timer? pendingFocus;
@@ -430,8 +434,8 @@ class _ExtraWordInputs {
       !confirmation.isEmpty &&
       !first.isComposing &&
       !confirmation.isComposing &&
-      first.extraWordWithinLimit &&
-      confirmation.extraWordWithinLimit &&
+      first.passphraseAccountWithinLimit &&
+      confirmation.passphraseAccountWithinLimit &&
       first.matches(confirmation);
   void retire() {
     if (retired) return;

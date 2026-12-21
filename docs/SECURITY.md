@@ -14,7 +14,7 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 ## Wallet custody and authorization
 
-Interactive credential, signing approval, settings authorization, protected reveal and submitted extra-word attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+Interactive credential, signing approval, settings authorization, protected reveal and submitted passphrase-account attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
@@ -35,7 +35,7 @@ Recovery words can only be shown during creation, before setup finishes. No save
 
 Bounded exception: individual recovery words for backup display and backup quiz may cross into Flutter only under an active, authorized, screen-capture-protected display session; whole-phrase strings, seeds, and spending keys never cross.
 
-### Flutter extra-word entry
+### Flutter passphrase-account entry
 
 An open passphrase account uses a dedicated 15-second lock deadline from the first external focus loss or background event, independent of the base wallet delay. A safe foreground return before expiry cancels it. Internal biometric and camera permission prompts alone do not start it. No foreground idle timer applies. Expiry locks the session and discards the passphrase account. Unsafe device state and explicit lock still take precedence.
 

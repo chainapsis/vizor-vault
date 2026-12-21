@@ -74,10 +74,10 @@ final class SecretPayload extends _OwnedSecretPair {
   final CredentialMethod method;
 }
 
-/// Bounded raw UTF-8 for Rust's existing extra-word normalization and matching.
+/// Bounded raw UTF-8 for Rust's existing passphrase-account normalization and matching.
 /// This is never a password credential or an authorization capability.
-final class ExtraWordPayload extends _OwnedSecretPair {
-  ExtraWordPayload(Uint8List owned, Uint8List confirmation)
+final class PassphraseAccountPayload extends _OwnedSecretPair {
+  PassphraseAccountPayload(Uint8List owned, Uint8List confirmation)
     : super(owned, confirmation) {
     if (owned.isEmpty ||
         owned.length > 256 ||

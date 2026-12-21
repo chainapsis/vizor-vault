@@ -117,7 +117,7 @@ internal object DirtyOwner {
     const val SETTINGS = 16
     const val PRESENTATION = 32
     const val SETUP = 64
-    const val EXTRA_WORD = 128
+    const val PASSPHRASE_ACCOUNT = 128
     const val ADDITION = 256
     const val CAMERA = 512
     const val PERMISSION = 1024
@@ -554,7 +554,7 @@ internal object SetupFlag {
     const val ADDITION_LOCKED = 2048
 }
 
-internal object ExtraWordPhase {
+internal object PassphraseAccountPhase {
     const val INPUT = 1
     const val PREPARING = 2
     const val COMMITTING = 3
@@ -567,7 +567,7 @@ internal object ExtraWordPhase {
     const val FAILED = 10
 }
 
-internal object ExtraWordAction {
+internal object PassphraseAccountAction {
     const val INPUT = 1
     const val PREPARE = 2
     const val COMMIT = 4
@@ -576,14 +576,14 @@ internal object ExtraWordAction {
     const val RETIRE = 32
 }
 
-internal object ExtraWordFeedback {
+internal object PassphraseAccountFeedback {
     const val NONE = 0
     const val MISMATCH = 1
     const val INVALID = 2
     const val LIMIT = 3
 }
 
-internal object ExtraWordOutcome {
+internal object PassphraseAccountOutcome {
     const val NONE = 0
     const val OPENED = 1
     const val CANCELLED = 2
@@ -600,7 +600,7 @@ internal object ExtraWordOutcome {
     const val INVALID_REQUEST = 13
 }
 
-internal object ExtraWordFlag {
+internal object PassphraseAccountFlag {
     const val CAPABILITY_READY = 1
     const val CONTEXT_ACTIVE = 2
     const val RETRYING = 4

@@ -2211,24 +2211,24 @@ class RecoveryInstrumentation : Instrumentation() {
         openFlutterSettings()
         revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.awaitReady()
-        extraWord.type(ExtraWordUi.PRIMARY, "Café")
-        extraWord.type(ExtraWordUi.CONFIRMATION, "Cafe\u0301")
-        check(extraWord.assertValueFreePurposeNodes() == 2)
-        check(!extraWord.submitEnabled() && E2EVaultKeys.protectedReads.get() == reads)
-        extraWord.back()
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.awaitReady()
+        passphraseAccount.type(PassphraseAccountUi.PRIMARY, "Café")
+        passphraseAccount.type(PassphraseAccountUi.CONFIRMATION, "Cafe\u0301")
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
+        check(!passphraseAccount.submitEnabled() && E2EVaultKeys.protectedReads.get() == reads)
+        passphraseAccount.back()
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        extraWord.fill("Cafe\u0301", "Cafe\u0301")
-        check(extraWord.assertValueFreePurposeNodes() == 2)
+        passphraseAccount.fill("Cafe\u0301", "Cafe\u0301")
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
-        extraWord.submit()
-        await { !extraWord.isVisible() }
+        passphraseAccount.submit()
+        await { !passphraseAccount.isVisible() }
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
         awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
         check(flutterNode("Hidden vault opened.") == null)
-        check(!extraWord.isVisible())
+        check(!passphraseAccount.isVisible())
         mainNow {
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
@@ -4607,7 +4607,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         fun capture(name: String) {
             if (entryWaitingCapture || publicPresentationOnly) return
-            if (CredentialUi(this).isVisible() || ExtraWordUi(this, activity).isVisible()) {
+            if (CredentialUi(this).isVisible() || PassphraseAccountUi(this, activity).isVisible()) {
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
                 report.putString("${name}NotCaptured", "Protected Flutter credential; visual fidelity uses shared gallery")
                 return
@@ -6684,27 +6684,27 @@ class RecoveryInstrumentation : Instrumentation() {
         openFlutterSettings()
         revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.awaitReady()
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.awaitReady()
         report.putBoolean("passphraseFlutterEntryAdmitted", true)
         verifyPassphraseMasking(activity, report)
         if (passphraseUiOnly) {
             verifyPassphraseImeReachability(activity, report)
-            extraWord.fill("public cancellation probe", "public cancellation probe")
-            extraWord.back()
+            passphraseAccount.fill("public cancellation probe", "public cancellation probe")
+            passphraseAccount.back()
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
-            check(!extraWord.isVisible())
+            check(!passphraseAccount.isVisible())
             clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-            extraWord.awaitReady()
-            check(!extraWord.submitEnabled())
-            check(extraWord.assertValueFreePurposeNodes() == 2)
-            extraWord.back()
+            passphraseAccount.awaitReady()
+            check(!passphraseAccount.submitEnabled())
+            check(passphraseAccount.assertValueFreePurposeNodes() == 2)
+            passphraseAccount.back()
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             report.putBoolean("passphraseCancellationRetiredForm", true)
             report.putString(
                 "passphraseUiEvidence",
                 org.json.JSONObject()
-                    .put("schema", "vault.android-extra-word-flutter-ui.v1")
+                    .put("schema", "vault.android-passphrase-account-flutter-ui.v1")
                     .put("syntheticOnly", true)
                     .put("keyboardReachability", true)
                     .put("physicalKeyboardClaim", false)
@@ -6712,25 +6712,25 @@ class RecoveryInstrumentation : Instrumentation() {
             )
             return
         }
-        extraWord.fill(publicPassphrase, mismatch)
-        check(extraWord.assertValueFreePurposeNodes() == 2)
+        passphraseAccount.fill(publicPassphrase, mismatch)
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
         check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
-        check(extraWord.submitEnabled())
-        extraWord.submit()
+        check(passphraseAccount.submitEnabled())
+        passphraseAccount.submit()
         awaitFlutter("The entries do not match. Enter the passphrase again.")
-        extraWord.awaitReady()
-        check(!extraWord.submitEnabled())
+        passphraseAccount.awaitReady()
+        check(!passphraseAccount.submitEnabled())
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "Flutter hidden vault one protected read without credential prompt"
-        extraWord.fill(publicPassphrase, publicPassphrase)
+        passphraseAccount.fill(publicPassphrase, publicPassphrase)
         check(flutterNode(publicPassphrase) == null)
-        extraWord.submit()
+        passphraseAccount.submit()
         awaitFlutter("Close hidden vault")
         awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
         check(flutterNode("Hidden vault opened.") == null)
-        check(!extraWord.isVisible())
+        check(!passphraseAccount.isVisible())
         mainNow {
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
@@ -7681,7 +7681,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 automation.setOnAccessibilityEventListener(null)
                 mainNow {
                     recoveryOwner(activity)?.close()
-                    (EntryWaitingCapture.field(activity, "extraWordInput") as? ExtraWordRelay)?.onLifecycleInterrupt()
+                    (EntryWaitingCapture.field(activity, "passphraseAccountInput") as? PassphraseAccountRelay)?.onLifecycleInterrupt()
                 }
                 await { recoveryOwner(activity) == null && !activity.nativeVault.isBusy }
             }
@@ -7825,15 +7825,15 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!WordDisplayUi(this).isVisible())
         evidence.put("wordFramesCaptured", 0)
 
-        stage = "AX Flutter extra-word controls and actual input events"
+        stage = "AX Flutter passphrase-account controls and actual input events"
         val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
         val beforeEvents = runCatching { JSONObject(toolFile.readText()).getInt("eventsExamined") }.getOrDefault(0)
         openFlutterSettings()
         revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.fill("public-ax-passphrase", "public-ax-passphrase")
-        check(extraWord.assertValueFreePurposeNodes() == 2)
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.fill("public-ax-passphrase", "public-ax-passphrase")
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
         await {
             runCatching {
                 val value = JSONObject(toolFile.readText())
@@ -7844,9 +7844,9 @@ class RecoveryInstrumentation : Instrumentation() {
         val observed = JSONObject(toolFile.readText())
         check(!observed.getBoolean("rawNodeDetected") && !observed.getBoolean("rawEventDetected") &&
             !observed.getBoolean("rawExtraDetected"))
-        extraWord.back()
+        passphraseAccount.back()
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        check(!extraWord.isVisible() && !activity.nativeVault.isBusy)
+        check(!passphraseAccount.isVisible() && !activity.nativeVault.isBusy)
         evidence.put("passphraseInputsAndRecordsProtected", true)
             .put("passphraseCancelledAndRetired", true)
             .put("passphrasePurposeButtonRoles", true)
@@ -7967,14 +7967,14 @@ class RecoveryInstrumentation : Instrumentation() {
         openFlutterSettings()
         revealFlutter("Unlock passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.awaitReady()
-        check(!extraWord.submitEnabled())
-        extraWord.fill("public fixture", "public fixture")
-        check(extraWord.assertValueFreePurposeNodes() == 2 && extraWord.submitEnabled())
-        extraWord.back()
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.awaitReady()
+        check(!passphraseAccount.submitEnabled())
+        passphraseAccount.fill("public fixture", "public fixture")
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2 && passphraseAccount.submitEnabled())
+        passphraseAccount.back()
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        check(!extraWord.isVisible())
+        check(!passphraseAccount.isVisible())
         report.putBoolean("flutterHiddenPublicFixtureCancelledAndRetired", true)
         report.putInt("hiddenNativeFramesCaptured", 0)
     }
@@ -8450,19 +8450,19 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyPassphraseImeReachability(activity: E2EMainActivity, report: Bundle) {
-        stage = "Flutter extra-word keyboard reachability"
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.fill("public keyboard probe", "public keyboard probe")
-        check(extraWord.assertValueFreePurposeNodes() == 2)
-        val geometry = extraWord.keyboardGeometry()
+        stage = "Flutter passphrase-account keyboard reachability"
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.fill("public keyboard probe", "public keyboard probe")
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
+        val geometry = passphraseAccount.keyboardGeometry()
         report.putString("passphraseImeGeometry", geometry.toString())
         sendStatus(2, Bundle().apply { putString("passphraseImeGeometry", geometry.toString()) })
         // Flutter pixels and the IME are verified through actual emulator
         // display recordings, never a native Canvas draw of FlutterView.
         report.putBoolean("passphraseImePngNotCaptured", true)
-        extraWord.type(ExtraWordUi.PRIMARY, "")
-        extraWord.type(ExtraWordUi.CONFIRMATION, "")
-        check(!extraWord.submitEnabled())
+        passphraseAccount.type(PassphraseAccountUi.PRIMARY, "")
+        passphraseAccount.type(PassphraseAccountUi.CONFIRMATION, "")
+        check(!passphraseAccount.submitEnabled())
     }
 
     private fun captureNativeFile(activity: Activity, report: Bundle, key: String) {
@@ -8708,7 +8708,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (id.startsWith("passphrase-")) {
                 metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
                     .put("rendered", false).put("missing",
-                        "Flutter extra-word raster is verified by the owned emulator display actor"))
+                        "Flutter passphrase-account raster is verified by the owned emulator display actor"))
                 return
             }
             stage = "native catalog $profile $id"
@@ -9082,40 +9082,40 @@ class RecoveryInstrumentation : Instrumentation() {
             catalogSettingsOpen = true
             revealFlutter("Unlock passphrase account")
             clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-            val extraWord = ExtraWordUi(this, activity)
-            extraWord.awaitReady()
+            val passphraseAccount = PassphraseAccountUi(this, activity)
+            passphraseAccount.awaitReady()
             record("passphrase-entry")
             if (polishAppearance == null) {
-                extraWord.fill("public capture fixture", "public capture fixture")
-                check(extraWord.assertValueFreePurposeNodes() == 2)
+                passphraseAccount.fill("public capture fixture", "public capture fixture")
+                check(passphraseAccount.assertValueFreePurposeNodes() == 2)
                 record("passphrase-masked")
             }
             if (polishNativeEntryOnly || polishNativeFollowup) {
-                extraWord.type(ExtraWordUi.PRIMARY, "")
-                extraWord.type(ExtraWordUi.CONFIRMATION, "")
-                check(!extraWord.submitEnabled())
+                passphraseAccount.type(PassphraseAccountUi.PRIMARY, "")
+                passphraseAccount.type(PassphraseAccountUi.CONFIRMATION, "")
+                check(!passphraseAccount.submitEnabled())
                 record("passphrase-empty-error")
             }
             if (polishReleased2075 || polishCaptureIds == setOf("passphrase-space")) {
-                extraWord.fill("public fixture\u00a0\u3000", "public fixture\u00a0\u3000")
+                passphraseAccount.fill("public fixture\u00a0\u3000", "public fixture\u00a0\u3000")
                 awaitFlutter("The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.")
                 record("passphrase-space")
             }
             if (polishCaptureIds == setOf("passphrase-space")) {
                 val auth = activity.testAuth.snapshot().length()
-                extraWord.submit()
+                passphraseAccount.submit()
                 awaitFlutter("Close hidden vault")
-                check(!extraWord.isVisible() && activity.testAuth.snapshot().length() == auth)
+                check(!passphraseAccount.isVisible() && activity.testAuth.snapshot().length() == auth)
                 clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
                 awaitFlutter("Unlock passphrase account")
                 metrics.put(JSONObject().put("screen_id", "passphrase-space")
                     .put("matching_space_input_opened_hidden_context", true)
                     .put("closed_context_returned_to_base", true))
             } else {
-                extraWord.back()
+                passphraseAccount.back()
                 awaitFlutterScreen(FlutterScreenId.SETTINGS)
             }
-            check(!extraWord.isVisible())
+            check(!passphraseAccount.isVisible())
         }
         if (polishNativeEntryOnly || polishNativeFollowup) {
             mainNow {
@@ -9586,7 +9586,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
         check(!WordDisplayUi(this).isVisible()) { "Word-display frames are not captured" }
-        if (CredentialUi(this).isVisible() || ExtraWordUi(this, activity).isVisible() || RecoveryInputUi(this, activity).isVisible()) {
+        if (CredentialUi(this).isVisible() || PassphraseAccountUi(this, activity).isVisible() || RecoveryInputUi(this, activity).isVisible()) {
             check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
             report.putString("${key}NotCaptured", "Protected Flutter credential; native Canvas capture does not prove this surface")
             return
@@ -9626,20 +9626,20 @@ class RecoveryInstrumentation : Instrumentation() {
     // Actual Flutter input/AX boundary. Raster masking is verified separately
     // from emulator display frames; this must not claim a native transformation.
     private fun verifyPassphraseMasking(activity: E2EMainActivity, report: Bundle) {
-        stage = "Flutter extra-word value-free purpose controls"
-        val extraWord = ExtraWordUi(this, activity)
-        extraWord.awaitReady()
-        check(!extraWord.submitEnabled())
+        stage = "Flutter passphrase-account value-free purpose controls"
+        val passphraseAccount = PassphraseAccountUi(this, activity)
+        passphraseAccount.awaitReady()
+        check(!passphraseAccount.submitEnabled())
         val publicProbe = "public masking probe 42"
-        extraWord.fill(publicProbe, publicProbe)
-        check(extraWord.submitEnabled())
-        check(extraWord.assertValueFreePurposeNodes() == 2)
+        passphraseAccount.fill(publicProbe, publicProbe)
+        check(passphraseAccount.submitEnabled())
+        check(passphraseAccount.assertValueFreePurposeNodes() == 2)
         check(flutterNode(publicProbe) == null)
-        extraWord.type(ExtraWordUi.PRIMARY, "")
-        extraWord.type(ExtraWordUi.CONFIRMATION, "")
-        check(!extraWord.submitEnabled())
+        passphraseAccount.type(PassphraseAccountUi.PRIMARY, "")
+        passphraseAccount.type(PassphraseAccountUi.CONFIRMATION, "")
+        check(!passphraseAccount.submitEnabled())
         report.putString("passphraseMaskingEvidence", JSONObject()
-            .put("schema", "vault.android-extra-word-purpose-privacy.v1")
+            .put("schema", "vault.android-passphrase-account-purpose-privacy.v1")
             .put("syntheticOnly", true)
             .put("fieldCount", 2)
             .put("purposeButtonRoles", true)

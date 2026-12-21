@@ -32,7 +32,7 @@ pub const LIFECYCLE_ADMISSION: u32 = 6;
 pub const LIFECYCLE_DRAIN: u32 = 7;
 /// `arg` is one when the public frame already replaced the wallet on screen.
 pub const LIFECYCLE_USER_LOCK: u32 = 8;
-/// Closes the extra-word vault for a user, who asks [`vault_admission`] first.
+/// Closes the passphrase-account vault for a user, who asks [`vault_admission`] first.
 /// `BACKGROUND` closes it by itself.
 pub const LIFECYCLE_CLOSE_HIDDEN: u32 = 9;
 /// A network switch ended. Its answer waits until no Lock or hidden close is
@@ -133,7 +133,7 @@ pub const VAULT_DIRTY_SWITCH: u32 = 1 << 3;
 pub const VAULT_DIRTY_SETTINGS: u32 = 1 << 4;
 pub const VAULT_DIRTY_PRESENTATION: u32 = 1 << 5;
 pub const VAULT_DIRTY_SETUP: u32 = 1 << 6;
-pub const VAULT_DIRTY_EXTRA_WORD: u32 = 1 << 7;
+pub const VAULT_DIRTY_PASSPHRASE_ACCOUNT: u32 = 1 << 7;
 pub const VAULT_DIRTY_ADDITION: u32 = 1 << 8;
 pub const VAULT_DIRTY_CAMERA: u32 = 1 << 9;
 pub const VAULT_DIRTY_PERMISSION: u32 = 1 << 10;
@@ -437,9 +437,9 @@ impl PostLockActions {
             setup_flow::run_deferred(work, now_ms);
         }
         if let Some(work) = self.extra {
-            extra_word::run_follow(work, now_ms);
+            passphrase_account::run_follow(work, now_ms);
             if let Ok(mut owner) = healthy_lock() {
-                extra_word::merge_owner_result(&mut owner, now_ms, result);
+                passphrase_account::merge_owner_result(&mut owner, now_ms, result);
                 finalize_envelope_locked(&owner, now_ms, result);
             }
         }
@@ -474,7 +474,7 @@ fn follow_locked(
     post.setup = setup_flow::take_deferred(owner);
     setup_flow::follow_locked(owner, now_ms, result);
     post.grants = operation::take_grants_locked(owner);
-    extra_word::follow_locked(owner, post, now_ms, result);
+    passphrase_account::follow_locked(owner, post, now_ms, result);
     addition_flow::follow_locked(owner, now_ms, result);
     keep_earlier_wake(result, ready_wake);
 }
@@ -545,8 +545,8 @@ fn lifecycle_event(
                     VAULT_DIRTY_SETUP,
                 ),
                 (
-                    extra_word::detached_locked(owner, now_ms),
-                    VAULT_DIRTY_EXTRA_WORD,
+                    passphrase_account::detached_locked(owner, now_ms),
+                    VAULT_DIRTY_PASSPHRASE_ACCOUNT,
                 ),
                 (
                     addition_flow::detached_locked(owner, now_ms),
@@ -594,7 +594,7 @@ fn report(
         .presentation_write
         .observe(event, now_ms, decision.lock);
     setup_flow::observe(owner, event, now_ms, decision.lock);
-    extra_word::observe(owner, event, now_ms, decision.lock);
+    passphrase_account::observe(owner, event, now_ms, decision.lock);
     addition_flow::observe(owner, event, now_ms, decision.lock);
     let control = &mut owner.lifecycle.session_control;
     let mut flags = 0;
@@ -764,8 +764,8 @@ pub(super) fn finalize_envelope_locked(
     if owner.flows.setup.pending_effect() {
         result.dirty_owners |= VAULT_DIRTY_SETUP;
     }
-    if owner.flows.extra_word.pending_effect() {
-        result.dirty_owners |= VAULT_DIRTY_EXTRA_WORD;
+    if owner.flows.passphrase_account.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_PASSPHRASE_ACCOUNT;
     }
     if owner.flows.addition.pending_effect() {
         result.dirty_owners |= VAULT_DIRTY_ADDITION;
@@ -805,7 +805,7 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.settings.biometric_settings.wake(now_ms))
         .chain(owner.settings.presentation_write.wake(now_ms))
         .chain(owner.flows.setup.wake(now_ms))
-        .chain(owner.flows.extra_word.wake(now_ms))
+        .chain(owner.flows.passphrase_account.wake(now_ms))
         .chain(owner.flows.addition.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
@@ -824,7 +824,7 @@ fn decide(
         || owner.settings.biometric_settings.biometric_prompt_pending();
     let hidden = owner.selection.active_hidden.is_some()
         || owner.selection.pending_hidden.is_some()
-        || owner.flows.extra_word.opening_in_flight();
+        || owner.flows.passphrase_account.opening_in_flight();
     owner
         .lifecycle
         .auto_lock
@@ -959,7 +959,7 @@ fn user_lock(
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
         setup_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
-        extra_word::observe(owner, AutoLockEvent::LockNow, now_ms, true);
+        passphrase_account::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         addition_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
 
         wait(owner, now_ms, &mut result);
@@ -1028,7 +1028,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         super::unified_flow::undelivered(&mut owner);
         camera::undelivered(&mut owner);
         owner.flows.setup.undelivered();
-        owner.flows.extra_word.undelivered();
+        owner.flows.passphrase_account.undelivered();
         owner.flows.addition.undelivered();
     }
 }

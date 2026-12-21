@@ -184,7 +184,7 @@ class SetupWork(ctypes.Structure):
                 ("bytes", Buffer)]
 
 
-class ExtraWordSnapshot(ctypes.Structure):
+class PassphraseAccountSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64)] + [
         (name, ctypes.c_uint32) for name in (
             "phase", "action", "revision", "outcome", "feedback", "flags")] + [
@@ -687,7 +687,7 @@ def authorize_public_testnet_fixture(library, *, exercise_owners=False):
             check_setup_abi(library)
             check_settings_abi(library)
             check_presentation_abi(library)
-            check_extra_word_abi(library)
+            check_passphrase_account_abi(library)
             check_addition_abi(library)
             check_protected_abi(library)
             check_switch_abi(library)
@@ -862,30 +862,30 @@ def check_setup_abi(library):
     assert library.vault_setup_begin(0, 1, 1_000_000, 1).status == 1  # INVALID_INPUT
 
 
-def check_extra_word_abi(library):
-    """Check the additive extra-word ABI's geometry and refusal decoders."""
+def check_passphrase_account_abi(library):
+    """Check the additive passphrase-account ABI's geometry and refusal decoders."""
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
-        "vault_extra_word_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+        "vault_passphrase_account_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
                                    LifecycleResult),
-        "vault_extra_word_snapshot": ([ctypes.c_uint64], ExtraWordSnapshot),
-        "vault_extra_word_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
-        "vault_extra_word_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+        "vault_passphrase_account_snapshot": ([ctypes.c_uint64], PassphraseAccountSnapshot),
+        "vault_passphrase_account_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_passphrase_account_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
                                      pointer, ctypes.c_size_t, pointer, ctypes.c_size_t,
                                      ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
-        "vault_extra_word_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+        "vault_passphrase_account_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
                                       ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_prepare_from_root": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+        "vault_passphrase_account_prepare_from_root": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
                                                 ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+        "vault_passphrase_account_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                     LifecycleResult),
-        "vault_extra_word_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+        "vault_passphrase_account_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
                                    ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+        "vault_passphrase_account_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_passphrase_account_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_passphrase_account_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                  LifecycleResult),
-        "vault_extra_word_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+        "vault_passphrase_account_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
                                            ctypes.c_uint32, ctypes.c_uint64],
                                           LifecycleResult),
     }
@@ -896,20 +896,20 @@ def check_extra_word_abi(library):
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(ExtraWordSnapshot) == 56
-    assert ExtraWordSnapshot.action.offset == 12
-    assert ExtraWordSnapshot.revision.offset == 16
-    assert ExtraWordSnapshot.outcome.offset == 20
-    assert ExtraWordSnapshot.close_ticket.offset == 32
-    assert ExtraWordSnapshot.retry_delay_ms.offset == 48
-    unknown = library.vault_extra_word_snapshot(0xDEAD)
+    assert ctypes.sizeof(PassphraseAccountSnapshot) == 56
+    assert PassphraseAccountSnapshot.action.offset == 12
+    assert PassphraseAccountSnapshot.revision.offset == 16
+    assert PassphraseAccountSnapshot.outcome.offset == 20
+    assert PassphraseAccountSnapshot.close_ticket.offset == 32
+    assert PassphraseAccountSnapshot.retry_delay_ms.offset == 48
+    unknown = library.vault_passphrase_account_snapshot(0xDEAD)
     assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
             unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
-    assert library.vault_extra_word_token(0xDEAD, None) == 1  # INVALID_INPUT
-    assert library.vault_extra_word_begin(0, 1_000_000, 1).status == 1
-    assert library.vault_extra_word_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
-    assert library.vault_extra_word_cancel(0xDEAD, 1_000_000).reply == 4
-    assert library.vault_extra_word_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
+    assert library.vault_passphrase_account_token(0xDEAD, None) == 1  # INVALID_INPUT
+    assert library.vault_passphrase_account_begin(0, 1_000_000, 1).status == 1
+    assert library.vault_passphrase_account_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
+    assert library.vault_passphrase_account_cancel(0xDEAD, 1_000_000).reply == 4
+    assert library.vault_passphrase_account_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
 
 
 def check_addition_abi(library):

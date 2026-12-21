@@ -439,7 +439,7 @@ pub(crate) fn release_retirement(wallet_id: &[u8; 16]) {
     }
 }
 
-/// Drops queued hidden events and capture tickets for one retired extra-word
+/// Drops queued hidden events and capture tickets for one retired passphrase-account
 /// context generation so they cannot stay in process-wide lists after close.
 pub(crate) fn retire_hidden(generation: u64) {
     if let Ok(mut state) = LOG_STATE.lock() {
@@ -921,7 +921,7 @@ pub extern "C" fn vault_security_log_flush() -> VaultNativeStatus {
 }
 
 /// Reads the visible plaintext rows (`[1][rows][kind, day BE32, count]...`)
-/// for the open standard or extra-word vault on the dedicated log worker.
+/// for the open standard or passphrase-account vault on the dedicated log worker.
 /// Flushes queued writes and, for a standard vault, any waiting cleared
 /// failures before reading. Free the returned buffer once with
 /// `vault_mobile_free`.

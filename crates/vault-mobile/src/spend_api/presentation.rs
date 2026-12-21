@@ -430,10 +430,10 @@ pub(super) fn presentation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vault_core::ReviewNetwork;
     use vault_core::spend::{
         QuantumSafeInput, ReceiverKind, ResourceUsage, SpendMemoKind, SpendOutput, SpendScope,
     };
-    use vault_core::ReviewNetwork;
 
     fn quantum_safe_review(outputs: Vec<SpendOutput>) -> SpendReview {
         SpendReview {
