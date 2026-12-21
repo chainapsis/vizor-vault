@@ -87,8 +87,8 @@ def check_round_frame(value):
 # package_signing_round_app_e2e projects the stored round onto the current
 # account and wire format. Pin the projected review independently of the
 # supplied frames, while still checking payment facts against the source.
-APP_BINDING = "e0e92ccd479b3a7e3589f7a56d1f62373612e649fc2d45a470ea29a80a13a3f5"
-APP_MEMBER_HASH = "778bfa10199afc784629a796df620594c61040bd6038f5379b59debe49f6c1fc"
+APP_BINDING = "8b5883d5ba364f30c9a69a47d653fea471a1e14ec4e1a50075ac59a2a04df09b"
+APP_MEMBER_HASH = "c579b1effd56490595717d056d3d2012273abef9bdb94bac0d2d2cc205c50ee0"
 
 
 def check_app_binding(value, binding):
