@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
 
@@ -49,42 +48,4 @@ void main() {
       },
     );
   }
-
-  test(
-    'a later storage recheck settles the blocked-origin foreground read',
-    () async {
-      final rig = RetirementRig();
-      addTearDown(rig.dispose);
-      await rig.app.refreshInventory();
-      rig.vault.profile = 'android-tee';
-      await rig.app.refreshInventory();
-      expect(rig.app.stage, AppStage.storageBlocked);
-      rig.app.openPhraseView();
-      rig.vault.profile = 'android-strongbox';
-      rig.app.acknowledgePhrase(true);
-      final reply = Completer<PhraseOutcome>();
-      final cleanup = Completer<void>();
-      rig.phrase.onLaunch = () => reply.future;
-      rig.phrase.onCancel = () => cleanup.future;
-      final viewing = rig.app.launchPhraseView();
-      await settle();
-      rig.app.onLifecycle(AppLifecycleState.hidden);
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
-      cleanup.complete();
-      await rig.app.closePhraseView();
-      reply.complete(PhraseOutcome.closed);
-      await viewing;
-      expect(rig.app.stage, AppStage.storageBlocked);
-      await rig.app.inspectStorage();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.accountNameAvailable, isTrue);
-      final afterRecovery = rig.vault.inspections;
-      rig.app.openAccountReveal();
-      expect(rig.app.stage, AppStage.accountReveal);
-      await rig.app.closeAccountReveal();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.vault.inspections, afterRecovery);
-    },
-  );
 }

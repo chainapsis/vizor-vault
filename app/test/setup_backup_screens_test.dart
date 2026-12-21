@@ -178,7 +178,10 @@ void main() {
         );
         expect(card.width, lessThanOrEqualTo(520));
         expect(card.center.dx, closeTo(size.width / 2, .01));
-        expect(find.text('Words 1–24'), findsOneWidget);
+        expect(
+          find.text('Write all 24 words on paper, in order.'),
+          findsOneWidget,
+        );
         expect(find.text('******'), findsNWidgets(24));
         expect(find.byType(EditableText), findsNothing);
         for (var position = 1; position <= 24; position++) {
@@ -203,7 +206,9 @@ void main() {
         expect(
           tester
               .getRect(
-                find.text('Never type these words into another phone or app.'),
+                find.text(
+                  'Vizor Vault can never show these words again after setup.',
+                ),
               )
               .top,
           greaterThan(cell(24).bottom),
@@ -238,11 +243,11 @@ void main() {
       );
       expectBackupProgress(tester, .08);
       expect(
-        find.text('Write these 24 words on paper, in order.'),
+        find.text('Write all 24 words on paper, in order.'),
         findsOneWidget,
       );
       expect(
-        find.text('Never type these words into another phone or app.'),
+        find.text('Vizor Vault can never show these words again after setup.'),
         findsOneWidget,
       );
       for (var position = 1; position <= 24; position++) {
@@ -328,7 +333,7 @@ void main() {
     );
     expect(
       find
-          .text('Never type these words into another phone or app.')
+          .text('Vizor Vault can never show these words again after setup.')
           .hitTestable(),
       findsOneWidget,
     );

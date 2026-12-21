@@ -36,11 +36,6 @@ internal interface VaultSelectedAuthorization : AutoCloseable {
 
 internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthorization
 
-/** Authorization settles first; only an exact later consume spends the retained native read grant. */
-internal interface VaultWordRead : VaultSelectedRead {
-    fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray
-}
-
 internal interface VaultProtectedStore {
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -49,7 +44,6 @@ internal interface VaultProtectedStore {
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-    fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,
         beforeFinish: () -> Unit = {},

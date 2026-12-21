@@ -174,7 +174,7 @@ pub(super) fn with_owner<T>(
 }
 
 /// Cancels only the exact active common owner. A foreign or stale token never
-/// resets a replacement phrase, address, export, unified-scan, or round owner.
+/// resets a replacement address, export, unified-scan, or round owner.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
@@ -185,7 +185,6 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
         with_owner(
             |owner| match owner.cancel_handle(&handle.bytes, Instant::now()) {
                 Ok(()) => VaultNativeStatus::Ok,
-                Err(StableError::SessionExpired) => VaultNativeStatus::Expired,
                 Err(StableError::InvalidHandle) => VaultNativeStatus::InvalidHandle,
                 Err(_) => VaultNativeStatus::Internal,
             },
@@ -258,9 +257,9 @@ mod tests {
     }
 
     #[test]
-    fn exact_cancel_retires_phrase_owner_and_foreign_token_does_not() {
+    fn exact_cancel_retires_address_owner_and_foreign_token_does_not() {
         let _guard = crate::global_c_abi_test_guard();
-        let begun = crate::vault_phrase_reveal_begin();
+        let begun = crate::address_api::address_scan_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         assert_eq!(
             vault_native_cancel_handle(VaultNativeToken { bytes: [0x55; 32] }),
@@ -268,7 +267,7 @@ mod tests {
         );
         assert!(!with_owner(|owner| owner.is_idle()).unwrap());
         assert_eq!(
-            vault_native_cancel_handle(begun.handle),
+            vault_native_cancel_handle(begun.lease),
             VaultNativeStatus::Ok
         );
         assert!(with_owner(|owner| owner.is_idle()).unwrap());

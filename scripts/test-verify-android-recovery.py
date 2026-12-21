@@ -15,6 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecoveryHostCommandTests(unittest.TestCase):
+    def test_keyless_address_checks_cannot_report_credentials_or_protected_reads(self):
+        verify = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_basic_authentication_events"]
+        raw = ("INSTRUMENTATION_RESULT: flutterBasicAuthenticationEvents=[]\n"
+               "INSTRUMENTATION_RESULT: flutterBasicProtectedReads=0\n")
+        self.assertEqual(verify(raw), [])
+        for altered in (raw.replace("[]", "[{}]"), raw.replace("=0", "=1"), raw + raw, ""):
+            with self.assertRaises(RuntimeError):
+                verify(altered)
+
     def test_every_host_subcommand_is_implemented(self):
         # Usage text can itself be stale; only the dispatch arms establish
         # which commands the executable accepts.

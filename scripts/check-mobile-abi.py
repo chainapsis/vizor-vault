@@ -492,10 +492,6 @@ class RoundFrameResult(ctypes.Structure):
                 ("side", ctypes.c_uint32),]
 
 
-class PhraseBeginResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
-
-
 class ViewingInstallResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
 

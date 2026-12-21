@@ -37,7 +37,6 @@ import 'support/address_fakes.dart';
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
@@ -121,7 +120,6 @@ final class _Rig {
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: requestCamera,
       addressService: address,
@@ -145,7 +143,6 @@ final class _Rig {
   );
   late final walletSelections = vault.sessions;
   final account = RecordingAccountService();
-  final phrase = RecordingPhraseService();
   final request = RecordingSharedSpendService();
   final address = RecordingAddressService();
   final requestCamera = RequestCamera();
@@ -544,9 +541,9 @@ void main() {
         );
         rigs.add(rig);
         await rig.ready();
-        rig.app.recoveryMessage = AppMessage.phraseExpired;
+        rig.app.recoveryMessage = AppMessage.setupExpired;
         await rig.app.openUnifiedScan(purpose: purpose);
-        expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
+        expect(rig.app.recoveryMessage, AppMessage.setupExpired);
         expect(rig.unified.starts, hasLength(1));
       }
     },
@@ -1623,7 +1620,7 @@ void main() {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
     await rig.ready();
-    rig.app.recoveryMessage = AppMessage.phraseExpired;
+    rig.app.recoveryMessage = AppMessage.setupExpired;
     await rig.app.openUnifiedScan();
     rig.emitUnifiedError('native');
     await tester.pump();
@@ -1648,10 +1645,10 @@ void main() {
     expect(rig.app.unified.terminalFailure, isNull);
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsNothing);
-    expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
+    expect(rig.app.recoveryMessage, AppMessage.setupExpired);
     expect(
       find.text(
-        'Secret passphrase viewing expired. Start again in a private space.',
+        'Setup time ran out. Start again in a private space.',
       ),
       findsOneWidget,
     );

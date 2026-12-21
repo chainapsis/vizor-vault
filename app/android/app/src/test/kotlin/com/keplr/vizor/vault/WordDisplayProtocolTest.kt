@@ -32,7 +32,7 @@ class WordDisplayProtocolTest {
     }
 
     @Test fun exactMethodsTypesFieldsAndPositiveInt64CorrelationsOnly() {
-        for (request in listOf(phrase, setup)) for (action in listOf("awaitTerminal", "consume")) {
+        for (request in listOf(setup)) for (action in listOf("awaitTerminal", "consume")) {
             val method = "wordDisplay.${if (request.setup) "setup" else "phrase"}.$action"
             assertEquals(request, WordDisplayRequest.parse(method, request.fields()))
             for (bad in listOf(request.fields() + ("version" to 1L), request.fields() + ("version" to true),
@@ -49,7 +49,7 @@ class WordDisplayProtocolTest {
     }
 
     @Test fun everyClosedFailureAndTerminalMatchesTheShippingCodecWithoutWordFields() {
-        for (request in listOf(phrase, setup)) {
+        for (request in listOf(setup)) {
             WordDisplayFailure.entries.forEach { failure ->
                 assertEquals(request.fields() + mapOf("status" to "failed", "code" to failure.wire),
                     decoded(WordDisplayReply.Failed(request, failure)))
@@ -65,7 +65,7 @@ class WordDisplayProtocolTest {
 
     @Test fun individualDictionaryBytesFitTheEnvelopeAndTheFullOwnedAllocationIsWiped() {
         // Deliberately public, non-wallet dictionary fixture; never a real phrase.
-        for (request in listOf(phrase, setup)) {
+        for (request in listOf(setup)) {
             val reply = WordDisplayReply.Words(request, listOf("abcdefgh"), { 0 }, {})
             val value = decoded(reply)
             assertEquals(request.fields().keys + setOf("status", "words"), value.keys)

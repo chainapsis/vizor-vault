@@ -2,10 +2,6 @@
   "schema": "vault.word-display.v1",
   "syntheticOnly": true,
   "fixtureNote": "The repeated non-mnemonic public canary fixture is not a recovery phrase.",
-  "phrase": {
-    "version": 1,
-    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  },
   "setup": {
     "version": 1,
     "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

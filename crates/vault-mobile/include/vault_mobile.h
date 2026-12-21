@@ -455,7 +455,6 @@ enum {
 #define VAULT_CREDENTIAL_KIND_SETUP 3u
 #define VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL 4u
 #define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
-#define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
 #define VAULT_CREDENTIAL_KIND_NETWORK_SWITCH 7u
 #define VAULT_CREDENTIAL_KIND_CHANGE 8u
 #define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
@@ -506,7 +505,6 @@ enum {
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE 0u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING 1u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT 2u
-#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE 3u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK 4u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE 5u
 #define VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL 1u
@@ -932,7 +930,6 @@ enum {
 #define VAULT_SETUP_CAUSE_EXPOSURE 6u
 #define VAULT_SETUP_BORROW_KIND_WORDS 1u
 #define VAULT_SETUP_BORROW_KIND_QUIZ 2u
-#define VAULT_SETUP_BORROW_KIND_PHRASE 3u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -1656,29 +1653,6 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * Caller keeps the bytes stable for the call and clears them afterward.
  * Receive-address display instead uses viewing-only export kind 2. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
-
-/* Native-only phrase viewing, distinct from draft/signing capabilities.
- * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
- * Reserved/deriving work has an original 300-second action deadline. After a
- * successful one-use reveal, the exact owner is untimed until cancellation. */
-typedef struct VaultPhraseBeginResult {
-  uint32_t status;
-  VaultNativeToken handle;
-} VaultPhraseBeginResult;
-VaultPhraseBeginResult vault_phrase_reveal_begin(void);
-/* Caller-owned output avoids returning a secret struct by value. Success writes
- * exactly 24 big-endian u16 English word indices (each <2048). The 48-byte
- * output is exclusively writable during the call, with no concurrent access,
- * and must not overlap the borrowed 80-byte protected payload.
- * Valid output is zeroed before every failure. Null/wrong-size output is never
- * written. Wrong handle/input size preserves the owner; failure after claim
- * consumes it. No seed, full phrase string, or Flutter/JSON getter is exposed.
- * Erase caller output and protected bytes on every path. The platform must
- * suppress late action results, shield and erase displayed words on explicit
- * close or lifecycle/capture retirement, then confirm exact cancellation with
- * status 0, 2 or 5. Revealed ownership has no display timer. */
-uint32_t vault_custody_reveal_phrase(VaultNativeToken handle,
-    const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
 
 /* Process viewing identity installation. Prepare derives and stages viewing
  * data but never publishes it. Result 3 means the payload does not match the

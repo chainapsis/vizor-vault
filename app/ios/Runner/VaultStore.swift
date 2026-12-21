@@ -18,7 +18,6 @@ final class IOSVaultCoordinator {
     @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Void
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
-  typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void
   typealias SigningRoundFinishCompletion = (IOSSigningRoundFinishOutcome) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void

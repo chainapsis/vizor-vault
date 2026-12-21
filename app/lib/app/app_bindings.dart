@@ -14,7 +14,6 @@ extension _ControllerBindings on AppController {
         addressCleanupFault: addresses.hasCleanupFault,
         unifiedCleanupFault: unified.hasCleanupFault,
         retirementDiagnostic: _retirement.diagnostic,
-        phraseFailure: _phraseAttemptFailure,
       );
 
   WalletDisplayInputs _displayInputs() => WalletDisplayInputs(
@@ -69,7 +68,6 @@ extension _ControllerBindings on AppController {
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryReads.dispose();
-    _phraseView.read?.presented();
     _accountRead?.presented();
     for (final presentation in _operationPresentations.values) {
       presentation.complete();
@@ -87,9 +85,7 @@ extension _ControllerBindings on AppController {
     sessionProjection.invalidateObservation();
     displayOwner.invalidate();
     _accountReveal.invalidate();
-    _phraseView.invalidate();
     _retirement.dispose();
-    _phraseView.dispose();
     _accountReveal.dispose();
     _resume?.complete();
     _resume = null;

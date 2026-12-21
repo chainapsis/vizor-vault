@@ -359,7 +359,7 @@ void main() {
       expect(guide.hitTestable(), findsOneWidget);
       expect(find.text('0.1.0 (build 1)'), findsNothing);
       await capture('settings-about', ['About & update guide']);
-      final phrase = vaultControl(VaultSemanticIds.phraseEntry);
+      final phrase = vaultControl(VaultSemanticIds.passphraseEntry);
       await Scrollable.ensureVisible(phrase.evaluate().single, alignment: .5);
       await tester.pumpAndSettle();
       expect(phrase.hitTestable(), findsOneWidget);
@@ -639,7 +639,7 @@ void main() {
     final downstream = NativeSupportDiagnostic.fromNative({
       'version': 1,
       'phase': 'protected-attributes',
-      'reason': 'viewing-internal',
+      'reason': 'auth-failed',
     });
 
     await tester.pumpWidget(
@@ -651,8 +651,8 @@ void main() {
               problem: VaultProblem.observation(
                 VaultProblemKind.unavailable,
                 inspectionCode: VaultInspectionCode.channelUnavailable,
-                primaryPhraseCode: 'vault_custody_corrupt',
-                primaryPhraseDiagnostic: primary,
+                entryInspectionCode: 'vault_custody_corrupt',
+                entryInspectionDiagnostic: primary,
                 inventoryDiagnostic: downstream,
               ),
             ),
@@ -668,13 +668,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('vault_custody_corrupt'), findsOneWidget);
     expect(
-      find.text('Phrase diagnostic: protected-attributes / viewing-internal'),
+      find.text(
+        'Vault inspection diagnostic: protected-attributes / viewing-internal',
+      ),
       findsOneWidget,
     );
     expect(
       find.text(
         'Storage inspection diagnostic: protected-attributes / '
-        'viewing-internal',
+        'auth-failed',
       ),
       findsOneWidget,
     );
@@ -774,7 +776,7 @@ void main() {
     );
     expect(
       tester
-          .widget<Semantics>(vaultControl(VaultSemanticIds.phraseEntry))
+          .widget<Semantics>(vaultControl(VaultSemanticIds.passphraseEntry))
           .properties
           .enabled,
       isFalse,

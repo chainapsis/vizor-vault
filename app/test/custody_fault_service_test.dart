@@ -8,7 +8,6 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -73,9 +72,6 @@ void main() {
         selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       ).reveal(id),
-      () => PlatformPhraseViewClient(
-        credentialOperations: const TerminalCredentialRunner(),
-      ).launch(id),
       () =>
           PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
               .verify(id, handle),

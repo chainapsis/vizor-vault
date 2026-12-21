@@ -14,7 +14,6 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 
@@ -31,7 +30,6 @@ final class _Rig {
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: address,
       sharedSpendService: request,
@@ -45,7 +43,6 @@ final class _Rig {
     profile: 'android-strongbox',
   );
   final account = RecordingAccountService();
-  final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   late final walletSelections = vault.sessions;
@@ -322,21 +319,20 @@ void main() {
     },
   );
 
-  test('closing keyless account and phrase consent routes performs no inventory read', () async {
-    final baseline = rig.vault.inspections;
+  test(
+    'closing keyless account consent routes performs no inventory read',
+    () async {
+      final baseline = rig.vault.inspections;
 
-    rig.app.openAccountReveal();
-    expect(rig.app.stage, AppStage.accountReveal);
-    await rig.app.closeAccountReveal();
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.account.reveals, isEmpty);
-    expect(rig.vault.inspections, baseline);
+      rig.app.openAccountReveal();
+      expect(rig.app.stage, AppStage.accountReveal);
+      await rig.app.closeAccountReveal();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.account.reveals, isEmpty);
+      expect(rig.vault.inspections, baseline);
 
-    rig.app.openPhraseView();
-    expect(rig.app.stage, AppStage.phraseView);
-    await rig.app.closePhraseView();
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.phrase.launches, isEmpty);
-    expect(rig.vault.inspections, baseline);
-  });
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.vault.inspections, baseline);
+    },
+  );
 }

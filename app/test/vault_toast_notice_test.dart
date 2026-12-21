@@ -88,7 +88,7 @@ void main() {
       AppMessage.walletChangeBusy,
       AppMessage.custodyCleanupUncertain,
       AppMessage.removalUnconfirmed,
-      AppMessage.phraseScreenshotExposure,
+      AppMessage.recoveryScreenshotExposure,
       AppMessage.recoveryScreenCaptureActive,
       ControllerMessageCode.requestCleanupUnconfirmed,
       ControllerMessageCode.unconfirmedSigningResponse,

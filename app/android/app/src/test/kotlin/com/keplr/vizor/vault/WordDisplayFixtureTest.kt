@@ -22,7 +22,8 @@ class WordDisplayFixtureTest {
         assertTrue(fixture.getBoolean("syntheticOnly"))
         assertEquals(strings(fixture.getJSONArray("failures")), WordDisplayFailure.entries.map { it.wire })
         assertEquals(strings(fixture.getJSONArray("terminalReasons")), WordDisplayEnd.entries.map { it.wire })
-        for (kind in listOf("phrase", "setup")) {
+        assertFalse(fixture.has("phrase"))
+        for (kind in listOf("setup")) {
             val source = fixture.getJSONObject(kind)
             val fields = source.keys().asSequence().associateWith { source.get(it) }
             for (action in listOf("awaitTerminal", "consume")) {

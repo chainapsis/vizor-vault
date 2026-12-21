@@ -536,7 +536,6 @@ pub(super) fn biometric_done_inner(
                     flow.biometric_purpose,
                     VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
                         | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE
-                        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE
                 );
                 flow.retire_continue = continue_with_credential;
                 flow.prepared_outcome = Some(if continue_with_credential {

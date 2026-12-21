@@ -131,7 +131,6 @@ internal object CredentialKind {
     const val SETUP = 3
     const val SIGNING_APPROVAL = 4
     const val ACCOUNT_REVEAL = 5
-    const val PHRASE_VIEW = 6
     const val NETWORK_SWITCH = 7
     const val CHANGE = 8
 }
@@ -206,7 +205,6 @@ internal object CredentialBiometricPurpose {
     const val NONE = 0
     const val SIGNING = 1
     const val ACCOUNT = 2
-    const val PHRASE = 3
     const val UNLOCK = 4
     const val DELETE = 5
 }
@@ -821,7 +819,6 @@ internal object SetupCause {
 internal object SetupBorrowKind {
     const val WORDS = 1
     const val QUIZ = 2
-    const val PHRASE = 3
 }
 
 internal object FlowPhase {
@@ -1268,7 +1265,6 @@ internal enum class ReadPurpose(val wire: Byte) {
     ORDINARY_SIGN(1),
     SHARED_SPEND_FINISH(2),
     SIGNING_ROUND_FINISH(3),
-    PHRASE(4),
     PQ_ACCOUNT_QR(6),
     ;
     companion object

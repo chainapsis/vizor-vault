@@ -141,7 +141,6 @@ private fun credentialBiometricCode(outcome: AndroidVaultBiometrics.Outcome): In
 }
 
 private fun credentialPresentation(kind: Int): WalletPinAuthorizationDetail = when (kind) {
-    CredentialKind.PHRASE_VIEW -> WalletPinAuthorizationDetail.Phrase
     CredentialKind.SIGNING_APPROVAL -> WalletPinAuthorizationDetail.Sign
     CredentialKind.NETWORK_SWITCH -> WalletPinAuthorizationDetail.Network
     else -> WalletPinAuthorizationDetail.Account
@@ -226,16 +225,6 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         cancelledExportReferences.add(token)
         cancelledExports.add(token.copyOf())
         return exportCancelStatus
-    }
-    var phraseBegins = 0
-    var phraseBeginRejection: Int? = null
-    var phraseBeginThrows = false
-    var phraseHandleOverride: ByteArray? = null
-    override fun beginPhrase(): ByteArray {
-        phraseBegins++
-        phraseBeginRejection?.let { throw VaultBeginRejection(it) }
-        if (phraseBeginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
-        return phraseHandleOverride?.copyOf() ?: ByteArray(32) { phraseBegins.toByte() }
     }
     var begins = 0
     var leaseStatus = 0
@@ -541,26 +530,6 @@ class VaultCoordinatorTest {
 
 
 
-    @Test fun phraseDisplayIgnoresRetiredReadTimerButKeepsExactOwner() {
-        val f = fixture(); f.existingVault()
-        var concealed = false
-        phrase(f) { concealed = true }
-        f.scheduler.drain()
-        f.success()
-        val packet = f.results.single().getOrThrow()!!
-        val words = AndroidPhraseWords(packet)
-        val oldTimer = f.scheduler.timers.last()
-        f.scheduler.clock += 901_000
-        oldTimer.body()
-        assertFalse(concealed)
-        assertTrue(f.coordinator.isBusy)
-        assertEquals(102, words.wordIndex(23))
-        assertEquals(1, f.native.phraseReveals)
-        f.coordinator.closePhrase(phraseId) {}
-        f.scheduler.drain()
-        assertTrue(packet.all { it == 0.toByte() })
-        assertFalse(f.coordinator.isBusy)
-    }
 
 
 
@@ -1429,242 +1398,6 @@ class VaultCoordinatorTest {
     }
 
 
-    private val phraseId = "ef".repeat(32)
-    private fun phrase(f: Fixture, conceal: (VaultFailure) -> Unit = {}) {
-        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal, { it() }) { authorization ->
-            if (authorization.isFailure) f.results.add(authorization)
-            else f.coordinator.consumePhrase(phraseId, f.results::add)
-        }
-    }
-
-    @Test fun phraseAuthorizationContainsNoWordsAndOnlyTheExactLaterConsumeReadsOnce() {
-        val f = fixture(); f.existingVault()
-        var authorized: Result<ByteArray?>? = null
-        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}, { it() }) { authorized = it }
-        f.scheduler.drain(); f.success()
-        assertTrue(authorized!!.isSuccess)
-        assertNull(authorized!!.getOrThrow())
-        assertEquals(0, f.native.phraseReveals)
-        assertTrue(f.coordinator.isBusy)
-        var wrong: Result<ByteArray?>? = null
-        f.coordinator.consumePhrase("01".repeat(32)) { wrong = it }
-        assertEquals(VaultFailureCode.CANCELLED, (wrong!!.exceptionOrNull() as VaultFailure).code)
-        var words: Result<ByteArray?>? = null
-        f.coordinator.consumePhrase(phraseId) { words = it }
-        f.scheduler.drain()
-        assertEquals(52, words!!.getOrThrow()!!.size)
-        assertEquals(1, f.native.phraseReveals)
-        f.coordinator.consumePhrase(phraseId) { wrong = it }
-        assertEquals(VaultFailureCode.CANCELLED, (wrong!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(1, f.native.phraseReveals)
-        f.coordinator.closePhrase(phraseId) {}; f.scheduler.drain()
-        assertTrue(words!!.getOrThrow()!!.all { it == 0.toByte() })
-        assertFalse(f.coordinator.isBusy)
-    }
-
-    @Test fun authorizedButUnconsumedPhraseRetainsItsOriginalDeadlineAndDrainsWithoutWords() {
-        val f = fixture(); f.existingVault()
-        val deadline = f.scheduler.now() + 120_000
-        var authorized = false
-        f.coordinator.revealPhrase(phraseId, deadline, {}, { it() }) { authorized = it.isSuccess }
-        f.scheduler.drain(); f.success()
-        assertTrue(authorized)
-        assertEquals(0, f.native.phraseReveals)
-        f.scheduler.clock = deadline + 1
-        var failure: VaultFailureCode? = null
-        f.coordinator.consumePhrase(phraseId) { failure = (it.exceptionOrNull() as VaultFailure).code }
-        f.scheduler.drain()
-        assertEquals(VaultFailureCode.EXPIRED, failure)
-        assertEquals(0, f.native.phraseReveals)
-        assertFalse(f.coordinator.isBusy)
-        assertEquals(1, f.sessions.cancelledAddressHandles.size)
-    }
-
-    @Test fun phraseAuthorizationWaitsForExistingPrivacyWithoutReauthOrRenewingTheGrantDeadline() {
-        val f = fixture(); f.existingVault()
-        val deadline = f.scheduler.now() + 120_000
-        var release: (() -> Unit)? = null
-        var authorized: Result<ByteArray?>? = null
-        f.coordinator.revealPhrase(phraseId, deadline, {}, { release = it }) { authorized = it }
-        f.success()
-        assertNotNull(release)
-        assertNull(authorized)
-        assertEquals(0, f.native.phraseReveals)
-        assertEquals(1, f.sessions.phraseBegins)
-        val originalTimer = f.scheduler.timers.single()
-        assertFalse(originalTimer.cancelled)
-        f.scheduler.clock = deadline - 1
-        checkNotNull(release)()
-        assertTrue(checkNotNull(authorized).isSuccess)
-        assertNull(checkNotNull(authorized).getOrThrow())
-        assertEquals(listOf(originalTimer), f.scheduler.timers)
-        assertEquals(1, f.sessions.phraseBegins)
-        var words: Result<ByteArray?>? = null
-        f.coordinator.consumePhrase(phraseId) { words = it }
-        f.scheduler.drain()
-        assertEquals(1, f.native.phraseReveals)
-        assertEquals(52, checkNotNull(words).getOrThrow()!!.size)
-        f.coordinator.closePhrase(phraseId) {}; f.scheduler.drain()
-    }
-
-    @Test fun waitingPhraseAuthorizationExpiresOnTheOriginalTimerAndLateReadyCannotReviveIt() {
-        for (timerFires in listOf(false, true)) {
-            val f = fixture(); f.existingVault()
-            val deadline = f.scheduler.now() + 120_000
-            var release: (() -> Unit)? = null
-            var failure: VaultFailureCode? = null
-            f.coordinator.revealPhrase(phraseId, deadline, {}, { release = it }) {
-                failure = (it.exceptionOrNull() as? VaultFailure)?.code
-            }
-            f.success()
-            assertNull(failure)
-            assertEquals(0, f.native.phraseReveals)
-            f.scheduler.clock = deadline + 1
-            if (timerFires) f.scheduler.timers.single().fire() else checkNotNull(release)()
-            f.scheduler.drain()
-            assertEquals(VaultFailureCode.EXPIRED, failure)
-            assertEquals(0, f.native.phraseReveals)
-            assertFalse(f.coordinator.isBusy)
-            assertEquals(1, f.sessions.cancelledAddressHandles.size)
-            checkNotNull(release)(); f.scheduler.drain()
-            assertFalse(f.coordinator.isBusy)
-            assertEquals(0, f.native.phraseReveals)
-        }
-    }
-
-    @Test fun phraseReadRequiresFreshCipherAndConcealsBeforeExactRetirement() {
-        val f = fixture(); f.existingVault()
-        val events = mutableListOf<String>()
-        var displayed: AndroidPhraseWords? = null
-        phrase(f) {
-            assertEquals(102.toByte(), f.results.single().getOrThrow()!![51])
-            events.add("concealed")
-            displayed?.close()
-        }
-        assertEquals(1, f.sessions.phraseBegins)
-        assertEquals(0, f.native.phraseReveals)
-        f.scheduler.drain()
-        f.success()
-        val packet = f.results.single().getOrThrow()!!
-        displayed = AndroidPhraseWords(packet)
-        assertEquals(102, displayed.wordIndex(23))
-        assertTrue(f.coordinator.isBusy)
-        f.sessions.addressCancel = {
-            assertEquals(listOf("concealed"), events)
-            assertTrue(packet.all { it == 0.toByte() })
-            0
-        }
-        var cleanup: Result<Unit>? = null
-        f.coordinator.closePhrase(phraseId) { cleanup = it }
-        assertNull(cleanup)
-        assertTrue(f.coordinator.isBusy)
-        f.scheduler.drain()
-        assertTrue(cleanup!!.isSuccess)
-        assertFalse(f.coordinator.isBusy)
-        assertEquals(0, f.sessions.resets)
-        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        assertTrue(f.native.phraseHandles.all { bytes -> bytes.all { it == 0.toByte() } })
-    }
-
-    @Test fun phrasePasscodeDenialAndItsLateAttemptCannotRevealWords() {
-        val f = fixture(); f.existingVault()
-        phrase(f); f.scheduler.drain()
-        val lateAttempt = f.passcodePresenter.captureAttempt()
-
-        f.passcodePresenter.fail(VaultFailureCode.DENIED)
-        f.scheduler.drain()
-        var lateResult: Result<ByteArray?>? = null
-        lateAttempt(byteArrayOf(49, 50, 51, 52, 53, 54)) { lateResult = it }
-        f.scheduler.drain()
-
-        assertEquals(VaultFailureCode.DENIED, f.failure())
-        assertEquals(VaultFailureCode.CANCELLED,
-            (lateResult!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(0, f.native.phraseReveals)
-        assertEquals(1, f.sessions.cancelledAddressHandles.size)
-        assertEquals(0, f.sessions.resets)
-    }
-
-    @Test fun phrasePinCancellationOriginSurvivesCoordinatorRetirement() {
-        for (user in listOf(false, true)) {
-            val f = fixture(); f.existingVault()
-            phrase(f); f.scheduler.drain()
-            f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = user)
-            f.scheduler.drain()
-            val failure = f.results.single().exceptionOrNull() as VaultFailure
-            assertEquals(VaultFailureCode.CANCELLED, failure.code)
-            assertEquals(user, failure.cancelledByUser)
-            assertFalse(f.coordinator.isBusy)
-            assertTrue(f.native.phrasePackets.isEmpty())
-        }
-    }
-
-    @Test fun phraseBackgroundAndThrowingReceiverEraseDeliveredWords() {
-        for (throwing in listOf(false, true)) {
-            val f = fixture(); f.existingVault()
-            if (throwing) f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}, { it() }) {
-                f.coordinator.consumePhrase(phraseId) { throw IllegalStateException() }
-            }
-            else phrase(f)
-            f.scheduler.drain(); f.success()
-            if (!throwing) f.coordinator.stop()
-            f.scheduler.drain()
-            assertTrue(f.native.phrasePackets.single().all { it == 0.toByte() })
-            assertFalse(f.coordinator.isBusy)
-            assertEquals(0, f.sessions.resets)
-            assertEquals(1, f.sessions.cancelledAddressHandles.size)
-        }
-    }
-
-    @Test fun stalePhraseCloseCannotCancelAnotherPhraseOrAccountRead() {
-        val f = fixture(); f.existingVault()
-        phrase(f); f.scheduler.drain(); f.success()
-        f.coordinator.closePhrase(phraseId) {}
-        f.scheduler.drain()
-        val other = "12".repeat(32)
-        f.coordinator.revealPhrase(other, f.scheduler.now() + 120_000, {}, { it() }) {}
-        f.scheduler.drain()
-        f.coordinator.closePhrase(phraseId) { assertTrue(it.isSuccess) }
-        assertEquals(1, f.sessions.cancelledAddressHandles.size)
-        assertTrue(f.coordinator.isBusy)
-        f.coordinator.closePhrase(other) {}; f.scheduler.drain()
-        f.coordinator.exportAccount("01".repeat(32)) {}
-        f.scheduler.drain()
-        f.coordinator.closePhrase(other) { assertTrue(it.isSuccess) }
-        assertTrue(f.coordinator.isBusy)
-        f.coordinator.cancel(); f.scheduler.drain()
-    }
-
-    @Test fun phraseKnownBeginRejectionDoesNotResetAndAmbiguousOwnershipBlocksCustody() {
-        for (status in listOf(4, 7, null)) {
-            val f = fixture(); f.existingVault()
-            f.sessions.phraseBeginRejection = status
-            f.sessions.phraseBeginThrows = status == null
-            phrase(f); f.scheduler.drain()
-            assertEquals(0, f.native.phraseReveals)
-            assertEquals(0, f.sessions.resets)
-            assertEquals(status == null, f.coordinator.hasCleanupFault)
-            assertEquals(if (status == 4) VaultFailureCode.BUSY else if (status == 7) VaultFailureCode.UNAVAILABLE else VaultFailureCode.STORAGE, f.failure())
-        }
-    }
-
-
-    @Test fun uncertainPhraseRetirementLatchesFaultWithoutResetFallback() {
-        val f = fixture(); f.existingVault()
-        phrase(f); f.scheduler.drain(); f.success()
-        f.sessions.addressCancelStatus = 9
-        var cleanup: Result<Unit>? = null
-        f.coordinator.closePhrase(phraseId) { cleanup = it }
-        f.scheduler.drain()
-        assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
-        assertTrue(f.coordinator.hasCleanupFault)
-        assertTrue(f.native.phrasePackets.single().all { it == 0.toByte() })
-        assertEquals(0, f.sessions.resets)
-        var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32)) { rejected = it }
-        assertEquals(VaultFailureCode.STORAGE, (rejected!!.exceptionOrNull() as VaultFailure).code)
-    }
-
     @Test fun backgroundDuringConfirmationCannotCommitAndReturnsExactlyOneCancellation() {
         val f = fixture()
         f.native.afterConfirmation = { f.scheduler.mainNow { f.drafts.stop() } }
@@ -1778,29 +1511,7 @@ private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
 
         override fun close() = read.close()
     }
-    fun words(read: VaultProtectedRead) = object : VaultWordRead {
-        override val cipher = read.cipher
-        private var authorized = false
-        private var consumed = false
-        override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-            ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No generic word read")
-        override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
-            ticket: AndroidVaultLifetime.Ticket): ByteArray {
-            lifetime.requireActive(ticket)
-            check(!consumed && !authorized)
-            authorized = true
-            return ByteArray(0)
-        }
-        override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-            lifetime.requireActive(ticket)
-            check(authorized && !consumed)
-            consumed = true
-            return read.finish(read.cipher, lifetime, ticket)
-        }
-        override fun close() = read.close()
-    }
     return object:VaultProtectedStore {
-        override fun preparePhraseReveal(handle:ByteArray)=words(record.preparePhraseReveal(handle))
         override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) =
             selected(record.prepareRoundSigning(lease, beforeFinish))
         override fun prepareNetworkEntry(token:ByteArray)=plain(record.prepareNetworkEntry(token))

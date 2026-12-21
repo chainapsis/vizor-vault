@@ -45,14 +45,12 @@ void main() {
       'gallery-preparation-ready',
       'gallery-restore-selection',
       'gallery-account-consent',
-      'gallery-phrase-warning',
       'gallery-recovery-device',
       'gallery-recovery-exposure',
       'gallery-address-ready',
     ]) {
       if (viewport.size.height == 568 &&
-          scenario != 'gallery-account-consent' &&
-          scenario != 'gallery-phrase-warning') {
+          scenario != 'gallery-account-consent') {
         continue;
       }
       testWidgets('$scenario ${viewport.name}', (tester) async {
@@ -169,8 +167,6 @@ void main() {
           switch (scenario) {
             case 'gallery-account-consent':
               app.openAccountReveal();
-            case 'gallery-phrase-warning':
-              app.openPhraseView();
             case 'gallery-recovery-device':
               app.openRecoveryGuide();
             case 'gallery-recovery-exposure':

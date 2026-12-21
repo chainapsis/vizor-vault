@@ -120,19 +120,13 @@ void main() {
         final app = rig.app;
         expect(app.homeConnectionBlocked, isTrue);
         expect(app.canOpenAccountReveal, isFalse);
-        expect(app.canViewRecoveryWords, isFalse);
-        app.openPhraseView();
-        app.acknowledgePhrase(true);
-        await app.launchPhraseView();
         expect(app.stage, AppStage.shell);
-        expect(rig.phrase.launches, isEmpty);
 
         app.ignoreHomeConnectionWarning(
           walletEpoch: app.walletPresentationEpoch,
         );
         expect(app.ignoredOfflineRisk, isTrue);
         expect(app.canOpenAccountReveal, isTrue);
-        expect(app.canViewRecoveryWords, isTrue);
         service.result = ConnectionObservation.unknown(support);
         await connections.refresh();
         expect(app.ignoredOfflineRisk, isTrue);
@@ -147,15 +141,12 @@ void main() {
         expect(app.hasConnectionWarning, isFalse);
         expect(app.homeConnectionBlocked, isFalse);
         expect(app.walletPresentationEpoch, epoch);
-        expect(app.canViewRecoveryWords, isTrue);
 
         service.result = online;
         await connections.refresh();
         expect(app.hasConnectionWarning, isTrue);
         expect(app.homeConnectionBlocked, isFalse);
-        expect(app.canViewRecoveryWords, isTrue);
         expect(app.canOpenAccountReveal, isTrue);
-        expect(rig.phrase.launches, isEmpty);
       },
     );
   }

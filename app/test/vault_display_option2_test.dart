@@ -98,10 +98,7 @@ void main() {
       await connections.refresh();
       await tester.pumpAndSettle();
       final hints = <String, String?>{};
-      for (final id in [
-        VaultSemanticIds.phraseEntry,
-        VaultSemanticIds.passphraseEntry,
-      ]) {
+      for (final id in [VaultSemanticIds.passphraseEntry]) {
         final row = vaultControl(id);
         final properties = tester.widget<Semantics>(row).properties;
         expect(properties.enabled, isFalse);
@@ -118,7 +115,7 @@ void main() {
         );
       }
       await Scrollable.ensureVisible(
-        tester.element(vaultControl(VaultSemanticIds.phraseEntry)),
+        tester.element(vaultControl(VaultSemanticIds.settingsUnlockMethod)),
         alignment: .3,
       );
       await tester.pumpAndSettle();
@@ -178,7 +175,6 @@ void main() {
           native: summary,
         );
         final rows = [
-          VaultSemanticIds.phraseEntry,
           VaultSemanticIds.passphraseEntry,
           VaultSemanticIds.settingsUnlockMethod,
           VaultSemanticIds.settingsSigning,
@@ -258,10 +254,7 @@ void main() {
       await connections.refresh();
       await tester.pumpAndSettle();
       final before = <String, SemanticsProperties>{};
-      for (final id in [
-        VaultSemanticIds.phraseEntry,
-        VaultSemanticIds.passphraseEntry,
-      ]) {
+      for (final id in [VaultSemanticIds.passphraseEntry]) {
         before[id] = tester.widget<Semantics>(vaultControl(id)).properties;
       }
       service.result = quietConnections;
@@ -318,7 +311,7 @@ void main() {
         if (returnSheet) {
           await tapHiddenVault(tester);
         } else {
-          final phrase = vaultControl(VaultSemanticIds.phraseEntry);
+          final phrase = vaultControl(VaultSemanticIds.settingsUnlockMethod);
           await tester.ensureVisible(phrase);
           await tester.tap(phrase);
           await tester.pumpAndSettle();
@@ -429,7 +422,6 @@ void main() {
         // Security log is not restricted: B opens its own in-memory log.
         for (final id in [
           VaultSemanticIds.settingsName,
-          VaultSemanticIds.phraseEntry,
           VaultSemanticIds.settingsUnlockMethod,
           VaultSemanticIds.settingsSigning,
           VaultSemanticIds.settingsTestnet,
@@ -476,7 +468,7 @@ void main() {
       expect(find.text('Hidden vault'), findsNothing);
       expect(find.text('Public vault'), findsNothing);
       expect(find.text('Vault'), findsWidgets);
-      final phrase = vaultControl(VaultSemanticIds.phraseEntry);
+      final phrase = vaultControl(VaultSemanticIds.settingsUnlockMethod);
       await tester.ensureVisible(phrase);
       await tester.tap(phrase);
       await tester.pumpAndSettle();

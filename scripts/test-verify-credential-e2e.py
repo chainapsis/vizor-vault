@@ -17,9 +17,9 @@ class Credentials(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 journeys.check_android(second, f"INSTRUMENTATION_RESULT: coverageCase={case}\nINSTRUMENTATION_CODE: -1")
 
-    def test_disclosure_is_a_single_process(self):
-        case = "phrase-biometric-and-pq-reveal"
-        self.assertEqual(journeys.CREDENTIALS[case], "testWalletJourneyPhraseAndPQ")
+    def test_policy_cycle_is_a_single_process(self):
+        case = "biometric-policy-cycle"
+        self.assertEqual(journeys.CREDENTIALS[case], "testWalletJourneyBiometricPolicyCycle")
         self.assertEqual(journeys.phases(case), (case,))
 
 

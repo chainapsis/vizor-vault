@@ -58,11 +58,10 @@ pub(crate) const ENTRY_NEW_PASSCODE: u8 = 4;
 pub(crate) const ENTRY_DELETE: u8 = 5;
 pub(crate) const ENTRY_ADD: u8 = 6;
 
-// What a one-use read grant is for: the first byte of its intent. 5 is not accepted.
+// What a one-use read grant is for: the first byte of its intent. 4 and 5 are not accepted.
 pub(crate) const READ_ORDINARY_SIGN: u8 = 1;
 pub(crate) const READ_SHARED_SPEND_FINISH: u8 = 2;
 pub(crate) const READ_SIGNING_ROUND_FINISH: u8 = 3;
-pub(crate) const READ_PHRASE: u8 = 4;
 /// The account QR with post-quantum keys.
 pub(crate) const READ_PQ_ACCOUNT_QR: u8 = 6;
 

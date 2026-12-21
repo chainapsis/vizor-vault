@@ -74,7 +74,6 @@ final class _WalletEntry {
       _app._privateOwner.resetCleanupFailure();
       _app._clearUnifiedScanFailure();
       _app.recoveryMessage = null;
-      _app.phraseMessage = null;
       _app.passphraseMessage = null;
       _app.walletSecurityMessage = null;
       _app._inventoryReads.resetColdEntry();

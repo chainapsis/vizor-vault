@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
-REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning()"
+REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressAndRetirementWithoutSigning()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
 
@@ -92,8 +92,7 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 # Later correct PINs refund their own reservation within that same hour.
 BASIC_CHECKPOINTS = [
     ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
-    ("phraseCancelled", 0, 0), ("phraseWrong", 1, 1), ("phraseDone", 2, 1), ("phraseClosed", 2, 1),
-    ("phraseInterrupted", 2, 1), ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
+    ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
     # Zero-slot observations also validate the unclaimed root. Removal adds
     # cover settlement to deletion. Empty entry observes inventory, attach,
     # readiness and release. Restore adds preflight, preparation and submission
@@ -124,7 +123,7 @@ def verify_basic_recovery_gate(gate):
     checkpoints = gate["checkpoints"]
     keys = {"step", "protectedReads", "readDelta", "attemptFailures", "rootSha256",
             "documentSha256", "documentBytes", "documentInode", "nativeIdle",
-            "phraseDisclosures", "faultCoverObservations", "faultOffset"}
+            "faultCoverObservations", "faultOffset"}
     if not isinstance(checkpoints, list) or len(checkpoints) != len(BASIC_CHECKPOINTS):
         raise RuntimeError("Missing exact current-store checkpoints")
     by_step = {}
@@ -132,21 +131,17 @@ def verify_basic_recovery_gate(gate):
     fault_document = None
     fault_inode = None
     reads = 0
-    disclosures = 0
     for record, (step, delta, failures) in zip(checkpoints, BASIC_CHECKPOINTS):
         if not isinstance(record, dict) or set(record) != keys or record["step"] != step:
             raise RuntimeError("Reordered or substituted current-store checkpoint")
         by_step[step] = record
         if step in ("coldPending", "emptyPending", "coldFaultPending"):
             reads = 0
-            disclosures = 0
         reads += delta
-        if step in ("phraseDone", "phraseClosed", "phraseInterrupted"):
-            disclosures += 1
         covers = 1 if step in ("guideBackground", "faultBack") else 2 if step == "faultBackground" else 0
         expected = {"protectedReads": reads, "readDelta": delta,
                     "attemptFailures": failures,
-                    "documentBytes": 1652, "phraseDisclosures": disclosures,
+                    "documentBytes": 1652,
                     "faultCoverObservations": covers}
         if any(type(record[key]) is not int or record[key] != value for key, value in expected.items()):
             raise RuntimeError(f"Unexpected exact read, attempt, disclosure or cover count at {step}")
@@ -158,7 +153,7 @@ def verify_basic_recovery_gate(gate):
         root = root or record["rootSha256"]
         if record["rootSha256"] != root:
             raise RuntimeError("Root64 was removed, replaced or corrupted")
-        idle = step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending")
+        idle = step not in ("coldPending", "faultPending", "coldFaultPending")
         if record["nativeIdle"] is not idle:
             raise RuntimeError("Unexpected native owner observation")
         if step == "faultInjected":
@@ -175,10 +170,7 @@ def verify_basic_recovery_gate(gate):
         elif record["faultOffset"] is not None:
             raise RuntimeError("Unexpected fault before healthy retirement and restore")
     for first, last in [("coldPending", "coldHome"), ("coldHome", "accountHidden"),
-                        ("accountHidden", "addresses"), ("addresses", "phraseCancelled"),
-                        ("phraseCancelled", "phraseWrong"), ("phraseWrong", "phraseDone"),
-                        ("phraseDone", "phraseClosed"), ("phraseClosed", "phraseInterrupted"),
-                        ("phraseInterrupted", "keep"), ("keep", "removeBack"),
+                        ("accountHidden", "addresses"), ("addresses", "keep"), ("keep", "removeBack"),
                         ("removeBack", "removeBackRetry"), ("removed", "emptyPending")]:
         if by_step[first]["documentSha256"] != by_step[last]["documentSha256"] or \
                 by_step[first]["documentInode"] != by_step[last]["documentInode"]:
@@ -215,15 +207,6 @@ def verify_custody_fault_cases(cases):
                           "exposureGuide", "background", "back", "coldRelaunch"]}
     if not isinstance(cases, dict) or cases != expected or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing actual Flutter custody-corrupt surface and cold-relaunch assertions")
-
-
-def verify_phrase_cases(cases):
-    if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
-        raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["credentialBack", "wrongPIN", "allWords", "hide", "background"]:
-        raise RuntimeError("Missing native phrase UI cases")
-    if cases["wordCounts"] != [24] or any(type(count) is not int for count in cases["wordCounts"]):
-        raise RuntimeError("The phrase grid must contain exactly 24 positions without word-bearing accessibility values")
 
 
 def verify_retirement_cases(value):
@@ -350,17 +333,6 @@ def main():
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Address app capture is not PNG")
         (current / f"address-{name}.png").write_bytes(capture)
-    phrase_pixels = export_attachment(result, REQUIRED_TEST, "*app-phrase-view*", 16 * 1024 * 1024)
-    if not phrase_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise RuntimeError("Native phrase app capture is not PNG")
-    (current / "phrase-view.png").write_bytes(phrase_pixels)
-    cells = export_attachment(result, REQUIRED_TEST, "*app-phrase-cells_*.json", 4096)
-    (current / "phrase-cells.json").write_bytes(cells)
-    run(["swift", ROOT / "scripts/verify-ios-public-word-grid.swift",
-         current / "phrase-view.png", current / "phrase-cells.json"], timeout=120)
-    phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
-    verify_phrase_cases(json.loads(phrase_cases))
-    (current / "phrase-cases.json").write_bytes(phrase_cases)
     fault_cases = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-cases*", 4096)
     verify_custody_fault_cases(json.loads(fault_cases))
     (current / "custody-fault-cases.json").write_bytes(fault_cases)
@@ -389,11 +361,6 @@ def main():
                            "native address purpose and stop acknowledgement before process-view ownership verification",
                            "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
-    report["verified"] += ["deliberate protected phrase request and actual credential Back with zero protected reads",
-                           "24 rendered public fixture words in order with position-only accessibility and no text input",
-                           "Done, hide and actual Simulator Home/background/return conceal words before closure"]
-    report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
-    report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
     report["custodyFaultCases"] = str((current / "custody-fault-cases.json").relative_to(ROOT))
     report["custodyFaultCaptureSha256"] = hashlib.sha256(fault_pixels).hexdigest()
     report["verified"] += ["actual offset-12 authenticated-document fault consumes exactly one Root64 read and reaches the Flutter custody-corrupt surface",
@@ -404,7 +371,7 @@ def main():
                            "healthy removal consumes exactly one credential Root64 read; cold empty entry and fresh restore retain Root64",
                            "one wrong protected-action PIN charges exactly one encrypted-counter attempt and discloses no words; terminal corrupted custody is never force-deleted"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("iOS basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only.")
+    print("iOS basic Flutter recovery, account, address and retirement flow passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

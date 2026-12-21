@@ -6,12 +6,6 @@ const _recoveryPresentationFailureCodes = {
   'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
-const _phrasePresentationFailureCodes = {
-  'vault_phrase_interrupted',
-  'vault_screen_capture_active',
-  'vault_screenshot_taken',
-  'vault_recovery_screenshot_exposure',
-};
 
 class _PrivateRead {
   _PrivateRead(this.id, this.lease);
@@ -73,7 +67,6 @@ extension _PrivateOperations on AppController {
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.ready,
         CredentialFlow.account => _accountRead?.presentation.future,
-        CredentialFlow.phrase => _phraseView.read?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
         CredentialFlow.setupCreate ||
         CredentialFlow.setupRestore => setupFlow.resultPresentation,
@@ -171,7 +164,7 @@ extension _PrivateOperations on AppController {
   void _newPrivateRoute() {
     ++_navigationEpoch;
     ++_privateRouteEpoch;
-    _phraseAttemptFailure = null;
+
     sessionProjection.clearInventoryDiagnostic();
     requests.invalidateRetiredFailures();
     addresses.invalidateRetiredFailures();
@@ -191,23 +184,18 @@ extension _PrivateOperations on AppController {
       sessionProjection.invalidateObservation();
       displayOwner.invalidate();
       sessionProjection.finishObservationBusy();
-      phraseAcknowledged = false;
+
       accountAcknowledged = false;
       _dispatch(AppEvent.storageFault);
     }
   }
 
-  Future<void> _latePrivateFault(
-    _PrivateRead read,
-    CustodyFault fault, {
-    required bool phrase,
-  }) async {
+  Future<void> _latePrivateFault(_PrivateRead read, CustodyFault fault) async {
     bool matches() =>
         !_disposed &&
-        identical(phrase ? _phraseView.read : _accountRead, read) &&
+        identical(_accountRead, read) &&
         read.cleanup != null &&
-        read.cleanupEpoch ==
-            (phrase ? _phraseView.epoch : _accountReveal.epoch) &&
+        read.cleanupEpoch == _accountReveal.epoch &&
         read.cleanupRoute == _privateRouteEpoch;
     if (!matches()) return;
     _ownCustodyFault ??= fault;

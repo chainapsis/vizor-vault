@@ -18,7 +18,7 @@ Interactive credential, signing approval, settings authorization, protected reve
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
-- All sensitive actions (signing, recovery-phrase display, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
+- All sensitive actions (signing, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
 - On-device custody faults fail closed; never auto-delete or suggest reinstalling to repair custody.
 
 ### Flutter credential entry
@@ -30,6 +30,8 @@ Bounded exception: transient PIN/password input may cross into Flutter only whil
 Bounded exception: transient recovery words during restore may be entered in Flutter only for immediate native handoff and must never be retained as a whole-phrase string, logged, copied, or persisted.
 
 ### Flutter recovery-word display
+
+Recovery words can only be shown during creation, before setup finishes. No saved wallet has a recovery-word display route. VoiceOver and TalkBack announce only option numbers for the quiz. Secret fields disable autofill and clipboard actions. Android sets FLAG_SECURE on the app window. iOS uses a secure-field shield in addition to capture and lifecycle handling.
 
 Bounded exception: individual recovery words for backup display and backup quiz may cross into Flutter only under an active, authorized, screen-capture-protected display session; whole-phrase strings, seeds, and spending keys never cross.
 
@@ -104,7 +106,7 @@ Inactivity deadlines are owned by Rust session state; stale timer callbacks are 
 
 ### iOS screenshot shield
 
-iOS shields sensitive views against app-switcher snapshots and reports screenshots after capture; active recovery/phrase display revokes immediately on capture detection.
+iOS shields sensitive views against app-switcher snapshots and reports screenshots after capture; active recovery display revokes immediately on capture detection.
 
 ### App appearance
 

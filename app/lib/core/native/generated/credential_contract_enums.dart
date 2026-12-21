@@ -28,7 +28,6 @@ enum CredentialFlow {
   setupRestore,
   change,
   signing,
-  phrase,
   account,
   removal,
   biometricRemoval,

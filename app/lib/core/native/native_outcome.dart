@@ -5,7 +5,7 @@ import 'biometric_policy_change.dart';
 import 'native_client.dart';
 import 'native_support_diagnostic.dart';
 
-enum NativeOperation { inventory, phrase, passphrase, account, recovery }
+enum NativeOperation { inventory, passphrase, account, recovery }
 
 enum NativeFaultScope { operation, storage, custody }
 
@@ -97,7 +97,6 @@ final class NativeFailureInfo {
           'vault_invalid_input',
         }.contains(failure.code) =>
       operation == NativeOperation.account ||
-          operation == NativeOperation.phrase ||
           operation == NativeOperation.passphrase,
     NativeFailureKind.refused
         when !const {
@@ -131,7 +130,6 @@ final class NativeFailureInfo {
   static String unavailableCode(NativeOperation operation) =>
       switch (operation) {
         NativeOperation.inventory => 'vault_inventory_unavailable',
-        NativeOperation.phrase => 'phrase_unavailable',
         NativeOperation.passphrase => 'passphrase_unavailable',
         NativeOperation.account => 'account_unavailable',
         NativeOperation.recovery => 'recovery_unavailable',
@@ -145,7 +143,7 @@ sealed class NativeOutcome<T> {
     NativeDeferred<T>() => ProtectedReadReturn.notAdmitted,
     NativeFailed<T>(
       failure: NativeFailure(
-        code: 'phrase_not_supported' || 'passphrase_not_supported',
+        code: 'passphrase_not_supported',
       ),
     ) =>
       ProtectedReadReturn.notAdmitted,

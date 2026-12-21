@@ -1603,7 +1603,6 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-            override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun roundFinish(
                 lease: ByteArray,
                 payload: ByteBuffer,
@@ -1672,7 +1671,6 @@ class E2EMainActivity : MainActivity() {
         val sessions = object : VaultNativeSessions {
             override fun closeHidden(reply: (Int) -> Unit) =
                 this@E2EMainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
-            override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
             override fun renderAccount(account: ByteArray): ByteArray = try {
                 NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
             } catch (error: Throwable) {

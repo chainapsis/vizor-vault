@@ -335,7 +335,7 @@ void main() {
             );
             final running = quiz.run();
             await tester.pumpAndSettle();
-            expect(find.text('Your secret passphrase'), findsOneWidget);
+            expect(find.text('Your recovery words'), findsOneWidget);
             expect(
               find.bySemanticsIdentifier('vault.quizDisplay.option.1'),
               findsNothing,

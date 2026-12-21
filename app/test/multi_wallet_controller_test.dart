@@ -10,7 +10,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
@@ -834,30 +833,6 @@ void main() {
       await settle();
       expect(rig.vault.walletLocks, 0);
       expect(rig.app.hasLockedVault, isFalse);
-    },
-  );
-
-  test(
-    'foreground native retirement queues entry until a private owner settles',
-    () async {
-      await rig.app.refreshInventory();
-      final finish = Completer<PhraseOutcome>();
-      rig.phrase.onLaunch = () => finish.future;
-      rig.app.openPhraseView();
-      rig.app.acknowledgePhrase(true);
-      final showing = rig.app.launchPhraseView();
-      await settle();
-      rig.vault.onEntry = () async => const VaultEntryCancelled();
-      rig.walletSelections.retire(1);
-      await settle();
-      expect(rig.app.hasLockedVault, isFalse);
-      finish.complete(PhraseOutcome.cancelled);
-      await showing;
-      await settle();
-      await settle();
-      expect(rig.vault.walletLocks, 0);
-      expect(rig.vault.authenticatedInspections, 2);
-      expect(rig.app.stage, AppStage.storageBlocked);
     },
   );
 

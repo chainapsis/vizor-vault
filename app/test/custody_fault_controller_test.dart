@@ -8,7 +8,6 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -17,7 +16,6 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
@@ -32,7 +30,6 @@ class FaultRig {
       passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
 
-      phraseService: phrase,
       accountService: account,
       addressService: address,
       addressCameraService: RequestCamera(),
@@ -47,7 +44,6 @@ class FaultRig {
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
-  final phrase = RecordingPhraseService();
   final account = RecordingAccountService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
@@ -96,7 +92,6 @@ class FaultRig {
     expect(app.storageProblem.custodyFault?.diagnostic, same(fault.diagnostic));
     await app.refreshInventory();
     app.openAccountReveal();
-    app.openPhraseView();
     await app.openRequestReview();
     app.openAddressCheck();
     expect(app.stage, AppStage.storageBlocked);
@@ -114,7 +109,7 @@ void main() {
   });
   tearDown(() => rig.dispose());
 
-  for (final purpose in ['account', 'phrase']) {
+  for (final purpose in ['account']) {
     for (final lockFirst in [true, false]) {
       test(
         '$purpose custody failure survives session retirement, lockFirst=$lockFirst',
@@ -123,24 +118,13 @@ void main() {
           late Future<void> viewing;
           late void Function() fail;
           const fault = CustodyFault.corrupt();
-          if (purpose == 'phrase') {
-            final read = Completer<PhraseOutcome>();
-            rig.phrase.onLaunch = () => read.future;
-            rig.phrase.onCancel = () => cleanup.future;
-            rig.app.selectSection(AppSection.settings);
-            rig.app.openPhraseView();
-            rig.app.acknowledgePhrase(true);
-            viewing = rig.app.launchPhraseView();
-            fail = () => read.completeError(fault);
-          } else {
-            final read = Completer<AccountDisplay>();
-            rig.account.onReveal = () => read.future;
-            rig.account.onCancel = () => cleanup.future;
-            rig.app.openAccountReveal();
-            rig.app.acknowledgeAccount(true);
-            viewing = rig.app.revealAccount();
-            fail = () => read.completeError(fault);
-          }
+          final read = Completer<AccountDisplay>();
+          rig.account.onReveal = () => read.future;
+          rig.account.onCancel = () => cleanup.future;
+          rig.app.openAccountReveal();
+          rig.app.acknowledgeAccount(true);
+          viewing = rig.app.revealAccount();
+          fail = () => read.completeError(fault);
           await settle();
           final inspections = rig.vault.authenticatedInspections;
           if (lockFirst) rig.vault.sessions.locked();
@@ -258,37 +242,23 @@ void main() {
         );
       }
 
-      for (final purpose in ['account', 'phrase']) {
+      for (final purpose in ['account']) {
         test(
           '$purpose ${fault.kind.name} joins one close, afterCleanup=$afterCleanup',
           () async {
             final cleanup = Completer<void>();
             late void Function() fail;
             late Future<void> viewing;
-            if (purpose == 'account') {
-              final read = Completer<AccountDisplay>();
-              rig.account.onReveal = () => read.future;
-              rig.account.onCancel = () => cleanup.future;
-              rig.app.openAccountReveal();
-              rig.app.acknowledgeAccount(true);
-              viewing = rig.app.revealAccount();
-              fail = () => read.completeError(fault);
-            } else {
-              final read = Completer<PhraseOutcome>();
-              rig.phrase.onLaunch = () => read.future;
-              rig.phrase.onCancel = () => cleanup.future;
-              rig.app.openPhraseView();
-              rig.app.acknowledgePhrase(true);
-              viewing = rig.app.launchPhraseView();
-              fail = () => read.completeError(fault);
-            }
+            final read = Completer<AccountDisplay>();
+            rig.account.onReveal = () => read.future;
+            rig.account.onCancel = () => cleanup.future;
+            rig.app.openAccountReveal();
+            rig.app.acknowledgeAccount(true);
+            viewing = rig.app.revealAccount();
+            fail = () => read.completeError(fault);
             await settle();
-            final close = purpose == 'account'
-                ? rig.app.closeAccountReveal()
-                : rig.app.closePhraseView();
-            final duplicate = purpose == 'account'
-                ? rig.app.closeAccountReveal()
-                : rig.app.closePhraseView();
+            final close = rig.app.closeAccountReveal();
+            final duplicate = rig.app.closeAccountReveal();
             expect(duplicate, same(close));
             await settle();
             expect(rig.app.canOpenRecoveryGuide, isFalse);
@@ -305,19 +275,14 @@ void main() {
             await close;
             await viewing;
             await rig.assertBlocked(fault);
-            expect(
-              purpose == 'account'
-                  ? rig.account.cancellations
-                  : rig.phrase.cancellations,
-              hasLength(1),
-            );
+            expect(rig.account.cancellations, hasLength(1));
           },
         );
       }
     }
   }
 
-  for (final purpose in ['request', 'address', 'account', 'phrase']) {
+  for (final purpose in ['request', 'address', 'account']) {
     test(
       '$purpose retired reply cannot poison a different protected route',
       () async {
@@ -355,23 +320,9 @@ void main() {
           fail = () => read.completeError(const CustodyFault.corrupt());
           await settle();
           await rig.app.closeAccountReveal();
-        } else {
-          final read = Completer<PhraseOutcome>();
-          rig.phrase.onLaunch = () => read.future;
-          rig.app.openPhraseView();
-          rig.app.acknowledgePhrase(true);
-          pending = rig.app.launchPhraseView();
-          fail = () => read.completeError(const CustodyFault.corrupt());
-          await settle();
-          await rig.app.closePhraseView();
         }
-        if (purpose == 'phrase') {
-          rig.app.openAccountReveal();
-          rig.app.acknowledgeAccount(true);
-        } else {
-          rig.app.openPhraseView();
-          rig.app.acknowledgePhrase(true);
-        }
+        rig.app.openAccountReveal();
+        rig.app.acknowledgeAccount(true);
         final stage = rig.app.stage;
         fail();
         await pending;
@@ -379,28 +330,16 @@ void main() {
         expect(rig.app.stage, stage);
         expect(rig.app.custodyFault, isNull);
         expect(rig.app.hasLockedVault, isTrue);
-        expect(
-          purpose == 'phrase'
-              ? rig.app.accountAcknowledged
-              : rig.app.phraseAcknowledged,
-          isTrue,
-        );
+        expect(rig.app.accountAcknowledged, isTrue);
         // A fresh failure from the replacement must still block custody.
-        if (purpose == 'phrase') {
-          rig.account.onReveal = () =>
-              Future.error(const CustodyFault.missing());
-          await rig.app.revealAccount();
-        } else {
-          rig.phrase.onLaunch = () =>
-              Future.error(const CustodyFault.missing());
-          await rig.app.launchPhraseView();
-        }
+        rig.account.onReveal = () => Future.error(const CustodyFault.missing());
+        await rig.app.revealAccount();
         await rig.assertBlocked(const CustodyFault.missing());
       },
     );
   }
 
-  for (final purpose in ['request', 'address', 'account', 'phrase']) {
+  for (final purpose in ['request', 'address', 'account']) {
     test(
       '$purpose retains a custody fault behind higher-priority cleanup uncertainty',
       () async {
@@ -433,18 +372,6 @@ void main() {
           rig.app.openAccountReveal();
           rig.app.acknowledgeAccount(true);
           await rig.app.revealAccount();
-        } else {
-          final read = Completer<PhraseOutcome>();
-          rig.phrase.onLaunch = () => read.future;
-          rig.phrase.onCancel = () =>
-              Future.error(const NativeFailure('vault_storage'));
-          rig.app.openPhraseView();
-          rig.app.acknowledgePhrase(true);
-          final viewing = rig.app.launchPhraseView();
-          await settle();
-          await rig.app.closePhraseView();
-          read.completeError(const CustodyFault.corrupt());
-          await viewing;
         }
         await rig.assertBlocked(const CustodyFault.corrupt());
         expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);

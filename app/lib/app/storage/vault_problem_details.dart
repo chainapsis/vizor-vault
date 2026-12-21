@@ -27,8 +27,6 @@ class VaultProblemDetails extends StatelessWidget {
     final code = problem.inspectionCode;
     final entryCode = problem.entryInspectionCode;
     final entryDiagnostic = problem.entryInspectionDiagnostic;
-    final primaryCode = problem.primaryPhraseCode;
-    final primaryDiagnostic = problem.primaryPhraseDiagnostic;
     final inventoryDiagnostic = problem.inventoryDiagnostic;
     final retirementDiagnostic = problem.retirementDiagnostic;
     final custody = problem.custodyFault;
@@ -36,8 +34,6 @@ class VaultProblemDetails extends StatelessWidget {
     if ((code == null &&
         entryCode == null &&
         entryDiagnostic == null &&
-        primaryCode == null &&
-        primaryDiagnostic == null &&
         inventoryDiagnostic == null &&
         retirementDiagnostic == null &&
         custody == null)) {
@@ -83,19 +79,6 @@ class VaultProblemDetails extends StatelessWidget {
           ),
           ..._statusDetails(entryDiagnostic),
         ],
-        if (primaryCode != null &&
-            primaryCode != custody?.code &&
-            primaryCode != entryCode)
-          _SupportFact('Support code', primaryCode),
-        if (primaryDiagnostic != null) ...[
-          Text(
-            ScreenCopy.phraseDiagnostic(
-              primaryDiagnostic.phase,
-              primaryDiagnostic.reason,
-            ),
-          ),
-          ..._statusDetails(primaryDiagnostic),
-        ],
         if (inventoryDiagnostic != null && showInventoryDiagnostic) ...[
           Text(
             ScreenCopy.storageInspectionDiagnostic(
@@ -105,8 +88,7 @@ class VaultProblemDetails extends StatelessWidget {
           ),
           ..._statusDetails(inventoryDiagnostic),
         ],
-        if (code != null &&
-            !{custody?.code, entryCode, primaryCode}.contains(code.wireId))
+        if (code != null && !{custody?.code, entryCode}.contains(code.wireId))
           _SupportFact('Support code', code.wireId),
         if (retirementDiagnostic != null) ...[
           Text(ScreenCopy.removalPhase(retirementDiagnostic.phase)),

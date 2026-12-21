@@ -24,11 +24,8 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         val appPrivacyCover: AppPrivacyCover
         var pendingSetupInterruption: RecoverySetupInterruption?
         var wordDisplay: WordDisplayOwner?
-        var phraseAuthorizationReady: (() -> Unit)?
         var extraWordInput: ExtraWordRelay?
         var additionFlow: AdditionRelay?
-        var phraseStarting: Boolean
-        var phraseFault: Boolean
         var recoveryStarting: Boolean
         var recoveryFault: Boolean
         var setupFlow: SetupFlowRelay?
@@ -63,21 +60,6 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
-            "launchPhraseView" -> {
-                val id = VaultReviewScanRequest.parse(call.arguments)
-                if (id == null) result.error("invalid_argument", "Invalid phrase viewing request.", null)
-                else words.presentPhrase(id, result as? CredentialOperationAdmission) { outcome -> deliverPhraseViewResult(id, outcome, result) }
-            }
-            "cancelPhraseView" -> {
-                val id = VaultReviewScanRequest.parse(call.arguments)
-                val owner = host.wordDisplay?.takeIf { !it.request.setup && it.request.id == id && !it.isTerminal }
-                if (id == null) result.error("invalid_argument", null, null)
-                else if (owner == null) result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
-                else owner.close(if (owner.delivered) WordDisplayEnd.CLOSED else WordDisplayEnd.CANCELLED) { clean ->
-                    if (!clean) result.error("vault_storage", null, null)
-                    else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
-                }
-            }
             "closePassphraseWallet" -> {
                 val arguments = call.arguments as? Map<*, *>
                 val id = arguments?.get("id") as? String

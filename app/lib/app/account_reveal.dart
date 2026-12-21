@@ -296,7 +296,7 @@ final class _AccountReveal {
                       : AppMessage.accountRevealActive,
               };
       } else if (failure is CustodyFault) {
-        await _app._latePrivateFault(read, failure, phrase: false);
+        await _app._latePrivateFault(read, failure);
       }
     } catch (_) {
       if (!_app._disposed && epoch == _epoch) {

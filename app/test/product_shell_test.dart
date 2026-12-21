@@ -1130,7 +1130,7 @@ void main() {
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
       expect(find.text('Preparing scanner…'), findsNothing);
       app
-        ..recoveryMessage = AppMessage.phraseInterrupted
+        ..recoveryMessage = AppMessage.recoveryInterrupted
         ..notifyListeners();
       await tester.pumpAndSettle();
       expect(tester.state(homeFinder), same(originalHome));
@@ -1140,7 +1140,7 @@ void main() {
       expect(coveredHome.onScan, isNull);
       expect(coveredHome.onSettings, isNull);
       expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
         findsOneWidget,
       );
       expect(find.text(ShellCopy.notice), findsOneWidget);
@@ -1496,8 +1496,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Show secret passphrase'), 180);
-    expect(find.text('Show secret passphrase'), findsOneWidget);
+    expect(find.text('Show secret passphrase'), findsNothing);
+    expect(find.text('Unlock passphrase account'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('About & update guide'), 180);
     expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1530,16 +1530,16 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    final title = find.text('Show secret passphrase');
+    final title = find.text('Unlock passphrase account');
     await tester.scrollUntilVisible(
-      vaultControl(VaultSemanticIds.phraseEntry),
+      vaultControl(VaultSemanticIds.passphraseEntry),
       160,
     );
     expect(find.text('My recovery words may be exposed'), findsNothing);
-    final row = vaultControl(VaultSemanticIds.phraseEntry);
+    final row = vaultControl(VaultSemanticIds.passphraseEntry);
     final icon = find.descendant(
       of: row,
-      matching: find.byIcon(VaultIcons.key),
+      matching: find.byIcon(VaultIcons.layers),
     );
     expect(icon, findsOneWidget);
     expect(tester.getSize(row).height, greaterThanOrEqualTo(52));
@@ -1754,9 +1754,9 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
-        final guidance = AppCopy.message(AppMessage.phraseInterrupted);
+        final guidance = AppCopy.message(AppMessage.recoveryInterrupted);
         app
-          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..recoveryMessage = AppMessage.recoveryInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
         expect(find.text(guidance), findsNothing);
@@ -1779,13 +1779,13 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.settingsAddWallet));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.welcome);
-        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
         expect(find.text(guidance), findsNothing);
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
         expect(app.section, AppSection.settings);
-        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(app.recoveryMessage, AppMessage.recoveryInterrupted);
         expect(find.text(guidance), findsNothing);
       },
     );
@@ -1830,12 +1830,12 @@ void main() {
             .controller;
         app
           ..connectionIntroductionPending = true
-          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..recoveryMessage = AppMessage.recoveryInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
 
         expect(
-          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
           findsOneWidget,
         );
 
@@ -1844,7 +1844,7 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
         expect(
-          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
           findsOneWidget,
         );
       },
@@ -2484,7 +2484,7 @@ void main() {
             .onClose!;
         expect(app.homeConnectionBlocked, isTrue);
         app
-          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..recoveryMessage = AppMessage.recoveryInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
 
@@ -2497,7 +2497,7 @@ void main() {
         expect(ignore, findsNothing);
         expect(find.text(warning.warning!), findsNothing);
         expect(
-          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
           findsOneWidget,
         );
       },

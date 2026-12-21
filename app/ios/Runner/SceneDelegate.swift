@@ -159,9 +159,6 @@ class SceneDelegate: FlutterSceneDelegate {
       nativeBridge.wordDisplayDidCover()
       return
     }
-    // The phrase observer knows whether words were visible. Do not replace
-    // its screenshot exposure result with a generic cancellation first.
-    guard !nativeBridge.hasPhrasePresentation else { return }
     installPrivacyCover()
     nativeBridge.revokePrivatePresentation(cause: .screenshot)
   }

@@ -26,7 +26,6 @@ void main() {
           'Vault setup did not finish. Start again when you’re ready.',
       AppMessage.setupCleanupUncertain: 'This setup step could not be closed safely. Close and reopen the app before trying again.',
       AppMessage.custodyCleanupUncertain: 'This step could not be closed safely. Close and reopen the app before continuing.',
-      AppMessage.phraseIncompleteStorage: 'Your secret passphrase could not be shown. Check this vault before continuing.',
       AppMessage.accountRevealStorage: 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
       AppMessage.removalCleanupUncertain: 'This removal step could not be closed safely. Keep your secret passphrase and close and reopen the app before continuing.',
     };
@@ -69,16 +68,8 @@ void main() {
 
   test('approved conditional copy remains exact', () {
     expect(
-      AppCopy.message(AppMessage.phraseInterrupted),
-      'Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.',
-    );
-    expect(
       AppCopy.message(AppMessage.removalUnconfirmed),
       'Vault removal could not be confirmed. Check this vault before trying again.',
-    );
-    expect(
-      AppCopy.message(AppMessage.phraseUnavailable),
-      'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     );
 
     expect(

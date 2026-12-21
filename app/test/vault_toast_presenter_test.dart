@@ -11,7 +11,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/toast_timing_client.dart';
-import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -46,22 +45,16 @@ Widget _host(RetirementRig rig, _Timing timing) => MaterialApp(
         timingClient: timing,
         child: VaultToastPresenter(
           controller: app,
-          child: app.stage == AppStage.phraseView
-              ? PhraseScreen(
-                  controller: app,
-                  accountName: app.accountDisplayName,
-                  preparing: const Scaffold(body: Text('Public shell')),
-                )
-              : const Scaffold(
-                  body: Column(
-                    children: [
-                      VaultToastAnchor(
-                        child: SizedBox(height: 100, width: double.infinity),
-                      ),
-                      Text('Public shell'),
-                    ],
-                  ),
+          child: const Scaffold(
+            body: Column(
+              children: [
+                VaultToastAnchor(
+                  child: SizedBox(height: 100, width: double.infinity),
                 ),
+                Text('Public shell'),
+              ],
+            ),
+          ),
         ),
       );
     },
@@ -117,49 +110,6 @@ void main() {
         same(route),
       );
       expect(find.byKey(_toast), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'phrase completion stays quiet through a slow native inventory observation',
-    (tester) async {
-      final rig = await prepare(tester);
-      final timing = _Timing();
-      await tester.pumpWidget(_host(rig, timing));
-      final observation = Completer<VaultInventory>();
-      var reads = 0;
-      rig.vault.onInventory = () {
-        reads++;
-        return observation.future;
-      };
-      rig.app.openPhraseView();
-      rig.app.acknowledgePhrase(true);
-      final viewing = rig.app.launchPhraseView();
-      await _paint(tester);
-      expect(reads, 1);
-      expect(rig.app.phraseMessage, isNull);
-      expect(rig.app.inventoryBusy, isTrue);
-      expect(find.byKey(_toast), findsNothing);
-      expect(timing.calls, 0);
-      observation.complete(
-        VaultInventory.fromNative({
-          'version': 1,
-          'state': 'locked',
-          'profile': 'android-strongbox',
-          'recoveryEligible': true,
-        }),
-      );
-      await viewing;
-      await _paint(tester);
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.section, AppSection.settings);
-      expect(rig.app.inventoryBusy, isFalse);
-      expect(find.text('Secret passphrase hidden.'), findsNothing);
-      expect(timing.calls, 0);
-      rig.app.selectSection(AppSection.settings);
-      await _paint(tester);
-      expect(timing.calls, 0);
       expect(tester.takeException(), isNull);
     },
   );
@@ -224,49 +174,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-
-  testWidgets('phrase return stays quiet and unsafe retry stays inline', (
-    tester,
-  ) async {
-    final rig = await prepare(tester);
-    final timing = _Timing();
-    await tester.pumpWidget(_host(rig, timing));
-    rig.app.openPhraseView();
-    rig.app.acknowledgePhrase(true);
-    await rig.app.launchPhraseView();
-    await _paint(tester);
-    expect(rig.phrase.launches, hasLength(1));
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.section, AppSection.settings);
-    expect(rig.app.phraseMessage, isNull);
-    expect(find.text('Secret passphrase hidden.'), findsNothing);
-    expect(timing.calls, 0);
-    rig.app.selectSection(AppSection.settings);
-    await _paint(tester);
-    expect(timing.calls, 0);
-
-    rig.phrase.onLaunch = () async =>
-        throw const NativeFailure('vault_recovery_screenshot_exposure');
-    rig.app.openPhraseView();
-    rig.app.acknowledgePhrase(true);
-    await rig.app.launchPhraseView();
-    await _paint(tester);
-    expect(rig.app.phraseMessage, AppMessage.phraseScreenshotExposure);
-    expect(find.byType(PhraseScreen), findsOneWidget);
-    expect(find.byKey(_toast), findsNothing);
-    expect(find.text('Secret passphrase hidden.'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byType(PhraseScreen),
-        matching: find.text(
-          AppCopy.message(AppMessage.phraseScreenshotExposure),
-        ),
-      ),
-      findsWidgets,
-    );
-    expect(timing.calls, 0);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('repeated native error after a null reset emits again', (
     tester,

@@ -51,7 +51,6 @@ INDIRECT = {
     "password_keyboard_preference.dart": "passwordKeyboardRead passwordKeyboardWrite",
     "account_client.dart": "revealReceiveAddress revealQuantumSafeAccount revealAccount",
     "signer_network_client.dart": "networkSwitch",
-    "phrase_view_client.dart": "launchPhraseView",
     "signing_round_client.dart": "finishSharedSpend",
     "vault_client.dart": "vaultInspect configureVaultBiometrics configureVaultSigningSettings",
     "recovery_client.dart": "continueSetupFlow",

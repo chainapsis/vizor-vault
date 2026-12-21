@@ -66,7 +66,7 @@ SELECTED_PIN_TESTS = [
     "PrivacyCoverAppearanceTests/testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover()",
     "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
     "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
-    "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
+    "VaultTests/testSetupContinueUnderTransientCoverRefusesInactiveAndKeepsTheParent()",
     "AppPrivacyCoverTests/testUnsafeReadyCannotReleaseAndSafeResumeRepublishesANewTuple()",
     "AppPrivacyCoverTests/testSelectionRetirementFencesOldOpenFrameAndFaultGuidanceNeverChangesCustody()",
     "AppPrivacyCoverTests/testDuplicateProtectionCoalescesAndDetachedReadyCannotRelease()",
@@ -77,7 +77,7 @@ SELECTED_PIN_TESTS = [
     "VaultTests/testGlobalFaultGuidanceCanReleaseVisualCoverWithoutClearingNativeFence()",
     "VaultTests/testVaultInspectV2LocksStaleSelectionBeforeFreshUnlockRestoresViewing()",
     "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
-    "VaultTests/testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock()",
+    "VaultTests/testHiddenContextAutoLockFinishesAccountCleanupAndAllowsNewExport()",
 ]
 
 SIGNING_TESTS = [
@@ -176,29 +176,18 @@ PQ_DISCLOSURE_TESTS = [
     "VaultTests/testBridgeQuantumSafeAccountRefusalPublishesNoDisplay()",
 ]
 
-PHRASE_TESTS = [
-    "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
-    "VaultTests/testPhraseActionDeadlineDoesNotExpireTransferredDisplay()",
-    "VaultTests/testPhraseActualBackgroundDuringRootReadCancelsOnceAndDrains()",
-    "VaultTests/testPhraseAmbiguousBeginLatchesFaultWithoutGlobalResetOrKeyAccess()",
-    "VaultTests/testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead()",
-    "VaultTests/testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain()",
-    "VaultTests/testPhraseConcealPrecedesErasureAndExactCancellation()",
-    "VaultTests/testPhraseInactiveDuringRootReadPreservesSelectedAuthorizationUntilReactivation()",
-    "VaultTests/testPhraseKnownBeginRejectionDoesNotAccessKeychainOrResetAnotherOwner()",
-    "VaultTests/testPhraseMalformedOutputAndUnknownCancellationBlockFurtherCustody()",
-    "VaultTests/testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter()",
-    "VaultTests/testGlobalCoverInterruptsDeliveredWordsWithoutFlutterAndRepublishesSettlement()",
-    "VaultTests/testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset()",
-    "VaultTests/testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices()",
-    "VaultTests/testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner()",
+BACKUP_DISPLAY_TESTS = [
+    "VaultTests/testSetupCreateAfterLaunchInstallFinishesKeepsCoverInventoryAndWords()",
+    "VaultTests/testSetupResumesWordsAndQuizUnderTransientCover()",
+    "VaultTests/testSetupExhaustedQuizShowsWordsAgainAndRestartsAtFirstWord()",
+    "VaultTests/testBackupQuizExhaustionRequiresExactDraftReturnAndNewAcknowledgement()",
 ]
 
 STORAGE_TESTS = [
     "VaultTests/testCustodyWireCodesAreDistinctFromDraftAndOperationFailures()",
     "VaultTests/testMissingFreshCustodyInvalidatesProcessView()",
     "VaultTests/testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt()",
-    "VaultTests/testProtectedRootReadMapsAuthenticationFailureToTerminalCorruption()",
+    "VaultTests/testAccountPairingDeniedRootReadForPINCheckFailsClosedWithCustodyCorrupt()",
 ]
 
 GATE_TESTS = [
@@ -343,7 +332,7 @@ PRIVATE_WORK_TESTS = [
 
 REQUIRED_TESTS = sorted(set(
     SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS
-    + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS
+    + BACKUP_DISPLAY_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS
     + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS + PREFERENCE_CHANNEL_TESTS
     + PRIVATE_WORK_TESTS
 ))

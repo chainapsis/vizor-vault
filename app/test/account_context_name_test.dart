@@ -151,7 +151,6 @@ void main() {
         for (final flow in [
           CredentialFlow.account,
           CredentialFlow.signing,
-          CredentialFlow.phrase,
         ]) {
           expect(app.credentialContext(flow).vault!.name, currentName());
         }

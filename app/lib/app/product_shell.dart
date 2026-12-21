@@ -56,7 +56,6 @@ import '../core/design/motion/scan_card_transition.dart';
 import '../features/signing/screens/shared_request_screen.dart';
 import '../features/scanning/widgets/shared_scan_layout.dart';
 import '../features/scanning/screens/unified_scan_screen.dart';
-import '../features/recovery/screens/phrase_screen.dart';
 import '../features/recovery/screens/word_display_screen.dart';
 import '../features/recovery/screens/quiz_display_screen.dart';
 import '../core/native/word_display_contract.dart';
@@ -194,12 +193,10 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
-  // The public origin moves below phrase preparation without remounting it.
   // This key is still disposed by the wallet-owned route boundary.
   final _publicShellKey = GlobalKey();
   // Reparent only the public frame; display owners remain purpose scoped.
   final _setupWordSurfaceKey = GlobalKey();
-  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -519,7 +516,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           AppStage.walletFull ||
           AppStage.offlineUpdate ||
           AppStage.recoveryGuide ||
-          AppStage.phraseView ||
           AppStage.accountReveal ||
           AppStage.addressCheck ||
           AppStage.unifiedScan => true,
@@ -552,7 +548,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _mainShell({bool phraseGround = false}) => VaultEntryTransition(
+  Widget _mainShell() => VaultEntryTransition(
     key: _publicShellKey,
     completionSerial: _entrySerial,
     child: MainShell(
@@ -561,12 +557,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       connectionState: widget.connectionState,
       revealSettings: !_settingsHasEntered,
       onSettingsEntered: () => _settingsHasEntered = true,
-      onSettingsBack: phraseGround
-          ? () => unawaited(controller.closePhraseView())
-          : null,
-      settingsBackIdentifier: phraseGround
-          ? VaultSemanticIds.phraseClose
-          : VaultSemanticIds.actionBack,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -574,42 +564,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       },
     ),
   );
-
-  Widget _phraseGround() {
-    if (!controller.phraseFromStorage &&
-        controller.section == AppSection.settings) {
-      return _mainShell(phraseGround: true);
-    }
-    // Keep the originating public pixels, with only the read's cancellation
-    // action available until its first authorized word payload is adopted.
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ExcludeSemantics(
-          child: ExcludeFocus(
-            child: IgnorePointer(
-              child: controller.phraseFromStorage
-                  ? StorageScreen(controller: controller)
-                  : _mainShell(),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 0,
-          right: 0,
-          child: SafeArea(
-            bottom: false,
-            minimum: const EdgeInsets.only(top: 2),
-            child: VaultCloseButton(
-              onPressed: () => unawaited(controller.closePhraseView()),
-              label: ScreenCopy.close,
-              identifier: VaultSemanticIds.phraseClose,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 
   String? get _scanConnectionStatus {
     if (!controller.hasConnectionWarning) return null;
@@ -648,7 +602,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               ((controller.hasWalletAdditionRoute &&
                       controller.stage == AppStage.welcome &&
                       !controller.showingAdditionIntroduction) ||
-                  controller.stage == AppStage.phraseView ||
                   controller.setupFlow.active ||
                   (controller.stage == AppStage.shell &&
                       (_entrySerial != 0 || _showHomeIntroduction)) ||
@@ -706,14 +659,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller.showingReceiveAddress
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
-            AppStage.phraseView => PhraseScreen(
-              surfaceKey: _phraseWordSurfaceKey,
-              controller: controller,
-              accountName: controller.accountDisplayName,
-              preparing: _phraseGround(),
-              wordClient: widget.wordClient,
-              registerWordRetirement: _registerWordRetirement,
-            ),
             AppStage.recoveryGuide => RecoveryGuide(controller: controller),
             AppStage.retirement => RetirementScreen(
               controller: controller,

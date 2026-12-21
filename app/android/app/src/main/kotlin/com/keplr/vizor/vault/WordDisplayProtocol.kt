@@ -21,15 +21,14 @@ internal data class WordDisplayRequest(val id: String, val generation: Long? = n
         fun parse(method: String, value: Any?): WordDisplayRequest? {
             if (method !in methods) return null
             val fields = value as? Map<*, *> ?: return null
-            val setup = !method.startsWith("wordDisplay.phrase.")
             val quiz = method == "quizDisplay.setup.choose" || method == "wordDisplay.setup.advance" && "round" in fields
-            val keys = if (setup) setOf("version", "id", "generation", "revision") else setOf("version", "id")
+            val keys = setOf("version", "id", "generation", "revision")
             if (fields.keys != keys + (if (quiz) setOf("round") else emptySet()) +
                 (if (method == "quizDisplay.setup.choose") setOf("slot") else emptySet()) ||
                 fields["version"] !is Int || fields["version"] != 1 || !CredentialOperationProtocol.operation(fields["id"])) return null
             return WordDisplayRequest(fields["id"] as String,
-                if (setup) positive(fields["generation"]) ?: return null else null,
-                if (setup) positive(fields["revision"]) ?: return null else null,
+                positive(fields["generation"]) ?: return null,
+                positive(fields["revision"]) ?: return null,
                 if (quiz) positive(fields["round"])?.takeIf { it <= 24 }?.toInt() ?: return null else null,
                 if (method == "quizDisplay.setup.choose") positive(fields["slot"])?.takeIf { it <= 5 }?.toInt() ?: return null else null)
         }
@@ -37,15 +36,14 @@ internal data class WordDisplayRequest(val id: String, val generation: Long? = n
             if (method !in methods) return null
             val fields = value as? Map<*, *> ?: return null
             val identity = fields.filterKeys { it in setOf("version", "id", "generation", "revision", "round") }
-            return parse(if (method.startsWith("wordDisplay.phrase.")) "wordDisplay.phrase.consume"
-                else "wordDisplay.setup.advance", identity)
+            return parse("wordDisplay.setup.advance", identity)
         }
         private fun positive(value: Any?): Long? = when (value) {
             is Int -> value.toLong().takeIf { it > 0 }
             is Long -> value.takeIf { it > 0 }
             else -> null
         }
-        val methods = setOf("wordDisplay.phrase.awaitTerminal", "wordDisplay.phrase.consume",
+        val methods = setOf(
             "wordDisplay.setup.awaitTerminal", "wordDisplay.setup.consume", "wordDisplay.setup.advance", "quizDisplay.setup.choose")
     }
 }

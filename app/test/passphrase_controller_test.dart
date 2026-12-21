@@ -210,7 +210,6 @@ void main() {
     await app.openPassphraseWallet();
     await app.refreshInventory();
     await app.openRequestReview();
-    app.openPhraseView();
     expect(app.busy, isTrue);
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, reads);

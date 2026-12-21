@@ -81,7 +81,6 @@ private enum IOSBasicRecoveryGate {
   }
   static let prefix = "com.keplr.vizor.vault.basic-recovery-e2e."
   static let steps = ["coldPending", "coldHome", "accountHidden", "addresses",
-    "phraseCancelled", "phraseWrong", "phraseDone", "phraseClosed", "phraseInterrupted",
     "keep", "removeBack", "removeBackRetry", "removed", "emptyPending", "restored",
     "faultInjected", "faultPending", "fault", "guide", "guideBackground", "faultBack",
     "faultBackground", "coldFaultPending", "coldFault"]
@@ -96,7 +95,6 @@ private enum IOSBasicRecoveryGate {
   private static var authenticationSnapshot: (() -> [[String: Any]])?
   private static var backgroundObserver: NSObjectProtocol?
   private static var faultCoverObservations = 0
-  private static var phraseDisclosures = 0
   private static var keychain: IOSAppE2EKeychain?
 
   static func configure(keychain: IOSAppE2EKeychain,
@@ -142,11 +140,6 @@ private enum IOSBasicRecoveryGate {
         precondition(cover.frame.contains(window.bounds))
         faultCoverObservations += 1
       }
-  }
-
-  static func recordPhraseDisclosure(_ status: UInt32) {
-    guard enabled, status == 0 else { return }
-    phraseDisclosures += 1
   }
 
   private static func digest(_ bytes: Data) -> String {
@@ -233,7 +226,7 @@ private enum IOSBasicRecoveryGate {
       "readDelta": currentReads - readBaseline, "attemptFailures": attempts(root: root),
       "rootSha256": digest(root), "documentSha256": digest(document.0),
       "documentBytes": document.0.count, "documentInode": document.1,
-      "nativeIdle": nativeIdle(), "phraseDisclosures": phraseDisclosures,
+      "nativeIdle": nativeIdle(),
       "faultCoverObservations": faultCoverObservations,
       "faultOffset": checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) || step == "faultInjected" ? 12 : NSNull()])
     readBaseline = currentReads
@@ -4117,7 +4110,6 @@ enum IOSAppE2E {
     precondition(retiredFlatActors.isDisjoint(with: ProcessInfo.processInfo.arguments),
       "Retired flat actors are not current round acceptance evidence")
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
-    IOSPhraseLifecycleE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSSigningRoundE2E.preseeded {
       guard let profile = IOSSigningRoundE2E.profile else { preconditionFailure("Missing signing profile") }
@@ -5406,13 +5398,6 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     }
     return result
   }
-  func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
-
-  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    let status = vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
-    IOSBasicRecoveryGate.recordPhraseDisclosure(status)
-    return status
-  }
   func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
 
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
@@ -5585,7 +5570,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-    IOSPhraseLifecycleE2E.protectedReadReturned()
     if IOSSigningFaultE2E.shouldCorruptProtectedRead() {
       let invalid = Data(repeating: 255, count: payloadBytes)
       lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
@@ -5619,171 +5603,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     return errSecSuccess
   }
 }
-private enum IOSPhraseLifecycleE2E {
-  private static let prefix = "com.keplr.vizor.vault.phrase-lifecycle-e2e."
-  private static let condition = NSCondition()
-  private static var releaseGeneration = 0
-  private static var observers: [NSObjectProtocol] = []
-  private static var events: [[String: Any]] = []
-  private static weak var observedPhrase: UIViewController?
-  private static var installed = false
-  private static let trace = FileManager.default.urls(
-    for: .documentDirectory, in: .userDomainMask
-  )[0].appendingPathComponent("vault-phrase-lifecycle-e2e.json")
-  static var enabled: Bool {
-    ProcessInfo.processInfo.arguments.contains("--vault-phrase-lifecycle-e2e")
-  }
-
-  static func install() {
-    guard enabled, !installed else { return }
-    installed = true
-    CFNotificationCenterAddObserver(
-      CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      iosPhraseLifecycleE2ENotificationCallback,
-      "\(prefix)release" as CFString, nil, .deliverImmediately)
-    events = []
-    writeTrace()
-    for (name, event, signal) in [
-      (UIScene.willDeactivateNotification, "sceneWillDeactivate", nil),
-      (UIApplication.willResignActiveNotification, "applicationWillResignActive", "inactive"),
-      (UIScene.didActivateNotification, "sceneDidActivate", nil),
-      (UIApplication.didBecomeActiveNotification, "applicationDidBecomeActive", "active"),
-      (UIApplication.didEnterBackgroundNotification, "applicationDidEnterBackground", "background"),
-    ] {
-      observers.append(NotificationCenter.default.addObserver(
-        forName: name, object: nil, queue: .main
-      ) { note in
-        record(event, scene: note.object as? UIWindowScene)
-        if let signal { post(signal) }
-      })
-    }
-  }
-
-  static func holdProtectedRead() {
-    guard enabled else { return }
-    condition.lock()
-    let generation = releaseGeneration
-    post("held")
-    while generation == releaseGeneration { condition.wait() }
-    condition.unlock()
-  }
-
-  static func release() {
-    guard enabled else { return }
-    condition.lock()
-    releaseGeneration += 1
-    condition.broadcast()
-    condition.unlock()
-  }
-
-  static func protectedReadReturned() {
-    guard enabled else { return }
-    let recordReturn = {
-      record("protectedReadReturned")
-      post("returned")
-    }
-    if Thread.isMainThread { recordReturn() }
-    else { DispatchQueue.main.sync(execute: recordReturn) }
-  }
-
-  @MainActor
-  static func observeCaptureTrait(_ phrase: UIViewController) {
-    guard enabled, observedPhrase !== phrase else { return }
-    observedPhrase = phrase
-    if #available(iOS 17.0, *) {
-      phrase.registerForTraitChanges([UITraitSceneCaptureState.self]) {
-        (_: UIViewController, _: UITraitCollection) in
-        record("phraseSceneCaptureTraitChanged")
-      }
-    }
-  }
-
-  private static func post(_ phase: String) {
-    CFNotificationCenterPostNotification(
-      CFNotificationCenterGetDarwinNotifyCenter(),
-      CFNotificationName("\(prefix)\(phase)" as CFString), nil, nil, true)
-  }
-
-  private static func record(_ event: String, scene: UIWindowScene? = nil) {
-    precondition(Thread.isMainThread)
-    guard events.count < 32 else { preconditionFailure("Phrase lifecycle trace overflow") }
-    let phrase = phraseController()
-    let targetScene = scene ?? phrase?.viewIfLoaded?.window?.windowScene
-      ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    var snapshot: [String: Any] = [
-      "sequence": events.count + 1,
-      "event": event,
-      "applicationState": applicationState(UIApplication.shared.applicationState),
-      "sceneState": sceneState(targetScene?.activationState),
-      "phrasePresent": phrase != nil,
-      "phraseAttached": phrase?.viewIfLoaded?.window != nil,
-    ]
-    if #available(iOS 17.0, *) {
-      snapshot["phraseSceneCaptureState"] = captureState(
-        phrase?.traitCollection.sceneCaptureState)
-    } else {
-      snapshot["phraseSceneCaptureState"] = "unavailable"
-    }
-    events.append(snapshot)
-    writeTrace()
-  }
-
-  private static func phraseController() -> UIViewController? {
-    NativeBridge.shared.hasPhrasePresentation ? NativeBridge.shared.selectedAuthorizationPresentationSource() : nil
-  }
-
-  private static func applicationState(_ state: UIApplication.State) -> String {
-    switch state {
-    case .active: return "active"
-    case .inactive: return "inactive"
-    case .background: return "background"
-    @unknown default: return "unknown"
-    }
-  }
-
-  private static func sceneState(_ state: UIScene.ActivationState?) -> String {
-    switch state {
-    case .foregroundActive: return "foregroundActive"
-    case .foregroundInactive: return "foregroundInactive"
-    case .background: return "background"
-    case .unattached: return "unattached"
-    case nil: return "absent"
-    @unknown default: return "unknown"
-    }
-  }
-
-  @available(iOS 17.0, *)
-  private static func captureState(_ state: UISceneCaptureState?) -> String {
-    switch state {
-    case .active: return "active"
-    case .inactive: return "inactive"
-    case .unspecified: return "unspecified"
-    case nil: return "absent"
-    @unknown default: return "unknown"
-    }
-  }
-
-  private static func writeTrace() {
-    let payload: [String: Any] = [
-      "schema": "vault.phrase-control-center-app-trace.v1",
-      "publicSyntheticProtectedRead": true,
-      "realOSAuthenticationEstablished": false,
-      "events": events,
-    ]
-    let data = try! JSONSerialization.data(
-      withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
-    precondition(data.count <= 32 * 1024)
-    try! data.write(to: trace, options: [.atomic])
-  }
-}
-
-private func iosPhraseLifecycleE2ENotificationCallback(
-  _: CFNotificationCenter?, _: UnsafeMutableRawPointer?, _: CFNotificationName?,
-  _: UnsafeRawPointer?, _: CFDictionary?
-) {
-  IOSPhraseLifecycleE2E.release()
-}
-
 // SecItemCopyMatching normally blocks its worker. This synthetic replacement
 // waits for a test UIAlert action and never presents or evaluates LAContext.
 private final class IOSAppE2EAuthentication {
@@ -5818,7 +5637,6 @@ private final class IOSAppE2EAuthentication {
       guard let presenter = self.resolvePresenter(from: source) else {
         self.finish(errSecNotAvailable); return
       }
-      IOSPhraseLifecycleE2E.observeCaptureTrait(presenter)
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       guard let scene = source.viewIfLoaded?.window?.windowScene,
@@ -5847,14 +5665,6 @@ private final class IOSAppE2EAuthentication {
           self.finish(errSecSuccess, source: "delayedAllow")
         }
       })
-      if IOSPhraseLifecycleE2E.enabled {
-        alert.addAction(UIAlertAction(title: "Hold public read", style: .default) { _ in
-          DispatchQueue.global(qos: .userInitiated).async {
-            IOSPhraseLifecycleE2E.holdProtectedRead()
-            self.finish(errSecSuccess, source: "heldPublicRead")
-          }
-        })
-      }
       alert.addAction(UIAlertAction(title: "Return corrupt fixture", style: .destructive) { _ in
         self.finish(errSecSuccess, corruptFixture: true, source: "corruptFixture")
       })

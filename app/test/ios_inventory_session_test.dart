@@ -13,7 +13,6 @@ import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
@@ -23,7 +22,6 @@ void main() {
   late VaultController signer;
   late MemoryVaultService vault;
   late RecordingAccountService account;
-  late RecordingPhraseService phrase;
   late RecordingSharedSpendService request;
   late RecordingAddressService address;
   late RecordingSessionStates walletSelections;
@@ -51,7 +49,6 @@ void main() {
     vault.onInventory = () async => lockedInventory();
     vault.onInspect = () async => lockedInventory();
     account = RecordingAccountService();
-    phrase = RecordingPhraseService();
     request = RecordingSharedSpendService()..installChannel();
     address = RecordingAddressService();
     walletSelections = vault.sessions;
@@ -61,7 +58,6 @@ void main() {
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -94,8 +90,6 @@ void main() {
     app.openAccountReveal();
     await app.closeAccountReveal();
     expect(app.stage, AppStage.shell);
-    app.openPhraseView();
-    await app.closePhraseView();
     expect(app.stage, AppStage.shell);
     await app.openRequestReview();
     await app.closeRequestReview();
@@ -111,7 +105,6 @@ void main() {
     expect(vault.inspections, 1);
     expect(vault.authenticatedInspections, 1);
     expect(account.reveals, isEmpty);
-    expect(phrase.launches, isEmpty);
     expect(request.approvals, isEmpty);
   });
 
@@ -301,15 +294,6 @@ void main() {
     await app.closeAccountReveal();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 1);
-    app.openPhraseView();
-    app.acknowledgePhrase(true);
-    phrase.onLaunch = () => Future.error(const NativeFailure('vault_denied'));
-    await app.launchPhraseView();
-    expect(phrase.launches, hasLength(1));
-    expect(app.phraseMessage, AppMessage.phraseIncompleteActive);
-    await app.closePhraseView();
-    expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 2);
     expect(vault.authenticatedInspections, 1);
   });
 
@@ -490,10 +474,10 @@ void main() {
     'a protected custody fault cannot be cleared by cached or fresh metadata',
     () async {
       await unlock();
-      app.openPhraseView();
-      app.acknowledgePhrase(true);
-      phrase.onLaunch = () => Future.error(const CustodyFault.corrupt());
-      await app.launchPhraseView();
+      account.onReveal = () => Future.error(const CustodyFault.corrupt());
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      await app.revealAccount();
       expect(app.stage, AppStage.storageBlocked);
       expect(app.hasLockedVault, isFalse);
       vault.onInventory = vault.onInspect;

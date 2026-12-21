@@ -31,7 +31,6 @@ import '../features/scanning/native/camera_permission_client.dart';
 import '../features/connectivity/native/connection_state_client.dart';
 import '../features/setup/native/recovery_client.dart';
 import '../features/wallet/native/retirement_client.dart';
-import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
 import '../features/signing/native/signing_round_client.dart';
 import '../features/scanning/native/unified_scan_client.dart';
@@ -55,7 +54,6 @@ class VaultApp extends StatefulWidget {
     this.vaultService,
     this.networkService,
     this.recoveryService,
-    this.phraseService,
     this.passphraseService,
     this.retirementService,
     this.accountService,
@@ -80,7 +78,6 @@ class VaultApp extends StatefulWidget {
   final VaultClient? vaultService;
   final SignerNetworkClient? networkService;
   final RecoveryClient? recoveryService;
-  final PhraseViewClient? phraseService;
   final PassphraseClient? passphraseService;
   final RetirementClient? retirementService;
   final AccountClient? accountService;
@@ -129,7 +126,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     credentialOperations: _credentials,
     networkService: widget.networkService,
     recoveryService: widget.recoveryService,
-    phraseService: widget.phraseService,
     passphraseService: widget.passphraseService,
     retirementService: widget.retirementService,
     accountService: widget.accountService,

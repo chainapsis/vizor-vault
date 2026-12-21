@@ -69,7 +69,6 @@ extension NativeBridge {
       retireWalletCredentialWork(session.call)
       if session.setupFlow?.isTerminal == false { session.setupFlow?.interrupt(.recoveryInterrupted) }
       session.wordDisplayBorrow?.end("interrupted")
-      session.phrasePresenter?.interrupt()
     case VAULT_LIFECYCLE_EFFECT_STOP:
       session.multiWalletMutationLock.lock()
       session.credentialBackgroundEpoch &+= 1
@@ -342,11 +341,9 @@ extension NativeBridge {
     if session.setupFlow?.isSettled == false {
       session.setupFlow?.interrupt(cause == .screenshot ? .screenshotTaken : .screenCaptureActive)
     }
-    revokePrivatePresentation(closePhrase: true)
+    revokeDisplays()
   }
 
-  /// A capture-trait transition may arrive during the exact phrase OS handoff.
-  /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
     session.wordCoverReason = "capture"
     defer { session.wordCoverReason = nil }
@@ -360,7 +357,7 @@ extension NativeBridge {
       session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
       session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
     }
-    revokePrivatePresentation(closePhrase: false)
+    revokeDisplays()
     if !accountDisplayIsSafe { session.wordDisplayBorrow?.end("capture") }
   }
 
@@ -370,7 +367,7 @@ extension NativeBridge {
     session.privacyCover.require(republish: true)
   }
 
-  private func revokePrivatePresentation(closePhrase: Bool) {
+  private func revokeDisplays() {
     revokeQrKeepAwake()
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -380,7 +377,6 @@ extension NativeBridge {
     if !unifiedRequest { signingRounds.interrupt() }
     if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
-    if closePhrase { session.phrasePresenter?.close() }
     session.extraWordInput?.cancel()
   }
 

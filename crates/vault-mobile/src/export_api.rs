@@ -89,7 +89,6 @@ fn begin(
         {
             return Err(VaultNativeStatus::Unavailable);
         }
-        owner.clear_expired(now);
         if !owner.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
         }

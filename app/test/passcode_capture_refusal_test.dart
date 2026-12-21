@@ -295,7 +295,6 @@ void main() {
       ModelCopy.passcodeScreenshotTaken,
       ScreenCopy.screenshotTaken,
       AppCopy.message(AppMessage.recoveryScreenshotTaken),
-      AppCopy.message(AppMessage.phraseScreenshotTaken),
     ]) {
       expect(text, contains('creenshot'));
       expect(text, isNot(contains('recording')));

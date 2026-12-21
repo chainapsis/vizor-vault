@@ -171,9 +171,6 @@ internal object NativeBridge {
     external fun vaultExportFinish(token: ByteArray): ByteArray
     external fun vaultExportCancel(token: ByteArray): Int
     external fun vaultRenderAccount(account: ByteArray): ByteArray
-    external fun beginPhraseReveal(): ByteArray
-    // Fixed status + 48 secret bytes, native-only; the caller must clear it.
-    external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
     external fun flowFragment(ticket: Long, fragment: ByteArray): ByteArray?
     external fun flowSnapshot(ticket: Long): Long
     external fun permissionSnapshot(ticket: Long): ByteArray?

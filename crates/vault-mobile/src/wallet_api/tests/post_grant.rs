@@ -3,7 +3,6 @@ use crate::viewing_api::lifecycle::{
     LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_DRAIN, LIFECYCLE_USER_LOCK, LIFECYCLE_WAKE,
     vault_lifecycle_event,
 };
-use crate::viewing_api::word_borrow::SETUP_BORROW_KIND_PHRASE;
 use crate::viewing_api::*;
 use std::cell::Cell;
 
@@ -19,14 +18,14 @@ thread_local! {
     static DURING_LOCK_TICKET: Cell<u64> = const { Cell::new(0) };
 }
 
-fn purpose_phrase() -> (Vec<u8>, Vec<u8>) {
+fn purpose_account() -> (Vec<u8>, Vec<u8>) {
     let session = {
         let reply = call(15, [&[]; 8]);
         assert_eq!(reply.code, OK);
         reply.extra.to_vec()
     };
     let mut intent = vec![0x5a; 33];
-    intent[0] = 4;
+    intent[0] = 6;
     (session, intent)
 }
 
@@ -89,7 +88,7 @@ fn ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     crate::vault_credential_ack_action(ticket, snap(ticket).revision, now_ms)
 }
 
-fn grant_phrase(ticket: u64, root: &[u8], session: &[u8], intent: &[u8], now_ms: u64) {
+fn grant_account(ticket: u64, root: &[u8], session: &[u8], intent: &[u8], now_ms: u64) {
     assert_eq!(
         vault_lifecycle_event(LIFECYCLE_ACTIVE, now_ms, FRONT, 0).status,
         VaultNativeStatus::Ok
@@ -98,7 +97,7 @@ fn grant_phrase(ticket: u64, root: &[u8], session: &[u8], intent: &[u8], now_ms:
     let begun = unsafe {
         crate::vault_credential_begin(
             ticket,
-            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             0,
             VAULT_CREDENTIAL_METHOD_PIN,
@@ -275,12 +274,12 @@ fn hook_panic() {
 }
 
 #[test]
-fn phrase_authorized_read_uses_grant_once_and_releases_command10() {
+fn account_authorized_read_uses_grant_once_and_releases_command10() {
     let _global = crate::global_c_abi_test_guard();
     let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
-    let (session, intent) = purpose_phrase();
+    let (session, intent) = purpose_account();
     let ticket = ticket();
-    grant_phrase(ticket, &root, &session, &intent, NOW);
+    grant_account(ticket, &root, &session, &intent, NOW);
     let before = cancel_records().len();
     let terminal = snap(ticket);
     let (status, work) = authorized_read(ticket, &root, &intent, NOW + 1);
@@ -300,10 +299,10 @@ fn phrase_authorized_read_uses_grant_once_and_releases_command10() {
 }
 
 #[test]
-fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
+fn account_access_requires_configured_second_factor_without_word_borrow() {
     let _global = crate::global_c_abi_test_guard();
     let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
-    let (session, intent) = purpose_phrase();
+    let (session, intent) = purpose_account();
     let ticket = ticket();
     assert_eq!(
         vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, FRONT, 0).status,
@@ -313,7 +312,7 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
     let begun = unsafe {
         crate::vault_credential_begin(
             ticket,
-            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             0,
             VAULT_CREDENTIAL_METHOD_PIN,
@@ -323,7 +322,7 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
             session.len(),
             NOW,
             FRONT,
-            VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
+            VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS,
             boot.as_ptr(),
             boot.len(),
         )
@@ -354,13 +353,12 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
     assert_eq!(policy_work.revision, snap(ticket).revision);
     assert_eq!(policy_work.bytes.len, 17);
     free_work(policy_work);
-    // Credential-only signing policy still requires the enrolled factor for a phrase.
     assert_eq!(
         work_done(
             ticket,
             VAULT_CREDENTIAL_WORK_POLICY_READ,
             snap(ticket).revision,
-            &[1, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL as u8],
+            &[1, VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS as u8],
             NOW + 1,
         )
         .reply,
@@ -399,8 +397,8 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
     expect_one_more_cancel_record(before);
     assert_eq!(
         crate::viewing_api::operation::post_grant::phrase_borrow_for_test(ticket),
-        Some((SETUP_BORROW_KIND_PHRASE, 0, terminal.revision,)),
-        "the phrase entry opens the one process borrow at its exact ticket and revision"
+        None,
+        "account reads cannot create a word borrow"
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(
@@ -414,9 +412,9 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
 fn authorized_read_refuses_foreign_intent_and_releases_grant_once() {
     let _global = crate::global_c_abi_test_guard();
     let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
-    let (session, intent) = purpose_phrase();
+    let (session, intent) = purpose_account();
     let ticket = ticket();
-    grant_phrase(ticket, &root, &session, &intent, NOW);
+    grant_account(ticket, &root, &session, &intent, NOW);
     let before = cancel_records().len();
     let mut foreign = intent.clone();
     foreign[32] ^= 1;
@@ -435,9 +433,9 @@ fn authorized_read_endings_before_read_release_grant_and_refuse() {
     for ending in ["lock", "cancel", "background", "expiry", "ended", "panic"] {
         let _global = crate::global_c_abi_test_guard();
         let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
-        let (session, intent) = purpose_phrase();
+        let (session, intent) = purpose_account();
         let ticket = ticket();
-        grant_phrase(ticket, &root, &session, &intent, NOW);
+        grant_account(ticket, &root, &session, &intent, NOW);
         let before = cancel_records().len();
         match ending {
             "lock" => {
@@ -504,9 +502,9 @@ fn authorized_read_endings_during_read_release_grant_and_refuse() {
     for ending in ["lock", "cancel", "background", "expiry", "ended", "panic"] {
         let _global = crate::global_c_abi_test_guard();
         let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
-        let (session, intent) = purpose_phrase();
+        let (session, intent) = purpose_account();
         let ticket = ticket();
-        grant_phrase(ticket, &root, &session, &intent, NOW);
+        grant_account(ticket, &root, &session, &intent, NOW);
         let before = cancel_records().len();
         DURING_TICKET.with(|slot| slot.set(ticket));
         DURING_LOCK_TICKET.with(|slot| slot.set(0));

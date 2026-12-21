@@ -614,22 +614,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : null,
                 ),
                 _Row(
-                  icon: VaultIcons.key,
-                  title: 'Show secret passphrase',
-                  identifier: VaultSemanticIds.phraseEntry,
-                  onDisabledPressed: explainConnection,
-                  disabledReason: connectionBlocked
-                      ? ScreenCopy.connectedToNetwork
-                      : null,
-                  onPressed: connectionBlocked
-                      ? null
-                      : hidden
-                      ? explainHidden
-                      : controller.canViewRecoveryWords
-                      ? controller.openPhraseView
-                      : null,
-                ),
-                _Row(
                   icon: VaultIcons.layers,
                   title: ShellCopy.closePassphraseWallet,
                   identifier: VaultSemanticIds.passphraseEntry,

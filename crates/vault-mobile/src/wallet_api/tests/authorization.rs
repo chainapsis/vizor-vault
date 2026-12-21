@@ -262,7 +262,7 @@ fn read_release_deadline_matches_the_original_reservation() {
 fn read_release_deadline_refuses_late_payload_and_reveal() {
     let _serial = crate::global_c_abi_test_guard();
     let (root, mut current) = open_quantum_safe_wallet();
-    for purpose in [1, 2, 3, 4, 6] {
+    for purpose in [1, 2, 3, 6] {
         let session = call(15, [&[]; 8]).extra;
         let mut intent = [42; 33];
         intent[0] = purpose;
@@ -307,7 +307,7 @@ fn selected_secret_read_grant_requires_durable_ack_and_is_exact_and_one_use() {
     let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
     let (mut current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
     assert_eq!(done.code, OK);
-    for purpose in [1, 2, 3, 4, 6] {
+    for purpose in [1, 2, 3, 6] {
         let mut intent = [42; 33];
         intent[0] = purpose;
         let session = call(15, [&[]; 8]).extra;
@@ -573,6 +573,11 @@ fn selected_read_authorization_cancel_or_lock_never_returns_payload() {
     assert_eq!(done.code, OK);
     let mut intent = [31; 33];
     intent[0] = 4;
+    assert!(matches!(
+        super::super::authorization::reserve([&root, &[], &[], &[], &intent, &clock(), &[], &[7]]),
+        Err(MultiWalletError::InvalidInput)
+    ));
+    intent[0] = READ_PQ_ACCOUNT_QR;
     let session = call(15, [&[]; 8]).extra;
     let (next, granted) = reauthorize(
         &root,
