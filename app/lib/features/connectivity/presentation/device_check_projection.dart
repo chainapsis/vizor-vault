@@ -25,6 +25,15 @@ bool deviceCheckIsSafe(ObservedDeviceCheck fact) => switch (fact.id) {
 };
 
 final class DeviceCheckProjection {
+  // The iOS offline check already shows the path result in its heading.
+  DeviceCheckProjection.iosOfflineChecklist() {
+    _manual.addAll([
+      DeviceCheckId.airplaneMode,
+      DeviceCheckId.wifi,
+      DeviceCheckId.bluetooth,
+    ]);
+  }
+
   DeviceCheckProjection({
     required ConnectionObservation? observation,
     required ConnectionSupport support,

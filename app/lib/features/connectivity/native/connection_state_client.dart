@@ -176,14 +176,10 @@ final class ConnectionObservation {
         ConnectionWarningCause.airplaneModeOff,
       if (wifi == ConnectionSetting.on) ConnectionWarningCause.wifiOn,
       if (bluetooth == ConnectionSetting.on) ConnectionWarningCause.bluetoothOn,
-      if (locationServices == ConnectionSetting.on)
-        ConnectionWarningCause.locationServicesOn,
     },
     ConnectionSupport.iosPath => {
       if (networkStatus == NetworkConnectionStatus.detected)
         ConnectionWarningCause.networkDetected,
-      if (locationServices == ConnectionSetting.on)
-        ConnectionWarningCause.locationServicesOn,
     },
     ConnectionSupport.staticOnly => const {},
   };
