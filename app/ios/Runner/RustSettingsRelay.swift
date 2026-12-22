@@ -709,9 +709,20 @@ final class IOSRustPresentationRelay {
       completion(.failure((error as? IOSVaultFailure) ?? .busy)); return
     }
     owner.privateWork = work
+    // Rust replaces both fields. Merge under the storage owner for this selection only.
+    let current: IOSWalletPresentation
+    do {
+      current = try effects.readPresentation()
+      guard current.session == session else { throw IOSVaultFailure.cancelled }
+    } catch {
+      use.close(); owner.close()
+      let settled = work.end(confirmed: true)
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      completion(.failure(settled ? failure : .storage)); return
+    }
     let sessionData = session.bytes
-    let nameData = (name ?? "").data(using: .utf8) ?? Data()
-    let avatarByte = UInt32(avatar ?? 0)
+    let nameData = Data((name ?? current.name).utf8)
+    let avatarByte = UInt32(avatar ?? current.avatar)
     let res = sessionData.withUnsafeBytes { sessRaw in
       nameData.withUnsafeBytes { nameRaw in
         clockData.withUnsafeBytes { clockRaw in
@@ -720,7 +731,7 @@ final class IOSRustPresentationRelay {
           let c = clockRaw.bindMemory(to: UInt8.self)
           return vault_presentation_write_begin(
             ticket, s.baseAddress, s.count,
-            name == nil ? nil : n.baseAddress, name == nil ? 0 : n.count,
+            n.baseAddress, n.count,
             avatarByte, nowMs(), facts, c.baseAddress, c.count)
         }
       }

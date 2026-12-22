@@ -2967,6 +2967,58 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  private func reopenedPresentation(name: String?, avatar: UInt8?) throws -> IOSWalletPresentation {
+    let (store, _, directory) = try seededMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    onMain { bridge.didBecomeActive() }
+
+    func save(_ name: String?, _ avatar: UInt8?) throws -> IOSWalletPresentation {
+      let done = expectation(description: "presentation write settled")
+      var result: Result<IOSWalletPresentation, IOSVaultFailure>?
+      onMain {
+        bridge.testUpdateSelectedWalletPresentation(name: name, avatar: avatar) {
+          result = $0
+          done.fulfill()
+        }
+      }
+      wait(for: [done], timeout: 8)
+      return try XCTUnwrap(result).get()
+    }
+
+    let initial = try save("Saved name", 3)
+    XCTAssertEqual(initial.name, "Saved name")
+    XCTAssertEqual(initial.avatar, 3)
+    let saved = try save(name, avatar)
+    try store.lockUntilSettled()
+    try unlockFixedSelectedWallet(store)
+    let reopened = try store.selectedPresentation()
+    XCTAssertEqual(reopened.name, saved.name)
+    XCTAssertEqual(reopened.avatar, saved.avatar)
+    return reopened
+  }
+
+  func testAvatarOnlyWritePreservesSavedName() throws {
+    let saved = try reopenedPresentation(name: nil, avatar: 7)
+    XCTAssertEqual(saved.name, "Saved name")
+    XCTAssertEqual(saved.avatar, 7)
+  }
+
+  func testNameOnlyWritePreservesSavedAvatar() throws {
+    let saved = try reopenedPresentation(name: "Edited", avatar: nil)
+    XCTAssertEqual(saved.name, "Edited")
+    XCTAssertEqual(saved.avatar, 3)
+  }
+
+  func testExplicitNameClearPreservesSavedAvatar() throws {
+    let saved = try reopenedPresentation(name: "", avatar: nil)
+    XCTAssertEqual(saved.name, "")
+    XCTAssertEqual(saved.avatar, 3)
+  }
+
   func testRetiredMetadataRootRejectsQueuedPublicationAndReportsItsExactEndFailure() throws {
     for failEnd in [false, true] {
       let (store, _, directory) = try seededMultiWalletStore()
