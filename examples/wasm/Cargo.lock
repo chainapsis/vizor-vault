@@ -1434,6 +1434,7 @@ dependencies = [
  "hex",
  "incrementalmerkletree",
  "rand 0.10.5",
+ "secp256k1",
  "secrecy",
  "serde",
  "serde_json",

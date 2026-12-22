@@ -13,7 +13,9 @@ import {
   SigningRoundResponse,
   createSigningRoundRequest,
   decodeAccountExportFrame,
+  formatZatoshisAsZec,
   hexToBytes,
+  zecStringToZatoshis,
 } from './protocol';
 
 /** Exact `Account` single-part binary frame from `fixtures/companion-account/vectors.json`. */
@@ -60,6 +62,8 @@ export function buildDemoSigningRequest(params: {
   memo: string;
 }): SigningRoundRequest {
   const { account, scenario, amountZec, memo } = params;
+  const amountZat = zecStringToZatoshis(amountZec);
+  const canonicalAmountZec = formatZatoshisAsZec(amountZat);
   const targetNetwork =
     scenario === 'wrong-net'
       ? account.network === NetworkId.Testnet
@@ -72,7 +76,7 @@ export function buildDemoSigningRequest(params: {
   const isDefaultSampleShielded =
     account.isSample &&
     scenario === 'shielded' &&
-    amountZec.trim() === '0.25' &&
+    amountZat === 25_000_000n &&
     (trimmedMemo === 'Vizor Vault demo' || trimmedMemo === 'App Store review test');
 
   let pcztBytes: Uint8Array;
@@ -85,8 +89,8 @@ export function buildDemoSigningRequest(params: {
         demo: 'vizor-companion-l1',
         scenario,
         network: targetNetwork,
-        amountZec: amountZec.trim() || '0.25',
-        memo: memo.trim(),
+        amountZec: canonicalAmountZec,
+        memo: trimmedMemo,
       })
     );
     pcztBytes = new Uint8Array(basePczt.length + meta.length);
@@ -95,7 +99,7 @@ export function buildDemoSigningRequest(params: {
   }
 
   const seedInput = textEncoder.encode(
-    `vizor-demo-op:${scenario}:${targetNetwork}:${amountZec}:${memo}`
+    `vizor-demo-op:${scenario}:${targetNetwork}:${amountZat.toString()}:${trimmedMemo}`
   );
   const operationId = sha256(seedInput);
   const requestId = sha256(new Uint8Array([...operationId, 0x01]));

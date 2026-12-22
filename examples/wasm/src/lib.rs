@@ -25,6 +25,7 @@ use sha2::{Digest as _, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use transparent::{
     bundle::OutPoint,
+    keys::{NonHardenedChildIndex, TransparentKeyScope},
     pq::{ParameterSet, single_key},
 };
 use vault_protocol::{
@@ -85,22 +86,51 @@ pub fn derive_unified_address_from_account(input: &[u8]) -> Result<String, Strin
     orchard_ua(params, fvk.address_at(0u32, Scope::External))
 }
 
+fn verify_account_pq_binding(account: &AccountExport) -> Result<(), String> {
+    let Some(keys) = account.pq_keys.as_ref() else {
+        return Ok(());
+    };
+    let params = schedule(account.network);
+    let ufvk = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk)
+        .map_err(|e| format!("Invalid UFVK for Quantum-Safe PQ binding: {e}"))?;
+    let transparent_account = ufvk.p2pkh().ok_or_else(|| {
+        "Account UFVK lacks transparent key required to verify Quantum-Safe PQ binding".to_string()
+    })?;
+    let pubkey = transparent_account
+        .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
+        .map_err(|_| {
+            "Failed to derive transparent external child 0/0 pubkey for PQ binding".to_string()
+        })?;
+    let sig_bytes = keys
+        .binding_signature()
+        .ok_or_else(|| "Missing Quantum-Safe PQ binding signature".to_string())?;
+    let signature = secp256k1::ecdsa::Signature::from_compact(sig_bytes)
+        .map_err(|_| "Invalid Quantum-Safe PQ binding signature encoding".to_string())?;
+    let digest = keys
+        .binding_digest(&account.account_commitment)
+        .map_err(|e| format!("Failed to compute Quantum-Safe PQ binding digest: {e:?}"))?;
+    secp256k1::ecdsa::verify(&signature, secp256k1::Message::from_digest(digest), &pubkey)
+        .map_err(|_| "Quantum-Safe PQ key binding signature verification failed".to_string())?;
+    Ok(())
+}
+
 fn decode_account(input: &[u8]) -> Result<AccountExport, String> {
-    if input.starts_with(&[8, 1, 16, MessageKind::Account as u8]) {
+    let acct = if input.starts_with(&[8, 1, 16, MessageKind::Account as u8]) {
         let mut rx = QrReassembler::new_untimed();
         match rx.receive(input, std::time::Duration::ZERO) {
-            Ok(ReceiveStatus::Complete(Message::AccountExport(acct))) => {
-                return Ok(acct);
-            }
+            Ok(ReceiveStatus::Complete(Message::AccountExport(acct))) => acct,
             Ok(_) => return Err("Expected single-part Account QR frame".into()),
             Err(e) => return Err(format!("Invalid Account QR frame: {e:?}")),
         }
-    }
-    match Message::decode_for_kind(MessageKind::Account, input) {
-        Ok(Message::AccountExport(acct)) => Ok(acct),
-        Ok(_) => Err("Decoded message is not Account".into()),
-        Err(e) => Err(format!("Invalid Account Protobuf: {e:?}")),
-    }
+    } else {
+        match Message::decode_for_kind(MessageKind::Account, input) {
+            Ok(Message::AccountExport(acct)) => acct,
+            Ok(_) => return Err("Decoded message is not Account".into()),
+            Err(e) => return Err(format!("Invalid Account Protobuf: {e:?}")),
+        }
+    };
+    verify_account_pq_binding(&acct)?;
+    Ok(acct)
 }
 
 fn decode_fvk(account: &AccountExport, params: Network) -> Result<FullViewingKey, String> {
@@ -186,6 +216,9 @@ pub fn build_orchard_request(
 ) -> Result<BuiltRequestOutput, String> {
     if amount_zat == 0 {
         return Err("Amount must be greater than 0 zatoshis".into());
+    }
+    if amount_zat > vault_protocol::signing_limits::MAX_MONEY {
+        return Err("Amount exceeds Zcash maximum supply (21,000,000 ZEC)".into());
     }
     let account = decode_account(account_input)?;
     let target_network = if wrong_network {
@@ -400,6 +433,9 @@ pub fn build_quantum_request(
 ) -> Result<BuiltRequestOutput, String> {
     if amount_zat == 0 {
         return Err("Amount must be greater than 0 zatoshis".into());
+    }
+    if amount_zat > vault_protocol::signing_limits::MAX_MONEY {
+        return Err("Amount exceeds Zcash maximum supply (21,000,000 ZEC)".into());
     }
     let account = decode_account(account_input)?;
     let pq_keys = account
@@ -1098,10 +1134,15 @@ mod tests {
                 )
                 .unwrap()[0]
                 .public_key;
-            let pq = AccountPqKeys::new(vec![pk0])
-                .unwrap()
-                .with_binding_signature([0x22; 64]);
-            account = account.with_pq_keys(Some(pq));
+            let pq = AccountPqKeys::new(vec![pk0]).unwrap();
+            let digest = pq.binding_digest(&account.account_commitment).unwrap();
+            let secret = usk
+                .transparent()
+                .derive_external_secret_key(NonHardenedChildIndex::ZERO)
+                .unwrap();
+            let sig = secp256k1::ecdsa::sign(secp256k1::Message::from_digest(digest), &secret);
+            account =
+                account.with_pq_keys(Some(pq.with_binding_signature(sig.serialize_compact())));
             Some(pk0)
         } else {
             None
@@ -1288,6 +1329,112 @@ mod tests {
         let bad =
             verify_round_response(&req_cbor, &bad_resp.encode().unwrap(), Some(&pq_pk0)).unwrap();
         assert!(!bad.ok && !bad.crypto_verified, "tampered Bonsai must fail");
+    }
+
+    #[test]
+    fn forged_transplanted_or_transparentless_pq_bindings_fail_closed() {
+        use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
+
+        let seed_a = [0x77u8; 32];
+        let seed_b = [0x42u8; 32];
+        let params = schedule(NetworkId::Testnet);
+
+        let usk_a =
+            UnifiedSpendingKey::from_seed(&params, &seed_a, zip32::AccountId::ZERO).unwrap();
+        let ufvk_a = usk_a.to_unified_full_viewing_key().encode(&params).unwrap();
+        let fp_a = zip32::fingerprint::SeedFingerprint::from_seed(&seed_a)
+            .unwrap()
+            .to_bytes();
+        let base_a = AccountExport::new(NetworkId::Testnet, 0, SeedFingerprint(fp_a), ufvk_a)
+            .unwrap()
+            .with_display_name(Some("Binding Test".into()))
+            .unwrap();
+
+        let derive_pk0 = |seed: [u8; 32]| -> [u8; 40] {
+            let secret = SecretVec::new(seed.to_vec());
+            let mut signer = SeedPqSigner::new(
+                &secret,
+                &params,
+                activation(params, NetworkUpgrade::Nu8).unwrap(),
+            )
+            .unwrap();
+            signer
+                .keygen_public(
+                    zip32::AccountId::ZERO,
+                    PqKeyPolicy::first_slice(),
+                    PqKeyIndex::ZERO..PqKeyIndex::new(1).unwrap(),
+                )
+                .unwrap()[0]
+                .public_key
+        };
+        let pk_a = derive_pk0(seed_a);
+        let pk_b = derive_pk0(seed_b);
+
+        let pq_a = AccountPqKeys::new(vec![pk_a]).unwrap();
+        let digest_a = pq_a.binding_digest(&base_a.account_commitment).unwrap();
+        let sk_a = usk_a
+            .transparent()
+            .derive_external_secret_key(NonHardenedChildIndex::ZERO)
+            .unwrap();
+        let valid_sig = secp256k1::ecdsa::sign(secp256k1::Message::from_digest(digest_a), &sk_a)
+            .serialize_compact();
+
+        // 1. Flipped byte in PQ binding signature must be rejected.
+        let mut flipped_sig = valid_sig;
+        flipped_sig[63] ^= 0x01;
+        let forged_export = base_a
+            .clone()
+            .with_pq_keys(Some(pq_a.clone().with_binding_signature(flipped_sig)));
+        let forged_bytes = Message::AccountExport(forged_export).encode().unwrap();
+        let err = build_quantum_request(&forged_bytes, 500_000, "")
+            .err()
+            .expect("forged PQ signature must fail");
+        assert!(err.contains("PQ"), "unexpected error: {err}");
+        assert!(derive_unified_address_from_account(&forged_bytes).is_err());
+
+        // 2. Transplanted PQ public key signed for a different key list must be rejected.
+        let transplanted_export = base_a.clone().with_pq_keys(Some(
+            AccountPqKeys::new(vec![pk_b])
+                .unwrap()
+                .with_binding_signature(valid_sig),
+        ));
+        let transplanted_bytes = Message::AccountExport(transplanted_export)
+            .encode()
+            .unwrap();
+        let err = build_quantum_request(&transplanted_bytes, 500_000, "")
+            .err()
+            .expect("transplanted PQ key must fail");
+        assert!(err.contains("PQ"), "unexpected error: {err}");
+
+        // 3. Account UFVK without a transparent key cannot authenticate PQ keys.
+        let orchard_only_ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![Uitem::Data(Fvk::Orchard(
+                usk_a
+                    .to_unified_full_viewing_key()
+                    .orchard()
+                    .unwrap()
+                    .to_bytes(),
+            ))],
+        )
+        .unwrap()
+        .encode(&params.network_type());
+        let no_t_export = AccountExport::new(
+            NetworkId::Testnet,
+            0,
+            SeedFingerprint(fp_a),
+            orchard_only_ufvk,
+        )
+        .unwrap()
+        .with_pq_keys(Some(pq_a.with_binding_signature(valid_sig)));
+        let no_t_bytes = Message::AccountExport(no_t_export).encode().unwrap();
+        let err = build_quantum_request(&no_t_bytes, 500_000, "")
+            .err()
+            .expect("transparent-less UFVK must fail");
+        assert!(
+            err.contains("transparent key"),
+            "expected transparent key rejection, got: {err}"
+        );
     }
 
     #[test]

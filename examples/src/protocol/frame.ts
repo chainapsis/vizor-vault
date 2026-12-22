@@ -1,6 +1,7 @@
 /**
  * Bounded binary QR frame codec (`vizor.qr.Frame`).
- * Matches `crates/vault-protocol/src/frame.rs` bit-for-bit.
+ * Matches `crates/vault-protocol/src/{frame.rs,lib.rs}` bit-for-bit, including
+ * `MixedSession` rejection and per-kind admission / cumulative cost budgets.
  */
 
 import { parity, restore } from './erasure';
@@ -13,12 +14,74 @@ export enum MessageKind {
 }
 
 export const MAX_FRAGMENT_DATA_BYTES = 1536;
+export const MAX_QR_OVERHEAD = 32;
+export const MAX_QR_FRAME_BYTES = MAX_FRAGMENT_DATA_BYTES + MAX_QR_OVERHEAD;
 export const MAX_COARSE_FRAGMENT_COUNT = 128;
 export const MAX_SOURCE_PARTS = 256;
 export const MAX_FRAGMENT_COUNT = MAX_SOURCE_PARTS;
 export const RESPONSE_FRAGMENT_BYTES = 882;
-const MAX_ACCOUNT_BODY_BYTES = 2048;
-const MAX_ENVELOPE_BYTES = 131_072;
+export const MAX_ACCOUNT_BODY_BYTES = 2048;
+export const ORDINARY_RESPONSE_ENVELOPE_BYTES = 57_570;
+export const MAX_ENVELOPE_BYTES = 131_072;
+
+export const MAX_UNIQUE_FRAGMENTS = 256;
+export const MAX_INGEST_ATTEMPTS = 512;
+export const MAX_CUMULATIVE_QR_COST = 512 * 1024;
+export const MAX_UNIFIED_UNIQUE_FRAGMENTS = 512;
+export const MAX_UNIFIED_INGEST_ATTEMPTS = 1024;
+export const MAX_UNIFIED_CUMULATIVE_QR_COST = 1_572_864;
+
+export interface QrAdmissionLimits {
+  envelopeBytes: number;
+  sourceParts: number;
+  uniqueFragments: number;
+  ingestAttempts: number;
+  cumulativeQrCost: number;
+}
+
+const STANDARD_QR_ADMISSION: QrAdmissionLimits = {
+  envelopeBytes: MAX_ACCOUNT_BODY_BYTES,
+  sourceParts: MAX_COARSE_FRAGMENT_COUNT,
+  uniqueFragments: MAX_UNIQUE_FRAGMENTS,
+  ingestAttempts: MAX_INGEST_ATTEMPTS,
+  cumulativeQrCost: MAX_CUMULATIVE_QR_COST,
+};
+
+const UNIFIED_TRANSPORT: QrAdmissionLimits = {
+  envelopeBytes: MAX_ENVELOPE_BYTES,
+  sourceParts: MAX_SOURCE_PARTS,
+  uniqueFragments: MAX_UNIFIED_UNIQUE_FRAGMENTS,
+  ingestAttempts: MAX_UNIFIED_INGEST_ATTEMPTS,
+  cumulativeQrCost: MAX_UNIFIED_CUMULATIVE_QR_COST,
+};
+
+const ROUND_RESPONSE_TRANSPORT: QrAdmissionLimits = {
+  ...UNIFIED_TRANSPORT,
+  envelopeBytes: ORDINARY_RESPONSE_ENVELOPE_BYTES,
+};
+
+export function frameCost(len: number): number {
+  return len * 2 + 3;
+}
+
+export function getQrAdmissionLimits(kind: MessageKind, pendingBonsai = false): QrAdmissionLimits {
+  switch (kind) {
+    case MessageKind.RoundRequest:
+      return UNIFIED_TRANSPORT;
+    case MessageKind.RoundResponse:
+      return pendingBonsai ? UNIFIED_TRANSPORT : ROUND_RESPONSE_TRANSPORT;
+    case MessageKind.Account:
+    case MessageKind.Unknown:
+      return STANDARD_QR_ADMISSION;
+  }
+}
+
+export class MixedSessionError extends Error {
+  constructor(message = 'MixedSession: QR frame does not match active reassembly session') {
+    super(message);
+    this.name = 'MixedSessionError';
+  }
+}
 
 // Standard CRC-32/ISO-HDLC (polynomial 0xEDB88320).
 const CRC32_TABLE = (() => {
@@ -72,12 +135,27 @@ export class QrFrameEncoder {
   private readonly meta: FrameMeta;
   private readonly data: Uint8Array;
 
-  constructor(kind: MessageKind, body: Uint8Array, piece: number, accountFrames?: number) {
+  constructor(
+    kind: MessageKind,
+    body: Uint8Array,
+    piece: number,
+    accountFrames?: number,
+    options?: { pendingBonsai?: boolean }
+  ) {
     if (piece < 2 || piece > MAX_FRAGMENT_DATA_BYTES) {
       throw new Error(`Invalid fragment size: ${piece}`);
     }
     if (kind === MessageKind.Account && body.length > MAX_ACCOUNT_BODY_BYTES) {
       throw new Error('Account body exceeds 2048-byte limit');
+    }
+    if (
+      kind === MessageKind.RoundResponse &&
+      options?.pendingBonsai === false &&
+      body.length > ORDINARY_RESPONSE_ENVELOPE_BYTES
+    ) {
+      throw new Error(
+        `Ordinary response body exceeds ${ORDINARY_RESPONSE_ENVELOPE_BYTES}-byte limit`
+      );
     }
     const len = body.length;
     if (len === 0 || len > MAX_ENVELOPE_BYTES) {
@@ -173,19 +251,15 @@ export class QrFrameEncoder {
 
 export interface FrameReassemblyProgress {
   status: 'pending' | 'complete';
+  duplicate?: boolean;
   kind: MessageKind;
   received: number;
   expected: number;
   payload?: Uint8Array;
 }
 
-function parseFrame(raw: Uint8Array): {
-  kind: MessageKind;
-  meta: FrameMeta;
-  first: number;
-  payload: Uint8Array;
-} {
-  if (raw.length < 18 || raw[0] !== 8 || raw[1] !== 1 || raw[2] !== 16) {
+function readFrameKind(raw: Uint8Array): MessageKind {
+  if (raw.length < 4 || raw[0] !== 8 || raw[1] !== 1 || raw[2] !== 16) {
     throw new Error('Not a valid v1 Vizor QR binary frame');
   }
   const kind = raw[3] as MessageKind;
@@ -196,6 +270,26 @@ function parseFrame(raw: Uint8Array): {
   ) {
     throw new Error(`Unsupported QR frame kind: ${kind}`);
   }
+  return kind;
+}
+
+export function parseFrame(
+  raw: Uint8Array,
+  limitsOverride?: QrAdmissionLimits
+): {
+  kind: MessageKind;
+  meta: FrameMeta;
+  first: number;
+  payload: Uint8Array;
+} {
+  if (raw.length > MAX_QR_FRAME_BYTES) {
+    throw new Error(`QR frame exceeds ${MAX_QR_FRAME_BYTES}-byte limit: ${raw.length}`);
+  }
+  if (raw.length < 18) {
+    throw new Error('Not a valid v1 Vizor QR binary frame');
+  }
+  const kind = readFrameKind(raw);
+  const limits = limitsOverride ?? getQrAdmissionLimits(kind, false);
 
   let pos = 4;
   const takeVarint = (key: number): number => {
@@ -219,11 +313,7 @@ function parseFrame(raw: Uint8Array): {
       throw new Error(`Expected fixed32 field key ${key}`);
     }
     const v =
-      (raw[pos + 1] |
-        (raw[pos + 2] << 8) |
-        (raw[pos + 3] << 16) |
-        (raw[pos + 4] << 24)) >>>
-      0;
+      (raw[pos + 1] | (raw[pos + 2] << 8) | (raw[pos + 3] << 16) | (raw[pos + 4] << 24)) >>> 0;
     pos += 5;
     return v;
   };
@@ -249,13 +339,12 @@ function parseFrame(raw: Uint8Array): {
 
   if (
     len === 0 ||
-    len > MAX_ENVELOPE_BYTES ||
+    len > limits.envelopeBytes ||
     (kind === MessageKind.Account && len > MAX_ACCOUNT_BODY_BYTES)
   ) {
     throw new Error(`Claimed message length out of bounds: ${len}`);
   }
-  const maxShards = kind === MessageKind.Account ? MAX_COARSE_FRAGMENT_COUNT : MAX_SOURCE_PARTS;
-  if (k === 0 || k > maxShards || k > Math.ceil(len / 2)) {
+  if (k === 0 || k > limits.sourceParts || k > Math.ceil(len / 2)) {
     throw new Error(`Invalid source shard count: ${k}`);
   }
 
@@ -280,40 +369,86 @@ function parseFrame(raw: Uint8Array): {
 
 export class QrFrameReassembler {
   private readonly allowedKinds?: Set<MessageKind>;
+  private pendingBonsai: boolean;
   private activeKind: MessageKind | null = null;
+  private limits: QrAdmissionLimits = STANDARD_QR_ADMISSION;
   private meta: FrameMeta | null = null;
   private rows = new Map<number, Uint8Array>();
+  private uniqueFragments = 0;
+  private attempts = 0;
+  private cumulativeCost = 0;
 
-  constructor(allowedKinds?: MessageKind[]) {
+  constructor(allowedKinds?: MessageKind[], options?: { pendingBonsai?: boolean }) {
     if (allowedKinds) {
       this.allowedKinds = new Set(allowedKinds);
     }
+    this.pendingBonsai = options?.pendingBonsai ?? false;
+  }
+
+  setPendingBonsai(pendingBonsai: boolean): void {
+    this.pendingBonsai = pendingBonsai;
+    this.reset();
   }
 
   reset(): void {
     this.activeKind = null;
+    this.limits = STANDARD_QR_ADMISSION;
     this.meta = null;
     this.rows.clear();
+    this.uniqueFragments = 0;
+    this.attempts = 0;
+    this.cumulativeCost = 0;
   }
 
   receive(rawFrame: Uint8Array): FrameReassemblyProgress {
-    const { kind, meta, first, payload } = parseFrame(rawFrame);
+    try {
+      return this.receiveInner(rawFrame);
+    } catch (err) {
+      this.reset();
+      throw err;
+    }
+  }
+
+  private receiveInner(rawFrame: Uint8Array): FrameReassemblyProgress {
+    if (rawFrame.length > MAX_QR_FRAME_BYTES) {
+      throw new Error(`QR frame exceeds ${MAX_QR_FRAME_BYTES}-byte limit: ${rawFrame.length}`);
+    }
+    const kind = readFrameKind(rawFrame);
     if (this.allowedKinds && !this.allowedKinds.has(kind)) {
       throw new Error(`Unexpected QR frame kind: ${kind}`);
     }
+    if (this.activeKind !== null && this.activeKind !== kind) {
+      throw new MixedSessionError('MixedSession: QR frame kind does not match active session');
+    }
+    if (this.activeKind === null) {
+      this.activeKind = kind;
+      this.limits = getQrAdmissionLimits(kind, this.pendingBonsai);
+    }
+
+    if (this.attempts >= this.limits.ingestAttempts) {
+      throw new Error(
+        `IngestAttemptLimit: QR reassembly exceeded ${this.limits.ingestAttempts} frame attempts`
+      );
+    }
+    const nextCost = this.cumulativeCost + frameCost(rawFrame.length);
+    if (!Number.isSafeInteger(nextCost) || nextCost > this.limits.cumulativeQrCost) {
+      throw new Error(
+        `CumulativeByteLimit: QR reassembly exceeded ${this.limits.cumulativeQrCost} cost units`
+      );
+    }
+    this.attempts += 1;
+    this.cumulativeCost = nextCost;
+
+    const { meta, first, payload } = parseFrame(rawFrame, this.limits);
     if (
       this.meta !== null &&
-      (this.activeKind !== kind ||
-        this.meta.len !== meta.len ||
-        this.meta.checksum !== meta.checksum ||
-        this.meta.k !== meta.k)
+      (this.meta.len !== meta.len || this.meta.checksum !== meta.checksum || this.meta.k !== meta.k)
     ) {
-      // New message session — reset and start fresh cleanly for demo UX
-      this.reset();
+      throw new MixedSessionError('MixedSession: QR frame metadata does not match active session');
     }
-    this.activeKind = kind;
     this.meta = meta;
 
+    const prevRows = this.rows.size;
     const size = shardSize(meta);
     const packing = payload.length / size;
     for (let i = 0; i < packing; i++) {
@@ -322,11 +457,11 @@ export class QrFrameReassembler {
       const existing = this.rows.get(id);
       if (existing) {
         if (existing.length !== shard.length) {
-          throw new Error('Conflicting shard length');
+          throw new MixedSessionError('MixedSession: conflicting shard length in session');
         }
         for (let j = 0; j < shard.length; j++) {
           if (existing[j] !== shard[j]) {
-            throw new Error('Conflicting shard bytes in session');
+            throw new MixedSessionError('MixedSession: conflicting shard bytes in session');
           }
         }
       } else if (this.rows.size < meta.k) {
@@ -334,9 +469,27 @@ export class QrFrameReassembler {
       }
     }
 
+    if (this.rows.size === prevRows) {
+      return {
+        status: 'pending',
+        duplicate: true,
+        kind,
+        received: prevRows,
+        expected: meta.k,
+      };
+    }
+
+    this.uniqueFragments += 1;
+    if (this.uniqueFragments > this.limits.uniqueFragments) {
+      throw new Error(
+        `UniqueFragmentLimit: QR reassembly exceeded ${this.limits.uniqueFragments} unique fragments`
+      );
+    }
+
     if (this.rows.size < meta.k) {
       return {
         status: 'pending',
+        duplicate: false,
         kind,
         received: this.rows.size,
         expected: meta.k,
@@ -344,7 +497,7 @@ export class QrFrameReassembler {
     }
 
     const restored = restore(this.rows, meta.k, size);
-    // Verify any extra shards carried in the final packed frame
+    // Verify any extra shards carried in the final packed frame.
     for (let i = 0; i < packing; i++) {
       const id = first + i;
       if (this.rows.has(id)) continue;
@@ -358,7 +511,7 @@ export class QrFrameReassembler {
       }
       for (let j = 0; j < size; j++) {
         if (check[j] !== shard[j]) {
-          throw new Error('Conflicting extra shard in completing frame');
+          throw new MixedSessionError('MixedSession: conflicting extra shard in completing frame');
         }
       }
     }
@@ -370,7 +523,7 @@ export class QrFrameReassembler {
     }
     const body = restored.slice(0, meta.len);
     if (crc32(body) !== meta.checksum) {
-      throw new Error('Restored message CRC-32 mismatch');
+      throw new MixedSessionError('MixedSession: restored message CRC-32 mismatch');
     }
 
     this.reset();
