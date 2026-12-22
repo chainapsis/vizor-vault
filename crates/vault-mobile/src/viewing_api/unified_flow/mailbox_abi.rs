@@ -67,6 +67,17 @@ pub extern "C" fn vault_unified_flow_progress(ticket: u64) -> u64 {
     )
 }
 
+fn flow_storage_faulted(cleanup_faulted: bool, flow: &UnifiedFlow) -> bool {
+    cleanup_faulted
+        || flow.failure_code == FLOW_CODE_STORAGE
+        || flow.refusal == VaultNativeStatus::Internal as u32
+        || flow.mailbox.as_ref().is_some_and(|mailbox| {
+            mailbox.contract_fault
+                || mailbox.failure_code == FLOW_CODE_STORAGE
+                || mailbox.native_status == VaultNativeStatus::Internal as u32
+        })
+}
+
 /// Consumes the exact selected mailbox revision. Returns one of `FLOW_CONSUME_*`.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_flow_consume(ticket: u64, requested: u32) -> u32 {
@@ -76,9 +87,12 @@ pub extern "C" fn vault_flow_consume(ticket: u64, requested: u32) -> u32 {
             let Ok(mut owner) = healthy_lock() else {
                 return FLOW_CONSUME_ABSENT;
             };
+            let cleanup_faulted = owner.lifecycle.session_control.cleanup_faulted();
             let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
                 return FLOW_CONSUME_ABSENT;
             };
+            let storage_fault = flow_storage_faulted(cleanup_faulted, flow);
+            let closing = !flow.open();
             let Some(mailbox) = flow.mailbox.as_mut() else {
                 return FLOW_CONSUME_ABSENT;
             };
@@ -88,11 +102,17 @@ pub extern "C" fn vault_flow_consume(ticket: u64, requested: u32) -> u32 {
             if requested < mailbox.revision {
                 return FLOW_CONSUME_CHANGED;
             }
-            if mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING {
-                return FLOW_CONSUME_BUSY;
+            if storage_fault {
+                return FLOW_CONSUME_ABSENT;
             }
             if mailbox.retired {
                 return FLOW_CONSUME_CHANGED;
+            }
+            if closing {
+                return FLOW_CONSUME_ABSENT;
+            }
+            if mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING {
+                return FLOW_CONSUME_BUSY;
             }
             mailbox.consumed = true;
             FLOW_CONSUME_CONSUMED
@@ -253,6 +273,9 @@ pub unsafe extern "C" fn vault_flow_selected_read(
                 let Some(flow) = owner.scans.unified_flows.exact_ref(ticket) else {
                     return selected_absent_json(id, handle, "absent");
                 };
+                let storage_fault =
+                    flow_storage_faulted(owner.lifecycle.session_control.cleanup_faulted(), flow);
+                let closing = !flow.open();
                 let state = flow.snapshot();
                 if state.status != 0 {
                     return selected_absent_json(id, handle, "absent");
@@ -263,14 +286,22 @@ pub unsafe extern "C" fn vault_flow_selected_read(
                 if state.phase == UNIFIED_PHASE_NONE || state.revision == 0 {
                     return selected_absent_json(id, handle, "absent");
                 }
-                let phase = if state.flags & FLOW_FLAG_MAILBOX_REVOKED != 0 {
-                    "revoked"
+                let (phase, consumed) = if storage_fault {
+                    ("error", false)
+                } else if state.flags & FLOW_FLAG_MAILBOX_REVOKED != 0 {
+                    ("revoked", !closing && state.flags & FLOW_FLAG_CONSUMED != 0)
                 } else if state.flags & FLOW_FLAG_MAILBOX_ERROR != 0 {
-                    "error"
+                    ("error", !closing && state.flags & FLOW_FLAG_CONSUMED != 0)
+                } else if closing {
+                    if state.refusal != 0 || state.guidance != FLOW_CODE_NONE {
+                        ("error", false)
+                    } else {
+                        ("revoked", false)
+                    }
                 } else if state.flags & FLOW_FLAG_MAILBOX_READY != 0 {
-                    "scanReady"
+                    ("scanReady", state.flags & FLOW_FLAG_CONSUMED != 0)
                 } else {
-                    "scanning"
+                    ("scanning", state.flags & FLOW_FLAG_CONSUMED != 0)
                 };
                 let mut reply = serde_json::Map::new();
                 reply.insert("version".into(), serde_json::json!(1));
@@ -279,16 +310,22 @@ pub unsafe extern "C" fn vault_flow_selected_read(
                 reply.insert("status".into(), serde_json::json!("snapshot"));
                 reply.insert("revision".into(), serde_json::json!(state.revision));
                 reply.insert("phase".into(), serde_json::json!(phase));
-                reply.insert(
-                    "consumed".into(),
-                    serde_json::json!(state.flags & FLOW_FLAG_CONSUMED != 0),
-                );
+                reply.insert("consumed".into(), serde_json::json!(consumed));
                 if phase == "error" || phase == "revoked" {
-                    if phase == "error"
+                    if storage_fault {
+                        reply.insert("code".into(), serde_json::json!("storage"));
+                    } else if phase == "error"
                         && state.refusal != 0
                         && unified_refusal_status(state.refusal)
                     {
                         reply.insert("nativeStatus".into(), serde_json::json!(state.refusal));
+                    } else if phase == "error" && state.refusal != 0 {
+                        reply.insert(
+                            "code".into(),
+                            serde_json::json!(unified_failure_name(state.refusal)),
+                        );
+                    } else if phase == "revoked" && state.guidance == FLOW_CODE_NONE {
+                        reply.insert("code".into(), serde_json::json!("cancelled"));
                     } else {
                         reply.insert(
                             "code".into(),

@@ -592,6 +592,13 @@ fn close_flow(
         flow.closed_by_user = reason == CloseReason::Cancelled && !fault;
         flow.adopt_pending_cancel = None;
         flow.covered = reason == CloseReason::Protect || fault;
+        if fault && let Some(mailbox) = flow.mailbox.as_mut() {
+            let _ = mailbox.failure(
+                FLOW_FLAG_MAILBOX_ERROR,
+                FLOW_CODE_STORAGE,
+                VaultNativeStatus::Internal as u32,
+            );
+        }
         flow.covered
     };
     if fault {
@@ -612,7 +619,7 @@ fn close_flow(
 }
 
 fn interruption(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<VaultNativeStatus> {
-    if owner.lifecycle.session_control.cleanup_faulted() {
+    if owner.lifecycle.session_control.cleanup_faulted() || facts & VAULT_FACT_CLEANUP_FAULT != 0 {
         Some(VaultNativeStatus::Internal)
     } else if !owner.lifecycle.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
         Some(VaultNativeStatus::Ok)
@@ -671,9 +678,11 @@ pub(crate) fn event_locked(
         }
         return result;
     }
+    let has_fault =
+        facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.lifecycle.session_control.cleanup_faulted();
     // A cleanup fault may first arrive with a late camera event, effects ACK
     // or hidden ACK. Escalate only the matching close, then process the ACK.
-    if (facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.lifecycle.session_control.cleanup_faulted())
+    if has_fault
         && owner
             .scans
             .unified_flows
@@ -683,30 +692,35 @@ pub(crate) fn event_locked(
         result.merge_scan(fault_close(owner, ticket));
     }
     if event == LIFECYCLE_UNIFIED_EFFECTS_DONE {
-        {
-            let commands = effects_done(owner, ticket, &mut result);
-            result.merge_scan(commands);
+        let commands = effects_done(owner, ticket, &mut result);
+        result.merge_scan(commands);
+        if has_fault && owner.scans.unified_flows.exact_ref(ticket).is_some() {
+            result.merge_scan(fault_close(owner, ticket));
         }
         return result;
     }
     if event == LIFECYCLE_UNIFIED_SELECTION_SEEN {
-        let status = selection_seen(owner, facts, ticket);
-        result.status = status;
+        let commands = selection_seen(owner, facts, ticket, &mut result);
+        result.merge_scan(commands);
         return result;
     }
     if event == LIFECYCLE_UNIFIED_CANCELLED_HIDDEN {
-        {
-            let commands = cancelled_hidden(owner, facts, ticket, &mut result);
-            result.merge_scan(commands);
-        }
+        let commands = cancelled_hidden(owner, facts, ticket, &mut result);
+        result.merge_scan(commands);
         return result;
     }
     if event == LIFECYCLE_UNIFIED_SELECTED_RETIRED {
+        if has_fault && owner.scans.unified_flows.exact_ref(ticket).is_some() {
+            result.merge_scan(fault_close(owner, ticket));
+        }
         let status = selected_retired(owner, facts, ticket);
         result.status = status;
         return result;
     }
     step(owner, event, now_ms, facts, ticket, &mut result);
+    if has_fault && owner.scans.unified_flows.exact_ref(ticket).is_some() {
+        result.merge_scan(fault_close(owner, ticket));
+    }
     result
 }
 
@@ -839,6 +853,16 @@ fn step(
                 ));
                 return;
             }
+            if !safe_foreground {
+                let _ = flow.candidate.take();
+                result.merge_scan(close_flow(
+                    owner,
+                    camera_refusal.unwrap_or(VaultNativeStatus::Ok),
+                    CloseReason::Protect,
+                    FLOW_CODE_NONE,
+                ));
+                return;
+            }
             let kind = flow.kind;
             let ready = flow.selected_ready;
             let closed = flow.capture_closed;
@@ -913,41 +937,92 @@ fn step(
     }
 }
 
-fn selection_seen(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> VaultNativeStatus {
-    if owner.lifecycle.session_control.cleanup_faulted() || facts & VAULT_FACT_CLEANUP_FAULT != 0 {
-        return VaultNativeStatus::Internal;
-    }
-    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
-        return VaultNativeStatus::InvalidHandle;
+fn selection_seen(
+    owner: &mut ViewingOwner,
+    facts: u32,
+    ticket: u64,
+    result: &mut VaultLifecycleResult,
+) -> u32 {
+    let has_fault =
+        facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.lifecycle.session_control.cleanup_faulted();
+    let Some(phase) = owner
+        .scans
+        .unified_flows
+        .exact_ref(ticket)
+        .map(|flow| flow.phase)
+    else {
+        result.status = if owner.lifecycle.session_control.cleanup_faulted() {
+            VaultNativeStatus::Internal
+        } else {
+            VaultNativeStatus::InvalidHandle
+        };
+        return 0;
     };
-    if flow.phase != UNIFIED_PHASE_HANDOFF {
-        return VaultNativeStatus::InvalidHandle;
+    if has_fault {
+        result.status = VaultNativeStatus::Internal;
+        return fault_close(owner, ticket);
     }
-    flow.phase = UNIFIED_PHASE_PASSIVE;
+    let live = owner.lifecycle.private_work.live(ticket);
+    let foreground = facts & VAULT_FACT_FOREGROUND != 0;
+    if phase != UNIFIED_PHASE_HANDOFF {
+        let mut effects = 0;
+        if phase >= UNIFIED_PHASE_CLOSING
+            && (!live || !foreground)
+            && let Some(flow) = owner.scans.unified_flows.exact(ticket)
+            && !std::mem::replace(&mut flow.covered, true)
+        {
+            effects |= LIFECYCLE_EFFECT_UNIFIED_COVER;
+        }
+        result.status = VaultNativeStatus::InvalidHandle;
+        return effects;
+    }
+    if !live || !foreground {
+        result.status = VaultNativeStatus::ViewingStale;
+        let refusal = if live {
+            VaultNativeStatus::Ok
+        } else {
+            VaultNativeStatus::ViewingStale
+        };
+        return close_flow(owner, refusal, CloseReason::Protect, FLOW_CODE_NONE);
+    }
+    if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
+        flow.phase = UNIFIED_PHASE_PASSIVE;
+    }
     if let Some(epoch) = super::camera::epoch(owner, ticket) {
         let _ = super::camera::selection_seen(owner, ticket, epoch);
     }
-    VaultNativeStatus::Ok
+    result.status = VaultNativeStatus::Ok;
+    0
 }
 
 fn cancelled_hidden(
     owner: &mut ViewingOwner,
-    _facts: u32,
+    facts: u32,
     ticket: u64,
     result: &mut VaultLifecycleResult,
 ) -> u32 {
-    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
+    let has_fault =
+        facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.lifecycle.session_control.cleanup_faulted();
+    let Some(waiting) = owner.scans.unified_flows.exact_ref(ticket).map(|flow| {
+        matches!(flow.phase, UNIFIED_PHASE_CLOSING | UNIFIED_PHASE_DRAINED)
+            || (flow.phase == UNIFIED_PHASE_TRANSFERRING && flow.adopt_pending_cancel.is_some())
+    }) else {
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
     };
-    let waiting = matches!(flow.phase, UNIFIED_PHASE_CLOSING | UNIFIED_PHASE_DRAINED)
-        || (flow.phase == UNIFIED_PHASE_TRANSFERRING && flow.adopt_pending_cancel.is_some());
+    let mut effects = 0;
+    if has_fault {
+        effects |= fault_close(owner, ticket);
+    }
     if !waiting {
         result.status = VaultNativeStatus::Pending;
-        return 0;
+        return effects;
     }
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
+        result.status = VaultNativeStatus::InvalidHandle;
+        return effects;
+    };
     flow.hidden = true;
-    let mut effects = 0;
     if flow.phase == UNIFIED_PHASE_DRAINED {
         flow.phase = UNIFIED_PHASE_CLOSED;
         effects |= SCAN_SIGNAL_UNIFIED_CHANGED;
