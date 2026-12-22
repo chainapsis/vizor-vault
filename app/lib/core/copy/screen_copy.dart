@@ -37,7 +37,7 @@ abstract final class ScreenCopy {
   static const carriesShielded = 'Shielded';
   static const carriesQuantumSafeKeys = 'Quantum-Safe keys';
   static const networkLabel = 'Network';
-  static const verificationSetting = 'One-time address verification';
+  static const verificationSetting = 'One-time address signing';
   static const quantumSafeAddress = 'Quantum-Safe address';
   static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
   static const withdrawFromQuantumSafeFunds =
@@ -637,7 +637,7 @@ abstract final class ScreenCopy {
     required String walletName,
     required String walletNetwork,
   }) =>
-      'This request is for Zcash $requestNetwork. $walletName is on $walletNetwork.';
+      'This request is for Zcash $requestNetwork. $walletName is on Zcash $walletNetwork.';
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';

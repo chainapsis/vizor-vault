@@ -15,7 +15,7 @@ String? _requestStatusMessage(SharedRequestController controller) {
     return ScreenCopy.prepareNewRequest;
   }
   if (message == SharedRequestController.wrongNetworkMessage ||
-      message == SharedRequestController.requestNetworkMismatchMessage) {
+      message.code == ControllerMessageCode.unifiedScanNetworkMismatch) {
     return controllerMessageText(message);
   }
   if (message == SharedRequestController.captureMessage) {
@@ -78,8 +78,8 @@ Widget? _supportDetails(SharedRequestController controller) {
 
 bool _needsNewPreparation(SharedRequestController controller) =>
     isBiometricPolicyChangeControllerMessage(controller.message) ||
-    (controller.message ==
-            SharedRequestController.requestNetworkMismatchMessage &&
+    (controller.message?.code ==
+            ControllerMessageCode.unifiedScanNetworkMismatch &&
         controller.hasOwner) ||
     {
       SharedRequestController.wrongNetworkMessage,
@@ -130,7 +130,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       title: ScreenCopy.requestVerificationFailed,
     );
   }
-  if (message == SharedRequestController.requestNetworkMismatchMessage) {
+  if (message.code == ControllerMessageCode.unifiedScanNetworkMismatch) {
     return (icon: VaultGlyph.shieldAlert, title: ScreenCopy.wrongNetwork);
   }
   if (message ==

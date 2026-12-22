@@ -2954,7 +2954,7 @@ void _homeEntryRouteTests() {
       'Android predictive',
     ]) {
       testWidgets(
-        '$input retires the exact admitted scan before returning Home',
+        '$input keeps the admitted scan active until its explicit close button is used',
         (tester) async {
           debugDefaultTargetPlatformOverride = input == 'iOS edge'
               ? TargetPlatform.iOS
@@ -2984,6 +2984,14 @@ void _homeEntryRouteTests() {
                       ),
                       null,
                     );
+            }
+            if (input != 'close') {
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 300));
+              expect(fixture.app.stage, AppStage.unifiedScan);
+              expect(fixture.service.cancellations, isEmpty);
+              expect(fixture.mounts, hasLength(1));
+              await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
             }
             for (var tick = 0; tick < 8; tick++) {
               await tester.pump();

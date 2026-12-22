@@ -1852,7 +1852,9 @@ void main() {
     await wrongNetwork.waitForClosed();
     expect(
       wrongNetwork.controller.message,
-      SharedRequestController.requestNetworkMismatchMessage,
+      const ControllerMessage.requestNetworkMismatch(
+        ControllerNetworkLabel.testnet,
+      ),
     );
 
     await wrongNetwork.dispose();
@@ -2608,7 +2610,7 @@ void main() {
       );
       expect(
         controllerMessageText(controller.message!),
-        'Enable one-time address verification in Settings to use this request.',
+        'Turn on One-time address signing in Settings › Experimental to use this request.',
       );
       expect(controller.review, isNull);
       expect(controller.canStart, isTrue);

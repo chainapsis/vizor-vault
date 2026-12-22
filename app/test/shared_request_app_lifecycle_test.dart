@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
+import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -139,6 +142,72 @@ void main() {
   });
 
   tearDown(() => rig.dispose());
+
+  for (final phase in [
+    RequestPhase.scanning,
+    RequestPhase.verifying,
+    RequestPhase.reviewing,
+  ]) {
+    testWidgets(
+      '$phase blocks system and edge back but still allows explicit exit',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(375, 812);
+        addTearDown(tester.view.reset);
+        await tester.runAsync(() => rig.openAt(phase));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(
+              controller: rig.app,
+              cameraBuilder: (_, _) => const SizedBox.expand(),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        final screen = phase == RequestPhase.reviewing
+            ? find.byType(SharedRequestScreen)
+            : find.byType(UnifiedScanScreen);
+        expect(
+          find.descendant(
+            of: screen,
+            matching: find.byWidgetPredicate((w) => w is PopScope && !w.canPop),
+          ),
+          findsWidgets,
+        );
+        final id = rig.app.requests.operationId;
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.dragFrom(const Offset(6, 300), const Offset(240, 0));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(rig.app.requests.operationId, id);
+        expect(rig.app.requests.phase, phase);
+        expect(rig.request.terminated, isEmpty);
+        if (phase == RequestPhase.reviewing) {
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
+          await tester.ensureVisible(details);
+          await tester.pumpAndSettle();
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+          await tester.dragFrom(const Offset(6, 300), const Offset(240, 0));
+          await tester.pumpAndSettle();
+          expect(find.byType(PaymentDetailsScreen), findsNothing);
+          expect(rig.app.requests.operationId, id);
+        }
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.request.terminated, [id]);
+      },
+    );
+  }
 
   test(
     'signing OS sheet restores the name after exact request cleanup',

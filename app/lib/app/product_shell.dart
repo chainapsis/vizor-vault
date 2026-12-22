@@ -278,7 +278,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _goBack() async {
-    if (_backRunning || (controller.setupFlow.active && !_setupBackAvailable)) {
+    if (_blocksTaskBack ||
+        _backRunning ||
+        (controller.setupFlow.active && !_setupBackAvailable)) {
       return;
     }
     _backRunning = true;
@@ -318,10 +320,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     if (controller.stage == AppStage.retirement && controller.retirementBusy) {
       return;
     }
-    if (controller.stage == AppStage.unifiedScan) {
-      await _closeUnifiedScan();
-      return;
-    }
     if (const {
           AppStage.shell,
           AppStage.welcome,
@@ -334,10 +332,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return;
     }
     if (controller.stage == AppStage.requestReview) {
-      if (controller.requests.phase == RequestPhase.responded &&
-          controller.requests.response != null) {
-        return;
-      }
       await _requestRequestExit(_closeRequestReview);
       return;
     }
@@ -503,6 +497,18 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         AppStage.storageBlocked,
       }.contains(controller.stage);
 
+  // The shell dispatches system back itself and owns a custom iOS edge
+  // gesture. Both must respect the active task even when its PopScope vetoes
+  // the route pop. Pushed detail routes handle back on their own navigator.
+  bool get _blocksTaskBack => switch (controller.stage) {
+    AppStage.unifiedScan => true,
+    AppStage.addressCheck => _checkingAddress,
+    AppStage.requestReview =>
+      controller.requests.phase != RequestPhase.idle &&
+          controller.requests.phase != RequestPhase.blocked,
+    _ => false,
+  };
+
   bool get _allowsIosEdgeBack => controller.passphraseAccounts.presented
       ? controller.passphraseAccounts.inputEnabled
       : controller.setupFlow.publicFrame != null
@@ -519,12 +525,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           AppStage.walletFull ||
           AppStage.offlineUpdate ||
           AppStage.recoveryGuide ||
-          AppStage.accountReveal ||
+          AppStage.accountReveal => true,
           AppStage.addressCheck ||
-          AppStage.unifiedScan => true,
-          AppStage.requestReview =>
-            controller.requests.phase != RequestPhase.responded ||
-                controller.requests.response == null,
+          AppStage.unifiedScan ||
+          AppStage.requestReview => !_blocksTaskBack,
           _ => false,
         };
 

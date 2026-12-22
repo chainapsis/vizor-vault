@@ -256,7 +256,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
+      expect(find.text('${ScreenCopy.checkingRequest}…'), findsOneWidget);
       if (_capture) {
         await captureDesignSurface(
           tester,

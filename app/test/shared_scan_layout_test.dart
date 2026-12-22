@@ -600,7 +600,7 @@ void main() {
             state.progress == null && !state.verifying
                 ? state.message
                 : state.verifying
-                ? ScreenCopy.checkingRequest
+                ? '${ScreenCopy.checkingRequest}…'
                 : ScreenCopy.receivingRequestLabel,
           );
           if (paragraph.size.height > statusRect.height) {
