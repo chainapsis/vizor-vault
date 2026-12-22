@@ -232,7 +232,7 @@ void main() {
         service.emitProgress(firstId, uniqueFragments: 9, expectedFragments: 9);
         await _pumpSharedRoute(tester);
         expect(
-          find.text('Receiving request', skipOffstage: false),
+          find.text(ScreenCopy.receivingRequest(100), skipOffstage: false),
           findsOneWidget,
         );
         expect(

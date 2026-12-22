@@ -289,7 +289,7 @@ void main() {
             tester.getRect(camera).shift(-tester.getRect(card).topLeft),
             windowInCard,
           );
-          final receivingStatus = find.text('1 of 9 parts');
+          final receivingStatus = find.text(ScreenCopy.receivingRequest(11));
           expect(
             tester.getRect(receivingStatus).top,
             greaterThanOrEqualTo(tester.getRect(camera).bottom),

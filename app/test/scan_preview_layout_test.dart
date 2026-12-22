@@ -139,7 +139,7 @@ void main() {
         expectedFragments: 29,
       );
       await tester.pumpAndSettle();
-      expect(find.text('24 of 29 parts'), findsOneWidget);
+      expect(find.text(ScreenCopy.receivingRequest(82)), findsOneWidget);
       expect(
         tester.getRect(find.byKey(const ValueKey('scan-viewport-square'))),
         preview,

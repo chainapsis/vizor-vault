@@ -151,6 +151,7 @@ class SharedScanViewport extends StatelessWidget {
     final safetyStyle = context.type.callout.copyWith(color: Colors.white70);
     final viewfinderStatusStyle = safetyStyle.copyWith(
       fontWeight: FontWeight.w500,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
     // Only the address scan keeps a caption above Cancel; the request scan
     // gives that space to its status area.
@@ -417,10 +418,9 @@ class SharedScanViewport extends StatelessWidget {
                                   ),
                                 ],
                               )
-                            else if (fragmentCounts case final count?
-                                when count.received < count.expected)
+                            else if (displayPercent case final percent?)
                               Text(
-                                '${count.received} of ${count.expected} parts',
+                                ScreenCopy.receivingRequest(percent),
                                 style: viewfinderStatusStyle,
                                 textAlign: TextAlign.center,
                               )
