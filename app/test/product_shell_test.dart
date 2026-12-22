@@ -3051,6 +3051,44 @@ void _homeEntryRouteTests() {
     );
 
     testWidgets(
+      'camera permission already showing replaces My address only once',
+      (tester) async {
+        final permission = Completer<bool>();
+        final camera = RequestCamera()..onPermission = () => permission.future;
+        final fixture = await mount(tester, camera: camera, deferReceive: true);
+        fixture.app.openReceiveAddress();
+        await tester.pumpAndSettle();
+        await tester.tap(
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ScanPermissionPage), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        permission.complete(true);
+        await tester.pump();
+        await tester.pump();
+        expect(fixture.app.stage, AppStage.unifiedScan);
+        expect(fixture.mounts, hasLength(1));
+        expect(
+          vaultControl(VaultSemanticIds.screenReceiveAddress),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widget<FadeTransition>(
+                find.byKey(const ValueKey('scan-card-opacity')),
+              )
+              .opacity
+              .value,
+          1,
+        );
+        final closing = fixture.app.closeUnifiedScan();
+        await tester.pumpAndSettle();
+        await closing;
+      },
+    );
+
+    testWidgets(
       'pending permission keeps one fullscreen form and cancels without a camera view',
       (tester) async {
         final permission = Completer<bool>();

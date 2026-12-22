@@ -681,6 +681,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) => _runRecovery(mode);
 
+  bool get leavingReceiveAddressForScan =>
+      _accountReveal.leavingForScan || _scans.scanningFromReceiveAddress;
   bool get showingReceiveAddress => _accountReveal.showingReceiveAddress;
   bool get receiveQuantumSafe => _accountReveal.receiveQuantumSafe;
   bool get accountQuantumStorageAvailable =>

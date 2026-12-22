@@ -1,9 +1,7 @@
 part of 'receive_address_screen.dart';
 
-/// My address as two pages under one finger: Shielded, then Quantum-Safe to
-/// its right. Both stay mounted, so neither page is ever empty on the way in.
-/// [page] runs from 0 to 1 and belongs to the screen, which also owns the
-/// choice. At rest only the chosen page is laid out on screen.
+/// Swipe anywhere in the body. Both QR plates stay mounted as they slide
+/// above the stationary owner and address.
 class _AddressPages extends StatefulWidget {
   const _AddressPages({
     required this.page,
@@ -12,6 +10,9 @@ class _AddressPages extends StatefulWidget {
     required this.onSettle,
     required this.shielded,
     required this.quantum,
+    required this.details,
+    required this.availableHeight,
+    required this.maxSide,
   });
 
   final AnimationController page;
@@ -22,7 +23,8 @@ class _AddressPages extends StatefulWidget {
 
   /// The finger left. The screen moves [page] to the chosen side.
   final VoidCallback onSettle;
-  final Widget shielded, quantum;
+  final Widget shielded, quantum, details;
+  final double availableHeight, maxSide;
 
   @override
   State<_AddressPages> createState() => _AddressPagesState();
@@ -81,42 +83,47 @@ class _AddressPagesState extends State<_AddressPages> {
         onHorizontalDragUpdate: _update,
         onHorizontalDragEnd: _end,
         onHorizontalDragCancel: _cancel,
-        child: AnimatedBuilder(
-          animation: widget.page,
-          builder: (context, _) {
-            final page = widget.page.value;
-            Widget place(Widget child, double offset, bool chosen) {
-              final distance = offset.abs().clamp(0.0, 1.0);
-              return Offstage(
-                offstage: distance == 1,
-                child: ExcludeSemantics(
-                  excluding: !chosen,
-                  child: IgnorePointer(
-                    ignoring: !chosen,
-                    child: Transform.translate(
-                      offset: Offset(offset * _travel, 0),
-                      child: Transform.scale(
-                        scale: 1 - _recede * distance,
-                        child: Opacity(
-                          opacity: 1 - .5 * distance,
-                          child: child,
+        child: _ReceiveAddressLayout(
+          availableHeight: widget.availableHeight,
+          maxSide: widget.maxSide,
+          details: widget.details,
+          qr: AnimatedBuilder(
+            animation: widget.page,
+            builder: (context, _) {
+              final page = widget.page.value;
+              Widget place(Widget child, double offset, bool chosen) {
+                final distance = offset.abs().clamp(0.0, 1.0);
+                return Offstage(
+                  offstage: distance == 1,
+                  child: ExcludeSemantics(
+                    excluding: !chosen,
+                    child: IgnorePointer(
+                      ignoring: !chosen,
+                      child: Transform.translate(
+                        offset: Offset(offset * _travel, 0),
+                        child: Transform.scale(
+                          scale: 1 - _recede * distance,
+                          child: Opacity(
+                            opacity: 1 - .5 * distance,
+                            child: child,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            }
+                );
+              }
 
-            return Stack(
-              alignment: Alignment.topCenter,
-              clipBehavior: Clip.none,
-              children: [
-                place(widget.shielded, -page, !widget.quantumSafe),
-                place(widget.quantum, 1 - page, widget.quantumSafe),
-              ],
-            );
-          },
+              return Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.none,
+                children: [
+                  place(widget.shielded, -page, page < .5),
+                  place(widget.quantum, 1 - page, page >= .5),
+                ],
+              );
+            },
+          ),
         ),
       );
     },

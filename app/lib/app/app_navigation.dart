@@ -7,6 +7,7 @@ extension _RouteActions on AppController {
         !_ignoredConnectionCauses.containsAll(_connectionCauses)) {
       _ignoredConnectionCauses = const {};
     }
+    if (homeConnectionBlocked) _accountReveal.cancelScanHandoff();
     _publishChange();
   }
 
