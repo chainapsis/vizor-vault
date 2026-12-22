@@ -136,7 +136,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const renderQr = opts?.renderQr ?? renderQrToSvg;
 
   // DOM references
-  const envTag = doc.getElementById('envTag') as HTMLDivElement;
   const stepButtons = Array.from(doc.querySelectorAll<HTMLButtonElement>('.step-btn'));
   const stages = [1, 2, 3].map((n) => doc.getElementById(`stage-${n}`) as HTMLElement);
 
@@ -213,11 +212,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const wasmReadyPromise = (opts?.wasmInitPromise ?? initWasmEngine()).finally(() => {
     wasmInitSettled = true;
   });
-
-  function updateEnvTag(): void {
-    const net = connectedAccount ? networkLabel(connectedAccount.network) : 'Testnet';
-    envTag.textContent = `${net} · Offline`;
-  }
 
   function clearVerificationCache(): void {
     lastVerification = null;
@@ -320,7 +314,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
           connectedAccount = account;
           activeRequest = null;
           clearVerificationCache();
-          updateEnvTag();
           setStep(2);
         } else {
           connectProgress.hidden = false;
@@ -795,7 +788,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     activePqPubKey = undefined;
     activeEncoder = null;
     clearVerificationCache();
-    updateEnvTag();
     setStep(1);
   }
 
@@ -863,7 +855,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     connectedAccount = loadSampleTestnetAccount();
     activeRequest = null;
     clearVerificationCache();
-    updateEnvTag();
     setStep(2);
   });
 
@@ -926,7 +917,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const params = new URLSearchParams(search);
   if (params.get('demo') === 'verified') {
     connectedAccount = loadSampleTestnetAccount();
-    updateEnvTag();
     activeAmountDisplay = formatZatoshisAsZec(zecStringToZatoshis(amountInput.value));
     activeRequest = buildDemoSigningRequest({
       account: connectedAccount,
@@ -952,7 +942,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       connectedAccount = account;
       activeRequest = null;
       clearVerificationCache();
-      updateEnvTag();
       if (account) {
         setStep(2);
       } else {

@@ -49,47 +49,78 @@
         </svg>
       </button>
     </nav>
-
-    <div class="env-tag" id="envTag">Testnet · Offline</div>
   </header>
 
   <main class="stage-wrap">
     <!-- Step 1: Connect Vault -->
-    <section class="stage" id="stage-1" aria-label="Connect Vizor Vault">
-      <h1 class="stage-title">Connect Vizor Vault</h1>
-      <p class="stage-subtitle">
-        In Vizor Vault, open <strong>Connect Vizor Wallet → Show QR</strong> and hold it to the camera.
-      </p>
+    <section class="stage stage-connect" id="stage-1" aria-label="Connect Vizor Vault">
+      <div class="connect-split-card">
+        <div class="connect-guide">
+          <h1 class="stage-title connect-title">Connect Vizor Vault</h1>
+          <p class="stage-subtitle connect-subtitle">
+            Pair your air-gapped device by scanning its account QR.
+          </p>
 
-      <div class="viewfinder" role="region" aria-label="Camera viewfinder for Vizor Vault account QR">
-        <video class="viewfinder-video" id="connectVideo" playsinline muted></video>
-        <div class="viewfinder-scrim" aria-hidden="true"></div>
-        <div class="viewfinder-live">
-          <span class="live-dot" id="connectDot" aria-hidden="true"></span>
-          <span id="connectStatus">Camera ready</span>
+          <ol class="connect-steps">
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">1</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Open Vizor Vault on your phone</p>
+                <p class="connect-step-desc">Unlock your vault to reach Home.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">2</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Tap Connect Vizor Wallet → Show QR</p>
+                <p class="connect-step-desc">Choose Show QR to display your account code.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">3</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Hold the QR in front of your camera</p>
+                <p class="connect-step-desc">Scans locally — keys never leave your phone.</p>
+              </div>
+            </li>
+          </ol>
+
+          <div class="connect-fallback">
+            <span class="connect-fallback-prompt">Testing without a second device?</span>
+            <button type="button" class="text-link connect-sample-btn" id="useSampleBtn">
+              <span class="connect-sample-label">Use sample Testnet account</span>
+              <span class="connect-sample-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
         </div>
-        <div class="camera-pill-wrap" id="connectCameraWrap" hidden>
-          <svg class="camera-pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="1.5" y="4" width="9.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.35" />
-            <path d="M11 6.7L14.5 4.8V11.2L11 9.3V6.7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-          </svg>
-          <select class="viewfinder-camera-select" id="connectCameraSelect" aria-label="Select camera"></select>
+
+        <div class="connect-viewfinder-col">
+          <div class="viewfinder connect-viewfinder" role="region" aria-label="Camera viewfinder for Vizor Vault account QR">
+            <video class="viewfinder-video" id="connectVideo" playsinline muted></video>
+            <div class="viewfinder-scrim" aria-hidden="true"></div>
+            <div class="viewfinder-live">
+              <span class="live-dot" id="connectDot" aria-hidden="true"></span>
+              <span id="connectStatus">Camera ready</span>
+            </div>
+            <div class="camera-pill-wrap" id="connectCameraWrap" hidden>
+              <svg class="camera-pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="4" width="9.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                <path d="M11 6.7L14.5 4.8V11.2L11 9.3V6.7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              </svg>
+              <select class="viewfinder-camera-select" id="connectCameraSelect" aria-label="Select camera"></select>
+            </div>
+            <div class="reticle" aria-hidden="true">
+              <span class="corner corner-tl"></span>
+              <span class="corner corner-tr"></span>
+              <span class="corner corner-bl"></span>
+              <span class="corner corner-br"></span>
+            </div>
+            <p class="viewfinder-hint" aria-hidden="true">Align Account QR inside the frame</p>
+            <div class="viewfinder-progress" id="connectProgress" hidden></div>
+            <p class="stage-error connect-viewfinder-error" id="connectError" role="alert" hidden></p>
+          </div>
         </div>
-        <div class="reticle" aria-hidden="true">
-          <span class="corner corner-tl"></span>
-          <span class="corner corner-tr"></span>
-          <span class="corner corner-bl"></span>
-          <span class="corner corner-br"></span>
-        </div>
-        <div class="viewfinder-progress" id="connectProgress" hidden></div>
       </div>
-
-      <p class="stage-error" id="connectError" role="alert" hidden></p>
-
-      <p class="quiet-fallback">
-        No iPhone handy?
-        <button type="button" class="text-link" id="useSampleBtn">Use sample Testnet account</button>
-      </p>
     </section>
 
     <!-- Step 2: Sign Request -->

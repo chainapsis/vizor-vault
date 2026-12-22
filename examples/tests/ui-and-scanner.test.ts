@@ -140,7 +140,6 @@ function createFakeCompanionDocument() {
   };
 
   reg('a', 'brandLink');
-  reg('div', 'envTag');
   for (const s of [1, 2, 3]) {
     const btn = new FakeElement('button', `stepBtn${s}`, ['step-btn']);
     btn.dataset.step = String(s);
@@ -536,6 +535,77 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(
       chooseSelectedCameraId([{ deviceId: '', label: 'Camera 1' }], null, null)
     ).toBeNull();
+  });
+
+  it('keeps index.html Step 1 Option B DOM contract intact and omits #envTag', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(html).not.toContain('id="envTag"');
+    expect(html).not.toContain('Testnet · Offline');
+
+    // Step 1 Option B copy & reviewer connection checklist
+    expect(html).toContain('Pair your air-gapped device by scanning its account QR.');
+    expect(html).toContain('Open Vizor Vault on your phone');
+    expect(html).toContain('Tap Connect Vizor Wallet → Show QR');
+    expect(html).toContain('Hold the QR in front of your camera');
+    expect(html).toContain('Testing without a second device?');
+    expect(html).toContain('Align Account QR inside the frame');
+
+    // All interactive DOM IDs bound by mountCompanionApp must remain present
+    for (const requiredId of [
+      'brandLink',
+      'stage-1',
+      'stage-2',
+      'stage-3',
+      'connectVideo',
+      'connectDot',
+      'connectStatus',
+      'connectCameraWrap',
+      'connectCameraSelect',
+      'connectProgress',
+      'connectError',
+      'useSampleBtn',
+      'connectedAccountMeta',
+      'switchAccountBtn',
+      'stepInstruction',
+      'stageGuardCard',
+      'guardTitle',
+      'guardBody',
+      'guardSwitchBtn',
+      'guardBackBtn',
+      'qrPlate',
+      'requestQr',
+      'qrReadout',
+      'qrControls',
+      'editDisclosureBtn',
+      'inlineEditor',
+      'amountInput',
+      'memoInput',
+      'requestError',
+      'scanResponseBtn',
+      'verifyScanSubstage',
+      'verifyResultSubstage',
+      'verifyContextMeta',
+      'backToRequestBtn',
+      'verifyVideo',
+      'verifyDot',
+      'verifyStatus',
+      'verifyCameraWrap',
+      'verifyCameraSelect',
+      'verifyProgress',
+      'verifyScanError',
+      'simulateVerifyBtn',
+      'resultEmblem',
+      'resultIcon',
+      'resultTitle',
+      'resultSubtitle',
+      'resultFootnote',
+      'kvBinding',
+      'kvDigest',
+      'kvAccount',
+      'tryAnotherBtn',
+    ]) {
+      expect(html).toContain(`id="${requiredId}"`);
+    }
   });
 });
 
