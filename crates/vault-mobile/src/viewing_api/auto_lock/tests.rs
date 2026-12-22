@@ -358,7 +358,11 @@ fn immediate_hidden_lock_exempts_internal_prompts_and_covers_late_publication() 
     machine.observe_hidden(AutoLockEvent::Inactive, 1, true, true);
     assert!(!machine.apply(AutoLockEvent::Inactive, 1, true, false).lock);
     machine.observe_hidden(AutoLockEvent::Background, 2, true, true);
-    assert!(machine.apply(AutoLockEvent::Background, 2, true, false).lock);
+    assert!(
+        machine
+            .apply(AutoLockEvent::Background, 2, true, false)
+            .lock
+    );
 
     let mut machine = configured(0);
     machine.observe_hidden(AutoLockEvent::Inactive, 1, false, false);
