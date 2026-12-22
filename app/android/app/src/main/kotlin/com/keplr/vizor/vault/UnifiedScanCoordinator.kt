@@ -44,6 +44,7 @@ internal class AndroidUnifiedScanCoordinator(
         var capture: ScanCaptureRecord? = null
         var stopped: Result<UnifiedCaptureStop>? = null
         var stopping = false
+        var retiring = false
         var stopCallbacks = mutableListOf<(Result<UnifiedCaptureStop>) -> Unit>()
         var selection: String? = null
         var selectedHandle: String? = null
@@ -386,6 +387,7 @@ internal class AndroidUnifiedScanCoordinator(
 
     private fun retireEffect() {
         val current = operation ?: return
+        current.retiring = true
         if (current.cleanupResult != null) { reportEffectsDone(current); return }
         endKeepAwake(current.key.id)
         runCatching { revoke(current.key.id) }.onFailure { fault = true; protect() }
@@ -512,22 +514,37 @@ internal class AndroidUnifiedScanCoordinator(
         return native.event(event, current.ticket, facts)
     }
 
+    private fun isClosingOrRetiring(current: Operation): Boolean =
+        current.retiring || current.stopping || current.stopped != null ||
+            current.cleanupResult != null || phase(current) >= UnifiedPhase.CLOSING
+
+    private fun latchCleanupFault() {
+        fault = true
+        protect()
+    }
+
     fun cameraFenced(handle: String) {
         scheduler.requireMain()
         val current = operation?.takeIf { it.key.handle == handle } ?: return
+        if (isClosingOrRetiring(current)) return
         val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
         if (capture == null) {
+            latchCleanupFault()
             send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true)
             return
         }
         current.capture = capture
         try {
             capture.fence { scheduler.main {
-                if (operation === current) {
-                    send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = fault || capture.failure != null)
-                }
+                if (operation !== current) return@main
+                if (capture.hasCleanupFault) latchCleanupFault()
+                if (isClosingOrRetiring(current)) return@main
+                val cleanupFault = fault || capture.hasCleanupFault
+                if (cleanupFault) latchCleanupFault()
+                send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = cleanupFault)
             } }
         } catch (_: Exception) {
+            latchCleanupFault()
             send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true)
         }
     }
@@ -535,8 +552,12 @@ internal class AndroidUnifiedScanCoordinator(
     fun cameraClosed(handle: String) {
         scheduler.requireMain()
         val current = operation?.takeIf { it.key.handle == handle } ?: return
+        if (isClosingOrRetiring(current)) return
+        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
+        val cleanupFault = fault || capture?.hasCleanupFault == true
+        if (cleanupFault) latchCleanupFault()
         if (phase(current) == UnifiedPhase.STOPPING) {
-            send(current, LifecycleEvent.UNIFIED_CAMERA_CLOSED, fault = fault)
+            send(current, LifecycleEvent.UNIFIED_CAMERA_CLOSED, fault = cleanupFault)
         }
     }
 

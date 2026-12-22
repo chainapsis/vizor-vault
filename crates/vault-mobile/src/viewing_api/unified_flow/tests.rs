@@ -1898,3 +1898,369 @@ fn binary_frame_version_kind_and_purpose_refusals_skip_cover_and_work_faults() {
     }
     assert_next_request_adopts();
 }
+
+fn selected_read_json(ticket: u64, id: &str, handle: &str) -> serde_json::Value {
+    // SAFETY: The borrowed UTF-8 slices remain readable for this call, and the
+    // returned buffer is freed once immediately after copying its bytes.
+    let buffer = unsafe {
+        crate::vault_flow_selected_read(
+            ticket,
+            id.as_ptr(),
+            id.len(),
+            handle.as_ptr(),
+            handle.len(),
+        )
+    };
+    // SAFETY: `buffer` was allocated by `vault_flow_selected_read` in this library.
+    let text = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len) };
+    let parsed: serde_json::Value = serde_json::from_slice(text).unwrap();
+    // SAFETY: `buffer` is freed once here.
+    unsafe { crate::vault_mobile_free(buffer) };
+    parsed
+}
+
+#[test]
+fn open_flow_fault_close_and_closing_states_fail_selected_mailbox_closed() {
+    use crate::viewing_api::camera;
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let id = "11".repeat(32);
+    let handle = "22".repeat(32);
+
+    // 1. Single-part READY mailbox in open HANDOFF followed by open-flow storage fault.
+    let (ticket, _) = start(false);
+    let single = crate::round_api::intake_tests::abi_unified_single_fragment();
+    assert_eq!(
+        fragment(ticket, &single).reply,
+        camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        camera::test_camera_event(camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let ready_before = snapshot(ticket);
+    assert_eq!(ready_before.phase, UNIFIED_PHASE_HANDOFF);
+    assert_ne!(ready_before.flags & FLOW_FLAG_MAILBOX_READY, 0);
+    assert_eq!(
+        selected_read_json(ticket, &id, &handle)["phase"],
+        serde_json::json!("scanReady")
+    );
+
+    let faulted = report(
+        ticket,
+        FLOW_REPORT_FLOW_FAILURE,
+        FLOW_CODE_STORAGE,
+        VaultNativeStatus::Internal as u32,
+    );
+    assert_ne!(faulted.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_ne!(faulted.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE, 0);
+    let after = snapshot(ticket);
+    assert_eq!(after.phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(after.refusal, VaultNativeStatus::Internal as u32);
+    assert_eq!(after.guidance, FLOW_CODE_STORAGE);
+    assert_ne!(after.flags & FLOW_FLAG_MAILBOX_ERROR, 0);
+    assert!(after.revision > ready_before.revision);
+
+    let read = selected_read_json(ticket, &id, &handle);
+    assert_eq!(read["status"], serde_json::json!("snapshot"));
+    assert_eq!(read["phase"], serde_json::json!("error"));
+    assert_eq!(read["code"], serde_json::json!("storage"));
+    assert_eq!(read["consumed"], serde_json::json!(false));
+    assert!(read.get("progress").is_none());
+    assert!(read.get("nativeStatus").is_none());
+    assert_eq!(
+        crate::vault_flow_consume(ticket, ready_before.revision),
+        FLOW_CONSUME_CHANGED
+    );
+    assert_eq!(
+        crate::vault_flow_consume(ticket, after.revision),
+        FLOW_CONSUME_ABSENT
+    );
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::private_work::reset_for_test();
+
+    // 2. Multi-part SCANNING mailbox in open TRANSFERRING followed by cleanup fault.
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Pending);
+    let scanning_before = snapshot(ticket);
+    assert_eq!(scanning_before.phase, UNIFIED_PHASE_TRANSFERRING);
+    assert_ne!(scanning_before.flags & FLOW_FLAG_MAILBOX_SCANNING, 0);
+
+    let faulted = event(
+        ticket,
+        LIFECYCLE_UNIFIED_WORK_FAILED,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+    );
+    assert_ne!(faulted.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    let after = snapshot(ticket);
+    assert_eq!(after.phase, UNIFIED_PHASE_CLOSING);
+    assert_ne!(after.flags & FLOW_FLAG_MAILBOX_ERROR, 0);
+    assert!(after.revision > scanning_before.revision);
+    let read = selected_read_json(ticket, &id, &handle);
+    assert_eq!(read["phase"], serde_json::json!("error"));
+    assert_eq!(read["code"], serde_json::json!("storage"));
+    assert_eq!(read["consumed"], serde_json::json!(false));
+    assert_eq!(
+        crate::vault_flow_consume(ticket, scanning_before.revision),
+        FLOW_CONSUME_CHANGED
+    );
+    assert_eq!(
+        crate::vault_flow_consume(ticket, after.revision),
+        FLOW_CONSUME_ABSENT
+    );
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::private_work::reset_for_test();
+
+    // 3. Already-consumed READY mailbox still fails closed on later storage fault,
+    //    and non-fault closing never leaves READY consumable or readable as scanReady.
+    let (ticket, _) = start(false);
+    assert_eq!(
+        fragment(ticket, &single).reply,
+        camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        camera::test_camera_event(camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let rev = snapshot(ticket).revision;
+    assert_eq!(
+        event(
+            ticket,
+            LIFECYCLE_UNIFIED_CANCEL,
+            FRONT | VAULT_FACT_DELIBERATE
+        )
+        .status,
+        VaultNativeStatus::Ok
+    );
+    let closing_read = selected_read_json(ticket, &id, &handle);
+    assert_eq!(closing_read["phase"], serde_json::json!("revoked"));
+    assert_eq!(closing_read["code"], serde_json::json!("cancelled"));
+    assert_eq!(crate::vault_flow_consume(ticket, rev), FLOW_CONSUME_ABSENT);
+    report(
+        ticket,
+        FLOW_REPORT_FLOW_FAILURE,
+        FLOW_CODE_STORAGE,
+        VaultNativeStatus::Internal as u32,
+    );
+    let storage_read = selected_read_json(ticket, &id, &handle);
+    assert_eq!(storage_read["phase"], serde_json::json!("error"));
+    assert_eq!(storage_read["code"], serde_json::json!("storage"));
+    assert_eq!(storage_read["consumed"], serde_json::json!(false));
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::private_work::reset_for_test();
+}
+
+#[test]
+fn cancelled_hidden_cleanup_fault_during_transfer_pending_cancel_latches_fault_and_covers() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    crate::viewing_api::private_work::reset_for_test();
+
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Pending);
+
+    let pending = event(
+        ticket,
+        LIFECYCLE_UNIFIED_CANCEL,
+        FRONT | VAULT_FACT_DELIBERATE,
+    );
+    assert_eq!(pending.scan_commands(), 0);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_TRANSFERRING);
+
+    // Foreign/stale ticket carrying cleanup fault does not mutate the live flow.
+    let stale = event(
+        ticket + 1,
+        LIFECYCLE_UNIFIED_CANCELLED_HIDDEN,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+    );
+    assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(crate::vault_work_faults(), 0);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_TRANSFERRING);
+
+    // Exact ticket hidden ACK carrying cleanup fault escalates open pending-cancel flow.
+    let hidden = event(
+        ticket,
+        LIFECYCLE_UNIFIED_CANCELLED_HIDDEN,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+    );
+    assert_eq!(hidden.status, VaultNativeStatus::Ok);
+    assert_ne!(hidden.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_ne!(hidden.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE, 0);
+    assert_ne!(crate::vault_work_faults(), 0);
+    let mid = snapshot(ticket);
+    assert_eq!(mid.phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(mid.refusal, VaultNativeStatus::Internal as u32);
+    assert_eq!(mid.guidance, FLOW_CODE_STORAGE);
+
+    // Later SELECTED without a repeated cleanup-fault fact cannot downgrade to clean Cancelled.
+    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT);
+    assert_eq!(selected.status, VaultNativeStatus::Ok);
+    let after_selected = snapshot(ticket);
+    assert_eq!(after_selected.phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(after_selected.refusal, VaultNativeStatus::Internal as u32);
+    assert_eq!(after_selected.guidance, FLOW_CODE_STORAGE);
+
+    let done = event(ticket, LIFECYCLE_UNIFIED_EFFECTS_DONE, FRONT);
+    assert_eq!(done.status, VaultNativeStatus::Ok);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
+
+    // Subsequent unified scan admission is refused while the cleanup fault remains latched.
+    assert_eq!(crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN), 0);
+    crate::viewing_api::private_work::reset_for_test();
+}
+
+#[test]
+fn selected_and_selection_seen_require_live_ticket_and_foreground() {
+    use crate::viewing_api::{lifecycle::*, private_work::VAULT_WORK_PHASE_PRIVATE};
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    crate::viewing_api::private_work::reset_for_test();
+
+    // 1. Normal UNIFIED_SELECTED (no pending cancel) with a retired ticket closes Protect + COVER.
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Pending);
+    assert_eq!(
+        crate::vault_lifecycle_event(LIFECYCLE_INACTIVE, 10, VAULT_FACT_DEVICE_SAFE, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_work_phase(ticket, VAULT_WORK_PHASE_PRIVATE),
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_TRANSFERRING);
+
+    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT);
+    assert_eq!(selected.status, VaultNativeStatus::Ok);
+    assert_ne!(selected.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_ne!(
+        selected.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        0
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(
+        snapshot(ticket).refusal,
+        VaultNativeStatus::ViewingStale as u32
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTION_SEEN, FRONT).status,
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    finish_close(ticket, false, false);
+    assert_eq!(
+        crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, 11, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(crate::vault_work_faults(), 0);
+
+    // 2. Normal UNIFIED_SELECTED without VAULT_FACT_FOREGROUND closes Protect + COVER.
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Pending);
+    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, VAULT_FACT_DEVICE_SAFE);
+    assert_eq!(selected.status, VaultNativeStatus::Ok);
+    assert_ne!(selected.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+    assert_ne!(
+        selected.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        0
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    finish_close(ticket, false, false);
+    assert_eq!(crate::vault_work_faults(), 0);
+
+    // 3. SELECTION_SEEN in HANDOFF rejects retired ticket and missing foreground with Protect + COVER.
+    for retire_ticket in [true, false] {
+        let (ticket, _) = start(false);
+        let _first = request_candidate(ticket);
+        let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+        assert_eq!(adopted.status, VaultNativeStatus::Pending);
+        assert_eq!(
+            event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_HANDOFF);
+        let seen_facts = if retire_ticket {
+            assert_eq!(
+                crate::vault_lifecycle_event(LIFECYCLE_INACTIVE, 12, VAULT_FACT_DEVICE_SAFE, 0)
+                    .status,
+                VaultNativeStatus::Ok
+            );
+            assert_eq!(
+                crate::vault_work_phase(ticket, VAULT_WORK_PHASE_PRIVATE),
+                VaultNativeStatus::ViewingStale
+            );
+            FRONT
+        } else {
+            VAULT_FACT_DEVICE_SAFE
+        };
+        let seen = event(ticket, LIFECYCLE_UNIFIED_SELECTION_SEEN, seen_facts);
+        assert_eq!(seen.status, VaultNativeStatus::ViewingStale);
+        assert_ne!(seen.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
+        assert_ne!(seen.scan_commands() & LIFECYCLE_EFFECT_UNIFIED_RETIRE, 0);
+        assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
+        assert_eq!(
+            crate::vault_round_cancel_intake(adopted.scan),
+            VaultNativeStatus::Ok
+        );
+        finish_close(ticket, false, false);
+        if retire_ticket {
+            assert_eq!(
+                crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, 13, FRONT, 0).status,
+                VaultNativeStatus::Ok
+            );
+        }
+        assert_eq!(crate::vault_work_faults(), 0);
+    }
+}
