@@ -484,7 +484,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.waitingForReceiveAddress ||
       controller.returningToShell ||
       (controller.stage == AppStage.accountReveal &&
-          controller.showingReceiveAddress) ||
+          (controller.showingReceiveAddress ||
+              controller.accountDisplay == null)) ||
       const {
         AppStage.welcome,
         AppStage.checklist,
