@@ -408,14 +408,12 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       ? '<span class="context-sep">·</span><span>Sample Testnet</span>'
       : '';
     connectedAccountMeta.innerHTML =
-      `<span class="context-name">${name}</span>` +
+      `<span><span class="context-name">${name}</span>` +
       `<span class="context-sep">·</span>` +
       `<span class="context-mono">${shortId}</span>` +
       `<span class="context-sep">·</span>` +
-      `<span>${net}</span>` +
-      `<span class="context-sep">·</span>` +
-      `<span>${mode}</span>` +
-      sampleTag;
+      `<span>${net}</span></span>` +
+      `<span>${mode}${sampleTag}</span>`;
   }
 
   function renderVerifyContextBar(): void {
@@ -424,12 +422,20 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     const poolText = currentScenario === 'quantum' ? 'Quantum-Safe' : 'Orchard';
     const digest = shortHex(bytesToHex(activeRequest.roundDigest));
     verifyContextMeta.innerHTML =
-      `<span>Verifying:</span>` +
+      `<span>Verifying: ` +
       `<span class="context-name">${amount} ZEC</span>` +
       `<span class="context-sep">·</span>` +
-      `<span>${poolText}</span>` +
-      `<span class="context-sep">·</span>` +
+      `<span>${poolText}</span></span>` +
       `<span class="context-mono">${digest}</span>`;
+  }
+
+  function setRequestControlsVisible(visible: boolean): void {
+    qrControls.hidden = !visible;
+    editDisclosureBtn.hidden = !visible;
+    if (!visible) {
+      inlineEditor.classList.remove('is-open');
+      editDisclosureBtn.setAttribute('aria-expanded', 'false');
+    }
   }
 
   function clearAmountError(): void {
@@ -451,8 +457,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     stepInstruction.textContent = 'Enter a valid ZEC amount to generate a signing request QR.';
     qrPlate.hidden = true;
     requestQrSvg.innerHTML = '';
-    qrReadout.hidden = true;
-    qrControls.hidden = false;
+    qrReadout.hidden = false;
+    qrReadout.textContent = 'Waiting for a valid amount';
+    qrControls.hidden = true;
+    editDisclosureBtn.hidden = false;
     inlineEditor.classList.add('is-open');
     editDisclosureBtn.setAttribute('aria-expanded', 'true');
     amountInput.setAttribute('aria-invalid', 'true');
@@ -475,9 +483,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     qrPlate.hidden = true;
     requestQrSvg.innerHTML = '';
     qrReadout.hidden = true;
-    qrControls.hidden = true;
-    inlineEditor.classList.remove('is-open');
-    editDisclosureBtn.setAttribute('aria-expanded', 'false');
+    setRequestControlsVisible(false);
     scanResponseBtn.hidden = true;
     guardTitle.textContent = title;
     guardBody.textContent = body;
@@ -519,7 +525,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
           ? `Frame ${currentFrameSeq}/${total}`
           : `Repair #${currentFrameSeq - total} (${total})`;
 
-    qrReadout.innerHTML = `${escapeHtml(activeAmountDisplay)} ZEC<span class="mid">·</span>${poolText}<span class="mid">·</span>${frameLabel}`;
+    qrReadout.innerHTML =
+      `<span>${escapeHtml(activeAmountDisplay)} ZEC</span><span class="mid">·</span>` +
+      `<span>${poolText}</span>` +
+      `<span class="qr-frame"><span class="mid">·</span>${frameLabel}</span>`;
   }
 
   function selectScenario(scenario: DemoScenario): void {
@@ -573,7 +582,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     // so we never silently swap an already-displayed QR mid-scan.
     if (!wasmInitSettled && !checkWasmReady() && connectedAccount.rawProtobuf) {
       activeRequest = null;
-      qrControls.hidden = false;
+      setRequestControlsVisible(currentScenario !== 'verify-addr');
       scanResponseBtn.hidden = currentScenario === 'wrong-net' || currentScenario === 'verify-addr';
       qrReadout.textContent = 'Preparing request…';
       stepInstruction.textContent = 'Initializing offline signing engine…';
@@ -590,9 +599,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       activeRequest = null;
       activePqPubKey = undefined;
       activeEncoder = null;
-      qrControls.hidden = true;
-      inlineEditor.classList.remove('is-open');
-      editDisclosureBtn.setAttribute('aria-expanded', 'false');
+      setRequestControlsVisible(false);
       scanResponseBtn.hidden = true;
 
       let addr: string;
@@ -605,7 +612,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       renderQr(requestQrSvg, addr);
       qrReadout.innerHTML = `${escapeHtml(shortAddress(addr))}<span class="mid">·</span>Unified Address`;
       stepInstruction.innerHTML =
-        'On iPhone, open <strong>My address → Check address</strong> and scan this QR to verify ownership.';
+        'In Vizor Vault, open <strong>My address → Check address</strong>. Scan this QR to confirm the address belongs to your vault.';
       syncStepperState();
       return;
     }
@@ -624,14 +631,14 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     }
     activeAmountDisplay = formatZatoshisAsZec(amountZat);
     const escapedAmount = escapeHtml(activeAmountDisplay);
-    qrControls.hidden = false;
+    setRequestControlsVisible(true);
 
     if (currentScenario === 'wrong-net') {
       stepInstruction.innerHTML =
-        'On iPhone, tap <strong>Scan</strong> — Vizor Vault must refuse this opposite-network request.';
+        'On your phone, tap <strong>Scan</strong> in Vizor Vault and scan the QR. The app should reject this request because the network doesn’t match.';
       scanResponseBtn.hidden = true;
     } else {
-      stepInstruction.innerHTML = `On iPhone, tap <strong>Scan</strong>, review <strong>${escapedAmount} ZEC</strong>, and approve — then scan the signed response below.`;
+      stepInstruction.innerHTML = `On your phone, tap <strong>Scan</strong> in Vizor Vault and scan the request QR. Review <strong>${escapedAmount} ZEC</strong> and slide to sign.`;
       scanResponseBtn.hidden = false;
     }
 
