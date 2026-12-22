@@ -1,10 +1,11 @@
 import base64
+import hashlib
 import os
 from pathlib import Path
 import plistlib
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import android
 import ios
@@ -67,25 +68,87 @@ class PipelineTest(unittest.TestCase):
                 android.inspect_aab(None, None, None, None, None, None)
             run.assert_not_called()
 
-    def test_signed_ipa_inspection_uses_external_expectations(self):
-        bundle = self.root / "Payload/Runner.app"
-        bundle.mkdir(parents=True)
-        info = bundle / "Info.plist"
-        info.write_bytes(plistlib.dumps(dict(CFBundleShortVersionString="0.1.0", CFBundleVersion="2")))
-        expected = {key: "fixture" for key in ("application-identifier", "signing-authority",
-                    "app-framework-identifier", "flutter-framework-identifier")}
-        expected.update({"signing-certificate-sha256": "a"*64, "app-entitlements": {"test": True},
-                         "profile-entitlements": {"test": True}})
-        with patch.dict(os.environ, APPLE_TEAM_ID="TEST"), patch.object(ios.subprocess, "run") as run:
-            ios.inspect("test.ipa", self.root, expected)
+
+class VaultSigningTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, APPLE_TEAM_ID="TEAM", RELEASE_VERSION="0.1.0", RELEASE_NUMBER="2")
+        env.start()
+        self.addCleanup(env.stop)
+        self.app_id = "PREFIX." + ios.BUNDLE
+        self.app = {"application-identifier": self.app_id, "get-task-allow": False,
+                    "com.apple.developer.team-identifier": "TEAM"}
+        self.profile = {
+            "Name": "Vault App Store",
+            "TeamIdentifier": ["TEAM"],
+            "ApplicationIdentifierPrefix": ["PREFIX"],
+            "DeveloperCertificates": [b"approved"],
+            "Entitlements": {**self.app, "keychain-access-groups": ["PREFIX.*"],
+                             "beta-reports-active": True},
+        }
+        self.authority = "Apple Distribution: 예시 (TEAM)"
+
+    def inputs(self, **changes):
+        with patch.object(ios.subprocess, "run") as run:
+            run.side_effect = [Mock(stdout=plistlib.dumps({**self.profile, **changes})),
+                               Mock(stdout=f"subject=\n    CN={self.authority}\n".encode())]
+            result = ios.signing_inputs("Vault App Store", b"installed")
+            self.assertEqual(run.call_args_list[0].kwargs["input"], b"installed")
+            self.assertEqual(run.call_args_list[1].kwargs["input"], b"approved")
+            return result
+
+    def test_development_certificate_is_rejected(self):
+        self.authority = "Apple Development: Example (TEAM)"
+        with self.assertRaisesRegex(ValueError, "Apple Distribution"):
+            self.inputs()
+
+    def test_refuse_wrong_or_ambiguous_profile(self):
+        for changes in (dict(Name="Other"), dict(TeamIdentifier=["OTHER"]),
+                        dict(ApplicationIdentifierPrefix=["OTHER"]), dict(DeveloperCertificates=[]),
+                        dict(DeveloperCertificates=[b"one", b"two"]), dict(ProvisionedDevices=["test"]),
+                        dict(ProvisionsAllDevices=True),
+                        dict(Entitlements={**self.app, "get-task-allow": True})):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.inputs(**changes)
+
+    def test_vault_policy_limits_profile_wildcards(self):
+        for extra in ({}, {"beta-reports-active": True}, {"keychain-access-groups": [self.app_id]}):
+            actual = {**self.app, **extra}
+            self.assertEqual(ios.app_policy(self.app_id, actual), actual)
+        for extra in ({"keychain-access-groups": ["PREFIX.other"]}, {"get-task-allow": True},
+                      {"get-task-allow": 0}, {"aps-environment": "production"},
+                      {"application-identifier": "PREFIX.other"}, {"beta-reports-active": False}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                ios.app_policy(self.app_id, {**self.app, **extra})
+
+    def test_signed_ipa_inspection_uses_installed_profile(self):
+        expected = self.inputs()
+        with tempfile.TemporaryDirectory() as directory, patch.object(ios.subprocess, "run") as run:
+            root = Path(directory)
+            bundle = root / "Payload/Runner.app"
+            bundle.mkdir(parents=True)
+            info = bundle / "Info.plist"
+            info.write_bytes(plistlib.dumps(dict(CFBundleShortVersionString="0.1.0", CFBundleVersion="2")))
+            embedded = bundle / "embedded.mobileprovision"
+            embedded.write_bytes(b"installed")
+            run.return_value.stdout = plistlib.dumps(self.app)
+            ios.inspect("test.ipa", root, expected, b"installed")
             args = run.call_args.args[0]
-            self.assertIn("signed", args)
-            self.assertIn("app-store", args)
-            self.assertIn("a"*64, args)
-            self.assertIn(bundle, args)
+            for value in ("signed", "app-store", self.authority, self.app_id, "io.flutter.flutter.app",
+                          "io.flutter.flutter", hashlib.sha256(b"approved").hexdigest(), bundle):
+                self.assertIn(value, args)
+            for key, data in (("app", self.app), ("profile", self.profile["Entitlements"])):
+                self.assertEqual(plistlib.loads((root / (key + "-entitlements.plist")).read_bytes()), data)
+            embedded.rename(root / "other")
+            embedded.symlink_to(root / "other")
+            with self.assertRaisesRegex(ValueError, "Exported profile"):
+                ios.inspect("test.ipa", root, expected, b"installed")
+            embedded.unlink()
+            embedded.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Exported profile"):
+                ios.inspect("test.ipa", root, expected, b"installed")
             info.write_bytes(plistlib.dumps(dict(CFBundleShortVersionString="0.1.0", CFBundleVersion="3")))
             with self.assertRaisesRegex(ValueError, "version"):
-                ios.inspect("test.ipa", self.root, expected)
+                ios.inspect("test.ipa", root, expected, b"installed")
 
 
 if __name__ == "__main__":
