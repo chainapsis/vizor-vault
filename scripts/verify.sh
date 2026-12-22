@@ -125,6 +125,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-verify-ios-intake-budgets python3 scripts/test-verify-ios-intake-budgets.py
   run_check host.test-verify-android-byte-boundaries python3 scripts/test-verify-android-byte-boundaries.py -v
   run_check host.test-verify-ios-byte-boundaries python3 scripts/test-verify-ios-byte-boundaries.py
+  run_check host.test-mobile-release python3 -B scripts/mobile/test_release.py -v
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS
   run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never

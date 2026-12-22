@@ -418,8 +418,13 @@ def assess_signing(profile, returncode, output, expected_certificate_sha256=None
     }
 
 
-def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, aapt2, apksigner):
+def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, aapt2, apksigner, expected_version=None):
     badging = run([aapt2, "dump", "badging", apk])
+    if expected_version is not None:
+        version = (match_one(r"^package: .* versionName='([^']+)'", badging, "version name"),
+                   match_one(r"^package: .* versionCode='([0-9]+)'", badging, "version code"))
+        if version != expected_version:
+            raise ValueError("Packaged Android version does not match the requested release")
     permissions_dump = run([aapt2, "dump", "permissions", apk])
     manifest_tree = run([aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"])
     resources = run([aapt2, "dump", "resources", apk])
@@ -568,7 +573,11 @@ def main():
     parser.add_argument("--apk", help="APK to inspect; defaults to the selected profile output")
     parser.add_argument("--expected-certificate-sha256")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="JSON report path")
+    parser.add_argument("--expected-version-name")
+    parser.add_argument("--expected-version-code")
     args = parser.parse_args()
+    if (args.expected_version_name is None) != (args.expected_version_code is None):
+        parser.error("Specify both the version name and code")
     if args.profile == "release" and args.expected_certificate_sha256 is None:
         parser.error("--expected-certificate-sha256 is required for release inspection")
     default_apk = DEFAULT_INSPECTION_APK if args.profile == "inspection" else DEFAULT_RELEASE_APK
@@ -588,6 +597,7 @@ def main():
                 build_tools,
                 aapt2,
                 apksigner,
+                (args.expected_version_name, args.expected_version_code) if args.expected_version_name else None,
             ),
         )
 
