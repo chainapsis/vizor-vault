@@ -189,7 +189,6 @@ void main() {
 
   for (final (flow, purpose, copy) in [
     ('account', 'authorize', "To show the account QR for Vault."),
-    ('phrase', 'authorize', 'To show the secret passphrase for Vault.'),
     ('removal', 'delete', 'This removes Vault from this phone.'),
   ]) {
     testWidgets('hidden $flow credential detail never names the base vault', (
@@ -1303,7 +1302,6 @@ void main() {
       ('change', 'current'),
       ('change', 'set'),
       ('signing', 'authorize'),
-      ('phrase', 'authorize'),
       ('account', 'authorize'),
       ('removal', 'delete'),
       ('biometricRemoval', 'authorize'),

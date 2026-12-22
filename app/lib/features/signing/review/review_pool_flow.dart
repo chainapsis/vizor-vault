@@ -29,6 +29,26 @@ String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
       }
     : reviewPoolName(pool);
 
+CoinFunding? reviewTransparentOutputFunding(Iterable<SpendOutput> outputs) {
+  var quantumSafe = false;
+  var transparent = false;
+  for (final output in outputs) {
+    if (output.pool != SpendPool.transparent) continue;
+    if (output.receiverKind == SpendReceiverKind.quantumSafe ||
+        output.addressKind == SpendAddressKind.quantumSafe) {
+      quantumSafe = true;
+    } else {
+      transparent = true;
+    }
+  }
+  return switch ((quantumSafe, transparent)) {
+    (true, true) => CoinFunding.mixed,
+    (true, false) => CoinFunding.quantumSafe,
+    (false, true) => CoinFunding.transparent,
+    (false, false) => null,
+  };
+}
+
 /// The two sides use the same native per-member pool values on both pages.
 /// Repeated pools retain each member's value; this widget computes no totals.
 class ReviewPoolFlow extends StatefulWidget {
@@ -83,7 +103,10 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
               widget.round?.members[index].coinFunding ??
                   widget.memberCoinFunding,
             )
-          : reviewPoolName(pool);
+          : reviewSourceName(
+              pool,
+              reviewTransparentOutputFunding(reviews[index].outputs),
+            );
       return reviews.length > 1
           ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · $name'
           : name;
@@ -191,6 +214,9 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
 
     final funding =
         widget.round?.presentation.coinFunding ?? widget.memberCoinFunding;
+    final outputFunding = reviewTransparentOutputFunding(
+      reviews.expand((review) => review.outputs),
+    );
     return Wrap(
       spacing: 4,
       runSpacing: 8,
@@ -203,7 +229,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           size: 20,
           semanticLabel: ScreenCopy.to,
         ),
-        side(to, ScreenCopy.to),
+        side(to, ScreenCopy.to, funding: outputFunding),
       ],
     );
   }

@@ -92,7 +92,6 @@ pub(super) fn reauthorize_kind(kind: u32) -> bool {
         kind,
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
@@ -101,8 +100,7 @@ pub(super) fn verification_intent_nonempty(intent: &[u8]) -> bool {
     intent.len() == 32 && intent.iter().any(|byte| *byte != 0)
 }
 
-/// The factor rule belongs to the protected intent, not to a caller-chosen
-/// kind. A phrase intent can never be reduced to the signing policy. The
+/// The factor rule belongs to the protected intent, not to a caller-chosen kind.
 /// 32-byte verification intents have no tag, so their kind selects the same
 /// account/signing policy rule.
 pub(super) fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
@@ -116,9 +114,6 @@ pub(super) fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> 
             if (intent.len() == 33 && intent[0] == 6) || verification_intent_nonempty(intent) =>
         {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
-        }
-        VAULT_CREDENTIAL_KIND_PHRASE_VIEW if intent.len() == 33 && intent[0] == 4 => {
-            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE)
         }
         VAULT_CREDENTIAL_KIND_NETWORK_SWITCH if verification_intent_nonempty(intent) => {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
@@ -140,7 +135,7 @@ pub(super) fn simple_biometric_purpose(kind: u32) -> u32 {
 /// The one biometric decision table, matching SECURITY.md.
 ///
 /// - Signing and account reveal follow the per-vault signing policy.
-/// - Phrase viewing, deletion and unlock require the enrolled factor whenever
+/// - Deletion and unlock require the enrolled factor whenever
 ///   one is enrolled, regardless of the signing policy.
 /// - Setup has no second factor here; its optional enrollment is a setup step.
 pub(in crate::viewing_api) fn requires_biometric(purpose: u32, policy: PolicyState) -> bool {
@@ -151,9 +146,9 @@ pub(in crate::viewing_api) fn requires_biometric(purpose: u32, policy: PolicySta
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT => {
             policy.signing_policy == VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
         }
-        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE
-        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
-        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE => true,
+        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE => {
+            true
+        }
         _ => false,
     }
 }
@@ -178,7 +173,6 @@ pub(super) fn initial_prompt_purpose(kind: u32, purpose: u32) -> Option<u32> {
         (
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
         ) => Some(VAULT_CREDENTIAL_PURPOSE_AUTHORIZE),
@@ -213,7 +207,6 @@ pub(super) fn valid_kind(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_SETUP
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
             | VAULT_CREDENTIAL_KIND_CHANGE
     )
@@ -226,7 +219,6 @@ pub(super) fn kind_needs_policy(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_DELETE
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
             | VAULT_CREDENTIAL_KIND_CHANGE
     )
@@ -243,9 +235,7 @@ pub(super) fn wallet_kind_field(flow: &CredentialFlow) -> Vec<u8> {
             vec![crate::wallet_api::ENTRY_OLD_PASSCODE]
         }
         VAULT_CREDENTIAL_KIND_CHANGE => vec![crate::wallet_api::ENTRY_NEW_PASSCODE],
-        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
-        | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-        | VAULT_CREDENTIAL_KIND_PHRASE_VIEW => vec![7],
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => vec![7],
         _ => Vec::new(),
     }
 }
@@ -576,6 +566,12 @@ pub(crate) struct CredentialOperations {
 }
 
 impl CredentialOperations {
+    pub(crate) fn biometric_prompt_pending(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.phase == Phase::Biometric)
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(CredentialFlow::active)
     }

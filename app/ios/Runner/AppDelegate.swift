@@ -22,7 +22,7 @@ import UIKit
     // that explicitly turned the Vault password keyboard off, before Flutter
     // reads the preference. Fresh installations default it on.
     if ProcessInfo.processInfo.arguments.contains("--vault-system-password-keyboard-e2e") {
-      precondition((try? IOSVaultPresentationStore.forApp().passwordKeyboard(writing: false)) == false,
+      precondition((try? IOSVaultPresentationStore.forApp().vaultKeyboard(writing: false)) == false,
         "The system-keyboard UI test preference must be stored")
     }
     #endif

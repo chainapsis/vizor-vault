@@ -1238,7 +1238,7 @@ fn begin_inner(
     if owner.settings.presentation_write.active()
         || owner.flows.operation.active()
         || owner.settings.biometric_settings.active()
-        || owner.flows.extra_word.active()
+        || owner.flows.passphrase_account.active()
         || owner.flows.addition.active()
         || owner.flows.protected.slot_busy()
     {

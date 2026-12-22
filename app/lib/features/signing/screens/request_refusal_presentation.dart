@@ -69,13 +69,16 @@ RequestRefusalPresentation? requestRefusalPresentation(
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
     ResultTone.danger,
-    detail: message?.network != null && walletNetwork != null
-        ? ScreenCopy.wrongNetworkRefusal(
-            requestNetwork: message!.network!.name,
-            walletName: walletName ?? 'This vault',
-            walletNetwork: walletNetwork,
-          )
-        : null,
+    detail: switch (message?.network) {
+      null || ControllerNetworkLabel.unknown => ScreenCopy.wrongNetworkCause,
+      final network when walletNetwork != null =>
+        ScreenCopy.wrongNetworkRefusal(
+          requestNetwork: network.name,
+          walletName: walletName ?? 'This vault',
+          walletNetwork: walletNetwork,
+        ),
+      _ => ScreenCopy.wrongNetworkCause,
+    },
     action: RefusalAction.scanAgain,
     homeActions: true,
   ),
@@ -103,11 +106,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.unsupportedRequestRefusal,
     ResultTone.danger,
     detail: ScreenCopy.prepareNewRequest,
-  ),
-  ControllerMessageCode.retiredRequest => _refusal(
-    ScreenCopy.retiredRequestRefusal,
-    ResultTone.danger,
-    detail: ScreenCopy.retiredRequestRefusalDetail,
   ),
   ControllerMessageCode.roundContinuationUnavailable => _refusal(
     ScreenCopy.roundContinuationRefusal,

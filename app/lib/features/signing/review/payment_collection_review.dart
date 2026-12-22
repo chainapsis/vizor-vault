@@ -1,4 +1,5 @@
 import 'review_exposure.dart';
+import 'review_pool_flow.dart';
 import '../../../core/design/widgets/review_currency.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -122,7 +123,10 @@ class PaymentCollectionReview extends StatelessWidget {
           : PoolBadge(
               shielded: !transparent,
               label: pools.length == 1
-                  ? _poolName(pools.single)
+                  ? reviewSourceName(
+                      pools.single,
+                      reviewTransparentOutputFunding(destinations),
+                    )
                   : transparent
                   ? ScreenCopy.mixed
                   : 'Shielded',
@@ -179,7 +183,7 @@ class PaymentCollectionReview extends StatelessWidget {
             )
           : PoolBadge(
               shielded: output.pool != SpendPool.transparent,
-              label: _poolName(output.pool),
+              label: reviewPoolName(output.pool),
             ),
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
@@ -388,10 +392,3 @@ class _PaymentCollectionItem extends StatelessWidget {
     ],
   );
 }
-
-String _poolName(SpendPool pool) => switch (pool) {
-  SpendPool.transparent => ScreenCopy.transparent,
-  SpendPool.sapling => 'Sapling',
-  SpendPool.orchard => ScreenCopy.orchard,
-  SpendPool.ironwood => ScreenCopy.ironwood,
-};

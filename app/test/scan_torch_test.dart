@@ -626,7 +626,7 @@ void main() {
       final status = tester.getRect(
         find.byKey(const ValueKey('scan-status-scroll')),
       );
-      for (final text in ['Request 2 of 3', '4 of 9 parts']) {
+      for (final text in ['Request 2 of 3', ScreenCopy.receivingRequest(44)]) {
         final rect = tester.getRect(find.text(text));
         expect(rect.top, greaterThanOrEqualTo(status.top), reason: text);
         expect(rect.bottom, lessThanOrEqualTo(status.bottom), reason: text);

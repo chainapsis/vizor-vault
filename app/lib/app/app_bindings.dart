@@ -14,7 +14,6 @@ extension _ControllerBindings on AppController {
         addressCleanupFault: addresses.hasCleanupFault,
         unifiedCleanupFault: unified.hasCleanupFault,
         retirementDiagnostic: _retirement.diagnostic,
-        phraseFailure: _phraseAttemptFailure,
       );
 
   WalletDisplayInputs _displayInputs() => WalletDisplayInputs(
@@ -48,7 +47,7 @@ extension _ControllerBindings on AppController {
     final bootstrap = appearanceService == null
         ? PublicBootstrap(AppAppearanceController.requestTimeout)
         : null;
-    unawaited(passwordKeyboard.load(bootstrap: bootstrap));
+    unawaited(vaultKeyboard.load(bootstrap: bootstrap));
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load(bootstrap: bootstrap));
@@ -65,11 +64,10 @@ extension _ControllerBindings on AppController {
 
   void _disposeOwners() {
     _disposed = true;
-    passwordKeyboard.dispose();
+    vaultKeyboard.dispose();
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryReads.dispose();
-    _phraseView.read?.presented();
     _accountRead?.presented();
     for (final presentation in _operationPresentations.values) {
       presentation.complete();
@@ -79,17 +77,15 @@ extension _ControllerBindings on AppController {
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();
     _contextChange.dispose();
-    extraWords.removeListener(_extraWordChanged);
-    extraWords.dispose();
+    passphraseAccounts.removeListener(_passphraseAccountChanged);
+    passphraseAccounts.dispose();
     unawaited(_sessionSubscription?.cancel());
     sessionProjection.dispose();
     ++_navigationEpoch;
     sessionProjection.invalidateObservation();
     displayOwner.invalidate();
     _accountReveal.invalidate();
-    _phraseView.invalidate();
     _retirement.dispose();
-    _phraseView.dispose();
     _accountReveal.dispose();
     _resume?.complete();
     _resume = null;

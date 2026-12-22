@@ -15,6 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecoveryHostCommandTests(unittest.TestCase):
+    def test_keyless_address_checks_cannot_report_credentials_or_protected_reads(self):
+        verify = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_basic_authentication_events"]
+        raw = ("INSTRUMENTATION_RESULT: flutterBasicAuthenticationEvents=[]\n"
+               "INSTRUMENTATION_RESULT: flutterBasicProtectedReads=0\n")
+        self.assertEqual(verify(raw), [])
+        for altered in (raw.replace("[]", "[{}]"), raw.replace("=0", "=1"), raw + raw, ""):
+            with self.assertRaises(RuntimeError):
+                verify(altered)
+
     def test_every_host_subcommand_is_implemented(self):
         # Usage text can itself be stale; only the dispatch arms establish
         # which commands the executable accepts.
@@ -54,10 +63,10 @@ class AccountQrCaptureTests(unittest.TestCase):
             for index, png in enumerate(self.captures, 1)
         )
         (self.output / "frames.json").write_text(json.dumps({
-            "frames": ["UR:VV-ACCOUNT/1-2/AAAA", "UR:VV-ACCOUNT/2-2/BBBB"],
+            "frames": [[8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 0, 58, 2, 0, 0], [8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 4, 58, 2, 0, 0]],
         }))
-        (self.output / "account-export.cbor").write_bytes(
-            (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes())
+        (self.output / "account-export.pb").write_bytes(
+            (ROOT / "fixtures/native-vault/account-export.pb").read_bytes())
 
     def test_writes_both_native_primary_account_captures(self):
         self.verifier["write_account_qr_captures"](self.raw, self.output)
@@ -71,16 +80,16 @@ class AccountQrCaptureTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, "Missing or unexpected"):
                 self.verifier["write_account_qr_captures"](raw, self.output)
 
-    def test_rejects_single_part_wrong_case_and_wrong_order_manifests(self):
+    def test_rejects_single_part_legacy_and_wrong_order_manifests(self):
         for frames in [["UR:VV-ACCOUNT/AAAA"], ["ur:vv-account/1-2/aaaa", "ur:vv-account/2-2/bbbb"],
-                       ["UR:VV-ACCOUNT/2-2/BBBB", "UR:VV-ACCOUNT/1-2/AAAA"], []]:
+                       [[8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 4, 58, 2, 0, 0], [8, 1, 16, 1, 24, 128, 4, 37, 0, 0, 0, 0, 40, 8, 48, 0, 58, 2, 0, 0]], []]:
             (self.output / "frames.json").write_text(json.dumps({"frames": frames}))
             with self.subTest(frames=frames), self.assertRaises(RuntimeError):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)
 
-    def test_rejects_unbounded_account_cbor(self):
+    def test_rejects_unbounded_account_protobuf(self):
         for size in [0, 2049]:
-            (self.output / "account-export.cbor").write_bytes(bytes(size))
+            (self.output / "account-export.pb").write_bytes(bytes(size))
             with self.subTest(size=size), self.assertRaisesRegex(RuntimeError, "source bounds"):
                 self.verifier["write_account_qr_captures"](self.raw, self.output)
 

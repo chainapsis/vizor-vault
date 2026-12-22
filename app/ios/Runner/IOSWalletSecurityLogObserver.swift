@@ -54,23 +54,6 @@ final class IOSWalletSecurityLogObserver {
     relay { signalNative(source, session, localDay, facts) }
   }
 
-  func beginPhraseView() -> UInt64 {
-    guard let bridge else { return 0 }
-    return event(VAULT_SECURITY_EVENT_BEGIN, facts: bridge.securityLogFacts(),
-                 arg: UInt64(VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED), localDay: 0).ticket
-  }
-
-  func endPhraseView(_ ticket: UInt64) {
-    guard ticket != 0, let bridge else { return }
-    _ = event(VAULT_SECURITY_EVENT_END, facts: bridge.securityLogFacts(), arg: ticket,
-              localDay: log.currentDay())
-  }
-
-  func cancelPhraseView(_ ticket: UInt64) {
-    guard ticket != 0 else { return }
-    _ = event(VAULT_SECURITY_EVENT_CANCEL, facts: 0, arg: ticket, localDay: 0)
-  }
-
   /// The admitted native setup invokes this once after durable completion.
   func recordCompletedSetup(mode: IOSRecoveryMode) {
     guard let bridge else { return }

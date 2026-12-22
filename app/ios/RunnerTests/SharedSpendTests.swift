@@ -30,70 +30,70 @@ enum NativePaymentFixtures {
   }
 
   private static let expected: [Fact] = [
-    Fact(path: "mixed.json", network: "testnet", geometry: [353, 1],
+    Fact(path: "mixed.json", network: "testnet", geometry: [349, 1],
          amounts: [15000, 250000, 265000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: ["ironwood:refund:required:120000", "ironwood:one_time:required:100000", "ironwood:standard:required:110000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:65000:43", "ironwood:external_payment:unified:250000:43"],
          receiverKinds: ["orchard", "orchard"]),
-    Fact(path: "owned-external.json", network: "mainnet", geometry: [284, 1],
+    Fact(path: "owned-external.json", network: "mainnet", geometry: [281, 1],
          amounts: [20000, 10000, 20000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: ["orchard:standard:required:0", "orchard:standard:required:100000", "ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
          transparentScopes: [],
          outputs: ["orchard:owned_internal:unified:70000:43", "ironwood:owned_external_payment:unified:10000:43"],
          receiverKinds: ["orchard", "orchard"]),
-    Fact(path: "owned-transparent.json", network: "mainnet", geometry: [215, 1],
+    Fact(path: "owned-transparent.json", network: "mainnet", geometry: [212, 1],
          amounts: [10000, 75000, 85000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: [],
          transparentScopes: ["ephemeral"],
          outputs: ["transparent:external_payment:tex:75000:25"],
          receiverKinds: ["transparent"]),
-    Fact(path: "payments/external-ironwood.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "payments/external-ironwood.json", network: "testnet", geometry: [419, 1],
          amounts: [20000, 1980000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:external_payment:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
          receiverKinds: ["orchard", "orchard", "sapling", "sapling"]),
-    Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [419, 1],
          amounts: [15000, 1985000, 15000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:owned_external_payment:transparent:1985000:25"],
          receiverKinds: ["sapling", "sapling", "transparent"]),
-    Fact(path: "payments/transparent.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "payments/transparent.json", network: "testnet", geometry: [419, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:25"],
          receiverKinds: ["sapling", "sapling", "transparent"]),
-    Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [419, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:23"],
          receiverKinds: ["sapling", "sapling", "transparent"]),
-    Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [215, 1],
+    Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [212, 1],
          amounts: [15000, 100000, 115000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
          transparentScopes: ["external"],
          outputs: ["ironwood:owned_internal:unified:135000:43", "transparent:external_payment:transparent:100000:25"],
          receiverKinds: ["orchard", "transparent"]),
-    Fact(path: "sapling-consolidation.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "sapling-consolidation.json", network: "testnet", geometry: [419, 1],
          amounts: [10000, 1990000, 10000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:1990000:43", "sapling:owned_internal:sapling:0:43"],
          receiverKinds: ["sapling", "sapling"]),
-    Fact(path: "sapling-self.json", network: "testnet", geometry: [422, 1],
+    Fact(path: "sapling-self.json", network: "testnet", geometry: [419, 1],
          amounts: [20000, 0, 20000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
@@ -171,7 +171,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "9c880d41d429b4f9f814dcef4cc0a0766fbc8a7592751d951b2c3ced92a5441c"
+          hash(data) == "c527b4237116ab9f6e9ca64a8eee6b0be41458696312e92b9b307eed545623f3"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -698,7 +698,7 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundFrameEnvelope(
     frameCount: Int = 1, maxSide: Int = 21,
-    canonicalBytes: Int = 1, coarserFrameCounts: [Int] = [], repairFrameCount: Int = 0,
+    canonicalBytes: Int = 1,
     operationId: String = String(repeating: "ab", count: 32)
   ) -> [String: Any] {
     let digest = String(repeating: "ab", count: 32)
@@ -708,7 +708,8 @@ final class SharedSpendTests: XCTestCase {
       "aggregateReviewHash": String(repeating: "07", count: 32),
       "itemCount": 1, "canonicalBytes": canonicalBytes,
       "frameCount": frameCount, "maxSide": maxSide,
-      "coarserFrameCounts": coarserFrameCounts, "repairFrameCount": repairFrameCount,
+      "coarserFrameCounts": frameCount <= 64 ? [2 * frameCount] : [],
+      "repairFrameCount": frameCount == 1 ? 0 : frameCount,
     ]
   }
 
@@ -924,9 +925,9 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks() throws {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "sapling-self-only-native-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 9518)
+    XCTAssertEqual(data.count, 9522)
     XCTAssertEqual(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                   "12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca")
+                   "f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab")
     let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let hex = try XCTUnwrap(source["review_binding"] as? String)
     let binding = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
@@ -944,10 +945,10 @@ final class SharedSpendTests: XCTestCase {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "one-time-mixed-round-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
     // Exact entry in the coordinated public native presentation publication.
-    XCTAssertEqual(data.count, 6324)
+    XCTAssertEqual(data.count, 6328)
     XCTAssertEqual(
       SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-      "26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542"
+      "5f6f1fa128fa942cd4862a815f880188c3bcc07f315052332b192b3574076656"
     )
     let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let hex = try XCTUnwrap(source["review_binding"] as? String)

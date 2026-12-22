@@ -34,8 +34,8 @@ import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
-import '../features/wallet/screens/extra_word_screen.dart';
-import '../features/wallet/state/extra_word_route_controller.dart';
+import '../features/wallet/screens/passphrase_account_screen.dart';
+import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import '../features/address_check/state/address_controller.dart'
     show AddressPhase;
@@ -56,7 +56,6 @@ import '../core/design/motion/scan_card_transition.dart';
 import '../features/signing/screens/shared_request_screen.dart';
 import '../features/scanning/widgets/shared_scan_layout.dart';
 import '../features/scanning/screens/unified_scan_screen.dart';
-import '../features/recovery/screens/phrase_screen.dart';
 import '../features/recovery/screens/word_display_screen.dart';
 import '../features/recovery/screens/quiz_display_screen.dart';
 import '../core/native/word_display_contract.dart';
@@ -194,12 +193,11 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
-  // The public origin moves below phrase preparation without remounting it.
+  final _receiveKey = GlobalKey();
   // This key is still disposed by the wallet-owned route boundary.
   final _publicShellKey = GlobalKey();
   // Reparent only the public frame; display owners remain purpose scoped.
   final _setupWordSurfaceKey = GlobalKey();
-  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -281,7 +279,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _goBack() async {
-    if (_backRunning || (controller.setupFlow.active && !_setupBackAvailable)) {
+    if (_blocksTaskBack ||
+        _backRunning ||
+        (controller.setupFlow.active && !_setupBackAvailable)) {
       return;
     }
     _backRunning = true;
@@ -305,9 +305,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _performBack({bool resetSetup = false}) async {
-    if (controller.extraWords.presented) {
-      if (controller.extraWords.phase == ExtraWordPhase.checking) return;
-      await controller.extraWords.cancel();
+    if (controller.passphraseAccounts.presented) {
+      if (controller.passphraseAccounts.phase ==
+          PassphraseAccountPhase.checking) {
+        return;
+      }
+      await controller.passphraseAccounts.cancel();
       return;
     }
     if (controller.setupFlow.active) {
@@ -316,10 +319,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     }
     if (_closingScan || _closingResponse) return;
     if (controller.stage == AppStage.retirement && controller.retirementBusy) {
-      return;
-    }
-    if (controller.stage == AppStage.unifiedScan) {
-      await _closeUnifiedScan();
       return;
     }
     if (const {
@@ -334,10 +333,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return;
     }
     if (controller.stage == AppStage.requestReview) {
-      if (controller.requests.phase == RequestPhase.responded &&
-          controller.requests.response != null) {
-        return;
-      }
       await _requestRequestExit(_closeRequestReview);
       return;
     }
@@ -453,7 +448,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.addresses.phase == AddressPhase.verifying;
 
   Object get _pageIdentity {
-    if (controller.extraWords.presented) return 'extra-word';
+    if (controller.passphraseAccounts.presented) return 'passphrase-account';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
     if (controller.waitingForReceiveAddress || controller.returningToShell) {
       return AppStage.shell;
@@ -489,7 +484,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.waitingForReceiveAddress ||
       controller.returningToShell ||
       (controller.stage == AppStage.accountReveal &&
-          controller.showingReceiveAddress) ||
+          (controller.showingReceiveAddress ||
+              controller.accountDisplay == null)) ||
       const {
         AppStage.welcome,
         AppStage.checklist,
@@ -503,8 +499,20 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         AppStage.storageBlocked,
       }.contains(controller.stage);
 
-  bool get _allowsIosEdgeBack => controller.extraWords.presented
-      ? controller.extraWords.inputEnabled
+  // The shell dispatches system back itself and owns a custom iOS edge
+  // gesture. Both must respect the active task even when its PopScope vetoes
+  // the route pop. Pushed detail routes handle back on their own navigator.
+  bool get _blocksTaskBack => switch (controller.stage) {
+    AppStage.unifiedScan => true,
+    AppStage.addressCheck => _checkingAddress,
+    AppStage.requestReview =>
+      controller.requests.phase != RequestPhase.idle &&
+          controller.requests.phase != RequestPhase.blocked,
+    _ => false,
+  };
+
+  bool get _allowsIosEdgeBack => controller.passphraseAccounts.presented
+      ? controller.passphraseAccounts.inputEnabled
       : controller.setupFlow.publicFrame != null
       ? _setupBackAvailable
       : switch (controller.stage) {
@@ -519,19 +527,19 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           AppStage.walletFull ||
           AppStage.offlineUpdate ||
           AppStage.recoveryGuide ||
-          AppStage.phraseView ||
-          AppStage.accountReveal ||
+          AppStage.accountReveal => true,
           AppStage.addressCheck ||
-          AppStage.unifiedScan => true,
-          AppStage.requestReview =>
-            controller.requests.phase != RequestPhase.responded ||
-                controller.requests.response == null,
+          AppStage.unifiedScan ||
+          AppStage.requestReview => !_blocksTaskBack,
           _ => false,
         };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fromReceive =
+        controller.stage == AppStage.unifiedScan &&
+        controller.leavingReceiveAddressForScan;
     // Screens without an app bar would otherwise keep the light status icons
     // that Home and Welcome request for their dark ground.
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -542,6 +550,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               : SystemUiOverlayStyle.dark),
       child: ScanCardBackdrop(
         transitionKey: _scanCardKey,
+        // Only the concealed layout survives the hidden-frame acknowledgement.
+        // Fade the scanner over it, then use Home for the eventual scan exit.
+        entryBackdrop: fromReceive
+            ? ReceiveAddressScreen(key: _receiveKey, controller: controller)
+            : null,
+        // A fullscreen permission prompt may already have replaced My address.
+        // In that case the scanner is on screen and needs no second entrance.
+        animateEntry: !fromReceive || _receiveKey.currentContext != null,
         builder: (context) => HomeScreen(
           key: _homeKey,
           controller: controller,
@@ -552,7 +568,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _mainShell({bool phraseGround = false}) => VaultEntryTransition(
+  Widget _mainShell() => VaultEntryTransition(
     key: _publicShellKey,
     completionSerial: _entrySerial,
     child: MainShell(
@@ -561,12 +577,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       connectionState: widget.connectionState,
       revealSettings: !_settingsHasEntered,
       onSettingsEntered: () => _settingsHasEntered = true,
-      onSettingsBack: phraseGround
-          ? () => unawaited(controller.closePhraseView())
-          : null,
-      settingsBackIdentifier: phraseGround
-          ? VaultSemanticIds.phraseClose
-          : VaultSemanticIds.actionBack,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -574,42 +584,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       },
     ),
   );
-
-  Widget _phraseGround() {
-    if (!controller.phraseFromStorage &&
-        controller.section == AppSection.settings) {
-      return _mainShell(phraseGround: true);
-    }
-    // Keep the originating public pixels, with only the read's cancellation
-    // action available until its first authorized word payload is adopted.
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ExcludeSemantics(
-          child: ExcludeFocus(
-            child: IgnorePointer(
-              child: controller.phraseFromStorage
-                  ? StorageScreen(controller: controller)
-                  : _mainShell(),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 0,
-          right: 0,
-          child: SafeArea(
-            bottom: false,
-            minimum: const EdgeInsets.only(top: 2),
-            child: VaultCloseButton(
-              onPressed: () => unawaited(controller.closePhraseView()),
-              label: ScreenCopy.close,
-              identifier: VaultSemanticIds.phraseClose,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 
   String? get _scanConnectionStatus {
     if (!controller.hasConnectionWarning) return null;
@@ -644,11 +618,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
-              !controller.extraWords.presented &&
+              !controller.passphraseAccounts.presented &&
               ((controller.hasWalletAdditionRoute &&
                       controller.stage == AppStage.welcome &&
                       !controller.showingAdditionIntroduction) ||
-                  controller.stage == AppStage.phraseView ||
                   controller.setupFlow.active ||
                   (controller.stage == AppStage.shell &&
                       (_entrySerial != 0 || _showHomeIntroduction)) ||
@@ -665,9 +638,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
-            _ when controller.extraWords.presented => ExtraWordScreen(
-              controller: controller.extraWords,
-            ),
+            _ when controller.passphraseAccounts.presented =>
+              PassphraseAccountScreen(
+                controller: controller.passphraseAccounts,
+              ),
             _ when controller.recoveryClosing => _welcome(resetPending: true),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
@@ -704,16 +678,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               _mainShell(),
             AppStage.accountReveal =>
               controller.showingReceiveAddress
-                  ? ReceiveAddressScreen(controller: controller)
+                  ? ReceiveAddressScreen(
+                      key: _receiveKey,
+                      controller: controller,
+                    )
                   : AccountScreen(controller: controller),
-            AppStage.phraseView => PhraseScreen(
-              surfaceKey: _phraseWordSurfaceKey,
-              controller: controller,
-              accountName: controller.accountDisplayName,
-              preparing: _phraseGround(),
-              wordClient: widget.wordClient,
-              registerWordRetirement: _registerWordRetirement,
-            ),
             AppStage.recoveryGuide => RecoveryGuide(controller: controller),
             AppStage.retirement => RetirementScreen(
               controller: controller,

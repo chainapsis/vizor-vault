@@ -41,8 +41,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     fun createAddressScans() = AndroidVaultAddressScan(
         SystemVaultScheduler(), activity.lifecycleDriver, { host.isForeground },
-        { id -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled = true) },
-        { coverReviewDisplay() }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
+        { id -> addressPrivacyId = id; revokeScan("addressScan", id) },
+        { coverReviewDisplay(required = true) }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
         { id -> host.nativeScope?.takeIf { it.id == id }?.owner },
     )
 
@@ -109,8 +109,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         } },
         { value -> host.accountChannel?.invokeMethod("selectedScanStateChanged", value) },
         { value -> host.accountChannel?.invokeMethod("unifiedScanEvent", value) },
-        { id, userCancelled -> unifiedPrivacyId = id; revokeScan("unifiedScan", id, userCancelled) },
-        { coverReviewDisplay() },
+        { id -> unifiedPrivacyId = id; revokeScan("unifiedScan", id) },
+        { coverReviewDisplay(required = true) },
         { id, verified ->
             host.nativeScope?.takeIf { it.id == id }?.let { scope -> host.finishScope(scope, verified) { clearUnifiedPrivacy(id) } }
         },
@@ -673,11 +673,17 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         return true
     }
 
-    fun coverReviewDisplay(userCancelled: Boolean = false) {
-        if (!userCancelled || !host.isForeground || !host.screenIsInteractive() || host.appPrivacyCover.held) host.appPrivacyCover.protectForOsTransition()
+    fun coverReviewDisplay(required: Boolean) {
+        if (required || !host.isForeground || !host.screenIsInteractive() ||
+            host.appPrivacyCover.held || host.custodyFault) {
+            host.appPrivacyCover.protectForOsTransition()
+        }
     }
-    private fun revokeScan(kind: String, id: String, userCancelled: Boolean) {
-        coverReviewDisplay(userCancelled)
+
+    private fun revokeScan(kind: String, id: String) {
+        // RETIRE alone only revokes the local presentation. Protection has its
+        // own Rust COVER effect and the OS safety checks above.
+        coverReviewDisplay(required = false)
         host.accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to kind, "id" to id))
     }
 
@@ -696,8 +702,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             "Vizor Vault cannot read this request type. Update Vizor Vault, then scan a new request."
         VaultFailureCode.UNSUPPORTED_VERSION ->
             "Vizor Vault cannot read this request version. Update Vizor Vault, then scan a new request."
-        VaultFailureCode.RETIRED_REQUEST ->
-            "This request comes from an older Vizor Wallet. Update Vizor Wallet, then scan a new request."
         else -> fallback
     }
 }

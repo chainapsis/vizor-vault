@@ -36,20 +36,26 @@ part 'scan_viewfinder_decoration.dart';
 part 'scan_viewfinder_controls.dart';
 part 'scan_permission_card.dart';
 
-/// Supplies a live, noninteractive Home behind the scan card, never a snapshot
-/// or an outgoing copy of a private route/platform camera.
+/// Supplies a live, noninteractive backdrop. Entry may retain the concealed
+/// public layout of My address, never a snapshot of a private surface.
 class ScanCardBackdrop extends InheritedWidget {
   const ScanCardBackdrop({
     super.key,
     required this.builder,
     required super.child,
     this.transitionKey,
+    this.entryBackdrop,
+    this.animateEntry = true,
   });
   final WidgetBuilder builder;
+  final Widget? entryBackdrop;
+  final bool animateEntry;
   final GlobalKey<ScanCardTransitionState>? transitionKey;
   @override
   bool updateShouldNotify(ScanCardBackdrop oldWidget) =>
-      builder != oldWidget.builder;
+      builder != oldWidget.builder ||
+      entryBackdrop != oldWidget.entryBackdrop ||
+      animateEntry != oldWidget.animateEntry;
 }
 
 bool isScanPermissionNotice(ControllerMessageCode? code) => const {
@@ -150,6 +156,8 @@ class SharedScanPresentation extends StatelessWidget {
         body: ScanCardTransition(
           key: backdrop?.transitionKey,
           animate: backdrop?.transitionKey != null,
+          entryBackdrop: backdrop?.entryBackdrop,
+          animateEntry: backdrop?.animateEntry ?? true,
           backdrop: backdrop != null
               ? ExcludeSemantics(
                   child: ExcludeFocus(

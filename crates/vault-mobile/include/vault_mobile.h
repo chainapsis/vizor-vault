@@ -82,18 +82,18 @@ typedef struct VaultSetupSnapshot {
   uint32_t permitted_actions;
 } VaultSetupSnapshot;
 
-typedef struct VaultExtraWordSnapshot {
+typedef struct VaultPassphraseAccountSnapshot {
   uint64_t ticket;
-  uint32_t phase; /* VAULT_EXTRA_WORD_PHASE_* */
-  uint32_t action; /* VAULT_EXTRA_WORD_ACTION_* */
+  uint32_t phase; /* VAULT_PASSPHRASE_ACCOUNT_PHASE_* */
+  uint32_t action; /* VAULT_PASSPHRASE_ACCOUNT_ACTION_* */
   uint32_t revision;
-  uint32_t outcome; /* VAULT_EXTRA_WORD_OUTCOME_* */
-  uint32_t feedback; /* VAULT_EXTRA_WORD_FEEDBACK_* */
-  uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
+  uint32_t outcome; /* VAULT_PASSPHRASE_ACCOUNT_OUTCOME_* */
+  uint32_t feedback; /* VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_* */
+  uint32_t flags; /* VAULT_PASSPHRASE_ACCOUNT_FLAG_* */
   uint64_t close_ticket;
   uint64_t reserved;
   uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultExtraWordSnapshot;
+} VaultPassphraseAccountSnapshot;
 
 typedef struct VaultAdditionSnapshot {
   uint64_t ticket;
@@ -338,7 +338,6 @@ enum {
   VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
   VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
   VAULT_STATUS_MULTIPLE_EXTERNAL_RECIPIENTS = 34,
-  VAULT_STATUS_RETIRED_REQUEST = 35,
 };
 /* END generated VaultNativeStatus */
 
@@ -444,7 +443,7 @@ enum {
 #define VAULT_DIRTY_SETTINGS 16u
 #define VAULT_DIRTY_PRESENTATION 32u
 #define VAULT_DIRTY_SETUP 64u
-#define VAULT_DIRTY_EXTRA_WORD 128u
+#define VAULT_DIRTY_PASSPHRASE_ACCOUNT 128u
 #define VAULT_DIRTY_ADDITION 256u
 #define VAULT_DIRTY_CAMERA 512u
 #define VAULT_DIRTY_PERMISSION 1024u
@@ -455,7 +454,6 @@ enum {
 #define VAULT_CREDENTIAL_KIND_SETUP 3u
 #define VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL 4u
 #define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
-#define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
 #define VAULT_CREDENTIAL_KIND_NETWORK_SWITCH 7u
 #define VAULT_CREDENTIAL_KIND_CHANGE 8u
 #define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
@@ -506,7 +504,6 @@ enum {
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE 0u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING 1u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT 2u
-#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE 3u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK 4u
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE 5u
 #define VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL 1u
@@ -752,46 +749,46 @@ enum {
 #define VAULT_SETUP_FLAG_RETIRED 512u
 #define VAULT_SETUP_FLAG_ADDITION_RENEWED 1024u
 #define VAULT_SETUP_FLAG_ADDITION_LOCKED 2048u
-#define VAULT_EXTRA_WORD_PHASE_INPUT 1u
-#define VAULT_EXTRA_WORD_PHASE_PREPARING 2u
-#define VAULT_EXTRA_WORD_PHASE_COMMITTING 3u
-#define VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP 4u
-#define VAULT_EXTRA_WORD_PHASE_CANCELLING 5u
-#define VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT 6u
-#define VAULT_EXTRA_WORD_PHASE_OPENED 7u
-#define VAULT_EXTRA_WORD_PHASE_CANCELLED 8u
-#define VAULT_EXTRA_WORD_PHASE_CLOSED 9u
-#define VAULT_EXTRA_WORD_PHASE_FAILED 10u
-#define VAULT_EXTRA_WORD_ACTION_INPUT 1u
-#define VAULT_EXTRA_WORD_ACTION_PREPARE 2u
-#define VAULT_EXTRA_WORD_ACTION_COMMIT 4u
-#define VAULT_EXTRA_WORD_ACTION_CANCEL 8u
-#define VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT 16u
-#define VAULT_EXTRA_WORD_ACTION_RETIRE 32u
-#define VAULT_EXTRA_WORD_FEEDBACK_NONE 0u
-#define VAULT_EXTRA_WORD_FEEDBACK_MISMATCH 1u
-#define VAULT_EXTRA_WORD_FEEDBACK_INVALID 2u
-#define VAULT_EXTRA_WORD_FEEDBACK_LIMIT 3u
-#define VAULT_EXTRA_WORD_OUTCOME_NONE 0u
-#define VAULT_EXTRA_WORD_OUTCOME_OPENED 1u
-#define VAULT_EXTRA_WORD_OUTCOME_CANCELLED 2u
-#define VAULT_EXTRA_WORD_OUTCOME_CLOSED 3u
-#define VAULT_EXTRA_WORD_OUTCOME_ABSENT 4u
-#define VAULT_EXTRA_WORD_OUTCOME_BUSY 5u
-#define VAULT_EXTRA_WORD_OUTCOME_INACTIVE 6u
-#define VAULT_EXTRA_WORD_OUTCOME_EXPIRED 7u
-#define VAULT_EXTRA_WORD_OUTCOME_DENIED 8u
-#define VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE 9u
-#define VAULT_EXTRA_WORD_OUTCOME_STORAGE 10u
-#define VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN 11u
-#define VAULT_EXTRA_WORD_OUTCOME_STALE 12u
-#define VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST 13u
-#define VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY 1u
-#define VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE 2u
-#define VAULT_EXTRA_WORD_FLAG_RETRYING 4u
-#define VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT 8u
-#define VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN 16u
-#define VAULT_EXTRA_WORD_FLAG_RETIRED 32u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_INPUT 1u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_PREPARING 2u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_COMMITTING 3u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_RETRY_CLEANUP 4u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLING 5u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSING_CONTEXT 6u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_OPENED 7u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_CANCELLED 8u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_CLOSED 9u
+#define VAULT_PASSPHRASE_ACCOUNT_PHASE_FAILED 10u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_INPUT 1u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_PREPARE 2u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_COMMIT 4u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_CANCEL 8u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_CLOSE_CONTEXT 16u
+#define VAULT_PASSPHRASE_ACCOUNT_ACTION_RETIRE 32u
+#define VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE 0u
+#define VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_MISMATCH 1u
+#define VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID 2u
+#define VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_LIMIT 3u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE 0u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_OPENED 1u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CANCELLED 2u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLOSED 3u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT 4u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY 5u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE 6u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED 7u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_DENIED 8u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_UNAVAILABLE 9u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE 10u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_CLEANUP_UNCERTAIN 11u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STALE 12u
+#define VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INVALID_REQUEST 13u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_CAPABILITY_READY 1u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_CONTEXT_ACTIVE 2u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_RETRYING 4u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_CLOSING_AFTER_INPUT 8u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_CLEANUP_UNCERTAIN 16u
+#define VAULT_PASSPHRASE_ACCOUNT_FLAG_RETIRED 32u
 #define VAULT_ADDITION_PHASE_CAPACITY 1u
 #define VAULT_ADDITION_PHASE_TRANSFERRING 2u
 #define VAULT_ADDITION_PHASE_LOCKING 3u
@@ -932,7 +929,6 @@ enum {
 #define VAULT_SETUP_CAUSE_EXPOSURE 6u
 #define VAULT_SETUP_BORROW_KIND_WORDS 1u
 #define VAULT_SETUP_BORROW_KIND_QUIZ 2u
-#define VAULT_SETUP_BORROW_KIND_PHRASE 3u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -1181,7 +1177,7 @@ enum {
 #define VAULT_LIMIT_PASSWORD_MIN_BYTES 8u
 #define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
 #define VAULT_LIMIT_PASSPHRASE_BYTES 256u
-#define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_LIMIT_QR_FRAME_BYTES 1568u
 #define VAULT_WALLET_COMMAND_COMMIT 33u
 #define VAULT_WALLET_COMMAND_OBSERVE 34u
 #define VAULT_WALLET_COMMAND_ROOT_RECORD 35u
@@ -1210,7 +1206,7 @@ enum {
 #define VAULT_WALLET_ROOT_FACT_KEYCHAIN 1u
 #define VAULT_WALLET_ROOT_FACT_WRAPPED_KEY 2u
 /* END generated constants */
-uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
+uint32_t vault_qr_frame_kind(const uint8_t *fragment, size_t len);
 
 /* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
 typedef struct VaultNetworkAuthorizationResult {
@@ -1283,7 +1279,7 @@ uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
  * tickets unchanged, and a failed change republishes OFF and latches
  * unavailable. Auto-lock SET writes atomically and reads back before the
  * Auto-lock owner uses it; an unreadable preference is an immediate lock
- * (0 seconds). On a changed SET in an eligible open base or extra-word vault
+ * (0 seconds). On a changed SET in an eligible open base or passphrase-account vault
  * it also queues ActivityKind::Settings with local_day and sets
  * VAULT_SECURITY_FLAG_LOG_FLUSH in flags. Invalid local_day skips logging
  * without blocking or failing the setting write. */
@@ -1627,7 +1623,7 @@ uint32_t vault_custody_abort(VaultNativeToken token);
  * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 300-second deadline, native network epoch and viewing identity. Finish
- * returns canonical account CBOR (kind 1), or a fresh plain Orchard receive
+ * returns canonical account PROTOBUF (kind 1), or a fresh plain Orchard receive
  * address and the prepared PQ key-0 address, each with its matching local QR
  * matrix (kind 2). Kind 1 requires fresh account credential verification; kind
  * 2 uses viewing data only. This API accepts no seed,
@@ -1638,7 +1634,10 @@ VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
 /* Native QR renderer for the exact protocol-v1 account map; returns bounded
- * metadata and modules without publishing account CBOR through Dart. */
+ * presentation data without publishing account Protobuf through Dart.
+ * Account and receive displays start with a u32 BE JSON metadata length
+ * (1..1024), followed by metadata and byte-aligned MSB-first QR matrices
+ * in declared order. Unused low bits are zero. Total at most 96 KiB. */
 VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical
@@ -1656,29 +1655,6 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * Caller keeps the bytes stable for the call and clears them afterward.
  * Receive-address display instead uses viewing-only export kind 2. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
-
-/* Native-only phrase viewing, distinct from draft/signing capabilities.
- * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
- * Reserved/deriving work has an original 300-second action deadline. After a
- * successful one-use reveal, the exact owner is untimed until cancellation. */
-typedef struct VaultPhraseBeginResult {
-  uint32_t status;
-  VaultNativeToken handle;
-} VaultPhraseBeginResult;
-VaultPhraseBeginResult vault_phrase_reveal_begin(void);
-/* Caller-owned output avoids returning a secret struct by value. Success writes
- * exactly 24 big-endian u16 English word indices (each <2048). The 48-byte
- * output is exclusively writable during the call, with no concurrent access,
- * and must not overlap the borrowed 80-byte protected payload.
- * Valid output is zeroed before every failure. Null/wrong-size output is never
- * written. Wrong handle/input size preserves the owner; failure after claim
- * consumes it. No seed, full phrase string, or Flutter/JSON getter is exposed.
- * Erase caller output and protected bytes on every path. The platform must
- * suppress late action results, shield and erase displayed words on explicit
- * close or lifecycle/capture retirement, then confirm exact cancellation with
- * status 0, 2 or 5. Revealed ownership has no display timer. */
-uint32_t vault_custody_reveal_phrase(VaultNativeToken handle,
-    const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
 
 /* Process viewing identity installation. Prepare derives and stages viewing
  * data but never publishes it. Result 3 means the payload does not match the
@@ -1793,7 +1769,7 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * derives an answer from effect bits or a later phase read.
  *
  * Retry-delay rule for every snapshot below that carries retry_delay_ms
- * (credential, setup, extra-word, addition, settings, presentation write):
+ * (credential, setup, passphrase-account, addition, settings, presentation write):
  * 0 means run the action in the snapshot now. Above 0 means hold the action
  * for that many milliseconds, then send the lifecycle WAKE event and read the
  * snapshot again; never compare revisions or result wake_ms to decide a hold.
@@ -1874,10 +1850,10 @@ VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
 
-/* S8d frame policy owner. vault_camera_frame accepts one decoded QR text for
+/* S8d frame policy owner. vault_camera_frame accepts one decoded QR payload for
  * the exact live camera id and consumer epoch. The reply is authoritative for
- * this call: it applies the one bounded fragment (4096 bytes), UTF-8/ASCII and
- * uppercase-UR normalization, purpose-specific non-ASCII/oversize decisions,
+ * this call. The binary frame limit is VAULT_LIMIT_QR_FRAME_BYTES. Plain address
+ * text is classified separately (4096 bytes). Rust owns validation,
  * consecutive duplicate suppression, epoch-gated flow intake, fatal-frame
  * classification and a single-flight delivery claim. No live phase read
  * replaces the reply. Ignored/paused/busy/duplicate/skip decisions carry
@@ -2110,32 +2086,32 @@ typedef struct VaultAddressVerificationResult {
  * copies after use. No UFVK/diversifier index is returned. */
 VaultAddressVerificationResult vault_address_verify(uint64_t ticket);
 
-/* Extra-word input capability and hidden-context owner. A one-use 32-byte
+/* Passphrase-account input capability and hidden-context owner. A one-use 32-byte
  * capability is copied to out[32] only in INPUT on a live ticket; snapshots,
  * effects and replies carry numbers only. All bytes are borrowed for one call
  * and zeroized by native on return. */
-VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
-VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
+VaultPassphraseAccountSnapshot vault_passphrase_account_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_passphrase_account_begin(uint64_t ticket, uint64_t now_ms,
     uint32_t facts);
-uint32_t vault_extra_word_token(uint64_t ticket, uint8_t *out);
-VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
+uint32_t vault_passphrase_account_token(uint64_t ticket, uint8_t *out);
+VaultLifecycleResult vault_passphrase_account_submit(uint64_t ticket,
     const uint8_t *token, size_t token_len,
     const uint8_t *first, size_t first_len,
     const uint8_t *confirmation, size_t confirmation_len,
     uint64_t now_ms, uint32_t facts);
-VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_prepare(uint64_t ticket, uint32_t revision,
     const uint8_t *payload, size_t len, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_prepare_from_root(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_prepare_from_root(uint64_t ticket, uint32_t revision,
     const uint8_t *root, size_t len, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_commit(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_commit(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_fail(uint64_t ticket, uint32_t revision,
     uint32_t outcome, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_cancel(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_cancel(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_passphrase_account_close(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_passphrase_account_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_passphrase_account_effects_done(uint64_t ticket, uint32_t revision,
     uint32_t facts, uint64_t now_ms);
 VaultAdditionSnapshot vault_addition_snapshot(uint64_t ticket);
 VaultLifecycleResult vault_addition_begin(uint64_t ticket, uint32_t painted,
@@ -2160,7 +2136,7 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
  * worker was started; cancel reports the terminal outcome once no release is
  * pending. Slot begin refuses while an ended credential/settings/rename release
  * or the setup addition decision runs; credential, settings, rename, setup,
- * extra-word and addition refuse while the slot is busy, except the credential
+ * passphrase-account and addition refuse while the slot is busy, except the credential
  * belonging to the active slot ticket. */
 VaultLifecycleResult vault_protected_begin(uint64_t ticket, uint32_t intent,
     uint64_t now_ms, uint32_t facts);
@@ -2203,7 +2179,7 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * native work at the total limit ends CLEANUP_UNCERTAIN with Lock and a free
  * slot. A held action is not acknowledged before it runs. CANCEL reports
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
- * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
+ * is capped at 1,536 bytes; receive-address and Quantum-Safe displays are
  * capped at 96 KiB. */
 VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
     uint32_t intent, uint64_t now_ms, uint32_t facts);

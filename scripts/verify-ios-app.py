@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
-REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning()"
+REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressAndRetirementWithoutSigning()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
 
@@ -92,8 +92,7 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 # Later correct PINs refund their own reservation within that same hour.
 BASIC_CHECKPOINTS = [
     ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
-    ("phraseCancelled", 0, 0), ("phraseWrong", 1, 1), ("phraseDone", 2, 1), ("phraseClosed", 2, 1),
-    ("phraseInterrupted", 2, 1), ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
+    ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
     # Zero-slot observations also validate the unclaimed root. Removal adds
     # cover settlement to deletion. Empty entry observes inventory, attach,
     # readiness and release. Restore adds preflight, preparation and submission
@@ -124,7 +123,7 @@ def verify_basic_recovery_gate(gate):
     checkpoints = gate["checkpoints"]
     keys = {"step", "protectedReads", "readDelta", "attemptFailures", "rootSha256",
             "documentSha256", "documentBytes", "documentInode", "nativeIdle",
-            "phraseDisclosures", "faultCoverObservations", "faultOffset"}
+            "faultCoverObservations", "faultOffset"}
     if not isinstance(checkpoints, list) or len(checkpoints) != len(BASIC_CHECKPOINTS):
         raise RuntimeError("Missing exact current-store checkpoints")
     by_step = {}
@@ -132,21 +131,17 @@ def verify_basic_recovery_gate(gate):
     fault_document = None
     fault_inode = None
     reads = 0
-    disclosures = 0
     for record, (step, delta, failures) in zip(checkpoints, BASIC_CHECKPOINTS):
         if not isinstance(record, dict) or set(record) != keys or record["step"] != step:
             raise RuntimeError("Reordered or substituted current-store checkpoint")
         by_step[step] = record
         if step in ("coldPending", "emptyPending", "coldFaultPending"):
             reads = 0
-            disclosures = 0
         reads += delta
-        if step in ("phraseDone", "phraseClosed", "phraseInterrupted"):
-            disclosures += 1
         covers = 1 if step in ("guideBackground", "faultBack") else 2 if step == "faultBackground" else 0
         expected = {"protectedReads": reads, "readDelta": delta,
                     "attemptFailures": failures,
-                    "documentBytes": 1652, "phraseDisclosures": disclosures,
+                    "documentBytes": 1652,
                     "faultCoverObservations": covers}
         if any(type(record[key]) is not int or record[key] != value for key, value in expected.items()):
             raise RuntimeError(f"Unexpected exact read, attempt, disclosure or cover count at {step}")
@@ -158,7 +153,7 @@ def verify_basic_recovery_gate(gate):
         root = root or record["rootSha256"]
         if record["rootSha256"] != root:
             raise RuntimeError("Root64 was removed, replaced or corrupted")
-        idle = step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending")
+        idle = step not in ("coldPending", "faultPending", "coldFaultPending")
         if record["nativeIdle"] is not idle:
             raise RuntimeError("Unexpected native owner observation")
         if step == "faultInjected":
@@ -175,10 +170,7 @@ def verify_basic_recovery_gate(gate):
         elif record["faultOffset"] is not None:
             raise RuntimeError("Unexpected fault before healthy retirement and restore")
     for first, last in [("coldPending", "coldHome"), ("coldHome", "accountHidden"),
-                        ("accountHidden", "addresses"), ("addresses", "phraseCancelled"),
-                        ("phraseCancelled", "phraseWrong"), ("phraseWrong", "phraseDone"),
-                        ("phraseDone", "phraseClosed"), ("phraseClosed", "phraseInterrupted"),
-                        ("phraseInterrupted", "keep"), ("keep", "removeBack"),
+                        ("accountHidden", "addresses"), ("addresses", "keep"), ("keep", "removeBack"),
                         ("removeBack", "removeBackRetry"), ("removed", "emptyPending")]:
         if by_step[first]["documentSha256"] != by_step[last]["documentSha256"] or \
                 by_step[first]["documentInode"] != by_step[last]["documentInode"]:
@@ -215,15 +207,6 @@ def verify_custody_fault_cases(cases):
                           "exposureGuide", "background", "back", "coldRelaunch"]}
     if not isinstance(cases, dict) or cases != expected or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing actual Flutter custody-corrupt surface and cold-relaunch assertions")
-
-
-def verify_phrase_cases(cases):
-    if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
-        raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["credentialBack", "wrongPIN", "allWords", "hide", "background"]:
-        raise RuntimeError("Missing native phrase UI cases")
-    if cases["wordCounts"] != [24] or any(type(count) is not int for count in cases["wordCounts"]):
-        raise RuntimeError("The phrase grid must contain exactly 24 positions without word-bearing accessibility values")
 
 
 def verify_retirement_cases(value):
@@ -279,7 +262,7 @@ def main():
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
     evidence_file = data_path / "Documents/vault-app-e2e-evidence.json"
     evidence_file.unlink(missing_ok=True)
-    (data_path / "Documents/vault-app-e2e-signed-response.cbor").unlink(missing_ok=True)
+    (data_path / "Documents/vault-app-e2e-signed-response.pb").unlink(missing_ok=True)
     result = current / "AppFlow.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
@@ -314,16 +297,16 @@ def main():
     addresses = after / "vault-app-e2e/receive-qr-decoded.json"
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
     shutil.copyfile(addresses, current / "receive-qr-decoded.json")
-    signed_response = data_path / "Documents/vault-app-e2e-signed-response.cbor"
+    signed_response = data_path / "Documents/vault-app-e2e-signed-response.pb"
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pairing_qr = current / "pairing-context-qr"
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", pairing_qr], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
-    pairing_cbor = pairing_qr / "account-export.cbor"
+    pairing_protobuf = pairing_qr / "account-export.pb"
     if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
-            not 1 <= pairing_cbor.stat().st_size <= 2048:
+            not 1 <= pairing_protobuf.stat().st_size <= 2048:
         raise RuntimeError("Strict account-context fixture exceeds its source bounds")
     captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
     if set(captures) != {"schema", "frameCount", "sampleCount"} or \
@@ -344,23 +327,12 @@ def main():
         (pairing_qr / f"capture-{index - 1:03}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr, "--account-captures"], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-         pairing_qr / "decoded-frames.json", pairing_cbor], timeout=180)
+         pairing_qr / "decoded-frames.json", pairing_protobuf], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Address app capture is not PNG")
         (current / f"address-{name}.png").write_bytes(capture)
-    phrase_pixels = export_attachment(result, REQUIRED_TEST, "*app-phrase-view*", 16 * 1024 * 1024)
-    if not phrase_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise RuntimeError("Native phrase app capture is not PNG")
-    (current / "phrase-view.png").write_bytes(phrase_pixels)
-    cells = export_attachment(result, REQUIRED_TEST, "*app-phrase-cells_*.json", 4096)
-    (current / "phrase-cells.json").write_bytes(cells)
-    run(["swift", ROOT / "scripts/verify-ios-public-word-grid.swift",
-         current / "phrase-view.png", current / "phrase-cells.json"], timeout=120)
-    phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
-    verify_phrase_cases(json.loads(phrase_cases))
-    (current / "phrase-cases.json").write_bytes(phrase_cases)
     fault_cases = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-cases*", 4096)
     verify_custody_fault_cases(json.loads(fault_cases))
     (current / "custody-fault-cases.json").write_bytes(fault_cases)
@@ -380,7 +352,7 @@ def main():
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
-                           "fresh account reveal and actual QR pixels decoded to the canonical protected account-export CBOR before hide",
+                           "fresh account reveal and actual QR pixels decoded to the canonical protected account-export PROTOBUF before hide",
                            "no request review, signing operation or signing response in the basic lane"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",
@@ -389,11 +361,6 @@ def main():
                            "native address purpose and stop acknowledgement before process-view ownership verification",
                            "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
-    report["verified"] += ["deliberate protected phrase request and actual credential Back with zero protected reads",
-                           "24 rendered public fixture words in order with position-only accessibility and no text input",
-                           "Done, hide and actual Simulator Home/background/return conceal words before closure"]
-    report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
-    report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
     report["custodyFaultCases"] = str((current / "custody-fault-cases.json").relative_to(ROOT))
     report["custodyFaultCaptureSha256"] = hashlib.sha256(fault_pixels).hexdigest()
     report["verified"] += ["actual offset-12 authenticated-document fault consumes exactly one Root64 read and reaches the Flutter custody-corrupt surface",
@@ -404,7 +371,7 @@ def main():
                            "healthy removal consumes exactly one credential Root64 read; cold empty entry and fresh restore retain Root64",
                            "one wrong protected-action PIN charges exactly one encrypted-counter attempt and discloses no words; terminal corrupted custody is never force-deleted"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("iOS basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only.")
+    print("iOS basic Flutter recovery, account, address and retirement flow passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

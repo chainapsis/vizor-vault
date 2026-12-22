@@ -16,7 +16,7 @@ import 'support/vault_icon_finders.dart';
 
 List<QrFrame> _frames(int count) => List.generate(
   count,
-  (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
+  (_) => QrFrame.fromNativeBytes(21, Uint8List(QrFrame.byteLength(21))),
 );
 
 Widget _host(
@@ -376,10 +376,10 @@ void main() {
         double outside, {
         int side = 244,
       }) async {
-        final frame = QrFrame.fromNative({
-          'size': size,
-          'modules': '1' * (size * size),
-        });
+        final packed = Uint8List(QrFrame.byteLength(size));
+        packed.fillRange(0, packed.length - 1, 255);
+        packed.last = 0x80;
+        final frame = QrFrame.fromNativeBytes(size, packed);
         final recorder = ui.PictureRecorder();
         QrMatrixPainter(
           frame,

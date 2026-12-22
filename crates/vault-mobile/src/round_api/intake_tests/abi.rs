@@ -2,44 +2,58 @@
 
 use super::*;
 
-pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
+type Frames = Vec<zeroize::Zeroizing<Vec<u8>>>;
+pub(super) type NextRequest = (
+    RoundScanBegin,
+    Frames,
+    RoundResponseHandle,
+    RoundTerminalCancelToken,
+);
+
+pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Frames) {
     let (_selection, request, begun) = begin_base();
     (begun, fragments(&request))
 }
 
-pub(crate) fn abi_unified_fragments(fragment_data_bytes: usize) -> Vec<String> {
+pub(crate) fn abi_unified_fragments(fragment_data_bytes: usize) -> Frames {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     fragments_with_size(&request, fragment_data_bytes)
 }
 
-pub(crate) fn abi_unified_single_fragment() -> String {
+pub(crate) fn abi_unified_single_fragment() -> zeroize::Zeroizing<Vec<u8>> {
     let selection = install_base_selection();
-    let child = SigningRequest::new(
-        RequestId::new([0xa1; 32]),
+    let fragments = unified_request_frames(
         crate::selected_network(),
         selection.account_commitment,
-        vec![0],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::new(
-        LogicalOperationId::new([0xa2; 32]),
-        crate::selected_network(),
-        selection.account_commitment,
-        vec![SigningRoundRequestChild::new(0, child)],
-    )
-    .unwrap();
-    let fragments = fragments_with_size(&request, vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+        vault_protocol::MAX_FRAGMENT_DATA_BYTES,
+    );
     assert_eq!(fragments.len(), 1);
     fragments.into_iter().next().unwrap()
 }
 
-pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn unified_request_frames(
+    network: NetworkId,
+    account: vault_protocol::AccountCommitment,
+    size: usize,
+) -> Frames {
+    let child = SigningRequest::new(RequestId::new([0xa1; 32]), network, account, vec![0]).unwrap();
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0xa2; 32]),
+        network,
+        account,
+        vec![SigningRoundRequestChild::new(0, child)],
+    )
+    .unwrap();
+    fragments_with_size(&request, size)
+}
+
+pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let (selection, request, begun) = begin_base();
     (begun, fragments(&request), selection.payload.to_vec())
 }
 
-pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let selection = install_base_selection();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
     let begun = scan_begin(
@@ -55,7 +69,7 @@ pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<Strin
 }
 
 pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
--> (RoundScanBegin, [Vec<String>; 2], Vec<u8>) {
+-> (RoundScanBegin, [Frames; 2], Vec<u8>) {
     let selection = install_base_selection();
     let first = app_fixture_request("base-owned-transparent-two-round", 0);
     let second = app_fixture_request("base-owned-transparent-two-round", 1);
@@ -74,7 +88,7 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
     )
 }
 
-pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Frames, Vec<u8>) {
     let selection = install_base_selection();
     let request = independent_rounds().first;
     let begun = scan_begin(
@@ -125,12 +139,7 @@ pub(crate) fn abi_release_redisplay_pause() {
     release_pause(&REDISPLAY_PAUSE);
 }
 
-pub(crate) fn abi_next_request_successor() -> (
-    RoundScanBegin,
-    Vec<String>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_successor() -> NextRequest {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
@@ -150,12 +159,7 @@ pub(crate) fn abi_next_request_successor() -> (
     (staged, fragments(&next), response, terminal.clone())
 }
 
-pub(crate) fn abi_next_request_replay() -> (
-    RoundScanBegin,
-    Vec<String>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_replay() -> NextRequest {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
@@ -174,12 +178,7 @@ pub(crate) fn abi_next_request_replay() -> (
     (staged, fragments(&rounds.first), response, terminal.clone())
 }
 
-pub(crate) fn abi_next_request_replacement() -> (
-    RoundScanBegin,
-    Vec<String>,
-    RoundResponseHandle,
-    RoundTerminalCancelToken,
-) {
+pub(crate) fn abi_next_request_replacement() -> NextRequest {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(

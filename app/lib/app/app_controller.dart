@@ -1,7 +1,7 @@
 import '../features/setup/model/setup_lock_options.dart';
 import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/settings/native/app_appearance_client.dart';
-import '../features/settings/state/password_keyboard_preference.dart';
+import '../features/settings/state/vault_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
@@ -40,11 +40,9 @@ import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/experimental_setting_client.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/session_state.dart';
-import '../core/native/word_display_contract.dart';
 import '../features/settings/native/auto_lock_client.dart';
-import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
-import '../features/wallet/state/extra_word_route_controller.dart';
+import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/setup/native/recovery_client.dart';
 import '../features/setup/state/setup_flow_controller.dart';
 import '../features/wallet/native/retirement_client.dart';
@@ -88,7 +86,6 @@ part 'wallet_context_change.dart';
 part 'scan_routes.dart';
 part 'wallet_notices.dart';
 part 'recovery_guide.dart';
-part 'phrase_view.dart';
 
 enum AppSection { home, settings }
 
@@ -104,7 +101,6 @@ class AppController extends ChangeNotifier {
     AppAppearanceClient? appearanceService,
     ExperimentalSettingClient? oneTimeAddressVerificationService,
     RecoveryClient? recoveryService,
-    PhraseViewClient? phraseService,
     PassphraseClient? passphraseService,
     RetirementClient? retirementService,
     AccountClient? accountService,
@@ -144,9 +140,6 @@ class AppController extends ChangeNotifier {
          recoveryService ??
              PlatformRecoveryClient(credentialOperations: credentialOperations),
        ),
-       _phrase =
-           phraseService ??
-           PlatformPhraseViewClient(credentialOperations: credentialOperations),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _canWaitForHiddenFrame = waitForHiddenFrame != null,
        _state = AppState(initialStage) {
@@ -181,8 +174,9 @@ class AppController extends ChangeNotifier {
       camera: addressCameraService,
       waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
     );
-    _passphrase = passphraseService ?? PlatformPassphraseClient(extraWords);
-    extraWords.addListener(_extraWordChanged);
+    _passphrase =
+        passphraseService ?? PlatformPassphraseClient(passphraseAccounts);
+    passphraseAccounts.addListener(_passphraseAccountChanged);
     _scanHandoff = ScanHandoffOwner(
       requests: requests,
       addresses: addresses,
@@ -215,12 +209,12 @@ class AppController extends ChangeNotifier {
   void _connectionObservationChanged() => _handleConnectionObservationChanged();
   void _recordHomeConnectionEvents() => _handleRecordHomeConnectionEvents();
   void _forwardSetupFlowChange() => _handleForwardSetupFlowChange();
-  void _extraWordChanged() => _handleExtraWordChanged();
+  void _passphraseAccountChanged() => _handlePassphraseAccountChanged();
   void _publishChange() => notifyListeners();
 
   final VaultController signer;
   final pinShuffle = PinShuffleController();
-  final passwordKeyboard = PasswordKeyboardPreference();
+  final vaultKeyboard = VaultKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final ExperimentalSettingController oneTimeAddressVerification;
@@ -317,9 +311,8 @@ class AppController extends ChangeNotifier {
   bool get setupBackupCanAct => _active && setupFlow.canActOnBackup;
   bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
-  final PhraseViewClient _phrase;
   late final PassphraseClient _passphrase;
-  final extraWords = ExtraWordRouteController();
+  final passphraseAccounts = PassphraseAccountRouteController();
 
   SessionState? get _session => sessionProjection.session;
   int get _sessionRevision => sessionProjection.sessionRevision;
@@ -333,7 +326,6 @@ class AppController extends ChangeNotifier {
   AppMessage? get passphraseMessage => _contextChange.passphraseMessage;
   set passphraseMessage(AppMessage? value) =>
       _contextChange.passphraseMessage = value;
-  late final _phraseView = _PhraseView(this, notifyListeners);
   late final _guide = _RecoveryGuide(this, notifyListeners);
   late final _notices = _WalletNotices(this, notifyListeners);
   late final _scans = _ScanRoutes(this, notifyListeners);
@@ -467,19 +459,10 @@ class AppController extends ChangeNotifier {
       (recoveryBusy && setupFlow.publicFrame == null) ||
       (_expectedCreatedProfile != null &&
           const {AppStage.checklist, AppStage.protection}.contains(stage));
-  bool get phraseBusy => _phraseView.phraseBusy;
-  bool get phraseAcknowledged => _phraseView.phraseAcknowledged;
-  set phraseAcknowledged(bool value) => _phraseView.phraseAcknowledged = value;
-  AppMessage? get phraseMessage => _phraseView.phraseMessage;
-  set phraseMessage(AppMessage? value) => _phraseView.phraseMessage = value;
-  NativeFailure? get _phraseAttemptFailure => _phraseView._phraseAttemptFailure;
-  set _phraseAttemptFailure(NativeFailure? value) =>
-      _phraseView._phraseAttemptFailure = value;
   bool get retirementBusy => _retirement.busy;
   AppMessage? get retirementMessage => _retirement.message;
   set retirementMessage(AppMessage? value) => _retirement.message = value;
   RetirementDiagnostic? get retirementDiagnostic => _retirement.diagnostic;
-  bool get phraseFromStorage => _phraseView.phraseFromStorage;
   bool get accountBusy => _accountReveal.busy;
   bool get accountAcknowledged => _accountReveal.acknowledged;
   set accountAcknowledged(bool value) => _accountReveal.acknowledged = value;
@@ -524,7 +507,7 @@ class AppController extends ChangeNotifier {
   bool get basePersonaNameFailed => displayOwner.basePersonaNameFailed;
   bool get canManagePassphraseWallet =>
       !busy &&
-      !extraWords.cleanupUncertain &&
+      !passphraseAccounts.cleanupUncertain &&
       hasLockedVault &&
       stage == AppStage.shell &&
       !addresses.hasOwner &&
@@ -588,7 +571,6 @@ class AppController extends ChangeNotifier {
       inventoryBusy ||
       _inventoryReads.authenticating ||
       recoveryBusy ||
-      phraseBusy ||
       passphraseBusy ||
       accountBusy ||
       retirementBusy ||
@@ -601,7 +583,6 @@ class AppController extends ChangeNotifier {
       unified.hasCleanupFault ||
       !_active;
   bool get hasLockedVault => sessionProjection.hasLockedVault;
-  bool get canViewRecoveryWords => _phraseView.canViewRecoveryWords;
   List<RecoveryProfile> get recoveryProfiles =>
       signer.capability?.recoveryProfiles ?? const [];
   bool get canAttemptRecovery =>
@@ -700,23 +681,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) => _runRecovery(mode);
 
-  void openPhraseView() => _phraseView.openPhraseView();
-
-  void acknowledgePhrase(bool value) => _phraseView.acknowledgePhrase(value);
-
-  void phraseWordsPublished(String id) => _phraseView.phraseWordsPublished(id);
-
-  Future<void> launchPhraseView({
-    Future<PhraseOutcome> Function(
-      String,
-      Future<void> Function(),
-      bool Function(),
-    )?
-    viewAuthorized,
-  }) => _phraseView.launchPhraseView(viewAuthorized: viewAuthorized);
-
-  Future<void> closePhraseView() => _phraseView.closePhraseView();
-
+  bool get leavingReceiveAddressForScan =>
+      _accountReveal.leavingForScan || _scans.scanningFromReceiveAddress;
   bool get showingReceiveAddress => _accountReveal.showingReceiveAddress;
   bool get receiveQuantumSafe => _accountReveal.receiveQuantumSafe;
   bool get accountQuantumStorageAvailable =>

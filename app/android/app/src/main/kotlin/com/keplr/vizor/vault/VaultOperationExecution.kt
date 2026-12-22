@@ -20,7 +20,7 @@ internal sealed class VaultOperationExecution(
         deadline: Long = protectedActionDeadline(scheduler.now()) ?: Long.MIN_VALUE,
     ): Boolean {
         if (hasCleanupFault || cleanupsPending != 0 ||
-            phraseDisplay != null || sessionState().closePending) {
+            sessionState().closePending) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
             reserved?.let(::closeReservation)
@@ -45,8 +45,7 @@ internal sealed class VaultOperationExecution(
         val ticket = reservation.ticket
         val signingAuthorization = try {
             if (intent is Intent.RoundSign || intent is Intent.PqReveal ||
-                intent is Intent.NetworkAuthorization || intent is Intent.AccountExport ||
-                intent is Intent.PhraseReveal)
+                intent is Intent.NetworkAuthorization || intent is Intent.AccountExport)
                 biometricPresenter.captureSigningAuthorization() else null
         } catch (failure: Exception) {
             lifetime.cancel(ticket)
@@ -144,7 +143,6 @@ internal sealed class VaultOperationExecution(
                     is Intent.PqReveal -> when (intent.kind) {
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation, intent.onAuthorized)
                     }
-                    is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                 }
                 current.prepared.set(prepared)
                 if (!lifetime.isCurrent(ticket)) {
@@ -164,7 +162,7 @@ internal sealed class VaultOperationExecution(
         }
     }
     private fun authenticate(current: Operation) {
-        if (current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal ||
+        if (current.intent is Intent.RoundSign ||
             current.intent is Intent.AccountExport || current.intent is Intent.PqReveal ||
             current.intent is Intent.NetworkAuthorization) {
             requestSelectedPasscode(current)
@@ -187,12 +185,6 @@ internal sealed class VaultOperationExecution(
         val parent: Long
         val rustRead = prepared.usesRustAuthorizedRead
         when (val intentValue = current.intent) {
-            is Intent.PhraseReveal -> {
-                kind = CredentialKind.PHRASE_VIEW
-                intent = byteArrayOf(4) + intentValue.handle
-                grantUse = if (rustRead) NativeCredentialGrantUse.KEEP else NativeCredentialGrantUse.USE
-                parent = 0
-            }
             is Intent.RoundSign -> {
                 kind = CredentialKind.SIGNING_APPROVAL
                 intent = byteArrayOf(3) + intentValue.lease
@@ -244,7 +236,6 @@ internal sealed class VaultOperationExecution(
                         VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED))
                     return@NativeCredentialRequest
                 }
-                val phrase = current.intent is Intent.PhraseReveal
                 try {
                     scheduler.worker {
                         val result = runCatching {
@@ -264,34 +255,6 @@ internal sealed class VaultOperationExecution(
                             if (operation !== current || current.phase != Phase.AUTHENTICATING) {
                                 result.getOrNull()?.fill(0); return@main
                             }
-                            if (phrase) {
-                                current.response?.fill(0)
-                                current.response = null
-                                if (prepared !is VaultWordRead) {
-                                    retire(current, VaultFailure(VaultFailureCode.NATIVE)); return@main
-                                }
-                                current.phase = Phase.WORDS_AUTHORIZED
-                                try {
-                                    current.intent.whenDisplaySafe publish@{
-                                        scheduler.requireMain()
-                                        if (operation !== current || current.phase != Phase.WORDS_AUTHORIZED)
-                                            return@publish
-                                        activeFailure(current.ticket)?.let { retire(current, it); return@publish }
-                                        val callback = current.completion
-                                        current.completion = null
-                                        (current.reservation.credential as? NativeCredentialOperation)?.completed(
-                                            "completed", value = mapOf(
-                                                "version" to 1, "id" to current.intent.id,
-                                                "status" to "readAuthorized",
-                                            ),
-                                        )
-                                        if (runCatching { callback?.invoke(Result.success(null)) }.isFailure)
-                                            retire(current, VaultFailure(VaultFailureCode.NATIVE))
-                                    }
-                                } catch (error: Exception) {
-                                    retire(current, stableFailure(error))
-                                }
-                            } else {
                                 val response = result.getOrNull()
                                 current.response = response
                                 current.phase = Phase.RUNNING
@@ -302,7 +265,6 @@ internal sealed class VaultOperationExecution(
                                 } else {
                                     handleRunResult(current, prepared, Result.success(response))
                                 }
-                            }
                         }
                     }
                 } catch (failure: Exception) {
@@ -344,52 +306,6 @@ internal sealed class VaultOperationExecution(
             }
         }
     }
-    private fun publishPhraseDisplay(current: Operation, packet: ByteArray) {
-        if (operation !== current) { packet.fill(0); return }
-        current.response = packet
-        val prepared = current.prepared.getAndSet(null)
-        cleanupsPending++
-        try {
-            scheduler.worker {
-                val cleanup = runCatching { prepared?.close() }
-                scheduler.main {
-                    cleanupsPending--
-                    if (cleanup.isFailure) cleanupFault = true
-                    if (operation !== current) {
-                        packet.fill(0)
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    val failure = if (hasCleanupFault) VaultFailure(VaultFailureCode.STORAGE)
-                        else activeFailure(current.ticket)
-                    if (failure != null) { retire(current, failure); notifyCleanupWaiters(); return@main }
-                    val intent = current.intent as Intent.PhraseReveal
-                    val display = PhraseDisplay(intent, packet,
-                        UntimedCustody(current.reservation.owner, current.reservation.use))
-                    // Move the same handle, packet and use after the protected read drains.
-                    installPhraseDisplay(display)
-                    operation = null
-                    lifetime.cancel(current.ticket)
-                    current.phase = Phase.FINISHED
-                    current.timer?.close()
-                    current.response = null
-                    val callback = current.completion
-                    current.completion = null
-                    if (phraseDisplay === display &&
-                        runCatching { callback?.invoke(Result.success(packet)) }.isFailure) {
-                        retirePhraseDisplay(display)
-                    }
-                    notifyCleanupWaiters()
-                }
-            }
-        } catch (_: Exception) {
-            cleanupsPending--
-            retainUnverified(current, current.reservation.owner)
-            prepared?.let(::retainCleanupCompanion)
-            retire(current, VaultFailure(VaultFailureCode.STORAGE))
-            notifyCleanupWaiters()
-        }
-    }
     protected fun handleRunResult(
         current: Operation,
         ownedPrepared: AutoCloseable?,
@@ -425,9 +341,7 @@ internal sealed class VaultOperationExecution(
                     retire(current, VaultFailure(VaultFailureCode.CANCELLED))
                     return
                 }
-                if (current.intent is Intent.PhraseReveal && result.getOrNull() != null) {
-                    publishPhraseDisplay(current, result.getOrThrow()!!)
-                } else if (result.getOrNull() != null) {
+        if (result.getOrNull() != null) {
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
                     current.prepared.getAndSet(null)?.let { closeLater(it, current.reservation.owner) }

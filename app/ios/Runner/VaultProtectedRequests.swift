@@ -386,7 +386,7 @@ extension IOSVaultCoordinator {
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
                   self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
             else { return .failure(.cancelled) }
-            // S6d rule (b): store raw canonical account QR UR payload bytes
+            // S6d rule (b): store raw canonical account QR payload bytes
             // (<= 1,536 bytes) in reveal_store, read once via reveal_read, and
             // render display output only from those returned bytes while
             // zeroizing raw buffers on every exit.
@@ -494,65 +494,6 @@ extension IOSVaultCoordinator {
         return
       }
       selectedVerification(request, completed)
-    }
-  }
-
-  func revealPhrase(id: String, conceal: @escaping (IOSVaultFailure) -> Void,
-                    diagnostics: IOSPhraseDiagnosticTrace? = nil,
-                    readAuthorized: @escaping () -> Void,
-                    completion: @escaping PhraseCompletion) {
-    precondition(Thread.isMainThread)
-    if let failure = requests.lifetime.admissionFailure {
-      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
-    }
-    guard let deadline = IOSProtectedAction.deadline(now: requests.now()) else {
-      diagnostics?.fail(IOSVaultFailure.expired.diagnosticReason)
-      completion(.failure(.expired)); return
-    }
-    let custody: Custody
-    do { custody = try requests.captureCustody() }
-    catch {
-      let failure = (error as? IOSVaultFailure) ?? .storage
-      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
-    }
-    var retained = false
-    defer { if !retained { custody.close(released: !hasCleanupFault) } }
-    let failure: IOSVaultFailure? = requests.admission.transitionWithTicket { admissionTicket in
-      guard let ticket = requests.lifetime.reserve(deadline: deadline) else {
-        diagnostics?.fail(IOSVaultFailure.inactive.diagnosticReason); return .inactive
-      }
-      var begin = requests.sessions.beginPhrase()
-      defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains(where: { $0 != 0 }) }
-      guard begin.status == 0, nonzero else {
-        requests.lifetime.cancel(ticket)
-        // Only documented keyless rejection is safe to classify as not admitted.
-        // An ambiguous result never permits a global reset of another owner.
-        let failure = VaultNativeStatusTable.scanBeginFailure(begin.status)
-        guard !nonzero, failure != .storage else {
-          diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
-          requests.latchCleanupFault(custody); return .storage
-        }
-        diagnostics?.fail(failure.diagnosticReason)
-        return failure
-      }
-      let owner = IOSPhraseOwner(id: id, deadline: deadline, handle: &begin.handle, conceal: conceal)
-      requests.read(ticket: ticket, intent: .phrase(owner), custody: custody, admissionTicket: admissionTicket,
-           diagnostics: diagnostics, phraseReadAuthorized: readAuthorized) { result in
-        switch result {
-        case .failure(let failure): completion(.failure(failure))
-        case .success(.phrase(let words)): completion(.success(words))
-        case .success:
-          diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
-          self.requests.latchCleanupFault(); completion(.failure(.storage))
-        }
-      }
-      retained = true
-      return nil
-    }
-    if let failure {
-      diagnostics?.fail(failure.diagnosticReason)
-      completion(.failure(failure))
     }
   }
 }

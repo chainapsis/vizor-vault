@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'support/receive_address_fixture.dart';
 
 import 'support/account_display_native_fake.dart';
 
@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart' show GroupCard;
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -27,11 +28,6 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-Map<String, Object> _frameOf() => {
-  'size': 21,
-  'modules': List.generate(21 * 21, (i) => i.isEven ? '1' : '0').join(),
-};
-
 String _quantumSafe(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
 String _shielded(String seed) =>
@@ -42,8 +38,8 @@ Map<String, Object> _receipt({String shielded = 'q', String quantum = 'p'}) => {
   'kind': 'receiveAddress',
   'network': kSignerNetwork,
   'address': _shielded(shielded),
-  'frame': _frameOf(),
-  'quantumSafe': {'address': _quantumSafe(quantum), 'frame': _frameOf()},
+  'frameSize': 21,
+  'quantumSafe': {'address': _quantumSafe(quantum), 'frameSize': 21},
 };
 
 class _Presentation implements QrPresentationClient {
@@ -97,12 +93,9 @@ Future<_Harness> _open(
   final account = RecordingAccountService();
   final presentation = _Presentation();
   // Rust draws a new shielded address on every read. The other one repeats.
-  account.onReceiveAddressReveal = () async =>
-      AccountDisplay.fromReceiveAddress(
-        _receipt(
-          shielded: 'qz'[(account.receiveAddressReveals.length - 1) % 2],
-        ),
-      );
+  account.onReceiveAddressReveal = () async => receiveDisplayFixture(
+    _receipt(shielded: 'qz'[(account.receiveAddressReveals.length - 1) % 2]),
+  );
   final controller = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -154,22 +147,17 @@ double _opacity(WidgetTester tester, String address) => tester
     )
     .fold(1, (value, widget) => value * widget.opacity);
 
-/// The page with [address] is on screen with its own QR, at least half opaque.
+/// The plates can share the screen, but only the nearer one's address is shown.
 void _expectFilled(WidgetTester tester, String address, String reason) {
   expect(_page(address), findsOneWidget, reason: reason);
   expect(_opacity(tester, address), greaterThanOrEqualTo(.5), reason: reason);
-  final layout = find.ancestor(
-    of: _page(address),
-    matching: find.byWidgetPredicate(
-      (widget) => '${widget.runtimeType}' == '_ReceiveAddressLayout',
-    ),
-  );
-  final player = tester.widget<QrFramePlayer>(
-    find.descendant(of: layout, matching: find.byType(QrFramePlayer)),
-  );
-  expect(player.preparing, isFalse, reason: reason);
-  expect(player.isClosed(), isFalse, reason: reason);
-  expect(player.frameOpacity, 1, reason: reason);
+  final players = tester.widgetList<QrFramePlayer>(find.byType(QrFramePlayer));
+  expect(players, isNotEmpty, reason: reason);
+  for (final player in players) {
+    expect(player.preparing, isFalse, reason: reason);
+    expect(player.isClosed(), isFalse, reason: reason);
+    expect(player.frameOpacity, 1, reason: reason);
+  }
 }
 
 List<Object?> _recordHaptics(WidgetTester tester) {
@@ -193,38 +181,32 @@ void main() {
   tearDown(() => _selectNetwork(1));
 
   test('one receipt carries a bounded Quantum-Safe address beside the shielded one', () {
-    final valid = AccountDisplay.fromReceiveAddress(_receipt());
+    final valid = receiveDisplayFixture(_receipt());
     expect(valid.receiveAddress, _shielded('q'));
     expect(valid.quantumSafe!.address, _quantumSafe('p'));
     expect(valid.quantumSafe!.frames, hasLength(1));
     valid.close();
-    AccountDisplay withHalf(Object? half) => AccountDisplay.fromReceiveAddress({
-      ..._receipt(),
-      'quantumSafe': ?half,
-    });
+    AccountDisplay withHalf(Object? half) =>
+        receiveDisplayFixture({..._receipt(), 'quantumSafe': ?half});
     // Rust encodes the address. Keep the presentation bounds independent of its alphabet.
     for (final address in ['b' * 8, 'b' * 128]) {
-      final display = withHalf({'address': address, 'frame': _frameOf()});
+      final display = withHalf({'address': address, 'frameSize': 21});
       expect(display.quantumSafe!.address, address);
       display.close();
     }
     for (final half in <Object>[
       'address',
       {'address': _quantumSafe('p')},
-      {'address': 1, 'frame': _frameOf()},
-      {'address': 'b' * 7, 'frame': _frameOf()},
-      {'address': 'b' * 129, 'frame': _frameOf()},
-      {'address': _quantumSafe('p'), 'frame': _frameOf(), 'height': 1},
-      {
-        'address': _quantumSafe('p'),
-        'frame': {'size': 21, 'modules': '1'},
-      },
+      {'address': 1, 'frameSize': 21},
+      {'address': 'b' * 7, 'frameSize': 21},
+      {'address': 'b' * 129, 'frameSize': 21},
+      {'address': _quantumSafe('p'), 'frameSize': 21, 'height': 1},
+      {'address': _quantumSafe('p'), 'frameSize': 22},
     ]) {
       expect(() => withHalf(half), throwsA(isA<Exception>()), reason: '$half');
     }
     expect(
-      () =>
-          AccountDisplay.fromReceiveAddress(_receipt()..remove('quantumSafe')),
+      () => receiveDisplayFixture(_receipt()..remove('quantumSafe')),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -232,10 +214,7 @@ void main() {
   test('Mainnet refuses a stale Testnet display', () async {
     final stale = _receipt();
     await _selectNetwork(1);
-    expect(
-      () => AccountDisplay.fromReceiveAddress(stale),
-      throwsA(isA<NativeFailure>()),
-    );
+    expect(() => receiveDisplayFixture(stale), throwsA(isA<NativeFailure>()));
   });
 
   for (final network in [1, 2]) {
@@ -278,17 +257,9 @@ void main() {
             for (final address in addresses.values)
               if (_page(address).evaluate().isNotEmpty) address,
           ];
-          // Either page alone is opaque; two pages sharing the screen are not
-          // both faint.
-          expect(shown, isNotEmpty, reason: 'frame $frame');
-          for (final address in shown) {
-            _expectFilled(tester, address, 'frame $frame');
-          }
-          expect(
-            shown.map((address) => _opacity(tester, address)).reduce(math.max),
-            greaterThanOrEqualTo(.75),
-            reason: 'frame $frame',
-          );
+          expect(shown, hasLength(1), reason: 'frame $frame');
+          _expectFilled(tester, shown.single, 'frame $frame');
+          expect(_opacity(tester, shown.single), 1, reason: 'frame $frame');
           if (reduced) expect(_page(addresses[!quantum]!), findsNothing);
         }
         expect(h.controller.receiveQuantumSafe, quantum);
@@ -324,15 +295,19 @@ void main() {
       await finger.moveBy(const Offset(-40, 0));
       await tester.pump(const Duration(milliseconds: 16));
     }
-    // Both pages are filled while they share the screen.
+    // Both QR plates are filled, with one stationary address underneath.
+    expect(find.byType(QrFramePlayer), findsNWidgets(2));
     _expectFilled(tester, _shielded('q'), 'leaving');
-    _expectFilled(tester, _quantumSafe('p'), 'incoming');
     expect(h.controller.receiveQuantumSafe, isFalse);
     expect(ticks, isEmpty);
     for (var step = 0; step < 14; step++) {
       await finger.moveBy(const Offset(-25, 0));
       await tester.pump(const Duration(milliseconds: 16));
-      _expectFilled(tester, _quantumSafe('p'), 'incoming $step');
+      _expectFilled(
+        tester,
+        h.controller.receiveQuantumSafe ? _quantumSafe('p') : _shielded('q'),
+        'incoming $step',
+      );
     }
     expect(h.controller.receiveQuantumSafe, isTrue);
     expect(ticks, ['HapticFeedbackType.mediumImpact']);
@@ -368,6 +343,60 @@ void main() {
     expect(h.account.receiveAddressReveals, hasLength(1));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'only the QR slides during swipes and taps between unequal addresses',
+    (tester) async {
+      final h = await _open(tester);
+      final card = find.byType(GroupCard);
+      final text = find.byType(AddressBlock);
+      final before = tester.getRect(card);
+      final origin = tester.getTopLeft(text);
+      final plate = find.byType(QrFramePlayer);
+      final center = tester.getCenter(plate);
+      final display = h.controller.accountDisplay!;
+      void expectFixed() {
+        expect(card, findsOneWidget);
+        expect(tester.getRect(card), before);
+        expect(text, findsOneWidget);
+        expect(tester.getTopLeft(text), origin);
+        final nearest = tester
+            .widgetList<QrFramePlayer>(plate)
+            .reduce(
+              (a, b) =>
+                  (tester.getCenter(find.byWidget(a)) - center).distance <
+                      (tester.getCenter(find.byWidget(b)) - center).distance
+                  ? a
+                  : b,
+            );
+        expect(
+          tester.widget<AddressBlock>(text).address,
+          identical(nearest.frames, display.frames)
+              ? display.receiveAddress
+              : display.quantumSafe!.address,
+        );
+      }
+
+      final drag = await tester.startGesture(center);
+      for (var step = 0; step < 11; step++) {
+        await drag.moveBy(const Offset(-24, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+        expectFixed();
+      }
+      expect(tester.getCenter(plate.first).dx, lessThan(center.dx));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expectFixed();
+      expect(_page(_quantumSafe('p')), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressShielded));
+      for (var i = 0; i < 22; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expectFixed();
+      }
+      expect(_page(_shielded('q')), findsOneWidget);
+      expect(h.account.receiveAddressReveals, hasLength(1));
+    },
+  );
 
   testWidgets('a swipe let go early returns without a tick', (tester) async {
     final ticks = _recordHaptics(tester);

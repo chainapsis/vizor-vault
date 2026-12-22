@@ -379,7 +379,9 @@ fn step(
                     }
                 };
                 match refusal {
-                    Some(refusal) => ends = Some((refusal, true)),
+                    Some(refusal) => {
+                        ends = Some((refusal, refusal != VaultNativeStatus::InvalidInput))
+                    }
                     None => {
                         flow.phase = FLOW_PRESENTING;
                         result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
@@ -605,7 +607,7 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
             && super::unified_flow::owns_ticket(&owner, ticket)
     });
     if unified {
-        if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        if len > crate::MAX_ADDRESS_SCAN_INPUT_BYTES {
             return super::unified_flow::fragment_too_large(ticket);
         }
         // SAFETY: The caller contract keeps the bounded region readable for `len` bytes.
@@ -724,7 +726,11 @@ pub(super) fn fragment_bytes(
             SessionState::Idle
         }
         Err(refusal) => {
-            let (effects, session) = close(&mut owner, refusal, true);
+            let (effects, session) = close(
+                &mut owner,
+                refusal,
+                interruption.is_some() || refusal != VaultNativeStatus::InvalidInput,
+            );
             result.merge_scan(effects);
             result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
             session

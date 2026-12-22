@@ -98,7 +98,7 @@ internal class E2EUnifiedCaptures(
     private val addressReleases = mutableMapOf<Int, AddressRelease>()
     private var activeRecord: ScanCaptureRecord? = null
     private var activeEvidence: JSONObject? = null
-    private var firstFragment: String? = null
+    private var firstFragment: ByteArray? = null
     private var nativeOperation: Any? = null
     private val sourcePartGate = Any()
     private val sourcePartRecords = mutableListOf<JSONObject>()
@@ -247,7 +247,7 @@ internal class E2EUnifiedCaptures(
         item.put("startCount", 1)
     }
 
-    fun begin(record: ScanCaptureRecord, fragment: String) {
+    fun begin(record: ScanCaptureRecord, fragment: ByteArray) {
         check(record === activeRecord && firstFragment == null)
         firstFragment = fragment
         val item = checkNotNull(activeEvidence)
@@ -259,11 +259,11 @@ internal class E2EUnifiedCaptures(
     }
 
     fun rebound(activity: E2EMainActivity, record: ScanCaptureRecord, previous: Long, next: Long,
-        consumer: CameraAdmission, frames: List<String>) {
+        consumer: CameraAdmission, frames: List<ByteArray>) {
         check(record === activeRecord && consumer.purpose == CameraPurpose.REQUEST_REVIEW)
         check(record.source.admission.token == consumer.token && record.source.admission.viewId == consumer.viewId)
         check(next == previous + 1 && record.consumerEpoch == next)
-        check(frames.isNotEmpty() && frames.first() == firstFragment)
+        check(frames.isNotEmpty() && frames.first().contentEquals(firstFragment))
         val evidence = checkNotNull(activeEvidence)
         check(!evidence.has("consumerEpoch"))
         evidence.put("selection", "request")
@@ -538,7 +538,7 @@ internal class E2EReviewQrView(
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS ||
         (admission.purpose == CameraPurpose.UNIFIED && activity.unifiedAddressFixture != null))
         activity.addressCaptures.begin(activity, admission.handle, activity.unifiedAddressFixture) else null
-    private val sourceFrames: List<String> = if (addressInput != null) listOf(addressInput.second) else
+    private val sourceFrames: List<ByteArray> = if (addressInput != null) listOf(addressInput.second.encodeToByteArray()) else
         activity.byteBoundaryInput?.frames ?: activity.intakeBudgetInput?.let { input -> List(input.attempts, input::frame) }
             ?: activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
@@ -589,8 +589,8 @@ internal class E2EReviewQrView(
                 JSONObject(encoded).getJSONArray("frames")
             }
             check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 257)
-            List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..2048 && E2ECameraFixturePolicy.fragmentError(frame) == null)
+            List(array.length()) { index -> array.frameBytes(index).also { frame ->
+                check(E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
         }
     private var started = false
@@ -675,7 +675,7 @@ internal class E2EReviewQrView(
                                     }
                                     // The first decoded fragment enters the native neutral gate once.
                                     if (!activity.acceptUnifiedCamera(
-                                            admission, sourceFrames.first().toByteArray(Charsets.US_ASCII))) {
+                                            admission, sourceFrames.first().copyOf())) {
                                         activity.unifiedCaptures.unsupported(activity)
                                     }
                                 } finally { nativeDebt.close() }
@@ -703,7 +703,7 @@ internal class E2EReviewQrView(
             // camera input is rejected by fixture bounds before native dispatch.
             val payload = if (activity.intakeBudgetInput?.nativeLengthProbe == true) {
                 check(consumer.purpose == CameraPurpose.REQUEST_REVIEW)
-                sourceFrames[index].encodeToByteArray()
+                sourceFrames[index].copyOf()
             } else checkNotNull(
                 E2ECameraFixturePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
             )

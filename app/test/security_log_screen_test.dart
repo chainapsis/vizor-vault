@@ -257,7 +257,7 @@ void main() {
     },
   );
   testWidgets(
-    'extra-word rows are hidden when its context closes without Lock',
+    'passphrase-account rows are hidden when its context closes without Lock',
     (tester) async {
       final log = RecordingSecurityLog()
         ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
@@ -294,7 +294,7 @@ void main() {
         ),
       );
       expect(find.byType(SecurityLogEntry), findsOneWidget);
-      // Background closes the extra-word context; the standard selection survives the
+      // Background closes the passphrase-account context; the standard selection survives the
       // auto-lock grace with the same session and presentation epoch.
       passphrase.selected = WalletContextKind.base;
       await tester.pumpAndSettle();
@@ -303,7 +303,7 @@ void main() {
       expect(app.walletPresentationEpoch, epoch);
       expect(find.byType(SecurityLogEntry), findsNothing);
       expect(find.text('Signed request'), findsNothing);
-      // Reopening the extra-word vault is a new context: the old rows never return.
+      // Reopening the passphrase-account vault is a new context: the old rows never return.
       passphrase.selected = WalletContextKind.passphrase;
       await tester.pumpAndSettle();
       expect(find.byType(SecurityLogEntry), findsNothing);
@@ -460,7 +460,7 @@ void main() {
     expect(find.text('Security log'), findsNothing);
   });
   testWidgets(
-    'extra-word Settings opens the same Security log screen with its own events',
+    'passphrase-account Settings opens the same Security log screen with its own events',
     (tester) async {
       final log = _ReadTrackingSecurityLog()
         ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];

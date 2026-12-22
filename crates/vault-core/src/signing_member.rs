@@ -159,7 +159,7 @@ impl ValidatedSigningMember {
     pub(crate) fn resource_bytes(&self) -> Option<usize> {
         let (review, additional) = match self {
             Self::Payment(value) => (
-                value.review().resource_usage.review_cbor_bytes as usize,
+                value.review().resource_usage.review_protobuf_bytes as usize,
                 value
                     .verified_facts()
                     .transparent_outputs()

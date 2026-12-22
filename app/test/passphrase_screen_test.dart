@@ -55,7 +55,10 @@ void main() {
       final entry = vaultControl(VaultSemanticIds.passphraseEntry);
       await tester.ensureVisible(entry);
       expect(
-        find.descendant(of: entry, matching: find.text('Open with extra word')),
+        find.descendant(
+          of: entry,
+          matching: find.text('Unlock passphrase account'),
+        ),
         findsOneWidget,
       );
       expect(find.text('Hidden vault'), findsNothing);
@@ -63,7 +66,7 @@ void main() {
       native.selected = WalletContextKind.base;
       app.onLifecycle(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(find.text('Open with extra word'), findsOneWidget);
+      expect(find.text('Unlock passphrase account'), findsOneWidget);
       expect(
         find.descendant(of: entry, matching: find.text('Open')),
         findsNothing,
@@ -177,7 +180,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          const label = 'Open with extra word';
+          const label = 'Unlock passphrase account';
           final control = vaultControl(VaultSemanticIds.passphraseEntry);
           await Scrollable.ensureVisible(
             tester.element(control),

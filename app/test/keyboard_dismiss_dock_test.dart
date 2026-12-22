@@ -50,7 +50,7 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         FakeAccessibilityFeatures(disableAnimations: reduced);
     final focus = FocusNode();
-    final input = VaultPasswordController.extraWord();
+    final input = VaultPasswordController.passphraseAccount();
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       input.dispose();

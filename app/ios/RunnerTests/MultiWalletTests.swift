@@ -804,11 +804,6 @@ final class MultiWalletTests: XCTestCase {
     return (store, walletFiles, directory)
   }
 
-  private func phraseReauthorizationIntent() -> Data {
-    let begun = vault_phrase_reveal_begin()
-    XCTAssertEqual(begun.status, 0)
-    return IOSSelectedReauthorizationPurpose.phrase.intent(token: begun.handle)
-  }
 
   private func assertOK(_ result: IOSWalletAttemptResult, file: StaticString = #filePath,
                         line: UInt = #line) {
@@ -940,7 +935,7 @@ final class MultiWalletTests: XCTestCase {
   func testIntentKeepsItsBytesUntilTheLastAliasAndThenErasesThem() {
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 0x42; $0[31] = 0x24 }
-    for purpose: IOSSelectedReauthorizationPurpose in [.phrase, .signingRoundFinish] {
+    for purpose: IOSSelectedReauthorizationPurpose in [.pqAccountQr, .signingRoundFinish] {
       let wipes = observedWipes {
         autoreleasepool {
           var intent: Data? = purpose.intent(token: token)

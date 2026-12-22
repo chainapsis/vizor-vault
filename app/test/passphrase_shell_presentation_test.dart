@@ -27,9 +27,9 @@ import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
-import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
-import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
-import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_account_contract.dart';
+import 'package:vizor_vault/features/wallet/screens/passphrase_account_screen.dart';
+import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -43,20 +43,21 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/visual_capture_helpers.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
 
-final class _ExtraInput implements ExtraWordInputClient {
-  final submitted = Completer<ExtraWordInput?>();
+final class _ExtraInput implements PassphraseAccountInputClient {
+  final submitted = Completer<PassphraseAccountInput?>();
   final terminal = Completer<bool>();
   int cancels = 0;
   @override
-  Future<ExtraWordInput> begin(String id) async => ExtraWordInput(
-    CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!,
-    ExtraWordFeedback.none,
-  );
+  Future<PassphraseAccountInput> begin(String id) async =>
+      PassphraseAccountInput(
+        CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!,
+        PassphraseAccountFeedback.none,
+      );
   @override
-  Future<ExtraWordInput?> submit(
+  Future<PassphraseAccountInput?> submit(
     String id,
     CredentialToken token,
-    ExtraWordPayload payload,
+    PassphraseAccountPayload payload,
   ) {
     final bytes = token.take();
     bytes.fillRange(0, bytes.length, 0);
@@ -192,7 +193,7 @@ void main() {
   }
 
   testWidgets(
-    'extra word stays in one pane while the keyboard resizes the form',
+    'passphrase stays in one pane while the keyboard resizes the form',
     (tester) async {
       tester.view
         ..devicePixelRatio = 1
@@ -206,8 +207,8 @@ void main() {
         ];
       addTearDown(tester.view.reset);
       final input = _ExtraInput();
-      final opened = app.extraWords.run('public-shell-input', input);
-      app.extraWords.admit();
+      final opened = app.passphraseAccounts.run('public-shell-input', input);
+      app.passphraseAccounts.admit();
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -217,11 +218,11 @@ void main() {
       await tester.pumpAndSettle();
       final fields = find.byType(VaultSecretTextField);
       final open = find.byWidgetPredicate(
-        (widget) => widget is VaultButton && widget.label == 'Open',
+        (widget) => widget is VaultButton && widget.label == 'Unlock',
       );
       void checkPane(double bottom) {
         for (final target in [
-          find.text('Open with extra word'),
+          find.text('Unlock passphrase account'),
           fields.first,
           fields.last,
           open,
@@ -235,14 +236,14 @@ void main() {
 
       checkPane(800);
       expect(tester.widget<VaultButton>(open).onPressed, isNull);
-      await tester.tap(find.bySemanticsLabel('Extra word'));
+      await tester.tap(find.bySemanticsLabel('Passphrase'));
       tester.testTextInput.enterText('Public fixture');
       tester.view.viewInsets = const FakeViewPadding(bottom: 460);
       await tester.pumpAndSettle();
       checkPane(340);
       await tester.ensureVisible(fields.last);
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+      await tester.tap(find.bySemanticsLabel('Confirm passphrase'));
       tester.testTextInput.enterText('Public fixture');
       await tester.pumpAndSettle();
       expect(
@@ -260,13 +261,13 @@ void main() {
       input.terminal.complete(false);
       expect(await opened, false);
       expect(input.cancels, 1);
-      app.extraWords.release();
+      app.passphraseAccounts.release();
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
   for (final checking in [false, true]) {
-    testWidgets('shell system Back fences extra word checking=$checking', (
+    testWidgets('shell system Back fences passphrase checking=$checking', (
       tester,
     ) async {
       await tester.runAsync(app.openPassphraseWallet);
@@ -275,24 +276,24 @@ void main() {
       expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       app.selectSection(AppSection.settings);
       final input = _ExtraInput();
-      final opened = app.extraWords.run('public-shell-input', input);
-      app.extraWords.admit();
+      final opened = app.passphraseAccounts.run('public-shell-input', input);
+      app.passphraseAccounts.admit();
       await host(tester);
-      expect(find.byType(ExtraWordScreen), findsOneWidget);
+      expect(find.byType(PassphraseAccountScreen), findsOneWidget);
       if (checking) {
-        await tester.tap(find.bySemanticsLabel('Extra word'));
+        await tester.tap(find.bySemanticsLabel('Passphrase'));
         tester.testTextInput.enterText('Public fixture');
         await tester.pump();
-        await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+        await tester.tap(find.bySemanticsLabel('Confirm passphrase'));
         tester.testTextInput.enterText('Public fixture');
         await tester.pump();
         await tester.tap(
           find.byWidgetPredicate(
-            (widget) => widget is VaultButton && widget.label == 'Open',
+            (widget) => widget is VaultButton && widget.label == 'Unlock',
           ),
         );
         await tester.pump();
-        expect(app.extraWords.phase, ExtraWordPhase.checking);
+        expect(app.passphraseAccounts.phase, PassphraseAccountPhase.checking);
         expect(find.byType(VaultRetiredSecretField), findsNWidgets(2));
       }
       await tester.binding.handlePopRoute();
@@ -300,8 +301,8 @@ void main() {
       expect(input.cancels, checking ? 0 : 1);
       expect(app.section, AppSection.settings);
       if (checking) {
-        expect(app.extraWords.phase, ExtraWordPhase.checking);
-        expect(find.byType(ExtraWordScreen), findsOneWidget);
+        expect(app.passphraseAccounts.phase, PassphraseAccountPhase.checking);
+        expect(find.byType(PassphraseAccountScreen), findsOneWidget);
         input.submitted.complete(null);
         input.terminal.complete(false);
         await tester.pump();
@@ -309,7 +310,7 @@ void main() {
         input.terminal.complete(false);
       }
       expect(await opened, false);
-      app.extraWords.release();
+      app.passphraseAccounts.release();
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
     });
@@ -359,7 +360,7 @@ void main() {
     expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
     expect(find.text('Hidden vault'), findsNothing);
-    expect(find.text('Open with extra word'), findsOneWidget);
+    expect(find.text('Unlock passphrase account'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
     expect(find.text('Daily spending'), findsNothing);
     expect(find.text('Vault'), findsWidgets);

@@ -36,7 +36,6 @@ enum ControllerMessageCode {
   quantumStorageNotOwned,
   unsupportedRequest,
   unsupportedRequestVersion,
-  retiredRequest,
   roundContinuationUnavailable,
   saplingUnsupported,
   externalSaplingRecipient,
@@ -99,6 +98,9 @@ final class ControllerMessage {
       ControllerMessageCode.biometricPolicyChangedBiometrics,
   });
   const ControllerMessage(this.code) : network = null;
+
+  const ControllerMessage.requestNetworkMismatch(this.network)
+    : code = ControllerMessageCode.unifiedScanNetworkMismatch;
 
   const ControllerMessage.addressTooLongWrongNetwork(this.network)
     : code = ControllerMessageCode.addressTooLongWrongNetwork;

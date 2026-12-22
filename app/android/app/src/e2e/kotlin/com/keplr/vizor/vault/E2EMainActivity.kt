@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 // permits native-only ephemeral Created drafts; their randomly generated words must
 // never leave native memory.
 internal data class E2ECameraRuntimeObservation(
-    val lastFragment: String?,
+    val lastFragment: ByteArray?,
     val closed: Boolean,
     val analyzing: Boolean,
     val runtime: org.json.JSONObject,
@@ -671,8 +671,8 @@ class E2EMainActivity : MainActivity() {
         return object : SigningRoundNative by DirectSigningRoundNative {
             override fun frame(scan: ByteArray, fragment: ByteArray) =
                 DirectSigningRoundNative.frame(scan, fragment).also { packet ->
-                    val status = if (packet.size == 48) ByteBuffer.wrap(packet).int else -1
-                    if (status != 0 && status != 4) {
+                    val status = directRoundScanPacketStatus(packet)
+                    if (status !in roundProgressStatuses) {
                         appFaultCounters.intakeFailure.set(status)
                         appFaultCounters.intakeFailures.incrementAndGet()
                     }
@@ -713,7 +713,7 @@ class E2EMainActivity : MainActivity() {
     private var productionTransitionSampling = false
     private val productionCameraMain = Handler(Looper.getMainLooper())
     private val appFaultCameraLock = Any()
-    private var appFaultRetiredCamera: Pair<CameraAdmission, String>? = null
+    private var appFaultRetiredCamera: Pair<CameraAdmission, ByteArray>? = null
     private var appFaultReplacementCamera: CameraAdmission? = null
     private val appFaultPauseReplacementFrames = AtomicBoolean()
     @Volatile internal var recoveryNativeOverride: RecoveryNative? = null
@@ -1012,7 +1012,7 @@ class E2EMainActivity : MainActivity() {
 
     private fun cameraOwnerCount(): Int = if (RustCameraAdapter.activeLease != null) 1 else 0
 
-    internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: String) {
+    internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: ByteArray) {
         check(appFaultScenario != null)
         synchronized(appFaultCameraLock) {
             val retired = appFaultRetiredCamera
@@ -1201,7 +1201,7 @@ class E2EMainActivity : MainActivity() {
             .put("windowVisibility", view.windowVisibility)
             .put("childType", view.getChildAt(0)?.javaClass?.simpleName ?: "ABSENT")
         E2ECameraRuntimeObservation(
-            lastFragment = field("lastFragment").get(delegated) as? String,
+            lastFragment = field("lastFragment").get(delegated) as? ByteArray,
             closed = field("closed").getBoolean(delegated),
             analyzing = analyzing,
             runtime = runtime,
@@ -1536,7 +1536,7 @@ class E2EMainActivity : MainActivity() {
 
     internal fun allUnifiedCapturesReleased(): Boolean = unifiedCaptures.allReleased()
 
-    @Volatile internal var twoAppRequestFrames: List<String>? = null
+    @Volatile internal var twoAppRequestFrames: List<ByteArray>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
     private fun ensureE2EWalletStorage(): Boolean =
@@ -1603,7 +1603,6 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-            override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun roundFinish(
                 lease: ByteArray,
                 payload: ByteBuffer,
@@ -1672,7 +1671,6 @@ class E2EMainActivity : MainActivity() {
         val sessions = object : VaultNativeSessions {
             override fun closeHidden(reply: (Int) -> Unit) =
                 this@E2EMainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
-            override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
             override fun renderAccount(account: ByteArray): ByteArray = try {
                 NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
             } catch (error: Throwable) {
@@ -1680,7 +1678,7 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             // The coordinator owns one export lease. Only ACCOUNT returns pairing
-            // CBOR. RECEIVE_ADDRESS returns the native display packet directly.
+            // PROTOBUF. RECEIVE_ADDRESS returns the native display packet directly.
             @Volatile private var activeExportKind = 0
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
                 val context = checkNotNull(nativeVault.walletContext())

@@ -66,10 +66,10 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
           'theme': 'system',
           'pinShuffle': false,
           'setupComplete': false,
-          'passwordKeyboard': false,
+          'vaultKeyboard': false,
         };
       }
-      if (call.method == 'passwordKeyboardRead') {
+      if (call.method == 'vaultKeyboardRead') {
         return {'version': 1, 'enabled': false};
       }
       throw MissingPluginException(call.method);

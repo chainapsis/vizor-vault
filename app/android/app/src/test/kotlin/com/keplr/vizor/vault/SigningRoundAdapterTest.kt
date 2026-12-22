@@ -17,7 +17,7 @@ private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 class SigningRoundAdapterTest {
     @Test fun onlyReviewedRequestRefusalsKeepTheirNativeStatus() {
         // Independent of the generated set. New codes require a policy decision.
-        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34, 35)
+        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34)
         for (status in (0..36) + listOf(Int.MAX_VALUE, -1)) {
             val event = nativeStatusFailure(status).signingRefusal("test")
             if (status in expected) {
@@ -868,7 +868,6 @@ class SigningRoundAdapterTest {
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
             8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
             23 to VaultFailureCode.UNSUPPORTED_VERSION,
-            35 to VaultFailureCode.RETIRED_REQUEST,
             26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE,
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
@@ -925,7 +924,6 @@ class SigningRoundAdapterTest {
             19 to "unsupported_address",
             20 to "consensus_branch_expiry",
             23 to "unsupported_version",
-            35 to "retired_request",
         )) {
             val f = Fixture(); f.response(); f.events.clear()
             val alias = f.coordinator.startRound(f.id).getOrThrow().handle
@@ -1039,7 +1037,6 @@ class SigningRoundAdapterTest {
     @Test fun `metadata finish is lazy and permits the maximum response cycle`() {
         val f = Fixture()
         f.native.responseCount = ResponseLimits.maximumFrames
-        f.native.responseRepair = 279
         f.native.memberCount = ResponseLimits.maximumMembers
         f.native.responseSide = 117
         val response = f.response()
@@ -1047,8 +1044,8 @@ class SigningRoundAdapterTest {
         assertFalse(response.containsKey("frames"))
         assertEquals(0, f.native.frameCalls)
         val display = response["displayId"] as String
-        // Slots 219 to 497 are the primary playback's repair tail.
-        for (index in listOf(0, 15, 218, 219, 497)) {
+        val count = ResponseLimits.maximumFrames
+        for (index in listOf(0, 15, count - 1, count, 2 * count - 1)) {
             val modules = f.frame(display, index)!!
             assertEquals(1712, modules.size)
             assertEquals(0x80.toByte(), modules[0])
@@ -1059,18 +1056,17 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `round-only frame edges preserve one approval and exact display ownership`() {
-        // The primary playback's repair tail follows the cycles; one frame has none.
-        for ((count, repair) in listOf(1 to 0, 12 to 500, 13 to 498, 96 to 406)) {
+        for ((count, repair) in listOf(1 to 0, 12 to 12, 64 to 64, 65 to 65, 96 to 96)) {
             val f = Fixture()
             f.native.responseCount = count
-            f.native.responseRepair = repair
             val response = f.response()
             val display = response["displayId"] as String
             val coarseCount = (response["coarserFrameCounts"] as List<*>).sumOf { it as Int }
             assertEquals(repair, response["repairFrameCount"])
             assertNotNull(f.frame(display, count - 1))
-            if (repair > 0) assertNotNull(f.frame(display, count + coarseCount + repair - 1))
-            val calls = if (repair > 0) 2 else 1
+            if (repair > 0) assertNotNull(f.frame(display, count + repair - 1))
+            if (coarseCount > 0) assertNotNull(f.frame(display, count + repair + 2 * coarseCount - 1))
+            val calls = 1 + listOf(repair, coarseCount).count { it > 0 }
             assertEquals(calls, f.native.frameCalls)
             assertTrue(f.conceal(display))
             val redisplay = f.coordinator.redisplayRound(f.id).getOrThrow()["displayId"] as String
@@ -1785,5 +1781,39 @@ class SigningRoundAdapterTest {
         assertFalse(f.coordinator.hasOwner)
         assertTrue(f.native.terminals > 0)
         assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun `direct round scan packet width decodes typed failures and classifies malformed widths`() {
+        assertEquals(52, DIRECT_ROUND_SCAN_PACKET_BYTES)
+        val terminal = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES).putInt(VaultStatusCode.OK).array()
+        val progress = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES).putInt(VaultStatusCode.PENDING).array()
+        val typedFailure = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES)
+            .putInt(VaultStatusCode.INVALID_INPUT)
+            .array()
+        val legacyShort = ByteBuffer.allocate(48).putInt(VaultStatusCode.OK).array()
+
+        assertEquals(VaultStatusCode.OK, directRoundScanPacketStatus(terminal))
+        assertTrue(directRoundScanPacketStatus(terminal) in roundProgressStatuses)
+        assertEquals(VaultStatusCode.PENDING, directRoundScanPacketStatus(progress))
+        assertTrue(directRoundScanPacketStatus(progress) in roundProgressStatuses)
+        assertEquals(VaultStatusCode.INVALID_INPUT, directRoundScanPacketStatus(typedFailure))
+        assertFalse(directRoundScanPacketStatus(typedFailure) in roundProgressStatuses)
+        assertEquals(-1, directRoundScanPacketStatus(legacyShort))
+        assertFalse(directRoundScanPacketStatus(legacyShort) in roundProgressStatuses)
+
+        // A 52-byte typed failure reply preserves the native refusal code instead of NATIVE.
+        val typed = Fixture()
+        val typedAlias = typed.coordinator.startRound(typed.id).getOrThrow().handle
+        typed.native.framePacketOverride = typedFailure.copyOf()
+        val typedErr = typed.coordinator.scanFrame(typedAlias, byteArrayOf(1)).exceptionOrNull() as VaultFailure
+        assertEquals(VaultStatusCode.INVALID_INPUT.toLong(), typedErr.nativeStatus)
+
+        // A 48-byte short reply is rejected as a malformed native packet.
+        val malformed = Fixture()
+        val malformedAlias = malformed.coordinator.startRound(malformed.id).getOrThrow().handle
+        malformed.native.framePacketOverride = legacyShort.copyOf()
+        val malformedErr = malformed.coordinator.scanFrame(malformedAlias, byteArrayOf(1)).exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.NATIVE, malformedErr.code)
+        assertNull(malformedErr.nativeStatus)
     }
 }

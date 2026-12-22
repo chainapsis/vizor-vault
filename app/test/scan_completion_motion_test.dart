@@ -254,7 +254,7 @@ void main() {
       final label = checking
           ? ScreenCopy.checkingRequest
           : ScreenCopy.receivingRequestLabel;
-      expect(find.text(label), findsOneWidget);
+      expect(find.text(checking ? '$label…' : label), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.bySemanticsLabel('$label · 100%'), findsOneWidget);
       expect(

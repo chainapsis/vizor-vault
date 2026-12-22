@@ -44,7 +44,7 @@
     "unlisted_change_zat": 0
   },
   "review": {
-    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+    "account_commitment": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
     "content": {
       "change_index_unusual": false,
       "fee_above_standard": false,
@@ -59,7 +59,7 @@
           "change_index_unusual": false,
           "ordinal": 0,
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "3e1db33cb2548dfa3f54cbfffe9f68506fe1bb2b54a117d1538a1b2e0a72e4e7",
             "action_counts": [
               {
                 "actions": 0,
@@ -164,7 +164,7 @@
               }
             ],
             "quantum_safe_inputs": [],
-            "request_digest": "8a215858ab9b476aa1de378f4bb1754336b6d7e46c645426ca61a2f60500bd56",
+            "request_digest": "acb047aa91b5873a5035ab1bd72e6b31cf6360b2cd830e4b25772083e6c43cdd",
             "request_id": "4f29fe6b489b12cadd28833bfa7756357251322a0e1b92c73ec38e99e73d7b00",
             "required_signatures": [
               {
@@ -182,11 +182,11 @@
             ],
             "resource_usage": {
               "required_signatures": 3,
-              "review_cbor_bytes": 1244,
+              "review_protobuf_bytes": 1304,
               "signer_pczt_bytes": 4197,
               "total_actions": 4
             },
-            "review_hash": "e0369ed712162919a75fb19921dcd7f6930a5a72f5a851052d6743dc1fdca8a8",
+            "review_hash": "cc3c141889f7202d9de02c149c099cb643fd390dbf6471931ca41acd01e870ee",
             "schema_version": 1,
             "scope": {
               "kind": "single"
@@ -232,17 +232,17 @@
     },
     "member_count": 1,
     "network": "mainnet",
-    "operation_id": "bcad99b41d65ea57f7fddec9fd6ce3ed554fdae86c26e0ca8a5c6b0eee0c3124",
+    "operation_id": "8c12a96ad2a83aed0a0ce8dfdbc960ddb36c8f5de310a7456d77c3f71bcb62f8",
     "profile": "signing_request",
     "projected_response_geometry": {
-      "canonical_bytes": 353,
+      "canonical_bytes": 349,
       "fragment_count": 1,
       "max_qr_side": null,
       "qr_payload_bytes": null
     },
     "purpose": "payment",
-    "request_digest": "68dd4f3b3cc12de7948bfd42990dde27c5362e754890f4c6351bfe4173137b57",
-    "review_binding": "3db826c5066f6986a0b5cc30ce31b6dfabedfd30a71f7eb7bc3663ca93fe87bf",
+    "request_digest": "dca998e2e013d68888eb26d3b4e54d2a74ebd70597907471d16f418ae106c85e",
+    "review_binding": "9f58bf4051a4924eff74e91ea55aebba2c642625b48061ce4660699f80f67f13",
     "schema_version": 1
   }
 }

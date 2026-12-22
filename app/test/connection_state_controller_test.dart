@@ -99,11 +99,7 @@ void main() {
         'bluetooth': 'on',
         'locationServices': 'on',
       }).homeBlockingCauses,
-      {
-        ConnectionWarningCause.wifiOn,
-        ConnectionWarningCause.bluetoothOn,
-        ConnectionWarningCause.locationServicesOn,
-      },
+      {ConnectionWarningCause.wifiOn, ConnectionWarningCause.bluetoothOn},
     );
     expect(
       const ConnectionObservation.networkPath(
@@ -111,10 +107,7 @@ void main() {
         {ConnectionInterface.cellular},
         ConnectionSetting.on,
       ).homeBlockingCauses,
-      {
-        ConnectionWarningCause.networkDetected,
-        ConnectionWarningCause.locationServicesOn,
-      },
+      {ConnectionWarningCause.networkDetected},
     );
     for (final status in [
       NetworkConnectionStatus.unknown,
@@ -130,7 +123,7 @@ void main() {
           const {},
           ConnectionSetting.on,
         ).homeBlockingCauses,
-        {ConnectionWarningCause.locationServicesOn},
+        isEmpty,
       );
     }
     expect(

@@ -24,6 +24,7 @@ import 'app_privacy_host.dart';
 import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_route_controller.dart';
 import '../features/wallet/widgets/credential_route_presenter.dart';
+import '../features/wallet/widgets/vault_keyboard_presence.dart';
 import '../features/account/native/account_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
@@ -31,7 +32,6 @@ import '../features/scanning/native/camera_permission_client.dart';
 import '../features/connectivity/native/connection_state_client.dart';
 import '../features/setup/native/recovery_client.dart';
 import '../features/wallet/native/retirement_client.dart';
-import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
 import '../features/signing/native/signing_round_client.dart';
 import '../features/scanning/native/unified_scan_client.dart';
@@ -55,7 +55,6 @@ class VaultApp extends StatefulWidget {
     this.vaultService,
     this.networkService,
     this.recoveryService,
-    this.phraseService,
     this.passphraseService,
     this.retirementService,
     this.accountService,
@@ -80,7 +79,6 @@ class VaultApp extends StatefulWidget {
   final VaultClient? vaultService;
   final SignerNetworkClient? networkService;
   final RecoveryClient? recoveryService;
-  final PhraseViewClient? phraseService;
   final PassphraseClient? passphraseService;
   final RetirementClient? retirementService;
   final AccountClient? accountService;
@@ -112,6 +110,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final CredentialOperationClient _secretClient;
   late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
+  int? _lastPrivacySelectionEpoch;
   int _presentationReadinessEpoch = 0;
   Completer<void>? _explicitLockFrame;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -128,7 +127,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     credentialOperations: _credentials,
     networkService: widget.networkService,
     recoveryService: widget.recoveryService,
-    phraseService: widget.phraseService,
     passphraseService: widget.passphraseService,
     retirementService: widget.retirementService,
     accountService: widget.accountService,
@@ -169,7 +167,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         widget.credentialClient ?? PlatformCredentialOperationClient();
     _credentials = CredentialRouteController(
       _secretClient,
-      passwordKeyboard: () => _appController.passwordKeyboard,
+      vaultKeyboard: () => _appController.vaultKeyboard,
       contextFor: (flow) => _appController.credentialContext(flow),
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
@@ -177,9 +175,20 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _credentials.addListener(_credentialChanged);
     _privacy = PrivacyCoverController(
       _secretClient,
+      // Unsubmitted passphrase input survives only a transient open cover.
+      // Base wallet lock, unsafe cover states, selection changes, and actual
+      // backgrounding retire and clear the draft immediately.
       clearInput: () {
         _credentials.clearForPrivacy();
-        _appController.extraWords.clearForPrivacy();
+        final cover = _privacy.current;
+        if (cover != null) {
+          if (cover.state != PrivacyState.open ||
+              (_lastPrivacySelectionEpoch != null &&
+                  cover.selectionEpoch != _lastPrivacySelectionEpoch)) {
+            _appController.passphraseAccounts.clearForPrivacy();
+          }
+          _lastPrivacySelectionEpoch = cover.selectionEpoch;
+        }
       },
       released: _credentials.restoreAfterPrivacy,
     );
@@ -249,7 +258,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   void _privacyChanged() {
     final tuple = _privacy.current;
-    if (tuple != null) _appController.onNativePrivacyCover(tuple);
+    if (tuple != null) {
+      _lastPrivacySelectionEpoch = tuple.selectionEpoch;
+      _appController.onNativePrivacyCover(tuple);
+    }
     _releaseInitialFrameWhenReady();
   }
 
@@ -297,6 +309,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     ++_presentationReadinessEpoch;
     _credentials.setForeground(state == AppLifecycleState.resumed);
     _privacy.setForeground(state == AppLifecycleState.resumed);
+    if (const {
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    }.contains(state)) {
+      _appController.passphraseAccounts.clearForPrivacy();
+    }
     _connectionState.onLifecycle(state);
     _appController.onLifecycle(state);
     if (state == AppLifecycleState.resumed) _schedulePresentationReadiness();
@@ -386,21 +405,24 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           onRetry: _appController.canRetryFailure
               ? _appController.retryFailure
               : null,
-          child: VaultKeyboardToolbar(
-            child: SetupProgressScope(
-              listenable: _appController,
-              shouldReset: () => _appController.stage == AppStage.welcome,
-              builder: (context) => CredentialRoutePresenter(
-                credentials: _credentials,
-                destinationIdentity: (
-                  _appController.walletPresentationEpoch,
-                  _appController.stage,
-                  _appController.section,
-                  _appController.requests.phase,
-                  _appController.accountDisplay,
-                  _appController.setupFlow.publicFrame,
+          child: VaultKeyboardHost(
+            preference: _appController.vaultKeyboard,
+            child: VaultKeyboardToolbar(
+              child: SetupProgressScope(
+                listenable: _appController,
+                shouldReset: () => _appController.stage == AppStage.welcome,
+                builder: (context) => CredentialRoutePresenter(
+                  credentials: _credentials,
+                  destinationIdentity: (
+                    _appController.walletPresentationEpoch,
+                    _appController.stage,
+                    _appController.section,
+                    _appController.requests.phase,
+                    _appController.accountDisplay,
+                    _appController.setupFlow.publicFrame,
+                  ),
+                  child: child!,
                 ),
-                child: child!,
               ),
             ),
           ),

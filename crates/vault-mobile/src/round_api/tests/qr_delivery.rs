@@ -125,10 +125,10 @@ fn setup(case: PublicCase) -> Setup {
     }
 }
 
-fn fragments(request: &RoundRequest) -> Vec<String> {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 200).unwrap();
+fn fragments(request: &RoundRequest) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let mut encoder = QrFrameEncoder::for_signing_round_request(request, 200).unwrap();
     let result = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect::<Vec<_>>();
     assert!(result.len() > 1);
     result
@@ -171,6 +171,9 @@ fn assert_no_hidden_payload(
 
 fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAcknowledgeResult {
     let fragments = fragments(&setup.request);
+    let packing = QrFrameEncoder::for_signing_round_request(&setup.request, 200)
+        .unwrap()
+        .packing() as u32;
     let begun = crate::vault_custody_round_scan_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let scan = begun.scan;
@@ -178,7 +181,7 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
         (Vec::new(), VaultNativeStatus::InvalidInput),
         (vec![0xff], VaultNativeStatus::InvalidInput),
         (
-            vec![b'x'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1],
+            vec![b'x'; vault_protocol::MAX_QR_FRAME_BYTES + 1],
             VaultNativeStatus::ResourceLimit,
         ),
     ] {
@@ -197,17 +200,17 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
             crate::vault_round_acknowledge_hidden(scan.clone()),
             VaultNativeStatus::Pending,
         );
-        let received = frame(&scan, fragment.as_bytes());
+        let received = frame(&scan, fragment);
         assert_eq!(received.scan.bytes, scan.bytes);
-        assert_eq!(received.unique_fragments, index as u32 + 1);
-        assert_eq!(received.expected_fragments, order.len() as u32);
+        assert_eq!(received.unique_fragments, (index as u32 + 1) * packing);
+        assert_eq!(received.expected_fragments, order.len() as u32 * packing);
         if index + 1 == order.len() {
             assert_eq!(received.status, VaultNativeStatus::Ok);
             assert_eq!(received.frame_state, 3);
         } else {
             assert_eq!(received.status, VaultNativeStatus::Pending);
             let progress = (received.unique_fragments, received.expected_fragments);
-            let duplicate = frame(&scan, fragment.as_bytes());
+            let duplicate = frame(&scan, fragment);
             assert_eq!(duplicate.status, VaultNativeStatus::Pending);
             assert_eq!(duplicate.scan.bytes, scan.bytes);
             assert_eq!(
@@ -345,17 +348,13 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
             let total = count
                 + coarse
                     .iter()
-                    .map(|n| n.as_u64().unwrap() as u32)
+                    .map(|n| 2 * n.as_u64().unwrap() as u32)
                     .sum::<u32>()
                 + repair;
             let mut first = None;
-            let last_count = if repair > 0 {
-                count
-            } else {
-                coarse
-                    .last()
-                    .map_or(count, |value| value.as_u64().unwrap() as u32)
-            };
+            let last_count = coarse
+                .last()
+                .map_or(count, |value| value.as_u64().unwrap() as u32);
             for (index, expected_count) in [
                 (0, count),
                 (count - 1, count),
@@ -369,7 +368,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                 assert_eq!(result.frame_count, expected_count);
                 assert!((21..=crate::display::MAX_SIDE as u32).contains(&result.side));
                 assert_eq!(result.side % 4, 1);
-                if index < count || (repair > 0 && index == total - 1) {
+                if index < count + repair {
                     assert!(u64::from(result.side) <= value["maxSide"].as_u64().unwrap());
                 }
                 assert_eq!(
@@ -419,7 +418,7 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
             let begun = crate::vault_custody_round_scan_begin();
             assert_eq!(begun.status, VaultNativeStatus::Ok);
             assert_eq!(
-                frame(&begun.scan, fragments[0].as_bytes()).status,
+                frame(&begun.scan, &fragments[0]).status,
                 VaultNativeStatus::Pending
             );
             let bad = if mixed {
@@ -442,10 +441,7 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
                 bad.pop();
                 bad
             };
-            assert_no_scan_payload(
-                frame(&begun.scan, bad.as_bytes()),
-                VaultNativeStatus::InvalidInput,
-            );
+            assert_no_scan_payload(frame(&begun.scan, &bad), VaultNativeStatus::InvalidInput);
             assert_eq!(
                 crate::vault_round_scan_status(begun.scan.clone()).status,
                 VaultNativeStatus::InvalidHandle

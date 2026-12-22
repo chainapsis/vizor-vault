@@ -23,6 +23,7 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
       <({String id, String handle, String selection})>[];
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
+  Object? startFailure;
   Object? adoptFailure;
   Completer<UnifiedScanSelection>? adoptReply;
   Object? cancelFailure;
@@ -79,6 +80,7 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
   }) async {
     starts.add(id);
     purposes.add(purpose);
+    if (startFailure case final failure?) throw failure;
     return session = UnifiedScanSession.fromReply({
       'version': 1,
       'id': id,

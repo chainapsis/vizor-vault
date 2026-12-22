@@ -47,7 +47,7 @@ internal class PublicPresentationCapture(
             activity.nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE ||
             AppAppearance.isDark(activity) != profile.endsWith("dark") ||
             window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
-        if (WordDisplayUi(actor).isVisible() || ExtraWordUi(actor, activity).isVisible() ||
+        if (WordDisplayUi(actor).isVisible() || PassphraseAccountUi(actor, activity).isVisible() ||
             (field("wordDisplay") as? WordDisplayOwner)?.borrowed == true ||
             CredentialUi(actor).isVisible() || RecoveryInputUi(actor, activity).isVisible() || field("setupFlow") != null) return null
         val privacy = (field("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover

@@ -54,9 +54,10 @@ internal class ScriptedUnifiedNative(
     var cancelPending = false
     var hidden = false
     var replayCase: org.json.JSONObject? = null
-    var lastFragment: String? = null
+    var lastFragment: ByteArray? = null
     var nextGuidance = false
     var lastFlowFailure: Pair<Int, Int>? = null
+    val recordedEvents = mutableListOf<Triple<Int, Long, Int>>()
     var coordinator: AndroidUnifiedScanCoordinator? = null
     var host: ((Int) -> Unit)? = null
 
@@ -108,7 +109,14 @@ internal class ScriptedUnifiedNative(
             }
         }
         LifecycleEvent.UNIFIED_CAMERA_QUIET -> {
-            if (phase == UnifiedPhase.STOPPING && kind == FlowKind.REQUEST) {
+            if (facts and AdmissionFact.CLEANUP_FAULT != 0) {
+                val effects = if (phase < UnifiedPhase.CLOSING) {
+                    close(deliberate = false, fault = true)
+                } else {
+                    LifecycleEffect.UNIFIED_COVER or ScanSignal.UNIFIED_CHANGED
+                }
+                deliver(effects)
+            } else if (phase == UnifiedPhase.STOPPING && kind == FlowKind.REQUEST) {
                 phase = UnifiedPhase.CANDIDATE
                 guidance = FlowCode.NONE
                 deliver(ScanSignal.UNIFIED_CHANGED)
@@ -195,6 +203,7 @@ internal class ScriptedUnifiedNative(
     }
 
     override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult {
+        recordedEvents += Triple(event, ticket, facts)
         val replay = replayCase
         if (event == LifecycleEvent.UNIFIED_SCAN_START && replay != null) {
             loadReplaySnapshot()
@@ -208,7 +217,7 @@ internal class ScriptedUnifiedNative(
         val replay = replayCase
         if (replay != null) {
             loadReplaySnapshot()
-            lastFragment = bytes.toString(Charsets.UTF_8)
+            lastFragment = bytes.copyOf()
             val recorded = replay.getJSONObject("fragmentResult")
             return LifecycleResult(effects = recorded.getInt("effects"), status = recorded.getInt("status"),
                 reply = recorded.getInt("reply"), flags = recorded.getInt("flags"))
@@ -299,9 +308,11 @@ internal class ScriptedUnifiedNative(
                 lastFlowFailure = value to extra
                 if (phase < UnifiedPhase.CLOSING) {
                     guidance = value
+                    val refusal = extra in unifiedRefusalStatuses ||
+                        value == FlowCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED
+                    val cover = if (refusal && value != FlowCode.STORAGE) 0 else LifecycleEffect.UNIFIED_COVER
                     phase = UnifiedPhase.CLOSING
-                    deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
-                        ScanSignal.UNIFIED_CHANGED)
+                    deliver(cover or LifecycleEffect.UNIFIED_RETIRE or ScanSignal.UNIFIED_CHANGED)
                 } else deliver(0)
             }
             else -> LifecycleResult(status = VaultStatusCode.INVALID_INPUT)
@@ -417,7 +428,7 @@ class UnifiedScanCoordinatorTest {
     private class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1,
         private val replayCase: org.json.JSONObject? = null) {
-        val revocations = mutableListOf<Boolean>()
+        val revocations = mutableListOf<String>()
         val selectedHints = mutableListOf<Map<String, Any?>>()
         var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
@@ -500,7 +511,7 @@ class UnifiedScanCoordinatorTest {
             { _, _ -> },
             { selectedHints.add(it) },
             { events.add(it) },
-            { _, userCancelled -> revocations.add(userCancelled) },
+            { revocations.add(it) },
             { protections++ },
             { _, verified -> rootReleases++; if (verified) { root.close(); root = gate.reserveOwner() } else root.abandon() },
             { requestId, handle, generation -> capture?.takeIf {
@@ -525,8 +536,8 @@ class UnifiedScanCoordinatorTest {
         }
         fun command(method: String = "adoptUnifiedScan") =
             UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
-        fun frame(text: String = "ur:test-request/public"): Boolean {
-            val accepted = coordinator.frame(checkNotNull(physical), text.encodeToByteArray())
+        fun frame(bytes: ByteArray = byteArrayOf(8, 1, 16, 4)): Boolean {
+            val accepted = coordinator.frame(checkNotNull(physical), bytes.copyOf())
             if (accepted && replayCase == null) coordinator.cameraFenced(alias)
             return accepted
         }
@@ -568,7 +579,8 @@ class UnifiedScanCoordinatorTest {
         val facts = root.getJSONObject("facts")
         assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
-        assertTrue(root.getString("singlePartRequest").startsWith("ur:vv-round-request/"))
+        val first = root.getJSONArray("singlePartRequest")
+        assertEquals(listOf(8, 1, 16, 4), List(4) { first.getInt(it) })
         assertEquals(6, root.getJSONArray("cases").length())
     }
 
@@ -581,10 +593,12 @@ class UnifiedScanCoordinatorTest {
             val name = case.getString("name")
             val f = Fixture(replayCase = case)
             assertEquals(name, "scanning", f.start()["phase"])
-            val accepted = f.frame(case.getString("fragment"))
+            val raw = case.getJSONArray("fragment")
+            val fragment = ByteArray(raw.length()) { raw.getInt(it).toByte() }
+            val accepted = f.frame(fragment)
             val recorded = case.getJSONObject("fragmentResult")
             assertEquals(name, recorded.getInt("status") == 0 && recorded.getInt("reply") == CameraFrame.TERMINAL, accepted)
-            assertEquals(name, case.getString("fragment"), f.native.lastFragment)
+            assertTrue(name, fragment.contentEquals(f.native.lastFragment))
             val snap = case.getJSONObject("snapshot")
             val state = f.native.state(0)
             assertEquals(name, snap.getInt("phase"), state and 0xff)
@@ -626,6 +640,8 @@ class UnifiedScanCoordinatorTest {
         val failure = checkNotNull(outcome).exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.INVALID_INPUT, failure.code)
         assertEquals(FlowCode.NATIVE to VaultStatusCode.INVALID_INPUT, f.native.lastFlowFailure)
+        assertEquals(1, f.revocations.size)
+        assertEquals(0, f.protections)
         assertFalse(f.coordinator.hasCleanupFault)
         val cancel = f.command("cancelUnifiedScan")
         var cancelled: Result<Map<String, Any?>>? = null
@@ -671,7 +687,7 @@ class UnifiedScanCoordinatorTest {
     @Test fun guidanceFrameKeepsTheScannerOpenThroughTheBridge() {
         val f = Fixture(); f.start()
         f.native.nextGuidance = true
-        assertFalse("Guidance is not a terminal candidate", f.frame("unrelated"))
+        assertFalse("Guidance is not a terminal candidate", f.frame("unrelated".encodeToByteArray()))
         assertTrue(f.events.any { it["phase"] == "unsupported" })
         assertEquals(FlowCode.UNSUPPORTED_QR, f.native.guidance)
         assertTrue(f.coordinator.allowsCamera(f.alias))
@@ -718,6 +734,7 @@ class UnifiedScanCoordinatorTest {
     @Test fun cameraFailureReleasesWakeBeforeItsCaptureDrains() {
         val f = Fixture(); f.start(); assertTrue(f.awake)
         f.coordinator.cameraFailure(f.alias, VaultFailureCode.UNAVAILABLE)
+        assertEquals(1, f.protections)
         assertFalse(f.awake)
         assertTrue(f.coordinator.hasOwner)
     }
@@ -813,5 +830,120 @@ class UnifiedScanCoordinatorTest {
         // The selected review's rendered-hidden acknowledgement retires the mailbox.
         f.coordinator.selectedRetired(f.id)
         assertEquals("retired", f.coordinator.readSelected(read)["status"])
+    }
+
+    @Test fun queuedCameraFenceAfterOrdinaryCancelRetirementDoesNotPoisonSubsequentScans() {
+        val f = Fixture(queuedMain = true)
+        assertEquals("scanning", f.start()["phase"])
+        assertTrue(f.frame())
+
+        // Before the queued main cameraFenced runnable drains, an ordinary cancel retires capture.
+        var revoked: Result<Map<String, Any?>>? = null
+        f.coordinator.cancel(f.command("cancelUnifiedScan")) { revoked = it }
+        assertEquals("revoked", revoked?.getOrThrow()?.get("status"))
+        assertEquals(VaultFailureCode.CANCELLED, checkNotNull(f.capture).failure)
+        assertFalse(checkNotNull(f.capture).hasCleanupFault)
+
+        // Direct cameraFenced while already closing/retiring is also ignored.
+        f.coordinator.cameraFenced(f.alias)
+
+        f.scheduler.drain()
+        f.stopped()
+        f.scheduler.drain()
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.cancelledHidden(f.command("acknowledgeUnifiedScanCancelledHidden")) { hidden = it }
+        f.scheduler.drain()
+        assertEquals("closed", hidden?.getOrThrow()?.get("status"))
+
+        assertTrue(f.native.recordedEvents.none { it.first == LifecycleEvent.UNIFIED_CAMERA_QUIET })
+        assertTrue(f.native.recordedEvents.none { it.third and AdmissionFact.CLEANUP_FAULT != 0 })
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.protections)
+        assertFalse(f.gate.hasCleanupFault)
+        assertFalse(f.coordinator.hasOwner)
+
+        // Subsequent scan starts cleanly without storage/custody lockout.
+        assertEquals("scanning", f.start()["phase"])
+        assertTrue(f.coordinator.allowsCamera(checkNotNull(f.physical).handle))
+    }
+
+    @Test fun cameraFenceGenuineCleanupFaultsLatchFaultAndProtect() {
+        // 1. Capture cleanup fault (hasCleanupFault == true even when failure == null).
+        val faultedCapture = Fixture(queuedMain = true)
+        faultedCapture.start()
+        assertTrue(faultedCapture.coordinator.frame(checkNotNull(faultedCapture.physical), byteArrayOf(8, 1, 16, 4)))
+        faultedCapture.coordinator.cameraFenced(faultedCapture.alias)
+        val record = checkNotNull(faultedCapture.capture)
+        record.failCleanup()
+        assertNull(record.failure)
+        assertTrue(record.hasCleanupFault)
+        faultedCapture.scheduler.drain()
+
+        assertTrue(faultedCapture.coordinator.hasCleanupFault)
+        assertTrue(faultedCapture.protections > 0)
+        assertTrue(faultedCapture.native.recordedEvents.any {
+            it.first == LifecycleEvent.UNIFIED_CAMERA_QUIET &&
+                (it.third and AdmissionFact.CLEANUP_FAULT) != 0
+        })
+        var hidden: Result<Map<String, Any?>>? = null
+        faultedCapture.coordinator.cancelledHidden(
+            faultedCapture.command("acknowledgeUnifiedScanCancelledHidden")
+        ) { hidden = it }
+        faultedCapture.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (checkNotNull(hidden).exceptionOrNull() as VaultFailure).code)
+        assertTrue(faultedCapture.gate.hasCleanupFault)
+
+        // 2. Missing capture on cameraFenced latches local fault + protect.
+        val missingCapture = Fixture(withCapture = false)
+        missingCapture.start()
+        missingCapture.coordinator.cameraFenced(missingCapture.alias)
+        assertTrue(missingCapture.coordinator.hasCleanupFault)
+        assertTrue(missingCapture.protections > 0)
+        assertTrue(missingCapture.native.recordedEvents.any {
+            it.first == LifecycleEvent.UNIFIED_CAMERA_QUIET &&
+                (it.third and AdmissionFact.CLEANUP_FAULT) != 0
+        })
+
+        // 3. Exception thrown during fence scheduling latches local fault + protect.
+        var failNextMainSchedule = false
+        val baseScheduler = UnifiedScheduler(queuedMain = true)
+        val throwingScheduler = object : VaultScheduler by baseScheduler {
+            override fun main(body: () -> Unit) {
+                if (failNextMainSchedule) {
+                    failNextMainSchedule = false
+                    throw IllegalStateException("simulated fence schedule failure")
+                }
+                baseScheduler.main(body)
+            }
+        }
+        val alias = "5".repeat(64)
+        val native = ScriptedUnifiedNative("6".repeat(64))
+        var protections = 0
+        val id = "7".repeat(64)
+        val admission = CameraAdmission(1, 99, alias, 1, CameraPurpose.UNIFIED)
+        val capture = ScanCaptureRecord(
+            ScanCaptureSource(1, id, alias, 1, admission),
+            object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) {}
+                override fun releasePresentation(record: ScanCaptureRecord) {}
+            },
+        )
+        val coordinator = AndroidUnifiedScanCoordinator(
+            throwingScheduler, native, { 9001L }, faultedCapture.target,
+            { true }, { _, _ -> }, {}, {}, {}, { protections++ }, { _, _ -> },
+            { _, _, _ -> capture }, { _, _ -> true }, { true }, { alias },
+        )
+        native.coordinator = coordinator
+        native.host = { coordinator.effect(it) }
+        coordinator.start(id, UnifiedScanPurpose.ANY).getOrThrow()
+        assertTrue(coordinator.frame(admission, byteArrayOf(8, 1, 16, 4)))
+        failNextMainSchedule = true
+        coordinator.cameraFenced(alias)
+        assertTrue(coordinator.hasCleanupFault)
+        assertTrue(protections > 0)
+        assertTrue(native.recordedEvents.any {
+            it.first == LifecycleEvent.UNIFIED_CAMERA_QUIET &&
+                (it.third and AdmissionFact.CLEANUP_FAULT) != 0
+        })
     }
 }

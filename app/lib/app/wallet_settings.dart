@@ -27,7 +27,7 @@ final class _WalletSettings {
   bool get canReadUnlock =>
       _app.canManageWallet && _app.section == AppSection.settings;
 
-  /// The open vault's own log, standard or extra-word; both use the same screen.
+  /// The open vault's own log, standard or passphrase-account; both use the same screen.
   bool get canReadSecurityLog =>
       _app.canManageWallet && _app.section == AppSection.settings;
 
@@ -40,6 +40,7 @@ final class _WalletSettings {
   void cancelNavigation() => _navigation = null;
 
   void resetPresentation() {
+    message = null;
     discardPresentation();
     cancelNavigation();
   }

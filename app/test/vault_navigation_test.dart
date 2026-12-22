@@ -97,7 +97,7 @@ void main() {
         expect(find.text('Vault'), findsOneWidget);
         expect(find.text('Security'), findsOneWidget);
         await tester.scrollUntilVisible(
-          find.text('Show secret passphrase'),
+          find.text('Unlock passphrase account'),
           140,
         );
         expect(find.text('Secret passphrase'), findsNothing);

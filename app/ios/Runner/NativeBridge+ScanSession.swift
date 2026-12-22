@@ -93,7 +93,7 @@ extension NativeBridge {
       revoke: { [unowned self] id in
         self.sendScanEvent(.privacyRevoked, arguments: ["version": 1, "kind": "addressScan", "id": id])
       },
-      protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) },
+      protect: { [weak self] in self?.protectScanRetirement() },
       workEffects: privateWorkEffects)
   }
 
@@ -105,7 +105,8 @@ extension NativeBridge {
       foreground: { [unowned self] in
         self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
       },
-      protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) },
+      protect: { [weak self] in self?.protectScanRetirement() },
+      onClosed: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
       adoptAddressNative: { [unowned self] ticket, completion in
         let admissionTicket = self.rustAdmission.ticket()
         self.rustQueue.async {

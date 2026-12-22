@@ -34,7 +34,6 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
@@ -52,16 +51,6 @@ const _scenarios = <_Scenario>[
     controls: ['Create wallet'],
   ),
   (
-    id: 'v1-phrase-interrupted',
-    caption: 'V1 phrase-view interruption on the phrase route.',
-    controls: ['Close recovery word viewing'],
-  ),
-  (
-    id: 'v7-recording-mirroring',
-    caption: 'V7 recording or mirroring interruption.',
-    controls: ['Close recovery word viewing'],
-  ),
-  (
     id: 'v8-screenshot-create',
     caption: 'V8 create screenshot; unfinished words are discarded.',
     controls: ['Create wallet'],
@@ -70,11 +59,6 @@ const _scenarios = <_Scenario>[
     id: 'v8-screenshot-restore',
     caption: 'V8 restore screenshot with exposure guidance.',
     controls: ['Secret passphrase may be exposed'],
-  ),
-  (
-    id: 'v8-screenshot-phrase-home',
-    caption: 'V8 phrase screenshot guidance after returning Home.',
-    controls: ['Secret passphrase may be exposed', 'Dismiss'],
   ),
   (
     id: 'v6-account-qr-presentation-failed',
@@ -224,7 +208,6 @@ Future<void> _captureFullRange(
 
 Future<AppController> _lockedApp(
   VaultController signer, {
-  RecordingPhraseService? phrase,
   RecordingAccountService? account,
   RecordingSharedSpendService? requests,
   RecordingUnifiedScanService? unified,
@@ -237,7 +220,6 @@ Future<AppController> _lockedApp(
       profile: RecoveryProfile.androidStrongBox.wireId,
     ),
     passphraseService: PassphraseFake(),
-    phraseService: phrase,
     accountService: account,
     sharedSpendService: requests,
     requestCameraService: RequestCamera(),
@@ -290,34 +272,6 @@ Future<void> _setupFailure(
   await _pump(tester);
 }
 
-Future<void> _phraseFailure(
-  WidgetTester tester,
-  CaptureViewport viewport,
-  GlobalKey boundary,
-  String code,
-  AppMessage message, {
-  bool home = false,
-}) async {
-  final signer = VaultController(CustodyObservationNative());
-  final phrase = RecordingPhraseService()
-    ..onLaunch = () async => throw NativeFailure(code);
-  final app = await _lockedApp(signer, phrase: phrase);
-  addTearDown(() {
-    app.dispose();
-    signer.dispose();
-  });
-  app.openPhraseView();
-  app.acknowledgePhrase(true);
-  await app.launchPhraseView();
-  expect(app.phraseMessage, message);
-  if (home) await app.closePhraseView();
-  expect(app.stage, home ? AppStage.shell : AppStage.phraseView);
-  await tester.pumpWidget(
-    _frame(viewport, boundary, ProductShell(controller: app)),
-  );
-  await _pump(tester);
-}
-
 Future<void> _prepare(
   WidgetTester tester,
   _Scenario scene,
@@ -336,32 +290,6 @@ Future<void> _prepare(
       );
       expect(
         find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
-        findsOneWidget,
-      );
-      expect(find.text(_exposureAction), findsNothing);
-    case 'v1-phrase-interrupted':
-      await _phraseFailure(
-        tester,
-        viewport,
-        boundary,
-        'vault_phrase_interrupted',
-        AppMessage.phraseInterrupted,
-      );
-      expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
-        findsOneWidget,
-      );
-      expect(find.text(_exposureAction), findsNothing);
-    case 'v7-recording-mirroring':
-      await _phraseFailure(
-        tester,
-        viewport,
-        boundary,
-        'vault_screen_capture_active',
-        AppMessage.recoveryScreenCaptureActive,
-      );
-      expect(
-        find.text(AppCopy.message(AppMessage.recoveryScreenCaptureActive)),
         findsOneWidget,
       );
       expect(find.text(_exposureAction), findsNothing);
@@ -395,21 +323,6 @@ Future<void> _prepare(
         findsOneWidget,
       );
       expect(find.text(_exposureAction), findsOneWidget);
-    case 'v8-screenshot-phrase-home':
-      await _phraseFailure(
-        tester,
-        viewport,
-        boundary,
-        'vault_recovery_screenshot_exposure',
-        AppMessage.phraseScreenshotExposure,
-        home: true,
-      );
-      expect(
-        find.text(AppCopy.message(AppMessage.phraseScreenshotExposure)),
-        findsOneWidget,
-      );
-      expect(find.text(_exposureAction), findsOneWidget);
-      expect(find.byType(HomeScreen), findsOneWidget);
     case 'v6-account-qr-presentation-failed':
       final signer = VaultController(CustodyObservationNative());
       final account = RecordingAccountService()
@@ -633,11 +546,7 @@ String _renderPath(String id) => switch (id) {
     'ProductShell > ProtectionScreen from RecoveryClient failure',
   'v8-screenshot-restore' =>
     'ProductShell > WelcomeScreen from RecoveryClient failure',
-  'v1-phrase-interrupted' || 'v7-recording-mirroring' =>
-    'ProductShell > PhraseScreen from PhraseViewClient failure',
-  'v8-screenshot-phrase-home' ||
-  'v6-account-qr-presentation-failed' ||
-  'v11-remaining-requests-cancelled' =>
+  'v6-account-qr-presentation-failed' || 'v11-remaining-requests-cancelled' =>
     'ProductShell > HomeScreen guidance from public controller transition',
   'v12-authentication-failed' ||
   'v12-authentication-locked' ||

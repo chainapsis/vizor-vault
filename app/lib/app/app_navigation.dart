@@ -7,6 +7,7 @@ extension _RouteActions on AppController {
         !_ignoredConnectionCauses.containsAll(_connectionCauses)) {
       _ignoredConnectionCauses = const {};
     }
+    if (homeConnectionBlocked) _accountReveal.cancelScanHandoff();
     _publishChange();
   }
 
@@ -81,10 +82,6 @@ extension _RouteActions on AppController {
       await closeRecoveryGuide();
       return;
     }
-    if (stage == AppStage.phraseView) {
-      await closePhraseView();
-      return;
-    }
     if (stage == AppStage.addressCheck) {
       await closeAddressCheck();
       return;
@@ -137,7 +134,6 @@ extension _RouteActions on AppController {
       case AppStage.unifiedScan:
       case AppStage.requestReview:
       case AppStage.addressCheck:
-      case AppStage.phraseView:
         return;
     }
     _publishChange();

@@ -2,12 +2,12 @@
 
 #[cfg(test)]
 use crate::decode_hex;
-use crate::{StableError, selected_network, serialize_json};
+use crate::{StableError, selected_network};
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, UrFragmentEncoder, UrMessageType, signing_round::SigningRoundResponse,
+    Message, MessageKind, NetworkId, QrFrameEncoder, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -44,19 +44,12 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    frames: Vec<QrFrame>,
-    coarser_frames: [Vec<QrFrame>; 2],
+    frame_sizes: Vec<usize>,
+    coarser_frame_sizes: [Vec<usize>; 2],
     /// Present, and true, only when the QR carries Quantum storage keys (key 23),
     /// so an account QR without them keeps its exact display.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     quantum_storage: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QrFrame {
-    size: usize,
-    modules: String,
 }
 
 // Own the QR library's returned module allocation until its final use.
@@ -106,7 +99,7 @@ struct SigningRoundResponseDisplay {
     repair_frame_count: usize,
 }
 
-pub(crate) struct SigningRoundQrFrame {
+pub(crate) struct QrFrame {
     pub(crate) side: usize,
     pub(crate) modules: Zeroizing<Vec<u8>>,
 }
@@ -119,15 +112,16 @@ struct ReceiveAddressDisplay<'a> {
     kind: &'static str,
     network: &'static str,
     address: &'a str,
-    frame: QrFrame,
+    frame_size: usize,
     /// Kept apart so that it is never shown as the Orchard address.
     quantum_safe: QuantumSafeAddressDisplay<'a>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct QuantumSafeAddressDisplay<'a> {
     address: &'a str,
-    frame: QrFrame,
+    frame_size: usize,
 }
 
 pub(super) fn receive_address_display(
@@ -135,7 +129,8 @@ pub(super) fn receive_address_display(
     quantum_safe: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
-    serialize_json(&ReceiveAddressDisplay {
+    let frames = [address_frame(address)?, address_frame(quantum_safe)?];
+    let metadata = ReceiveAddressDisplay {
         ok: true,
         kind: "receiveAddress",
         network: match network {
@@ -143,36 +138,20 @@ pub(super) fn receive_address_display(
             NetworkId::Testnet => "testnet",
         },
         address,
-        frame: address_frame(address)?,
+        frame_size: frames[0].side,
         quantum_safe: QuantumSafeAddressDisplay {
             address: quantum_safe,
-            frame: address_frame(quantum_safe)?,
+            frame_size: frames[1].side,
         },
-    })
+    };
+    packed_display(&metadata, &frames)
 }
 
 fn address_frame(address: &str) -> Result<QrFrame, StableError> {
-    let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
-    let size = qr.width();
-    let colors = QrColors(qr.into_colors());
-    if size > MAX_SIDE {
-        return Err(StableError::TransportLimit);
-    }
-    Ok(QrFrame {
-        size,
-        modules: colors
-            .0
-            .iter()
-            .map(|color| if *color == Color::Dark { '1' } else { '0' })
-            .collect(),
-    })
-}
-
-impl Drop for QrFrame {
-    fn drop(&mut self) {
-        self.modules.zeroize();
-    }
+    pack_qr(
+        QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
+            .map_err(|_| StableError::TransportLimit)?,
+    )
 }
 
 #[cfg(test)]
@@ -199,13 +178,10 @@ fn account_bytes_display_for_network(
         return Err(StableError::InputTooLarge);
     }
     let message =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes).map_err(|error| {
-            match error {
-                vault_protocol::Error::UnsupportedMessageKind(_)
-                | vault_protocol::Error::InvalidUrType => StableError::UnsupportedRequest,
-                vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
-                _ => StableError::InvalidAccount,
-            }
+        Message::decode_for_kind(MessageKind::Account, bytes).map_err(|error| match error {
+            vault_protocol::Error::UnsupportedMessageKind(_) => StableError::UnsupportedRequest,
+            vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
+            _ => StableError::InvalidAccount,
         })?;
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
@@ -225,7 +201,10 @@ fn account_bytes_display_for_network(
     if canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
-    let [frames, medium_frames, coarse_frames] = account_density_frames(&message, bytes.len())?;
+    let levels = account_density_frames(&message, bytes.len())?;
+    let [frame_sizes, medium_sizes, coarse_sizes] = levels
+        .each_ref()
+        .map(|level| level.iter().map(|frame| frame.side).collect::<Vec<_>>());
     let display = AccountDisplay {
         ok: true,
         kind: "account",
@@ -235,11 +214,11 @@ fn account_bytes_display_for_network(
             NetworkId::Testnet => "testnet",
         },
         account_index,
-        frames,
-        coarser_frames: [medium_frames, coarse_frames],
+        frame_sizes,
+        coarser_frame_sizes: [medium_sizes, coarse_sizes],
         quantum_storage,
     };
-    bounded_output(&display)
+    packed_display(&display, levels.iter().flatten())
 }
 
 #[cfg(test)]
@@ -261,7 +240,7 @@ fn account_density_frames(
     }
     let frames_for = |frame_count| {
         let piece_size = canonical_bytes.div_ceil(frame_count);
-        let encoder = UrFragmentEncoder::for_account_multipart(message, piece_size)
+        let encoder = QrFrameEncoder::for_account_multipart(message, piece_size)
             .map_err(|_| StableError::TransportLimit)?;
         if encoder.fragment_count() != frame_count {
             return Err(StableError::TransportLimit);
@@ -276,21 +255,32 @@ fn account_density_frames(
     ])
 }
 
-/// Draws a UR in uppercase, which a QR code stores in fewer modules. Scanners read it in
-/// lowercase.
-fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
-    let text = Zeroizing::new(fragment.to_ascii_uppercase());
-    QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)
+/// Encode a single binary segment, even when a payload happens to be ASCII.
+fn frame_bits(raw: &[u8]) -> Result<qrcode::bits::Bits, StableError> {
+    for version in 1..=40 {
+        let mut bits = qrcode::bits::Bits::new(qrcode::Version::Normal(version));
+        let overhead = if version < 10 { 12 } else { 20 };
+        if raw.len() * 8 + overhead
+            > bits
+                .max_len(EcLevel::M)
+                .map_err(|_| StableError::TransportLimit)?
+        {
+            continue;
+        }
+        bits.push_byte_data(raw)
+            .map_err(|_| StableError::TransportLimit)?;
+        bits.push_terminator(EcLevel::M)
+            .map_err(|_| StableError::TransportLimit)?;
+        return Ok(bits);
+    }
+    Err(StableError::TransportLimit)
 }
 
-// Use exactly the version selection used by QrCode::with_error_correction_level.
-// This accounts for mixed numeric/alphanumeric segments without constructing
-// error correction blocks, masking candidates or any module matrix.
-fn response_side(fragment: &str) -> Result<usize, StableError> {
-    let text = Zeroizing::new(fragment.to_ascii_uppercase());
-    let bits = qrcode::bits::encode_auto(text.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
+fn binary_qr_code(fragment: &[u8]) -> Result<QrCode, StableError> {
+    QrCode::with_bits(frame_bits(fragment)?, EcLevel::M).map_err(|_| StableError::TransportLimit)
+}
+fn response_side(fragment: &[u8]) -> Result<usize, StableError> {
+    let bits = frame_bits(fragment)?;
     let width = bits.version().width();
     drop(Zeroizing::new(bits.into_bytes()));
     usize::try_from(width)
@@ -299,8 +289,11 @@ fn response_side(fragment: &str) -> Result<usize, StableError> {
         .ok_or(StableError::TransportLimit)
 }
 
-fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = ur_qr_code(fragment)?;
+fn signing_round_qr_frame(fragment: &[u8]) -> Result<QrFrame, StableError> {
+    pack_qr(binary_qr_code(fragment)?)
+}
+
+fn pack_qr(qr: QrCode) -> Result<QrFrame, StableError> {
     let side = qr.width();
     let colors = QrColors(qr.into_colors());
     if side > MAX_SIDE {
@@ -312,15 +305,14 @@ fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableE
             modules[index / 8] |= 0x80 >> (index % 8);
         }
     }
-    Ok(SigningRoundQrFrame { side, modules })
+    Ok(QrFrame { side, modules })
 }
 
-/// Scoped to one immutable response. The encoder owns a zeroizing CBOR
+/// Scoped to one immutable response. The encoder owns a zeroizing Protobuf
 /// payload. Replacing the density drops it, and no matrix is retained.
 pub(crate) struct ResponseEncoder {
     piece_size: usize,
-    encoder: UrFragmentEncoder,
-    repair: Zeroizing<Vec<u32>>,
+    encoder: QrFrameEncoder,
 }
 
 impl ResponseEncoder {
@@ -329,19 +321,22 @@ impl ResponseEncoder {
         canonical_bytes: usize,
         piece_size: usize,
     ) -> Result<Self, StableError> {
-        let encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
-            .map_err(|_| StableError::TransportLimit)?;
-        let repair = if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES {
-            encoder
-                .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
-                .map_err(|_| StableError::TransportLimit)?
-        } else {
-            Vec::new()
-        };
+        let mut encoder =
+            QrFrameEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .map_err(|_| StableError::TransportLimit)?;
+        if piece_size != SPEND_RESPONSE_FRAGMENT_BYTES {
+            if piece_size != COARSER_PIECE_BYTES[0]
+                || ResponseSchedule::new(canonical_bytes)?.coarse.is_none()
+            {
+                return Err(StableError::TransportLimit);
+            }
+            encoder = encoder
+                .with_packing(1)
+                .map_err(|_| StableError::TransportLimit)?;
+        }
         Ok(Self {
             piece_size,
             encoder,
-            repair: Zeroizing::new(repair),
         })
     }
 
@@ -361,11 +356,9 @@ impl ResponseEncoder {
         let mut max_side = 0usize;
         let mut qr_payload_bytes = 0usize;
         for sequence in 1..=fragment_count {
-            let fragment = Zeroizing::new(
-                encoder
-                    .fragment_with_sequence(sequence as u32)
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
+            let fragment = encoder
+                .frame_with_sequence(sequence as u32)
+                .map_err(|_| StableError::TransportLimit)?;
             let side = response_side(&fragment)?;
             max_side = max_side.max(side);
             qr_payload_bytes = qr_payload_bytes
@@ -373,20 +366,12 @@ impl ResponseEncoder {
                 .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
                 .ok_or(StableError::TransportLimit)?;
         }
-        // A repair frame's text grows only with its sequence number, so the one with the largest
-        // is the widest that playback shows.
-        let widest = self
-            .repair
-            .iter()
-            .copied()
-            .max()
-            .filter(|sequence| *sequence as usize > fragment_count);
-        if let Some(sequence) = widest {
-            let fragment = Zeroizing::new(
-                encoder
-                    .fragment_with_sequence(sequence)
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
+        // Byte-mode sizes depend on the index varint, never on the payload.
+        if fragment_count > 1 {
+            let sequence = (fragment_count * 2) as u32;
+            let fragment = encoder
+                .frame_with_sequence(sequence)
+                .map_err(|_| StableError::TransportLimit)?;
             max_side = max_side.max(response_side(&fragment)?);
         }
         // Diagnostic sum only. Round presentation retains one derived frame at a
@@ -435,84 +420,36 @@ pub(crate) fn signing_round_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
-/// Which frame each display slot of a response shows: the primary cycle, the coarser
-/// cycles, then the primary playback's repair tail. It follows from the canonical size
-/// alone. Rust derives it here once; the metadata carries the coarser cycle lengths and the
-/// tail length, so Dart only looks slots up and native code passes them on.
+/// Each density has its own contiguous data and parity slots. Repacking
+/// keeps every logical row index and the same immutable response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ResponseSchedule {
     primary: usize,
-    /// Piece size and frame count of each coarser cycle, in display order.
-    coarser: [(usize, usize); COARSER_PIECE_BYTES.len()],
-    coarser_len: usize,
-    repair_budget: usize,
-    repair_frames: usize,
+    coarse: Option<usize>,
 }
-
 impl ResponseSchedule {
-    /// Charge every offered cycle, even when only the primary plays. The
-    /// protocol accounts for repeated originals and unique repairs together.
     pub(crate) fn new(canonical_bytes: usize) -> Result<Self, StableError> {
+        if canonical_bytes == 0 || canonical_bytes > BONSAI_RESPONSE_LIMIT.bytes {
+            return Err(StableError::TransportLimit);
+        }
         let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-        let (mut coarser, mut coarser_len, mut previous) =
-            ([(0, 0); COARSER_PIECE_BYTES.len()], 0, primary);
-        for piece_size in COARSER_PIECE_BYTES {
-            let count = canonical_bytes.div_ceil(piece_size);
-            if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
-                break;
-            }
-            if count > previous {
-                coarser[coarser_len] = (piece_size, count);
-                coarser_len += 1;
-                previous = count;
-            }
-        }
-        let counts = coarser.map(|(_, count)| count);
-        let repair_budget =
-            vault_protocol::signing_response_repair_budget(primary, &counts[..coarser_len])
-                .map_err(|_| StableError::TransportLimit)?;
-        Ok(Self {
-            primary,
-            coarser,
-            coarser_len,
-            repair_budget,
-            repair_frames: vault_protocol::repair_tail_len(primary, repair_budget),
-        })
+        let coarse =
+            (primary * 2 <= vault_protocol::MAX_FRAGMENT_COUNT as usize).then_some(primary * 2);
+        Ok(Self { primary, coarse })
     }
-
     pub(crate) fn coarser_frame_counts(&self) -> impl Iterator<Item = usize> + '_ {
-        self.coarser[..self.coarser_len]
-            .iter()
-            .map(|(_, count)| *count)
+        self.coarse.into_iter()
     }
-
     pub(crate) const fn repair_frame_count(&self) -> usize {
-        self.repair_frames
+        if self.primary > 1 { self.primary } else { 0 }
     }
-
-    /// The unique repair frames that the primary playback may show.
-    const fn repair_budget(&self) -> usize {
-        self.repair_budget
-    }
-
-    /// Maps an indexed display slot to its piece size, its cycle's length and the frame's
-    /// position in that cycle's playback, without changing the primary cycle's indices or the
-    /// response handle. The primary playback continues after the cycles with the encoder's
-    /// repair tail, at positions from the primary frame count; the coarser cycles have none.
-    pub(crate) fn slot(&self, mut index: usize) -> Option<(usize, usize, usize)> {
-        let cycles = std::iter::once((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary))
-            .chain(self.coarser[..self.coarser_len].iter().copied());
-        for (piece_size, count) in cycles {
-            if index < count {
-                return Some((piece_size, count, index));
-            }
-            index -= count;
+    pub(crate) fn slot(&self, index: usize) -> Option<(usize, usize, usize)> {
+        let first = self.primary + self.repair_frame_count();
+        if index < first {
+            return Some((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary, index));
         }
-        (index < self.repair_frames).then_some((
-            SPEND_RESPONSE_FRAGMENT_BYTES,
-            self.primary,
-            self.primary + index,
-        ))
+        let count = self.coarse?;
+        (index - first < 2 * count).then_some((COARSER_PIECE_BYTES[0], count, index - first))
     }
 }
 
@@ -528,7 +465,7 @@ fn signing_round_response_frame(
     response: &SigningRoundResponse,
     expected: SigningRoundResponseGeometry,
     index: usize,
-) -> Result<SigningRoundQrFrame, StableError> {
+) -> Result<QrFrame, StableError> {
     ResponseEncoder::frame(&std::sync::Mutex::new(None), response, expected, index)
 }
 
@@ -538,7 +475,7 @@ impl ResponseEncoder {
         response: &SigningRoundResponse,
         expected: SigningRoundResponseGeometry,
         index: usize,
-    ) -> Result<SigningRoundQrFrame, StableError> {
+    ) -> Result<QrFrame, StableError> {
         let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
         let (piece_size, count, position) =
             schedule.slot(index).ok_or(StableError::InvalidInput)?;
@@ -555,18 +492,10 @@ impl ResponseEncoder {
         if encoder.fragment_count() != count {
             return Err(StableError::TransportLimit);
         }
-        let sequence = match position.checked_sub(count) {
-            None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
-            Some(repair) => *entry
-                .repair
-                .get(repair)
-                .ok_or(StableError::TransportLimit)?,
-        };
-        let fragment = Zeroizing::new(
-            encoder
-                .fragment_with_sequence(sequence)
-                .map_err(|_| StableError::TransportLimit)?,
-        );
+        let sequence = (position + 1) as u32;
+        let fragment = encoder
+            .frame_with_sequence(sequence)
+            .map_err(|_| StableError::TransportLimit)?;
         drop(cached);
         let frame = signing_round_qr_frame(&fragment)?;
         if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
@@ -577,7 +506,7 @@ impl ResponseEncoder {
 }
 
 fn qr_frames_from_encoder(
-    mut encoder: UrFragmentEncoder,
+    mut encoder: QrFrameEncoder,
     max_frames: usize,
 ) -> Result<Vec<QrFrame>, StableError> {
     if encoder.fragment_count() > max_frames {
@@ -585,31 +514,50 @@ fn qr_frames_from_encoder(
     }
     (0..encoder.fragment_count())
         .map(|_| {
-            let frame = Zeroizing::new(
-                encoder
-                    .next_fragment()
-                    .map_err(|_| StableError::TransportLimit)?,
-            );
-            let qr = ur_qr_code(&frame)?;
-            let size = qr.width();
-            let colors = QrColors(qr.into_colors());
-            if size > MAX_SIDE {
-                return Err(StableError::TransportLimit);
-            }
-            Ok(QrFrame {
-                size,
-                modules: colors
-                    .0
-                    .iter()
-                    .map(|color| if *color == Color::Dark { '1' } else { '0' })
-                    .collect(),
-            })
+            let frame = encoder
+                .next_frame()
+                .map_err(|_| StableError::TransportLimit)?;
+            pack_qr(binary_qr_code(&frame)?)
         })
         .collect()
 }
 
-fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
-    bounded_output_with_limit(display, MAX_DISPLAY_BYTES)
+// Presentation only. The u32 BE prefix bounds the JSON metadata. Each
+// row-major MSB-first matrix starts on a new byte, in metadata order.
+const MAX_DISPLAY_METADATA_BYTES: usize = 1024;
+
+fn packed_display<'a>(
+    metadata: &impl Serialize,
+    frames: impl IntoIterator<Item = &'a QrFrame> + Clone,
+) -> Result<Vec<u8>, StableError> {
+    let header = Zeroizing::new(bounded_output_with_limit(
+        metadata,
+        MAX_DISPLAY_METADATA_BYTES,
+    )?);
+    let total = frames
+        .clone()
+        .into_iter()
+        .try_fold(4 + header.len(), |len, frame| {
+            len.checked_add(frame.modules.len())
+                .filter(|size| *size <= MAX_DISPLAY_BYTES)
+                .ok_or(StableError::TransportLimit)
+        })?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(total));
+    bytes.extend_from_slice(&(header.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&header);
+    for frame in frames {
+        bytes.extend_from_slice(&frame.modules);
+    }
+    Ok(std::mem::take(&mut *bytes))
+}
+
+#[cfg(test)]
+pub(crate) fn split_display(bytes: &[u8]) -> (serde_json::Value, &[u8]) {
+    assert!(bytes.len() <= MAX_DISPLAY_BYTES);
+    let n = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+    assert!((1..=MAX_DISPLAY_METADATA_BYTES).contains(&n));
+    let (metadata, modules) = bytes[4..].split_at(n);
+    (serde_json::from_slice(metadata).unwrap(), modules)
 }
 
 // A fixed-capacity display writer owns partial JSON until it transfers the

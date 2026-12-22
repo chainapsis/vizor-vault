@@ -202,9 +202,8 @@ internal sealed class MultiWalletOperations(
         purpose: Byte,
         operation: ByteArray,
         verificationOnly: Boolean = false,
-        deferWords: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
-    ): VaultWordRead {
+    ): VaultSelectedRead {
         if ((!verificationOnly && purpose !in setOf(1.toByte(), 2.toByte(), 3.toByte(), 4.toByte(), 6.toByte())) ||
             (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
@@ -216,16 +215,15 @@ internal sealed class MultiWalletOperations(
                 .also { ownedIntent = it }
             val session = selectedSession().also { ownedSession = it }
             val (cipher, envelope) = prepareRootRead()
-            return object : VaultWordRead {
+            return object : VaultSelectedRead {
                 override val cipher = cipher
                 override val usesRustAuthorizedRead: Boolean
                     // Purpose six still needs the grant for custody QR rendering.
                     // acceptGrant releases it in finally after that consumer returns.
-                    get() = rustAuthorizedRead && !verificationOnly && !deferWords &&
+                    get() = rustAuthorizedRead && !verificationOnly &&
                         purpose != AndroidPqReveal.ACCOUNT_QR.purpose
                 private val closed = AtomicBoolean(false)
                 private val running = AtomicBoolean(false)
-                private val wordGrant = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
                 override fun acceptAuthorizedRead(
                     nativeTicket: Long,
                     lifetime: AndroidVaultLifetime,
@@ -267,15 +265,6 @@ internal sealed class MultiWalletOperations(
                             if (verificationOnly) return ByteArray(0)
                             if (grant.size != 32 || grant.all { it == 0.toByte() })
                                 throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-                            if (deferWords) {
-                                val copy = grant.copyOf()
-                                if (!wordGrant.compareAndSet(null, copy)) {
-                                    copy.fill(0)
-                                    throw VaultFailure(VaultFailureCode.CANCELLED)
-                                }
-                                mustRelease = false
-                                return ByteArray(0)
-                            }
                             val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
                             ownedRoot = openedRoot
                             lifetime.requireActive(ticket)
@@ -301,37 +290,6 @@ internal sealed class MultiWalletOperations(
                     }
                 }
                 override fun releaseGrant(grant: ByteArray): Boolean = wallet.release(grant)
-                override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                    if (!deferWords || closed.get() || !running.compareAndSet(false, true))
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
-                    var grant: ByteArray? = null
-                    var root: ByteArray? = null
-                    try {
-                        grant = wordGrant.getAndSet(null) ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                        lifetime.requireActive(ticket)
-                        val current = selectedSession()
-                        try { if (!session.contentEquals(current)) throw VaultFailure(VaultFailureCode.CANCELLED) }
-                        finally { current.fill(0) }
-                        root = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
-                        lifetime.requireActive(ticket)
-                        return wallet.call(
-                            5, *WalletPackets.authorizedRead(root, intent, checkNotNull(grant)),
-                        ).use { selected ->
-                            grant?.fill(0); grant = null
-                            if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
-                            if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                            lifetime.requireActive(ticket)
-                            body(selected.extra, null)
-                        }
-                    } finally {
-                        root?.fill(0)
-                        val unused = grant
-                        if (unused != null) try {
-                            if (!wallet.release(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
-                        } finally { unused.fill(0) }
-                        running.set(false)
-                    }
-                }
                 override fun finish(
                     authenticated: Cipher?,
                     lifetime: AndroidVaultLifetime,
@@ -339,12 +297,7 @@ internal sealed class MultiWalletOperations(
                 ): ByteArray = throw VaultFailure(VaultFailureCode.INVALID_INPUT)
                 override fun close() {
                     closed.set(true)
-                    val unused = wordGrant.getAndSet(null)
-                    try {
-                        if (unused != null && !wallet.release(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
-                    } finally {
-                        unused?.fill(0); intent.fill(0); session.fill(0); envelope.close(); use.close()
-                    }
+                    intent.fill(0); session.fill(0); envelope.close(); use.close()
                 }
             }
         } catch (failure: Exception) {
@@ -361,22 +314,6 @@ internal sealed class MultiWalletOperations(
     final override fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
         selectedAuthorizedRead(9, token, verificationOnly = true) { _, _ ->
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-        }
-    final override fun preparePhraseReveal(handle: ByteArray) =
-        selectedAuthorizedRead(4, handle, deferWords = true) { payload, _ ->
-            val packet = native.revealPhrase(handle, payload)
-            var transferred = false
-            try {
-                if (packet.size != 52) throw VaultFailure(VaultFailureCode.NATIVE)
-                AndroidPhraseWords.validate(packet)
-                // The word-display packet builder borrows this exact
-                // status-prefixed packet from the coordinator until its
-                // existing close/retirement path.
-                transferred = true
-                packet
-            } finally {
-                if (!transferred) packet.fill(0)
-            }
         }
     final override fun prepareRoundSigning(
         lease: ByteArray,

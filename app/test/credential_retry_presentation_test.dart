@@ -4,9 +4,9 @@ import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart'
 import 'dart:async';
 import 'dart:ui' show DisplayFeature, DisplayFeatureType, DisplayFeatureState;
 
-import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/settings/state/vault_keyboard_preference.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
-import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 
 import 'support/vault_semantic_finders.dart';
 
@@ -46,7 +46,8 @@ Future<void> _paint(WidgetTester tester) async {
 /// an ask starts its clock.
 Future<void> _keyboardTravel(WidgetTester tester) async {
   await _paint(tester);
-  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 650));
   await _paint(tester);
 }
 
@@ -87,7 +88,7 @@ void main() {
     PinShuffleController? pin,
     GlobalKey? boundary,
     CaptureViewport? viewport,
-    PasswordKeyboardPreference? keyboard,
+    VaultKeyboardPreference? keyboard,
     int delay = 0,
     Duration Function()? now,
   }) async {
@@ -104,7 +105,7 @@ void main() {
     final native = CredentialOperationActor();
     final controller = CredentialRouteController(
       native,
-      passwordKeyboard: keyboard == null ? null : () => keyboard,
+      vaultKeyboard: keyboard == null ? null : () => keyboard,
       contextFor: (_) => CredentialContext(
         flow,
         signing: flow == CredentialFlow.signing
@@ -175,7 +176,7 @@ void main() {
     testWidgets('only an actual edit reveals the obscured $target card once', (
       tester,
     ) async {
-      final keyboard = PasswordKeyboardPreference();
+      final keyboard = VaultKeyboardPreference();
       addTearDown(keyboard.dispose);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
@@ -194,7 +195,7 @@ void main() {
       );
       Future<void> press(String key) async {
         await tester.tap(
-          vaultControl('${VaultSemanticIds.passwordKeyboard}.$key'),
+          vaultControl('${VaultSemanticIds.vaultKeyboard}.$key'),
         );
         await tester.pump();
       }
@@ -726,7 +727,7 @@ void main() {
   testWidgets(
     'Vault keyboard requests one haptic per accepted edit on release',
     (tester) async {
-      final keyboard = PasswordKeyboardPreference();
+      final keyboard = VaultKeyboardPreference();
       addTearDown(keyboard.dispose);
       final messenger = tester.binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
@@ -749,7 +750,7 @@ void main() {
         return null;
       });
       Finder key(String id) =>
-          vaultControl('${VaultSemanticIds.passwordKeyboard}.$id');
+          vaultControl('${VaultSemanticIds.vaultKeyboard}.$id');
       Future<void> press(String id, {bool cancel = false}) async {
         final before = (field.length, haptics.length);
         final gesture = await tester.startGesture(tester.getCenter(key(id)));
@@ -791,7 +792,7 @@ void main() {
     testWidgets(
       'Vault keyboard submits without IME and resets on retry paired=$combined',
       (tester) async {
-        final keyboard = PasswordKeyboardPreference();
+        final keyboard = VaultKeyboardPreference();
         addTearDown(keyboard.dispose);
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           PlatformAppAppearanceClient.channel,
@@ -807,10 +808,10 @@ void main() {
           purpose: combined ? CredentialPurpose.set : CredentialPurpose.unlock,
         );
         expect(tester.testTextInput.hasAnyClients, isFalse);
-        expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+        expect(find.byType(VaultKeyboard), findsOneWidget);
         Future<void> key(String name) async {
           final control = vaultControl(
-            '${VaultSemanticIds.passwordKeyboard}.$name',
+            '${VaultSemanticIds.vaultKeyboard}.$name',
           );
           await tester.ensureVisible(control);
           await tester.tap(control);
@@ -864,14 +865,14 @@ void main() {
         await key('key.97');
         controller.clearForPrivacy();
         await _paint(tester);
-        expect(find.byType(VaultPasswordKeyboard), findsNothing);
+        expect(find.byType(VaultKeyboard), findsNothing);
       },
     );
   }
   testWidgets('waits for the in-flight read before choosing system input', (
     tester,
   ) async {
-    final pref = PasswordKeyboardPreference();
+    final pref = VaultKeyboardPreference();
     addTearDown(pref.dispose);
     final reply = Completer<Object?>();
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -886,18 +887,18 @@ void main() {
       keyboard: pref,
     );
     expect(find.byType(VaultSecretTextField), findsNothing);
-    expect(find.byType(VaultPasswordKeyboard), findsNothing);
+    expect(find.byType(VaultKeyboard), findsNothing);
     expect(tester.testTextInput.hasAnyClients, isFalse);
     reply.complete({'version': 1, 'enabled': false});
     await _paint(tester);
-    expect(find.byType(VaultPasswordKeyboard), findsNothing);
+    expect(find.byType(VaultKeyboard), findsNothing);
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
   testWidgets(
     'a failed read uses local input and retries only on the next prompt',
     (tester) async {
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       final calls = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -915,10 +916,10 @@ void main() {
         method: CredentialMethod.password,
         keyboard: pref,
       );
-      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(find.byType(VaultKeyboard), findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse);
       await tester.tap(
-        vaultControl('${VaultSemanticIds.passwordKeyboard}.key.97'),
+        vaultControl('${VaultSemanticIds.vaultKeyboard}.key.97'),
       );
       await _paint(tester);
       expect(
@@ -926,15 +927,15 @@ void main() {
         1,
       );
       expect(pref.enabled, isNull);
-      expect(calls, ['passwordKeyboardRead']);
+      expect(calls, ['vaultKeyboardRead']);
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await typePassword(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _paint(tester);
       expect(native.comparisons, 1);
-      expect(calls, ['passwordKeyboardRead', 'passwordKeyboardRead']);
+      expect(calls, ['vaultKeyboardRead', 'vaultKeyboardRead']);
       await _keyboardTravel(tester);
-      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      expect(find.byType(VaultKeyboard), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isTrue);
       expect(
         tester.widget<VaultSecretTextField>(_primary).controller.isEmpty,
@@ -946,7 +947,7 @@ void main() {
   testWidgets(
     'after a failed read only an explicit switch attaches the system keyboard',
     (tester) async {
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       final calls = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -964,26 +965,26 @@ void main() {
         method: CredentialMethod.password,
         keyboard: pref,
       );
-      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(find.byType(VaultKeyboard), findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse);
 
       await tester.tap(
-        vaultControl('${VaultSemanticIds.passwordKeyboard}.system'),
+        vaultControl('${VaultSemanticIds.vaultKeyboard}.system'),
       );
       await _keyboardTravel(tester);
-      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      expect(find.byType(VaultKeyboard), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isTrue);
       // The switch is for this prompt; it neither saves nor re-reads.
       expect(pref.enabled, isNull);
-      expect(calls, ['passwordKeyboardRead']);
+      expect(calls, ['vaultKeyboardRead']);
 
       tester.testTextInput.enterText(_password);
       await _paint(tester);
       await submit(tester);
       expect(native.comparisons, 1);
       // The next prompt reads afresh and is back on the Vault keyboard.
-      expect(calls, ['passwordKeyboardRead', 'passwordKeyboardRead']);
-      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(calls, ['vaultKeyboardRead', 'vaultKeyboardRead']);
+      expect(find.byType(VaultKeyboard), findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse);
     },
   );
@@ -991,7 +992,7 @@ void main() {
   testWidgets(
     'hardware input edits the focused field and Enter advances then submits',
     (tester) async {
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
@@ -1031,7 +1032,7 @@ void main() {
   testWidgets(
     'Vault keyboard keeps a single editing owner across rotation and hinges',
     (tester) async {
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
@@ -1046,7 +1047,7 @@ void main() {
       );
       final owner = tester.widget<VaultSecretTextField>(_primary).controller;
       await tester.tap(
-        vaultControl('${VaultSemanticIds.passwordKeyboard}.key.113'),
+        vaultControl('${VaultSemanticIds.vaultKeyboard}.key.113'),
       );
       await _paint(tester);
       for (final size in [
@@ -1065,7 +1066,7 @@ void main() {
           ];
         }
         await _paint(tester);
-        final panel = find.byType(VaultPasswordKeyboard);
+        final panel = find.byType(VaultKeyboard);
         expect(
           tester.widget<VaultSecretTextField>(_primary).controller,
           same(owner),
@@ -1092,7 +1093,7 @@ void main() {
     testWidgets('system keyboard starts empty for this prompt only in $flow', (
       tester,
     ) async {
-      final pref = PasswordKeyboardPreference();
+      final pref = VaultKeyboardPreference();
       addTearDown(pref.dispose);
       final calls = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -1122,7 +1123,7 @@ void main() {
           await _paint(tester);
         }
         await tester.tap(
-          vaultControl('${VaultSemanticIds.passwordKeyboard}.key.97'),
+          vaultControl('${VaultSemanticIds.vaultKeyboard}.key.97'),
         );
         await _paint(tester);
         await typePassword(tester);
@@ -1130,12 +1131,10 @@ void main() {
       }
       expect(tester.testTextInput.hasAnyClients, isFalse);
 
-      final system = vaultControl(
-        '${VaultSemanticIds.passwordKeyboard}.system',
-      );
+      final system = vaultControl('${VaultSemanticIds.vaultKeyboard}.system');
       await tester.tap(system);
       await _keyboardTravel(tester);
-      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      expect(find.byType(VaultKeyboard), findsNothing);
       for (final field in fields) {
         expect(field.controller.isEmpty, isTrue);
       }
@@ -1154,7 +1153,7 @@ void main() {
       expect(states, isNotEmpty);
       expect(states, everyElement(''));
       expect(pref.enabled, isTrue);
-      expect(calls, ['passwordKeyboardRead']);
+      expect(calls, ['vaultKeyboardRead']);
 
       tester.testTextInput.enterText(_password);
       await _paint(tester);
@@ -1170,7 +1169,7 @@ void main() {
       expect(native.comparisons, 1);
       expect(system, findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse);
-      expect(calls, ['passwordKeyboardRead']);
+      expect(calls, ['vaultKeyboardRead']);
     });
   }
 }

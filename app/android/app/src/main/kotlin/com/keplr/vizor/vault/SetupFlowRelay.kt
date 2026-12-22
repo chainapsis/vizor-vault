@@ -769,13 +769,21 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val snap = snapshot ?: refresh()
         apply(backend.action(ticket, SetupCommand.CANCEL, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
         processSnapshot() }
+    private fun canSuspendDisplay(snap: NativeSetupSnapshot): Boolean =
+        !isTerminalPhase(snap.phase) &&
+            (snap.phase == SetupPhase.WORDS_READY ||
+                snap.phase == SetupPhase.QUIZ_READY ||
+                (snap.flags and SetupFlag.BORROW_OPEN) != 0)
     fun onCoverSuspended() { if (retired || !isActive()) return
         val snap = refresh()
+        if (!canSuspendDisplay(snap)) return
         if (suspendedRevision == null) { suspendedRevision = publicRevision
             suspendedRustRevision = snap.revision }
         val event = host.setupLifecycleEvent(LifecycleEvent.SETUP_SUSPEND, ticket, host.setupFacts())
         if ((event.dirtyOwners and DirtyOwner.SETUP) == 0) processSnapshot() }
     fun onCoverResumed() { if (retired || !isActive()) return
+        val current = refresh()
+        if ((current.flags and SetupFlag.SUSPENDED) == 0 && suspendedRevision == null) return
         val event = host.setupLifecycleEvent(LifecycleEvent.SETUP_RESUME, ticket, host.setupFacts())
         if ((event.dirtyOwners and DirtyOwner.SETUP) == 0) processSnapshot()
         val snap = refresh()

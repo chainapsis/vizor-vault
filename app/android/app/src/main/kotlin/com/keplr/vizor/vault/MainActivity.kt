@@ -116,7 +116,7 @@ open class MainActivity : FlutterActivity() {
         val code = pendingSetupInterruption?.wireCode
         return if (code == null) inventory.wire() else inventory.wire() + ("setupInterruption" to code)
     }
-    internal enum class ScopeKind { WALLET, NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
+    internal enum class ScopeKind { WALLET, NETWORK, RECOVERY, PASSPHRASE, ACCOUNT, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
     internal class NativeScope(var kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner,
         val captureRootGeneration: Long) {
         var committed = false
@@ -182,9 +182,8 @@ open class MainActivity : FlutterActivity() {
         override var walletFlowKind: Int? by activity::walletFlowKind
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
-        override val extraWordInput: ExtraWordRelay? get() = activity.extraWordInput
+        override val passphraseAccountInput: PassphraseAccountRelay? get() = activity.passphraseAccountInput
         override val additionFlow: AdditionRelay? get() = activity.additionFlow
-        override val phraseStarting: Boolean get() = activity.phraseStarting
         override val recoveryStarting: Boolean get() = activity.recoveryStarting
         override var recoveryFault: Boolean by activity::recoveryFault
         override var accountRevealId: String? by activity::accountRevealId
@@ -205,7 +204,7 @@ open class MainActivity : FlutterActivity() {
         override val appPrivacyCover: AppPrivacyCover get() = activity.appPrivacyCover
         override val walletSettings: WalletSettingsChannel get() = activity.walletSettings
         override fun coverReviewDisplay() =
-            activity.coverReviewDisplay()
+            activity.scanSession.coverReviewDisplay(required = true)
         override fun randomPrivateId() =
             activity.randomPrivateId()
     }
@@ -336,8 +335,7 @@ open class MainActivity : FlutterActivity() {
     private var walletFlowKind:Int?=null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
-    private var phraseAuthorizationReady: (() -> Unit)? = null
-    private var extraWordInput: ExtraWordRelay? = null
+    private var passphraseAccountInput: PassphraseAccountRelay? = null
     private var additionFlow: AdditionRelay? = null
     // Lifecycle callbacks and channel completions must see the same owners after an engine change.
     internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
@@ -353,11 +351,8 @@ open class MainActivity : FlutterActivity() {
         override var pendingSetupInterruption: RecoverySetupInterruption? by this@MainActivity::pendingSetupInterruption
         override val wordCoverHeld get() = this@MainActivity.appPrivacyCover.held
         override var wordDisplay: WordDisplayOwner? by this@MainActivity::wordDisplay
-        override var phraseAuthorizationReady: (() -> Unit)? by this@MainActivity::phraseAuthorizationReady
-        override var extraWordInput: ExtraWordRelay? by this@MainActivity::extraWordInput
+        override var passphraseAccountInput: PassphraseAccountRelay? by this@MainActivity::passphraseAccountInput
         override var additionFlow: AdditionRelay? by this@MainActivity::additionFlow
-        override var phraseStarting: Boolean by this@MainActivity::phraseStarting
-        override var phraseFault: Boolean by this@MainActivity::phraseFault
         override var recoveryStarting: Boolean by this@MainActivity::recoveryStarting
         override var recoveryFault: Boolean by this@MainActivity::recoveryFault
         override var setupFlow: SetupFlowRelay? by this@MainActivity::setupFlow
@@ -398,8 +393,6 @@ open class MainActivity : FlutterActivity() {
         override fun wordBorrowSettled() = this@MainActivity.appPrivacyCover.wordBorrowSettled()
         override fun onNativeCredentialChanged() { this@MainActivity.credentialOperations?.nativeChanged() }
     })
-    private var phraseStarting = false
-    private var phraseFault = false
     private var recoveryStarting = false
     private var recoveryFault = false
     private var accountRevealId: String? = null
@@ -409,14 +402,14 @@ open class MainActivity : FlutterActivity() {
     private var accountChannel: MethodChannel? = null
     private val securityLogObserver by lazy { AndroidWalletSecurityLogObserver(this) }
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
+    private val custodyFault get() = RustCameraAdapter.hasCleanupFault || scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
     internal val nativeOperationActive get() = otherNativeOperationActive ||
         sessionSelection.driver.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
     // Native launch and delivery windows can outlive the Rust ticket.
     private val otherNativeOperationActive get() =
         walletFlow != null || nativeVault.isBusy || recoveryStarting || setupBeginPending ||
-            phraseStarting || accountDisplayId != null || accountRevealId != null
+            accountDisplayId != null || accountRevealId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int = admissionFacts(nativeOperationActive)
     // Lock joins actual OS owners. Never report a Rust fault as an unregistered OS worker.
@@ -553,7 +546,7 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (dismissImeForSystemBack()) return
-        if (setupFlow?.isSaving == true) return
+        if (appPrivacyCover.held || setupFlow?.isSaving == true) return
         super.onBackPressed()
     }
     private fun dismissImeForSystemBack(): Boolean {
@@ -602,7 +595,8 @@ open class MainActivity : FlutterActivity() {
             nativeWindowFocused && screenIsInteractive() &&
                 (isForeground && !sessionSelection.isDraining() || canRetryFailedLock())
         }, {
-            setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
+            !RustCameraAdapter.requiresPrivacyCover && setupFlow?.quizDisplayActive != true &&
+                wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
                 val parent = setupFlow
@@ -627,7 +621,6 @@ open class MainActivity : FlutterActivity() {
         val wasHeld = appPrivacyCover.held
         val reply = appPrivacyCover.ready(engine, tuple)
         if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED) {
-            accountHandler.post { if (credentialFlutterEngine === engine) phraseAuthorizationReady?.invoke() }
             // Torch state is not published while covered; report it once the preview returns.
             if (wasHeld) accountHandler.post { scanSession.currentCapture?.republishTorch() }
         }
@@ -861,7 +854,6 @@ open class MainActivity : FlutterActivity() {
                     MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
-    private fun coverReviewDisplay(userCancelled: Boolean = false) = scanSession.coverReviewDisplay(userCancelled)
     override fun onStart() {
         super.onStart()
         lifecycleDriver.start(walletSession, activate = false)
@@ -1050,9 +1042,6 @@ open class MainActivity : FlutterActivity() {
     internal fun flushSecurityLogPending() = securityLogObserver.flushPending()
     internal fun recordCompletedSetupLog(mode: RecoveryMode) =
         securityLogObserver.recordCompletedSetup(mode)
-    internal fun beginPhraseViewLog(): Long = securityLogObserver.beginPhraseView()
-    internal fun endPhraseViewLog(ticket: Long) = securityLogObserver.endPhraseView(ticket)
-    internal fun cancelPhraseViewLog(ticket: Long) = securityLogObserver.cancelPhraseView(ticket)
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
     private val walletPresentation = WalletPresentationChannel(

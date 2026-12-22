@@ -48,12 +48,25 @@ fn finish(lease: VaultNativeToken) -> Result<Value, VaultNativeStatus> {
     }
     assert!(!result.response.data.is_null() && result.response.len != 0);
     let bytes = Zeroizing::new(take(result.response));
-    let mut shown: Value = serde_json::from_slice(&bytes).unwrap();
+    let (mut shown, packed) = crate::display::split_display(&bytes);
     assert!(shown["ok"] == true && shown["kind"] == "receiveAddress");
     assert!(shown["address"] != shown["quantumSafe"]["address"]);
     // The shielded half is a fresh random address, so compare only this one.
     let mut quantum_safe = shown["quantumSafe"].take();
     quantum_safe["network"] = shown["network"].take();
+    let side = shown["frameSize"].as_u64().unwrap() as usize;
+    let packed = &packed[(side * side).div_ceil(8)..];
+    let qr =
+        QrCode::with_error_correction_level(quantum_safe["address"].as_str().unwrap(), EcLevel::M)
+            .unwrap();
+    assert_eq!(quantum_safe["frameSize"], qr.width());
+    assert_eq!(packed.len(), (qr.width() * qr.width()).div_ceil(8));
+    assert!(
+        qr.into_colors()
+            .iter()
+            .enumerate()
+            .all(|(i, color)| (*color == Color::Dark) == (packed[i / 8] & (0x80 >> (i % 8)) != 0))
+    );
     Ok(quantum_safe)
 }
 
@@ -99,14 +112,6 @@ fn repeated_address(network: NetworkId, hidden: bool) -> Value {
     if network == NetworkId::Testnet && !hidden {
         assert!(text == public_receive_address());
     }
-    let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
-    assert!(shown["frame"]["size"] == qr.width());
-    let modules: String = qr
-        .into_colors()
-        .into_iter()
-        .map(|color| if color == Color::Dark { '1' } else { '0' })
-        .collect();
-    assert!(shown["frame"]["modules"] == modules);
     shown
 }
 

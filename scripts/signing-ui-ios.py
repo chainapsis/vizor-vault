@@ -506,7 +506,7 @@ def packaged_voting_reviews(app: Path) -> str:
         if (not isinstance(value, dict)
                 or value.get("schema") != "vault.recoverable-voting-app-review.v1"
                 or value.get("sourceIndexSha256")
-                != "44ed1c1f7072dd6e48cd760405a2708c9327e7db699509c918db2b44667823bc"):
+                != "2842dede3b7ca9b3bc97eb2d8f6d07a1064784a9e1ca0f5a70093593265a5693"):
             raise AdapterError("packaged voting review differs from the approved fixture helper")
         reviews[case] = value
     return json.dumps(reviews, sort_keys=True, separators=(",", ":"))
@@ -517,20 +517,14 @@ def packaged_fixture_contract(app: Path) -> dict:
     index_path = root / "index.json"
     index = strict_json(index_path, 1024 * 1024)
     if (not isinstance(index, dict)
-            or set(index) != {"schema", "network", "cases", "files", "urTypes"}
+            or set(index) != {"schema", "network", "cases", "files", "kinds"}
             or index["schema"] != "vault.signing-round-app-e2e-fixtures.v1"
             or index["network"] != "testnet"):
         raise AdapterError("shared signing-round fixture manifest identity changed")
-    ur_types = index["urTypes"]
-    if (not isinstance(ur_types, dict)
-            or set(ur_types) != {"account", "roundRequest", "roundResponse"}
-            or not isinstance(ur_types["account"], str)
-            or re.fullmatch(r"[a-z0-9-]{2,8}-account", ur_types["account"]) is None):
-        raise AdapterError("shared signing-round fixture UR family identity changed")
-    namespace = ur_types["account"].removesuffix("-account")
-    if (ur_types["roundRequest"] != f"{namespace}-round-request"
-            or ur_types["roundResponse"] != f"{namespace}-round-response"):
-        raise AdapterError("shared signing-round request/response UR family pair changed")
+    kinds = index["kinds"]
+    if (kinds != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in kinds.values())):
+        raise AdapterError("Invalid QR message kinds")
     cases = index["cases"]
     if (not isinstance(cases, list)
             or any(not isinstance(item, dict) or set(item) != {"case", "roundCount"}
@@ -572,9 +566,9 @@ def packaged_fixture_contract(app: Path) -> dict:
         if len(data) != entry["bytes"] or sha256_bytes(data) != entry["sha256"]:
             raise AdapterError("packaged fixture differs from the shared manifest")
     for case in EXPECTED_FIXTURE_CASES:
-        if f"{case}/account-pairing.cbor" in committed:
+        if f"{case}/account-pairing.pb" in committed:
             raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
-        if f"{case}/account-export.cbor" not in committed:
+        if f"{case}/account-export.pb" not in committed:
             raise AdapterError("semantic account export is absent from the shared manifest")
     counts = {}
     for case, round_index in sorted(
@@ -586,25 +580,25 @@ def packaged_fixture_contract(app: Path) -> dict:
             raise AdapterError("shared manifest omitted a signing UI request fixture")
         frames = strict_json(root / relative, 1024 * 1024)
         if (not isinstance(frames, dict)
-                or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
+                or set(frames) != {"schema", "message", "kind", "fragmentDataBytes", "frames"}
                 or frames["schema"] != "vault.signing-round-app-e2e-frames.v1"
                 or frames["message"] != "SigningRoundRequest"
-                or frames["urType"] != ur_types["roundRequest"]
+                or frames["kind"] != kinds["roundRequest"]
                 or type(frames["fragmentDataBytes"]) is not int
                 or not 1 <= frames["fragmentDataBytes"] <= 1536
                 or not isinstance(frames["frames"], list) or not frames["frames"]
-                or any(not isinstance(frame, str)
-                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
-                       or len(frame.encode()) > 4096 for frame in frames["frames"])):
-            raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
+                or any(not isinstance(frame, list) or len(frame) > 1568
+                       or frame[:4] != [8, 1, 16, 4]
+                       or any(type(b) is not int or not 0 <= b <= 255 for b in frame) for frame in frames["frames"])):
+            raise AdapterError("shared request-frame fixture is not a binary signing request")
         if case == "pq16" and len(frames["frames"]) != 18:
             raise AdapterError("expected 18 PQ16 request frames")
         counts[case, round_index] = len(frames["frames"])
     account_export_sha256 = {
-        case: committed[f"{case}/account-export.cbor"]["sha256"]
+        case: committed[f"{case}/account-export.pb"]["sha256"]
         for case in EXPECTED_FIXTURE_CASES
     }
-    return {"requestCounts": counts, "urTypes": ur_types,
+    return {"requestCounts": counts, "kinds": kinds,
             "accountExportSha256": account_export_sha256}
 
 
@@ -903,7 +897,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
         if match:
             selected.append((int(match.group(1)), row))
     selected.sort(key=lambda item: item[0])
-    if (not (len(selected) == 209 if profile == "pq16" else 1 <= len(selected) <= 12)
+    if (not (len(selected) == 142 if profile == "pq16" else 1 <= len(selected) <= 12)
             or [index for index, _ in selected] != list(range(1, len(selected) + 1))
             or any(row.get("isAssociatedWithFailure") is not False
                    or row.get("deviceId") != simulator for _, row in selected)):
@@ -913,7 +907,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
 
 def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
                           case: str, round_index: int, verifier: Path,
-                          response_ur_type: str) -> dict:
+                          response_kind: int) -> dict:
     tasks = []
     screenshots = []
     for index, row in enumerate(rows, start=1):
@@ -958,10 +952,10 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
                 or len(value["frames"]) != 1):
             raise AdapterError("screenshot decoder output changed")
         frames.extend(value["frames"])
-    if (not frames or any(not isinstance(frame, str)
-                          or not frame.startswith(f"ur:{response_ur_type}/")
-                          or len(frame.encode()) > 4096 for frame in frames)):
-        raise AdapterError("decoded response is not typed vv round-response UR")
+    if (not frames or any(not isinstance(frame, list) or len(frame) > 1568
+                          or frame[:4] != [8, 1, 16, response_kind]
+                          or any(type(b) is not int or not 0 <= b <= 255 for b in frame) for frame in frames)):
+        raise AdapterError("decoded QR is not a signing response frame")
     frames_path = output / "decoded-frames.json"
     frames_path.write_bytes(canonical(frames))
     verified = execute([verifier, case, str(round_index), frames_path], timeout=180)
@@ -1240,7 +1234,7 @@ def run_case(args: argparse.Namespace) -> dict:
             verification.append(verify_response_cycle(
                 response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
                               suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
-                fixture_contract["urTypes"]["roundResponse"]))
+                fixture_contract["kinds"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
         pairing_case = ("nfkd-hidden-owned-transparent-two-round"
                         if profile == "hidden-context" else "base-ordinary-ironwood")

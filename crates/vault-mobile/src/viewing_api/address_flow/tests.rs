@@ -650,3 +650,27 @@ fn real_fragment_invalid_input_returns_progress_while_active() {
     send(LIFECYCLE_SCAN_CANCEL, ticket);
     finish(ticket);
 }
+
+#[test]
+fn verified_invalid_input_retires_without_global_cover() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    let ticket = verifying();
+    healthy_lock()
+        .unwrap()
+        .scans
+        .address_flows
+        .exact(ticket)
+        .unwrap()
+        .outcome = Some(VaultNativeStatus::InvalidInput);
+    let result = send(LIFECYCLE_WORK_DONE, ticket);
+    assert_eq!(result.scan_commands(), RETIRE);
+    assert_eq!(
+        vault_flow_snapshot(ticket).refusal,
+        VaultNativeStatus::InvalidInput as u32
+    );
+    send(LIFECYCLE_EFFECTS_DONE, ticket);
+    send(LIFECYCLE_HIDDEN, ticket);
+    assert_eq!(phase(ticket), FLOW_CLOSED);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}

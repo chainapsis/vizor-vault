@@ -1,6 +1,6 @@
 part of 'app_controller.dart';
 
-/// Owns extra-word transitions and verified presentation refresh for the selected context.
+/// Owns passphrase-account transitions and verified presentation refresh for the selected context.
 final class _WalletContextChange {
   _WalletContextChange(this._app, this._notify);
 
@@ -71,7 +71,7 @@ final class _WalletContextChange {
     );
     _app._dispatch(AppEvent.storageFault);
     _app.sessionProjection.markObservationCompleted();
-    _app.extraWords.release();
+    _app.passphraseAccounts.release();
     _notify();
   }
 
@@ -111,6 +111,7 @@ final class _WalletContextChange {
     // or hidden, and selection retirement still clears it unconditionally.
     _app.accountAvatars.invalidate(preservePresentation: true);
     passphraseMessage = null;
+    _app.networkSwitchFailed = false;
     _app._newPrivateRoute();
     _notify();
     try {
@@ -232,7 +233,7 @@ final class _WalletContextChange {
               (readReturn.requiresObservation || close)) {
             // Known terminal close failures still reconcile the selected
             // context. Bound that public paint too, without timing native close.
-            if (close || _app.extraWords.presented) {
+            if (close || _app.passphraseAccounts.presented) {
               presentationDeadline ??= Timer(
                 const Duration(seconds: 15),
                 () => _expirePassphrasePresentation(epoch, lease),
@@ -241,7 +242,7 @@ final class _WalletContextChange {
             await _app._inventoryReads.afterProtectedRead();
           }
           _closingPassphrasePresentation = false;
-          _app.extraWords.release();
+          _app.passphraseAccounts.release();
           if (!_app._disposed) _notify();
         }
       }
@@ -309,8 +310,8 @@ final class _WalletContextChange {
   void retire() {
     ++_passphraseEpoch;
     _passphraseId = null;
-    if (_app.extraWords.presented) {
-      unawaited(_app.extraWords.cancelAndRelease());
+    if (_app.passphraseAccounts.presented) {
+      unawaited(_app.passphraseAccounts.cancelAndRelease());
     }
   }
 
@@ -318,7 +319,7 @@ final class _WalletContextChange {
     ++_passphraseEpoch;
     final passphraseId = _passphraseId;
     _passphraseId = null;
-    if (passphraseId != null && !_app.extraWords.presented) {
+    if (passphraseId != null && !_app.passphraseAccounts.presented) {
       unawaited(_app._passphrase.cancel(passphraseId).catchError((_) {}));
     }
   }

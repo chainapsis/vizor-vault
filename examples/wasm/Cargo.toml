@@ -1,0 +1,54 @@
+[workspace]
+
+[package]
+name = "vizor-demo-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vault-protocol = { path = "../../crates/vault-protocol" }
+
+# Exact Zakura / Zcash crates pinned to match the root workspace.
+orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false, features = ["backend-halo2", "zip32-addresses", "std"] }
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer", "v3-signer", "io-finalizer", "zcp-builder"] }
+transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
+zcash_address = { package = "zakura-address", version = "=7.0.0", default-features = false }
+zcash_keys = { package = "zakura-keys", version = "=7.0.0", default-features = false, features = ["orchard", "std", "transparent-inputs"] }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0", default-features = false }
+zcash_primitives = { package = "zakura-primitives", version = "=7.0.0", default-features = false }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.0", default-features = false, features = ["std"] }
+zakura-pq-keys = { version = "=0.2.0-rc.3", default-features = false }
+incrementalmerkletree = "0.8"
+shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
+zip32 = { version = "=0.2.1", default-features = false }
+
+rand = { version = "0.10", default-features = false, features = ["std", "std_rng"] }
+secp256k1 = { version = "=0.33.1", features = ["lowmemory"] }
+sha2 = "=0.10.9"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+vault-core = { path = "../../crates/vault-core" }
+vault-store = { path = "../../crates/vault-store", features = ["test-authorization"] }
+secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

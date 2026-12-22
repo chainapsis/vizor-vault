@@ -10,7 +10,7 @@ import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
-bool _validExtraWord(String value) {
+bool _validPassphraseAccount(String value) {
   if (value.length > 1024) return false;
   for (var i = 0; i < value.length; i++) {
     final unit = value.codeUnitAt(i);
@@ -28,14 +28,14 @@ bool _validExtraWord(String value) {
 /// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
 class VaultPasswordController extends ChangeNotifier {
-  VaultPasswordController() : _extraWord = false, _recoveryWord = false;
-  VaultPasswordController.extraWord()
-    : _extraWord = true,
+  VaultPasswordController() : _passphraseAccount = false, _recoveryWord = false;
+  VaultPasswordController.passphraseAccount()
+    : _passphraseAccount = true,
       _recoveryWord = false;
   VaultPasswordController.recoveryWord()
-    : _extraWord = false,
+    : _passphraseAccount = false,
       _recoveryWord = true;
-  final bool _extraWord, _recoveryWord;
+  final bool _passphraseAccount, _recoveryWord;
   // Android drops printable hardware keys when its editor has no selection.
   static const _empty = TextEditingValue(
     selection: TextSelection.collapsed(offset: 0),
@@ -48,20 +48,19 @@ class VaultPasswordController extends ChangeNotifier {
   bool get isEmpty => length == 0;
   bool get isComposing =>
       _value.composing.isValid && !_value.composing.isCollapsed;
-  bool get extraWordWithinLimit =>
-      _value.text.runes.fold<int>(
-        0,
-        (count, rune) =>
-            count +
-            (rune <= 0x7f
-                ? 1
-                : rune <= 0x7ff
-                ? 2
-                : rune <= 0xffff
-                ? 3
-                : 4),
-      ) <=
-      256;
+  int get _utf8ByteLength => _value.text.runes.fold<int>(
+    0,
+    (count, rune) =>
+        count +
+        (rune <= 0x7f
+            ? 1
+            : rune <= 0x7ff
+            ? 2
+            : rune <= 0xffff
+            ? 3
+            : 4),
+  );
+  bool get passphraseAccountWithinLimit => _utf8ByteLength <= 256;
   bool get hasSpaceWarning {
     var first = true, previousSpace = false;
     for (final rune in _value.text.runes) {
@@ -117,18 +116,24 @@ class VaultPasswordController extends ChangeNotifier {
     );
   }
 
-  /// Edits only the active password, at the existing caret, without an IME.
-  /// Null means delete the preceding ASCII byte.
+  /// Edits only the active secret field, at the existing caret, without an IME.
+  /// Null means delete the preceding character.
   bool editPassword(int? code) {
-    if (_disposed || _sealed || _extraWord || _recoveryWord || isComposing) {
+    if (_disposed || _sealed || isComposing) {
       return false;
     }
     final selection = _value.selection;
     if (!selection.isValid || !selection.isCollapsed) return false;
     final end = selection.extentOffset;
     if (end > length) return false;
-    if (code == null ? end == 0 : code < 0x21 || code > 0x7e || length >= 64) {
-      return false;
+    if (code == null) {
+      if (end == 0) return false;
+    } else if (_recoveryWord) {
+      if (code < 0x61 || code > 0x7a || length >= 8) return false;
+    } else if (_passphraseAccount) {
+      if (code < 0x20 || code > 0x7e || _utf8ByteLength >= 256) return false;
+    } else {
+      if (code < 0x21 || code > 0x7e || length >= 64) return false;
     }
     final start = code == null ? end - 1 : end;
     final insert = code == null ? '' : String.fromCharCode(code);
@@ -174,16 +179,16 @@ class VaultPasswordController extends ChangeNotifier {
 
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
-    if ((_disposed || _sealed) && !_extraWord && !_recoveryWord) {
+    if ((_disposed || _sealed) && !_passphraseAccount && !_recoveryWord) {
       return Uint8List(0);
     }
     if (_disposed ||
         _sealed ||
         isComposing ||
-        (_extraWord && !extraWordWithinLimit)) {
+        (_passphraseAccount && !passphraseAccountWithinLimit)) {
       throw StateError('Secret input is not submittable');
     }
-    if (_extraWord) {
+    if (_passphraseAccount) {
       final bytes = utf8.encode(_value.text);
       _sealed = true;
       clear();
@@ -393,9 +398,26 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       (oldWidget.focusNode ?? _ownedFocusNode).removeListener(_focusChanged);
       _focusNode.addListener(_focusChanged);
     }
-    if (!widget.enabled ||
+    if (!widget.enabled &&
+        (widget.controller._passphraseAccount ||
+            widget.controller._recoveryWord)) {
+      _concealDraft();
+    } else if (!widget.enabled ||
         (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
       _retire();
+    }
+    if (oldWidget.useVaultKeyboard != widget.useVaultKeyboard) {
+      if (widget.useVaultKeyboard) {
+        _closeInput();
+        if (_enabled && _focusNode.hasFocus) _restartCaretBlink();
+      } else {
+        if (!widget.controller.isEmpty) {
+          widget.controller.clear();
+        }
+        if (_enabled && _focusNode.hasFocus) {
+          _openInput();
+        }
+      }
     }
     if ((oldWidget.textInputAction != widget.textInputAction ||
             oldWidget.showPasswordSuggestions !=
@@ -599,6 +621,12 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       }
       code = character.codeUnitAt(0);
     }
+    if (code == null &&
+        widget.controller._recoveryWord &&
+        widget.controller.isEmpty) {
+      widget.onEmptyBackspace?.call();
+      return KeyEventResult.handled;
+    }
     if (widget.controller.editPassword(code)) widget.onChanged?.call();
     return KeyEventResult.handled;
   }
@@ -684,14 +712,20 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _focusNode.unfocus();
   }
 
+  void _concealDraft() {
+    _revealed = false;
+    _closeInput();
+    _focusNode.unfocus();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive &&
-        widget.controller._recoveryWord) {
-      // The exact restore draft survives a transient overlay; its IME does not.
+        (widget.controller._recoveryWord ||
+            widget.controller._passphraseAccount)) {
+      // The draft survives a transient overlay; its reveal and IME do not.
       _transientInactive = true;
-      _closeInput();
-      _focusNode.unfocus();
+      _concealDraft();
       if (mounted) setState(() {});
     } else if (state == AppLifecycleState.resumed && _transientInactive) {
       setState(() => _transientInactive = false);
@@ -745,8 +779,8 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     }
     // Bound entry before retaining it. Native validates the complete credential,
     // including minimum length and character classes, without normalization.
-    if (widget.controller._extraWord
-        ? !_validExtraWord(value.text)
+    if (widget.controller._passphraseAccount
+        ? !_validPassphraseAccount(value.text)
         : value.text.length > 64 ||
               value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
       _rejectEdit();
@@ -762,7 +796,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             value.text.length,
           ),
         ),
-        composing: widget.controller._extraWord
+        composing: widget.controller._passphraseAccount
             ? value.composing
             : TextRange.empty,
       ),

@@ -170,7 +170,6 @@ void main() {
           await tester.pumpAndSettle();
           for (final id in [
             VaultSemanticIds.settingsConnectWallet,
-            VaultSemanticIds.phraseEntry,
             VaultSemanticIds.passphraseEntry,
           ]) {
             final row = vaultControl(id);
@@ -191,7 +190,6 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.byType(BottomSheet), findsOneWidget);
             expect(rig.app.stage, AppStage.shell);
-            expect(rig.phrase.launches, isEmpty);
             await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await tester.pumpAndSettle();
           }
@@ -215,7 +213,7 @@ void main() {
           final close = vaultControl(VaultSemanticIds.passphraseEntry);
           await tester.ensureVisible(close);
           await tester.pumpAndSettle();
-          expect(find.text('Open with extra word'), findsOneWidget);
+          expect(find.text('Unlock passphrase account'), findsOneWidget);
           expect(
             tester
                 .getSemantics(close)
@@ -245,7 +243,6 @@ void main() {
           await tester.pumpAndSettle();
           for (final id in [
             VaultSemanticIds.settingsConnectWallet,
-            VaultSemanticIds.phraseEntry,
             VaultSemanticIds.passphraseEntry,
           ]) {
             final row = vaultControl(id);
@@ -255,7 +252,6 @@ void main() {
             expect(data.flagsCollection.isEnabled, Tristate.isTrue);
             expect(data.hint, isEmpty);
           }
-          expect(rig.phrase.launches, isEmpty);
           await tester.pumpWidget(const SizedBox.shrink());
         } finally {
           semantics.dispose();

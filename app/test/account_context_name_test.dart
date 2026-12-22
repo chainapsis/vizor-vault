@@ -52,16 +52,15 @@ void main() {
         final accounts = RecordingAccountService();
         accounts.onReveal = () async =>
             AccountDisplay.fromNative(currentAccountDisplayFixture());
-        accounts.onReceiveAddressReveal = () async =>
-            AccountDisplay.fromReceiveAddress({
-              'ok': true,
-              'kind': 'receiveAddress',
-              'quantumSafe': quantumSafeHalfFixture(),
-              'network': kSignerNetwork,
-              'address':
-                  '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
-              'frame': {'size': 21, 'modules': '1' * 441},
-            });
+        accounts.onReceiveAddressReveal = () async => receiveDisplayFixture({
+          'ok': true,
+          'kind': 'receiveAddress',
+          'quantumSafe': quantumSafeHalfFixture(),
+          'network': kSignerNetwork,
+          'address':
+              '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
+          'frameSize': 21,
+        });
         const channel = MethodChannel('com.keplr.vizor.vault/native');
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,
@@ -151,7 +150,6 @@ void main() {
         for (final flow in [
           CredentialFlow.account,
           CredentialFlow.signing,
-          CredentialFlow.phrase,
         ]) {
           expect(app.credentialContext(flow).vault!.name, currentName());
         }

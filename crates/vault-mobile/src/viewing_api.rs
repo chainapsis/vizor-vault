@@ -15,12 +15,12 @@ pub(crate) mod auto_lock;
 pub(super) mod camera;
 pub(super) mod camera_permission;
 mod cleanup_deadline;
-pub(super) mod extra_word;
 mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
 pub(super) mod network;
 pub(super) mod operation;
+pub(super) mod passphrase_account;
 mod passphrase_context;
 pub(super) mod presentation;
 pub(super) mod privacy;
@@ -43,19 +43,21 @@ pub use camera::{
     vault_camera_reserve, vault_camera_snapshot,
 };
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
-#[cfg(target_os = "android")]
-pub(crate) use extra_word::selected_payload_for_native as extra_word_selected_payload;
-pub use extra_word::{
-    VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
-    vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,
-    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_prepare_from_root,
-    vault_extra_word_snapshot, vault_extra_word_submit, vault_extra_word_token,
-};
 pub use network::{
     VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
     vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
 };
 pub use operation::*;
+#[cfg(target_os = "android")]
+pub(crate) use passphrase_account::selected_payload_for_native as passphrase_account_selected_payload;
+pub use passphrase_account::{
+    VaultPassphraseAccountSnapshot, vault_passphrase_account_ack, vault_passphrase_account_begin,
+    vault_passphrase_account_cancel, vault_passphrase_account_close,
+    vault_passphrase_account_commit, vault_passphrase_account_effects_done,
+    vault_passphrase_account_fail, vault_passphrase_account_prepare,
+    vault_passphrase_account_prepare_from_root, vault_passphrase_account_snapshot,
+    vault_passphrase_account_submit, vault_passphrase_account_token,
+};
 pub use protected::{
     VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
     vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
@@ -200,7 +202,7 @@ struct ActiveHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     identity: Arc<VaultProcessViewingIdentity>,
     authorization: Arc<HiddenAuthorization>,
-    /// Security log plaintext of the extra-word vault; never written to storage.
+    /// Security log plaintext of the passphrase-account vault; never written to storage.
     activity: Option<Zeroizing<Vec<u8>>>,
 }
 
@@ -278,7 +280,7 @@ pub(super) struct FlowOwners {
     network: network::ViewingNetworkState,
     words: word_borrow::WordBorrows,
     pub(super) setup: setup_flow::SetupFlows,
-    pub(super) extra_word: extra_word::ExtraWordFlows,
+    pub(super) passphrase_account: passphrase_account::PassphraseAccountFlows,
     pub(super) addition: addition_flow::AdditionFlows,
 }
 
@@ -299,8 +301,8 @@ pub(super) struct ScanOwners {
 }
 
 impl ViewingOwner {
-    fn blocks_extra_word(&self) -> bool {
-        self.flows.extra_word.active()
+    fn blocks_passphrase_account(&self) -> bool {
+        self.flows.passphrase_account.active()
             || self.flows.addition.active()
             || self.flows.operation.active()
             || self.settings.biometric_settings.active()

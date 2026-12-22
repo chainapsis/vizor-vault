@@ -59,8 +59,6 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     RETIREMENT_KEEP("vault.retirement.keep"),
     PASSPHRASE_ENTRY("vault.passphrase.entry"),
     PHRASE_ENTRY("vault.phrase.entry"),
-    PHRASE_APPROVE("vault.phrase.approve"),
-    PHRASE_CLOSE("vault.phrase.close"),
     RECOVERY_STEPS("vault.recovery.steps"),
     RECOVERY_EXPOSURE("vault.recovery.exposure"),
     ACCOUNT_EXPORT_APPROVE("vault.account_export.approve"),

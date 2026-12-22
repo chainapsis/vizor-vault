@@ -104,7 +104,7 @@ void main() {
         VaultSemanticIds.homeShowMyAddress,
       ]) {
         testWidgets(
-          '${brightness.name} reduced=$reduced $action keeps Home stationary through open and close',
+          '${brightness.name} reduced=$reduced $action keeps the source stationary on entry and Home stationary on exit',
           (tester) async {
             tester.view.physicalSize = const Size(390, 844);
             tester.view.devicePixelRatio = 1;
@@ -156,6 +156,12 @@ void main() {
               vaultControl(VaultSemanticIds.homeShowMyAddress),
             ];
             final rectangles = targets.map(tester.getRect).toList();
+            final receive = vaultControl(VaultSemanticIds.screenReceiveAddress);
+            final check = vaultControl(
+              VaultSemanticIds.homeCheckReceiveAddress,
+            );
+            final fromReceive = action == VaultSemanticIds.homeShowMyAddress;
+            late Rect checkRect;
             final frames = <Map<String, Object>>[];
             double opacity(String key) => tester
                 .widget<FadeTransition>(find.byKey(ValueKey(key)))
@@ -166,13 +172,14 @@ void main() {
                 'phase': phase,
                 'ms': ms,
                 'home': [
-                  for (final target in targets)
-                    [
-                      tester.getRect(target).left,
-                      tester.getRect(target).top,
-                      tester.getRect(target).width,
-                      tester.getRect(target).height,
-                    ],
+                  if (find.byType(HomeScreen).evaluate().isNotEmpty)
+                    for (final target in targets)
+                      [
+                        tester.getRect(target).left,
+                        tester.getRect(target).top,
+                        tester.getRect(target).width,
+                        tester.getRect(target).height,
+                      ],
                 ],
                 'cardOpacity': opacity('scan-card-opacity'),
                 'scrimOpacity': opacity('scan-card-scrim'),
@@ -191,17 +198,28 @@ void main() {
               }
             }
 
+            void stationaryEntry() {
+              if (!fromReceive || reduced) {
+                stationaryHome();
+                return;
+              }
+              expect(find.byType(HomeScreen), findsNothing);
+              expect(receive, findsOneWidget);
+              expect(tester.getRect(check), checkRect);
+              expect(check.hitTestable(), findsNothing);
+              _opaque(tester, receive);
+            }
+
             await tester.tap(control);
-            if (action == VaultSemanticIds.homeShowMyAddress) {
+            if (fromReceive) {
               await tester.pumpAndSettle();
-              await tester.tap(
-                vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
-              );
+              checkRect = tester.getRect(check);
+              await tester.tap(check);
             }
             await tester.pump();
             await tester.pump(); // Start the card's first animation tick.
             expect(app.stage, AppStage.unifiedScan);
-            stationaryHome();
+            stationaryEntry();
             expect(mounts, reduced ? 1 : 0);
             final card = find.byKey(const ValueKey('scan-modal-card'));
             final initialCard = tester.getRect(card);
@@ -212,7 +230,7 @@ void main() {
             final entryMs = VaultMotion.page.inMilliseconds;
             for (var ms = 16; !reduced && ms < entryMs; ms += 16) {
               await tester.pump(const Duration(milliseconds: 16));
-              stationaryHome();
+              stationaryEntry();
               expect(mounts, 0, reason: 'camera before card arrived at $ms ms');
               final current = tester.getRect(card);
               expect(current, initialCard);
@@ -255,6 +273,9 @@ void main() {
               await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
             } else {
               await tester.binding.handlePopRoute();
+              await tester.pump();
+              expect(app.stage, AppStage.unifiedScan);
+              await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
             }
             await tester.pump();
             if (reduced) {

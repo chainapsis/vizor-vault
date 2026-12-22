@@ -28,8 +28,8 @@ pub fn assert_vector(name: &str, actual: &[u8]) {
         }
     } else {
         let family = match name {
-            "spend-review-cbor"
-            | "spend-review-cbor-sha256"
+            "spend-review-protobuf"
+            | "spend-review-protobuf-sha256"
             | "spend-review-hash"
             | "independent-zero-output-aggregate-binding" => "hash-domains-v1/wire-binding-vectors",
             _ => "wire-binding-vectors",

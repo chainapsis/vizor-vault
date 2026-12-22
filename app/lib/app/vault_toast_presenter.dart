@@ -21,7 +21,6 @@ class VaultToastPresenter extends StatefulWidget {
 enum _Source {
   passphrase,
   credential,
-  phrase,
   account,
   retirement,
   experimental,
@@ -41,7 +40,6 @@ class _VaultToastPresenterState extends State<VaultToastPresenter> {
     return {
       _Source.passphrase: c.passphraseMessage,
       _Source.credential: c.walletSecurityMessage,
-      _Source.phrase: c.phraseMessage,
       _Source.account: c.accountMessage,
       _Source.retirement: c.retirementMessage,
       _Source.experimental: c.oneTimeAddressVerification.message?.code,

@@ -10,7 +10,7 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
         "manifest.json",
         "over-source-limit/frames.json",
         "recovery-request/frames.json",
-        "request.cbor",
+        "request.pb",
     ] {
         let destination = stage
             .path()
@@ -25,7 +25,7 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
     }
     let native = stage.path().join(NATIVE_VAULT);
     fs::create_dir_all(&native).unwrap();
-    for name in ["account-export.cbor", "review.json"] {
+    for name in ["account-export.pb", "review.json"] {
         fs::copy(
             workspace
                 .join("fixtures/hash-domains-v1/native-vault")
@@ -43,7 +43,7 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
         native.join("receive-addresses.json"),
         vault_test_host::receive_fixture::fixture_for_network(
             vault_protocol::NetworkId::Testnet,
-            &fs::read(native.join("account-export.cbor")).unwrap(),
+            &fs::read(native.join("account-export.pb")).unwrap(),
             &fs::read(native.join("review.json")).unwrap(),
         )
         .unwrap(),
@@ -59,7 +59,7 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
         extension["retiredNativeDtoFiles"],
         json!([
             "native-review.json",
-            "response-display.cbor",
+            "response-display.pb",
             "response-display.json",
         ])
     );
@@ -73,7 +73,7 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
     }
     for name in [
         "native-review.json",
-        "response-display.cbor",
+        "response-display.pb",
         "response-display.json",
     ] {
         assert!(!native.join(name).exists());

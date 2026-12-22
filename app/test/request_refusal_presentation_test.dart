@@ -18,6 +18,36 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 
 void main() {
+  test(
+    'network refusal names both known networks or gives general guidance',
+    () {
+      String? detail(ControllerNetworkLabel? network, String? wallet) =>
+          requestRefusalPresentation(
+            ControllerMessage.requestNetworkMismatch(network),
+            walletName: 'Vault 1',
+            walletNetwork: wallet,
+            ios: true,
+          )!.detail;
+      expect(detail(null, 'testnet'), ScreenCopy.wrongNetworkCause);
+      expect(
+        detail(ControllerNetworkLabel.unknown, 'testnet'),
+        ScreenCopy.wrongNetworkCause,
+      );
+      expect(
+        detail(ControllerNetworkLabel.testnet, null),
+        ScreenCopy.wrongNetworkCause,
+      );
+      expect(
+        detail(ControllerNetworkLabel.testnet, 'mainnet'),
+        'This request is for Zcash testnet. Vault 1 is on Zcash mainnet.',
+      );
+      expect(
+        detail(ControllerNetworkLabel.mainnet, 'testnet'),
+        'This request is for Zcash mainnet. Vault 1 is on Zcash testnet.',
+      );
+    },
+  );
+
   setUpAll(() async {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
@@ -194,7 +224,6 @@ void main() {
   };
   const otherRefusals = {
     ControllerMessageCode.signingNetworkUnverified,
-    ControllerMessageCode.retiredRequest,
     ControllerMessageCode.requestMalformed,
     ControllerMessageCode.requestResourceLimit,
     ControllerMessageCode.orchardInflow,
@@ -351,21 +380,4 @@ void main() {
       },
     );
   }
-
-  test(
-    'a retired request asks for a Wallet update without the Vault guide',
-    () {
-      final presentation = requestRefusalPresentation(
-        const ControllerMessage(ControllerMessageCode.retiredRequest),
-        ios: false,
-      )!;
-      expect(presentation.title, 'Update Vizor Wallet');
-      expect(
-        presentation.detail,
-        'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.',
-      );
-      expect(presentation.detail, isNot(contains('Vizor Vault')));
-      expect(presentation.action, isNull);
-    },
-  );
 }

@@ -256,7 +256,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
+      expect(find.text('${ScreenCopy.checkingRequest}…'), findsOneWidget);
       if (_capture) {
         await captureDesignSurface(
           tester,
@@ -612,15 +612,16 @@ void main() {
         }
         if (controller.phase == RequestPhase.responded) {
           final displayId = controller.response!.displayId;
+          expect(controller.responseSource!.frameCount, 2);
           final help = find.text(ScreenCopy.scanNotWorking);
           await tester.ensureVisible(help);
           await tester.tap(help);
           await tester.pumpAndSettle();
           expect(
-            find.textContaining(RegExp(r'^Part [12] of 2$')),
+            find.textContaining(RegExp(r'^Part [1-4] of 4$')),
             viewport.textScale == 1 ? findsOneWidget : findsNothing,
           );
-          expect(controller.responseSource!.frameCount, 2);
+          expect(controller.responseSource!.frameCount, 4);
           expect(find.byKey(const ValueKey('qr-frame-next')), findsOneWidget);
           expect(controller.response!.displayId, displayId);
         }

@@ -64,8 +64,6 @@ String controllerMessageText(
   ControllerMessageCode.unsupportedRequest =>
     "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
   ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
-  ControllerMessageCode.retiredRequest =>
-    ScreenCopy.retiredRequestRefusalDetail,
   ControllerMessageCode.externalSaplingRecipient =>
     ScreenCopy.externalSaplingRecipientRefusalDetail,
   ControllerMessageCode.orchardInflow => ScreenCopy.orchardInflowRefusalDetail,
@@ -135,8 +133,7 @@ String controllerMessageText(
     'This setting could not be checked. Try again.',
   ControllerMessageCode.experimentalSettingSaveFailed =>
     'This setting could not be changed. Check it again.',
-  ControllerMessageCode.oneTimeAddressVerificationDisabled =>
-    'Enable one-time address verification in Settings to use this request.',
+  ControllerMessageCode.oneTimeAddressVerificationDisabled => 'Turn on One-time address signing in Settings › Experimental to use this request.',
   ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
   ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
 };

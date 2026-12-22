@@ -11,7 +11,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const codec = StandardMethodCodec();
-  final request = WordDisplayRequest.phrase('a' * 64);
+  final request = WordDisplayRequest.setup('a' * 64, 2, 3);
   final setup = WordDisplayRequest.setup('b' * 64, 7, 9);
   Map<String, Object> words(WordDisplayRequest r) => {
     ...r.fields,
@@ -217,7 +217,7 @@ void main() {
       {
         ...request.fields,
         'status': 'ended',
-        'reason': 'continued',
+        'reason': 'unknown',
         'cleanup': 'settled',
       },
       {

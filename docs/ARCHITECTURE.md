@@ -36,7 +36,7 @@ Native admission and refusal codes are owned by Rust (`vault_native_status.dart`
 | Shared admission/storage | `vault_native_status`, `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_retired_request`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `vault_multiple_external_recipients`, `unsupported_request`, `unsupported_version`, `retired_request`, `one_time_address_verification_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `vault_multiple_external_recipients`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
 ### Network switch reservation order
 
@@ -52,7 +52,7 @@ Recovery-word display runs under an authorized native session with capture shiel
 
 ### Backup quiz boundary
 
-Backup verification checks user-selected quiz words against native custody without exposing the full recovery phrase to Dart.
+Setup delivers individual backup words under a generation and revision bound to the live draft. Rust verifies quiz answers. No post-setup word export exists in the mobile ABI, JNI or platform channels.
 
 ### Signing cleanup notice
 
@@ -64,19 +64,19 @@ Cancelling, locking, or completing a signing round immediately retires native si
 
 ## QR messages
 
-Vault exchanges three typed UR messages (`vv-account`, `vv-round-request`, `vv-round-response`) defined in [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#vv-account) in every account QR.
+Vault exchanges three typed Protobuf messages in binary QR frames (account, signing request, signing response) defined in [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#account) in every account QR.
 
 ## Auto-lock lifecycle
 
 Rust owns auto-lock deadlines, hidden-context closure, managed Lock, and retirement epochs (verified by `crates/vault-mobile/tests/session_contract/`). Native hosts supply OS lifecycle/presence facts and execute the returned Lock/close effects.
 
-## Password keyboard preference
+## Vault keyboard and PIN keypad preferences
 
-Password keyboard preference controls only the input method on credential entry screens and never alters custody or validation semantics.
+Vault keyboard (`vaultKeyboardRead` / `vaultKeyboardWrite`) and PIN keypad shuffle (`pinShuffleRead` / `pinShuffleWrite` / `pinShuffleSetupRead` / `pinShuffleSetupComplete`) are non-secret, app-wide presentation preferences routed over `com.keplr.vizor.vault/app_appearance`. They control only the credential-entry input surface and never alter custody, attempt budgets, or validation semantics, and store no wallet, credential, or secret data.
 
 ## App appearance
 
-Appearance follows the system light/dark mode in both Flutter and native hosts with no in-app override.
+Appearance supports `system`, `light`, and `dark` modes across Flutter (`ThemeMode`) and native hosts (`overrideUserInterfaceStyle` on iOS, `AppAppearance` on Android) via `com.keplr.vizor.vault/app_appearance` (`appAppearanceRead`, `appAppearanceWrite`, `bootstrapPublicState`), gated by Rust appearance tickets (`vault_appearance_begin` / `vault_appearance_finish`). Native hosts persist only non-secret presentation preferences (`Application Support/vault-presentation-v1/` on iOS with `FileProtectionType.complete` and backup exclusion; app-private `SharedPreferences("vizor_app_appearance")` on Android excluded from backup and device transfer), preserving zero secret or wallet-identity persistence outside native custody.
 
 ## Private work cleanup registry
 

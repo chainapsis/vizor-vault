@@ -9,12 +9,7 @@ use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::prepare_request,
     spend::SpendPolicy,
 };
-use vault_protocol::{
-    Message, ReviewHash, UrMessageType,
-    signing_round::{SigningRoundRequest, SigningRoundResponse},
-};
-
-use crate::retained_response_facts;
+use vault_protocol::{Message, MessageKind, signing_round::SigningRoundRequest};
 
 fn save(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -31,12 +26,12 @@ fn capture(
     prefix: &str,
 ) -> (SigningRoundRequest, SigningAccountContext) {
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), account).unwrap()
+        Message::decode_for_kind(MessageKind::Account, account).unwrap()
     else {
         panic!("public account");
     };
     let context = SigningAccountContext::from_account_export(&export).unwrap();
-    let request_name = format!("{prefix}request.cbor");
+    let request_name = format!("{prefix}request.pb");
     let request =
         round_fixture::retained_public_request(&fs::read(source.join(&request_name)).unwrap());
     assert_eq!(request.account_commitment(), export.account_commitment);
@@ -47,20 +42,8 @@ fn capture(
         round_fixture::limits(),
     )
     .unwrap();
-    let response_name = format!("{prefix}response.cbor");
-    let facts = retained_response_facts::structural_response(
-        &fs::read(source.join(&response_name)).unwrap(),
-        &request,
-    );
-    assert!(facts.sapling_proof_keys().is_empty());
-    let response = SigningRoundResponse::new(
-        &request,
-        ReviewHash::new(*prepared.review().binding().as_bytes()),
-        facts.children().to_vec(),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let response_name = format!("{prefix}response.pb");
+    let response = fs::read(source.join(&response_name)).unwrap();
     prepared.verify_response(&response).unwrap();
     save(&output.join(request_name), &request.encode().unwrap());
     save(&output.join(response_name), &response);
@@ -68,7 +51,7 @@ fn capture(
 }
 
 fn capture_vault(source: &Path, output: &Path, prefix: &str) {
-    let name = format!("{prefix}account-export.cbor");
+    let name = format!("{prefix}account-export.pb");
     let account = current_account::encoded(&fs::read(source.join(&name)).unwrap());
     let (request, context) = capture(source, output, &account, prefix);
     save(&output.join(name), &account);
@@ -108,7 +91,7 @@ fn capture_public_host_envelopes() {
     for case in NativeCorpusCase::ALL {
         let relative = Path::new("native-producer-roundtrip").join(case.label());
         let account = current_account::encoded(
-            &fs::read(source.join(&relative).join("account-export.cbor")).unwrap(),
+            &fs::read(source.join(&relative).join("account-export.pb")).unwrap(),
         );
         capture(
             &source.join(&relative),
@@ -116,10 +99,7 @@ fn capture_public_host_envelopes() {
             &account,
             "",
         );
-        save(
-            &output.join(&relative).join("account-export.cbor"),
-            &account,
-        );
+        save(&output.join(&relative).join("account-export.pb"), &account);
     }
     for case in NativeImmediateCase::ALL {
         let relative = Path::new("native-immediate-producer").join(case.label());
@@ -138,7 +118,7 @@ fn capture_public_host_envelopes() {
     }
     let ordinary = "signing-round-v1/testnet/base-ordinary-ironwood";
     let pairing = current_account::encoded(
-        &fs::read(source.join(ordinary).join("account-export.cbor")).unwrap(),
+        &fs::read(source.join(ordinary).join("account-export.pb")).unwrap(),
     );
     capture(
         &source.join(ordinary).join("rounds"),

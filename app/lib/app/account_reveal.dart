@@ -142,10 +142,17 @@ final class _AccountReveal {
     if (_app._state.stamp == route) await reveal();
   }
 
-  void cancelScanHandoff() => _leavingForScan = false;
+  bool get leavingForScan => _leavingForScan;
+
+  void cancelScanHandoff() {
+    if (!_leavingForScan) return;
+    _leavingForScan = false;
+    _returnHomeAfterCleanup = true;
+  }
 
   Future<void> checkFromReceiveAddress() async {
-    if (closing ||
+    if (_leavingForScan ||
+        closing ||
         !_app.isActive ||
         !_showReceiveAddress ||
         _app.stage != AppStage.accountReveal ||
@@ -155,20 +162,28 @@ final class _AccountReveal {
     // Closing the disclosure can republish the same session at a new revision.
     final wallet = _app.walletPresentationEpoch;
     final identity = _app._walletIdentity;
+    final route = _app._state.stamp;
     _leavingForScan = true;
-    try {
-      await _app.closeAccountReveal();
-      if (!_leavingForScan) return;
-    } finally {
-      _leavingForScan = false;
-    }
-    if (_app.isActive &&
+    await _app.closeAccountReveal(returnHome: false);
+    final proceed = _leavingForScan && !returnHomeAfterCleanup;
+    _leavingForScan = false;
+    if (_app._disposed || _app._state.stamp != route) return;
+    if (proceed &&
+        _app.isActive &&
         wallet == _app.walletPresentationEpoch &&
-        identity == _app._walletIdentity &&
-        _app.hasLockedVault &&
-        !_app.homeConnectionBlocked &&
-        _app.stage == AppStage.shell) {
-      await _app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
+        identity == _app._walletIdentity) {
+      await _app._scans.openUnifiedScan(
+        purpose: UnifiedScanPurpose.address,
+        fromReceiveAddress: route,
+      );
+    }
+    // Refusal leaves the original, now concealed route in place. Never unwind
+    // a newer scan, wallet entry or cleanup fault.
+    if (!_app._disposed && _app._dispatch(AppEvent.closeAccount, from: route)) {
+      _notify();
+      if (_app._inventoryReads.foregroundDeferred) {
+        await _app._inventoryReads.drain(routeExit: true);
+      }
     }
   }
 
@@ -296,7 +311,7 @@ final class _AccountReveal {
                       : AppMessage.accountRevealActive,
               };
       } else if (failure is CustodyFault) {
-        await _app._latePrivateFault(read, failure, phrase: false);
+        await _app._latePrivateFault(read, failure);
       }
     } catch (_) {
       if (!_app._disposed && epoch == _epoch) {

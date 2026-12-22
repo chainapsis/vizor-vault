@@ -1745,8 +1745,8 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
     let s5b_facts =
         FOREGROUND | VAULT_FACT_DEVICE_SAFE | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
     assert_eq!(
-        crate::vault_extra_word_begin(ticket, NOW, s5b_facts).reply,
-        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+        crate::vault_passphrase_account_begin(ticket, NOW, s5b_facts).reply,
+        crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY
     );
     assert_eq!(
         crate::vault_addition_begin(ticket, 0, NOW, s5b_facts).reply,

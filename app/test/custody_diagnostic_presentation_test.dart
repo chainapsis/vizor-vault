@@ -82,7 +82,7 @@ void main() {
     const problem = VaultProblem.custody(
       CustodyFaultKind.corrupt,
       custodyFault: fault,
-      primaryPhraseCode: 'vault_custody_corrupt',
+      entryInspectionCode: 'vault_custody_corrupt',
     );
     await tester.pumpWidget(
       MaterialApp(

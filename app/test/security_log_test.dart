@@ -196,7 +196,7 @@ void main() {
       ]);
     },
   );
-  test('the extra-word vault records its own network events through the same request', () async {
+  test('the passphrase-account vault records its own network events through the same request', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
     const wifi = ConnectionObservation.networkPath(
@@ -204,7 +204,7 @@ void main() {
       {ConnectionInterface.wifi},
     );
     signals.observe(wifi, session: session);
-    // Opening the extra-word vault starts its own log, so a network already present is recorded there too.
+    // Opening the passphrase-account vault starts its own log, so a network already present is recorded there too.
     signals.observe(wifi, session: session, hidden: true);
     signals.observe(wifi, session: session, hidden: true);
     // Back in the standard vault with the same network: nothing new appeared there.
@@ -224,7 +224,7 @@ void main() {
       (session, SecurityEventKind.ignored),
     ]);
   });
-  test('a network that appears while the extra-word vault is open is recorded in the standard log on return', () async {
+  test('a network that appears while the passphrase-account vault is open is recorded in the standard log on return', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
     const offline = ConnectionObservation.networkPath(
@@ -238,13 +238,13 @@ void main() {
     signals.observe(wifi, session: session, hidden: true);
     signals.observe(wifi, session: session);
     await Future<void>.delayed(Duration.zero);
-    // Once in the extra-word vault's log and once in the standard log.
+    // Once in the passphrase-account vault's log and once in the standard log.
     expect(client.signals, [
       (session, SecurityEventKind.network),
       (session, SecurityEventKind.network),
     ]);
   });
-  test('a network that goes away and comes back while the extra-word vault is open is recorded in the standard log once', () async {
+  test('a network that goes away and comes back while the passphrase-account vault is open is recorded in the standard log once', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
     const offline = ConnectionObservation.networkPath(
@@ -267,13 +267,13 @@ void main() {
     signals.observe(cellular, session: session);
     signals.observe(cellular, session: session);
     await Future<void>.delayed(Duration.zero);
-    // Standard, then twice in the extra-word vault, then once more in the standard log.
+    // Standard, then twice in the passphrase-account vault, then once more in the standard log.
     expect(
       client.signals,
       List.filled(4, (session, SecurityEventKind.network)),
     );
   });
-  test('a network that goes away while the extra-word vault is open is not recorded on return', () async {
+  test('a network that goes away while the passphrase-account vault is open is not recorded on return', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
     const offline = ConnectionObservation.networkPath(
@@ -294,7 +294,7 @@ void main() {
     );
   });
   test(
-    'a new selection after the extra-word vault starts from nothing',
+    'a new selection after the passphrase-account vault starts from nothing',
     () async {
       final client = RecordingSecurityLog();
       final signals = SecurityLogSignals(client);
@@ -309,7 +309,7 @@ void main() {
       signals.observe(wifi, session: session, hidden: true);
       // Lock, then a new standard selection with the network still on.
       signals.observe(wifi, session: '0200000000000000');
-      // A network that appeared in the extra-word vault is dropped with its session.
+      // A network that appeared in the passphrase-account vault is dropped with its session.
       signals.observe(offline, session: '0300000000000000');
       signals.observe(wifi, session: '0300000000000000', hidden: true);
       signals.observe(wifi, session: '0400000000000000');

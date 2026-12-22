@@ -417,16 +417,15 @@ void main() {
         await r.mount(t, name: '', privacy: privacy);
         r.accounts.onReveal = () async =>
             AccountDisplay.fromNative(currentAccountDisplayFixture());
-        r.accounts.onReceiveAddressReveal = () async =>
-            AccountDisplay.fromReceiveAddress({
-              'ok': true,
-              'kind': 'receiveAddress',
-              'quantumSafe': quantumSafeHalfFixture(),
-              'network': kSignerNetwork,
-              'address':
-                  '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
-              'frame': {'size': 21, 'modules': '1' * 441},
-            });
+        r.accounts.onReceiveAddressReveal = () async => receiveDisplayFixture({
+          'ok': true,
+          'kind': 'receiveAddress',
+          'quantumSafe': quantumSafeHalfFixture(),
+          'network': kSignerNetwork,
+          'address':
+              '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
+          'frameSize': 21,
+        });
         r.app.selectSection(AppSection.home);
         await t.pumpAndSettle();
         expect(find.text('Moonlit Envoy'), findsWidgets);

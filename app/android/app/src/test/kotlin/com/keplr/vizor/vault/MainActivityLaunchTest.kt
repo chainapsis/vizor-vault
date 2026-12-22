@@ -258,14 +258,14 @@ class MainActivityLaunchTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         privacy.testNativeState(AppPrivacyState.OPEN)
         val opened = events.last()
-        ReflectionHelpers.setField(activity, "phraseFault", true)
+        ReflectionHelpers.setField(activity, "recoveryFault", true)
         val result = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java)
             .apply { isAccessible = true }.invoke(activity, engine, opened) as CredentialOperationReply
         assertEquals("stale", result.fields()["status"])
         assertEquals(AppPrivacyState.UNAVAILABLE, events.last().state)
         assertTrue(events.last().coverEpoch > opened.coverEpoch)
         assertTrue(privacy.held)
-        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "phraseFault"))
+        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "recoveryFault"))
     }
 
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {

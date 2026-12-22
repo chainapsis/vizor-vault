@@ -7,7 +7,7 @@ fn intake(
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let parts = fragments(request);
     for (index, part) in parts.iter().enumerate() {
-        let received = frame(&begun.scan, part.as_bytes());
+        let received = frame(&begun.scan, part);
         if index + 1 < parts.len() {
             assert_eq!(received.status, VaultNativeStatus::Pending);
         } else if received.status != VaultNativeStatus::Ok {

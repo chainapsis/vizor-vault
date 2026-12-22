@@ -1054,7 +1054,12 @@ final class SharedRequestController extends ChangeNotifier {
       unawaited(
         close(
           message: event.network != _expectedNetwork
-              ? requestNetworkMismatchMessage
+              ? ControllerMessage.requestNetworkMismatch(
+                  switch (event.network) {
+                    SpendNetwork.mainnet => ControllerNetworkLabel.mainnet,
+                    SpendNetwork.testnet => ControllerNetworkLabel.testnet,
+                  },
+                )
               : const ControllerMessage(
                   ControllerMessageCode.requestVerificationRescan,
                 ),
@@ -1792,12 +1797,6 @@ final class SharedRequestController extends ChangeNotifier {
           VaultNativeStatus.unsupportedVersion,
         ) =>
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-    NativeFailure()
-        when _matchesRequestRefusal(
-          failure,
-          VaultNativeStatus.retiredRequest,
-        ) =>
-      const ControllerMessage(ControllerMessageCode.retiredRequest),
     NativeFailure()
         when _matchesRequestRefusal(
               failure,

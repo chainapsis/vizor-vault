@@ -186,15 +186,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   Future<void> _openPaymentDetails(
     SharedReviewReady frozen,
-    NativeSigningRoundMember member, {
+    NativeSigningRoundReview round, {
     int? moveZat,
     String? kindLabel,
   }) async {
     await _openBoundReviewPage(
       frozen,
       (onBack) => PaymentDetailsScreen(
-        review: member.review.review,
-        coinFunding: member.coinFunding,
+        review: round.members.single.review.review,
+        coinFunding: round.members.single.coinFunding,
+        round: round,
         account: _reviewWalletName,
         isPassphraseWallet: widget.isPassphraseWallet,
         moveZat: moveZat,
@@ -212,7 +213,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (round.voting == null && round.members.length == 1) {
       return _openPaymentDetails(
         frozen,
-        round.members.single,
+        round,
         moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
@@ -376,10 +377,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     }
     final estimate = controller.expectedFragments == 0
         ? null
-        : (controller.uniqueFragments / controller.expectedFragments).clamp(
-            0.0,
-            0.95,
-          );
+        : (controller.uniqueFragments / controller.expectedFragments);
     final scanMessage = controller.cleanupDelayed
         ? ScreenCopy.closingTakingLonger
         : verifying
@@ -629,12 +627,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     platePadding: 16,
     preparing: preparing,
     semanticsIdentifierForPosition: VaultSemanticIds.qrResponseFrame,
-    onUnavailable: (failure) => _qrUnavailable(
-      response.id,
-      response.displayId,
-      ResponseFailureBoundary.responseFrame,
-      failure,
-    ),
+    onUnavailable: (failure) {
+      // Density changes keep the display ID. A retired player can still
+      // report its closed source before Flutter rebuilds the next player.
+      if (!identical(widget.controller.responseSource, source)) return;
+      _qrUnavailable(
+        response.id,
+        response.displayId,
+        ResponseFailureBoundary.responseFrame,
+        failure,
+      );
+    },
   );
 
   void _qrUnavailable(
@@ -658,7 +661,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      PopScope(canPop: false, child: _buildRequest(context));
+
+  Widget _buildRequest(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
@@ -789,15 +795,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : coinPayment
                 ? switch (payment!.action) {
-                    PaymentAction.send
-                        when payment.coinFunding == CoinFunding.mixed =>
-                      ScreenCopy.sendFromMixedFunds,
-                    PaymentAction.send
-                        when payment.coinFunding == CoinFunding.transparent =>
-                      ScreenCopy.sendFromTransparentFunds,
                     PaymentAction.texPayment ||
-                    PaymentAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PaymentAction.send => switch (payment.coinFunding!) {
+                      CoinFunding.mixed => ScreenCopy.sendFromMixedFunds,
+                      CoinFunding.transparent =>
+                        ScreenCopy.sendFromTransparentFunds,
+                      CoinFunding.quantumSafe =>
+                        ScreenCopy.sendFromQuantumSafeFunds,
+                    },
                     PaymentAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
+                    PaymentAction.shielding
+                        when payment.coinFunding == CoinFunding.transparent =>
+                      ScreenCopy.reviewShielding,
                     PaymentAction.moveOut || PaymentAction.shielding =>
                       payment.coinFunding == CoinFunding.mixed
                           ? ScreenCopy.withdrawFromMixedFunds
@@ -1028,7 +1037,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               unawaited(
                                                 _openPaymentDetails(
                                                   frozen,
-                                                  roundReview.members.single,
+                                                  roundReview,
                                                 ),
                                               );
                                             } else {
@@ -1084,9 +1093,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                           .isEmpty
                                                   ? _openPaymentDetails(
                                                       frozen,
-                                                      roundReview
-                                                          .members
-                                                          .single,
+                                                      roundReview,
                                                       moveZat:
                                                           roundReview
                                                               .allMembersInternalMove

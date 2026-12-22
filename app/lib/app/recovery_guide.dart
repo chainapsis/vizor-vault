@@ -26,15 +26,8 @@ final class _RecoveryGuide {
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
 
   Future<void> reviewRecoveryWordExposure() async {
-    if (_app.recoveryMessage != AppMessage.recoveryScreenshotExposure &&
-        _app.recoveryMessage != AppMessage.phraseScreenshotExposure &&
-        _app.phraseMessage != AppMessage.phraseScreenshotExposure) {
+    if (_app.recoveryMessage != AppMessage.recoveryScreenshotExposure) {
       return;
-    }
-    if (_app.stage == AppStage.phraseView) {
-      final navigation = _app._navigationEpoch;
-      await _app.closePhraseView();
-      if (_app._disposed || navigation != _app._navigationEpoch) return;
     }
     openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
   }

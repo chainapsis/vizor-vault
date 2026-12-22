@@ -70,7 +70,6 @@ vault-protocol = { path = "../vault-protocol" }
 
 [dev-dependencies]
 # Computed-prefix coordinate decoding in moved native unit tests. BlueOak-1.0.0.
-minicbor = { version = "=0.19.1", features = ["alloc"] }
 # Property tests for storage and shared authorization budgets. MIT OR Apache-2.0.
 proptest = "=1.6.0"
 # Reads public fixture manifests. serde-rs; MIT OR Apache-2.0.

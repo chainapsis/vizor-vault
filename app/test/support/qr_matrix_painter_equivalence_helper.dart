@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -6,7 +7,6 @@ import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 
 import 'qr_painter_baseline.dart';
-import 'public_qr_fixture.dart';
 
 Future<Uint8List> raster(ui.PictureRecorder recorder, int pixels) async {
   final picture = recorder.endRecording();
@@ -22,21 +22,27 @@ Future<Uint8List> raster(ui.PictureRecorder recorder, int pixels) async {
 
 void checkQrPainter(int modules) {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final value = modules == 85
-      ? publicQrFixture
-      : {
-          'size': modules,
-          'modules': List.generate(
-            modules * modules,
-            (i) => ((i * 13 + i ~/ modules) % 11 < 6) ? '1' : '0',
-          ).join(),
-        };
+  QrFrame frameForTest() {
+    if (modules == 85) {
+      // Frozen public matrix, only used for pixel comparisons.
+      return QrFrame.fromNativeBytes(
+        modules,
+        File('test/support/public_qr_fixture.bin').readAsBytesSync(),
+      );
+    }
+    final packed = Uint8List(QrFrame.byteLength(modules));
+    for (var i = 0; i < modules * modules; ++i) {
+      if ((i * 13 + i ~/ modules) % 11 < 6) packed[i >> 3] |= 0x80 >> (i & 7);
+    }
+    return QrFrame.fromNativeBytes(modules, packed);
+  }
+
   // Keep all pixel comparisons, with each logical size under its own timeout.
   for (final side in [200.0, 272.0, 318.0, 319.5, 320.0, 375.0, 375.25]) {
     test(
       'horizontal runs preserve every pixel of $modules-module matrices at $side logical pixels',
       () async {
-        final frame = QrFrame.fromNative(value);
+        final frame = frameForTest();
         addTearDown(frame.close);
         for (final quiet in [0.0, 12.0, 20.0, 28.0]) {
           for (final dpr in [1.0, 2.0, 2.625, 2.75, 3.0]) {
@@ -63,7 +69,7 @@ void checkQrPainter(int modules) {
     );
   }
   test('closed $modules-module frames preserve every pixel', () async {
-    final frame = QrFrame.fromNative(value)..close();
+    final frame = frameForTest()..close();
     final a = ui.PictureRecorder();
     final b = ui.PictureRecorder();
     BaselineQrMatrixPainter(frame)

@@ -51,7 +51,6 @@ extension _SessionEvents on AppController {
         if (owner != null &&
             const {
               PrivateOperationKind.account,
-              PrivateOperationKind.phrase,
               PrivateOperationKind.request,
               PrivateOperationKind.address,
               PrivateOperationKind.unifiedScan,
@@ -59,7 +58,6 @@ extension _SessionEvents on AppController {
           _sessionRetiredOwners.add(owner);
         }
         if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
-        if (stage == AppStage.phraseView) unawaited(closePhraseView());
         if (stage == AppStage.requestReview) {
           unawaited(closeRequestReview());
         } else {
@@ -117,7 +115,6 @@ extension _SessionEvents on AppController {
         // Native can publish Lock before the failed credential reply. Keep
         // only the read being closed eligible to report its custody fault.
         final closingRead = switch (command) {
-          PrivateOperationKind.phrase => _phraseView.read,
           PrivateOperationKind.account => _accountRead,
           _ => null,
         };
@@ -197,9 +194,6 @@ extension _SessionEvents on AppController {
       if (stage == AppStage.accountReveal && !accountBusy) {
         unawaited(closeAccountReveal());
       }
-      if (stage == AppStage.phraseView && !phraseBusy) {
-        phraseAcknowledged = false;
-      }
     } else {
       _resume?.complete();
       _resume = null;
@@ -232,9 +226,7 @@ extension _SessionEvents on AppController {
     displayOwner.retire();
     connectionIntroductionPending = false;
     accountAcknowledged = false;
-    phraseAcknowledged = false;
     accountMessage = null;
-    phraseMessage = null;
     passphraseMessage = null;
     networkSwitchFailed = false;
     retirementMessage = null;
@@ -261,7 +253,6 @@ extension _SessionEvents on AppController {
       _cameraPermissionOwnsPresentation ||
       (recoveryBusy && setupFlow.nativeCovered) ||
       const {
-        PrivateOperationKind.phrase,
         PrivateOperationKind.passphrase,
         PrivateOperationKind.retirement,
         PrivateOperationKind.passcodeChange,
@@ -290,8 +281,7 @@ extension _SessionEvents on AppController {
       state,
       preservePermissionPrompt: cameraPermissionCover,
     );
-    final secretRoute =
-        stage == AppStage.phraseView || stage == AppStage.accountReveal;
+    final secretRoute = stage == AppStage.accountReveal;
     final actualBackground =
         const {
           AppLifecycleState.hidden,
@@ -304,7 +294,6 @@ extension _SessionEvents on AppController {
                 !_preservesPreparationSettings));
     if (actualBackground) {
       _retirement.backgrounded();
-      if (stage == AppStage.phraseView) unawaited(closePhraseView());
       if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
     }
     if (actualBackground) {

@@ -142,7 +142,7 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "signer_pczt_bytes",
             "total_actions",
             "required_signatures",
-            "review_cbor_bytes",
+            "review_protobuf_bytes",
         ],
         &[
             "action_index",
@@ -975,14 +975,12 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
                 )
                 .unwrap()
             }
-            PaymentControl::Sapling => {
-                vault_test_host::round_fixture::retained_public_request(include_bytes!(
-                    "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
-                ))
-            }
+            PaymentControl::Sapling => vault_test_host::round_fixture::retained_public_request(
+                include_bytes!("../../../../fixtures/sapling-self-only/ironwood/round-request.pb"),
+            ),
             PaymentControl::OneTime => {
                 let round = vault_test_host::round_fixture::retained_public_request(
-                    include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
+                    include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.pb"),
                 );
                 final_one_child_round(fixture_tests::current_public_request(
                     round.children()[0].request(),

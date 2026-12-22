@@ -1,8 +1,8 @@
 //! Public account identity used by every protocol-v1 signing path.
 
-use minicbor::Encoder;
 use sha2::{Digest, Sha256};
 use transparent::keys::AccountPubKey;
+use vault_protocol::protobuf;
 use vault_protocol::{AccountCommitment, AccountExport, NetworkId};
 
 use crate::{
@@ -34,21 +34,18 @@ pub fn compute_tex_context_commitment(
             "non-canonical transparent account key".to_owned(),
         ));
     }
-    let mut encoder = Encoder::new(Vec::new());
-    encoder
-        .array(4)
-        .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?
-        .u8(network as u8)
-        .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?
-        .u32(account_index)
-        .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?
-        .bytes(account_commitment.as_bytes())
-        .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?
-        .bytes(transparent_account_pubkey)
-        .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?;
+    // Four required fields, including account zero. Both byte fields
+    // have fixed widths and the network discriminator fits a single byte.
+    let encoded = protobuf::encode(2 + 2 + 34 + 67, |w| {
+        w.uint(1, network as u64)?;
+        w.uint(2, account_index.into())?;
+        w.bytes(3, account_commitment.as_bytes())?;
+        w.bytes(4, transparent_account_pubkey)
+    })
+    .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?;
     let mut hash = Sha256::new();
     hash.update(vault_protocol::hash_domains::TEX_ACCOUNT);
-    hash.update(encoder.into_writer());
+    hash.update(encoded.as_slice());
     Ok(hash.finalize().into())
 }
 

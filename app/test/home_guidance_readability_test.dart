@@ -185,8 +185,8 @@ void main() {
             });
             await app.refreshInventory();
             app.recoveryMessage = exposure
-                ? AppMessage.phraseScreenshotExposure
-                : AppMessage.phraseInterrupted;
+                ? AppMessage.recoveryScreenshotExposure
+                : AppMessage.recoveryScreenshotDiscarded;
             final message = AppCopy.message(app.recoveryMessage!);
             final boundary = GlobalKey();
             await t.pumpWidget(

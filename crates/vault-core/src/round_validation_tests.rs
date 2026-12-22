@@ -1,13 +1,11 @@
 use super::*;
-use crate::current_account;
 use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
 use vault_protocol::{
-    Message, RequestId, UrMessageType, logical_manifest::LogicalOperationId,
+    Message, MessageKind, RequestId, logical_manifest::LogicalOperationId,
     signing_round::SigningRoundRequestChild,
 };
 #[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-use crate::retained_round_test_facts as retained;
 #[path = "../../test-support/governance/governance.rs"]
 mod support;
 
@@ -15,23 +13,22 @@ fn limits() -> SigningRoundLimits {
     SigningRoundLimits::for_signing_request().unwrap()
 }
 fn payment() -> (SigningAccountContext, SigningRoundRequest) {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &current_account::encoded(include_bytes!(
-            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"
-        )),
+    let Message::AccountExport(export) = Message::decode_for_kind(
+        MessageKind::Account,
+        include_bytes!(
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.pb"
+        ),
     )
     .unwrap() else {
         panic!("public account")
     };
     (
         SigningAccountContext::from_account_export(&export).unwrap(),
-        retained::request(
+        SigningRoundRequest::decode(
             include_bytes!(
-                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.pb"
             ),
-            [0x81; 32],
-        ),
+        ).unwrap(),
     )
 }
 fn voting(f: &fixtures::Fixture) -> SigningRoundRequest {
@@ -226,7 +223,7 @@ fn mixed_purpose_is_rejected_in_either_order() {
 }
 
 /// The Companion producer's Immediate migration shapes, each as one
-/// independent request on the current round path. `request.cbor` beside each
+/// independent request on the current round path. `request.pb` beside each
 /// signer PCZT is that request. The producer's account is the raw zero seed,
 /// which no native vault can hold. Rewrite the envelopes with
 /// VAULT_WRITE_ADAPTER_CONTRACTS=1.
@@ -262,10 +259,10 @@ fn immediate_migration_producer_shapes_are_admitted_as_independent_requests() {
         .unwrap();
         let envelope = request.encode().unwrap();
         if std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1") {
-            std::fs::write(directory.join("request.cbor"), &envelope).unwrap();
+            std::fs::write(directory.join("request.pb"), &envelope).unwrap();
         }
         assert_eq!(
-            std::fs::read(directory.join("request.cbor")).unwrap(),
+            std::fs::read(directory.join("request.pb")).unwrap(),
             envelope,
             "stale envelope for {inputs} inputs"
         );

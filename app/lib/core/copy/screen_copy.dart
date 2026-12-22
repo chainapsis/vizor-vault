@@ -37,7 +37,7 @@ abstract final class ScreenCopy {
   static const carriesShielded = 'Shielded';
   static const carriesQuantumSafeKeys = 'Quantum-Safe keys';
   static const networkLabel = 'Network';
-  static const verificationSetting = 'One-time address verification';
+  static const verificationSetting = 'One-time address signing';
   static const quantumSafeAddress = 'Quantum-Safe address';
   static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
   static const withdrawFromQuantumSafeFunds =
@@ -338,7 +338,6 @@ abstract final class ScreenCopy {
 
   // Recovery-word viewing and recovery guidance.
   static const recoveryWords = 'Secret passphrase';
-  static const viewWords = 'View secret passphrase';
   static const viewingStopped = 'Viewing stopped';
   static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';
@@ -630,9 +629,6 @@ abstract final class ScreenCopy {
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const retiredRequestRefusal = 'Update Vizor Wallet';
-  static const retiredRequestRefusalDetail =
-      'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.';
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';
@@ -641,7 +637,7 @@ abstract final class ScreenCopy {
     required String walletName,
     required String walletNetwork,
   }) =>
-      'This request is for Zcash $requestNetwork. $walletName is on $walletNetwork.';
+      'This request is for Zcash $requestNetwork. $walletName is on Zcash $walletNetwork.';
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
@@ -700,8 +696,6 @@ abstract final class ScreenCopy {
       'Checking wallet access does not show your secret passphrase or sign a transaction.';
   static String vaultInspectionDiagnostic(String phase, String reason) =>
       'Vault inspection diagnostic: $phase / $reason';
-  static String phraseDiagnostic(String phase, String reason) =>
-      'Phrase diagnostic: $phase / $reason';
   static String storageInspectionDiagnostic(String phase, String reason) =>
       'Storage inspection diagnostic: $phase / $reason';
   static String supportCode(String code) => 'Code: $code';

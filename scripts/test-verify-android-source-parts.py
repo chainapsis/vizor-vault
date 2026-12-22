@@ -24,24 +24,24 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
         root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
         manifest, files = API["verify_fixture"](root)
         self.assertEqual(set(files), {
-            "manifest.json", "request.cbor", "expected-review-oracle.json",
+            "manifest.json", "request.pb", "expected-review-oracle.json",
             "at-source-limit/frames.json", "over-source-limit/frames.json", "recovery-request/frames.json",
         })
         hashes = API["source_identity"]()
         for name, data in files.items():
             self.assertEqual(hashes[str((root / name).relative_to(ROOT))], hashlib.sha256(data).hexdigest())
         self.assertEqual(hashes[str(account.relative_to(ROOT))], manifest["sourceAccountExportSha256"])
-        self.assertEqual(manifest["urTypes"], {
-            "account": "vv-account", "roundRequest": "vv-round-request", "roundResponse": "vv-round-response",
+        self.assertEqual(manifest["kinds"], {
+            "account": 1, "roundRequest": 4, "roundResponse": 5,
         })
-        self.assertEqual(len(files["request.cbor"]), 66025)
+        self.assertEqual(len(files["request.pb"]), 65963)
         self.assertEqual(json.loads(files["expected-review-oracle.json"])["profile"], "signing_request")
         for case, count in zip(manifest["cases"], (256, 257, 83)):
             carrier = json.loads(files[case["frames"]])
-            self.assertEqual(carrier["urType"], manifest["urTypes"]["roundRequest"])
+            self.assertEqual(carrier["kind"], manifest["kinds"]["roundRequest"])
             self.assertEqual(len(carrier["frames"]), count)
 
     def test_account_and_each_capture_digest_are_mandatory(self):
@@ -126,11 +126,11 @@ class AndroidSourcePartTests(unittest.TestCase):
                 API["verify_evidence"](evidence)
 
     def test_transport_material_is_forbidden_from_evidence(self):
-        for carrier in ("ur:bytes/secret", "UR:VV-ROUND-REQUEST/1-83/secret"):
+        for carrier in ([8, 1, 16, 4, 0, 255], "VQ:08011004secret", "vq:08011004secret"):
             with self.assertRaisesRegex(RuntimeError, "carrier"):
                 API["reject_sensitive"]({"nested": [carrier]})
         evidence = self.evidence()
-        evidence["cases"][0]["frames"] = ["ur:bytes/secret"]
+        evidence["cases"][0]["frames"] = ["VQ:08011004secret"]
         with self.assertRaisesRegex(RuntimeError, "shape|transport"):
             API["verify_evidence"](evidence)
 

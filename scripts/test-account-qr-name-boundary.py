@@ -25,17 +25,17 @@ def scanned(paths):
 class NameBoundary(unittest.TestCase):
     def test_account_name_reference_matches_the_wire_key(self):
         protocol = ROOT / 'crates/vault-protocol/PROTOCOL.md'
-        _, _, section = protocol.read_text().partition('### `vv-account`')
+        _, _, section = protocol.read_text().partition('### Account')
         schema = section.partition('\n#')[0]
         self.assertRegex(schema, r'(?m)^\| 21 \| text \| account name\b')
 
-        codec = production('crates/vault-protocol/src/map_codec.rs')
-        self.assertRegex(codec, r'\.display_name\s*\{\s*key\(e, 21\)')
+        codec = production('crates/vault-protocol/src/protobuf/body.rs')
+        self.assertRegex(codec, r'\.display_name\s*\{\s*w\.bytes\(21, name\.as_bytes\(\)\)')
 
         architecture = ' '.join((ROOT / 'docs/ARCHITECTURE.md').read_text().split())
         self.assertIn(
             'Vault includes the [account name (key 21)]'
-            '(../crates/vault-protocol/PROTOCOL.md#vv-account) in every account QR',
+            '(../crates/vault-protocol/PROTOCOL.md#account) in every account QR',
             architecture,
         )
 

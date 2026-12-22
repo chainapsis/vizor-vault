@@ -852,38 +852,26 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(calls[1].2, 3)
   }
 
-  func testRelaySetupFlushAndPhraseHooksUseFactsAndLocalDay() {
+  func testRelaySetupAndFlushUseFactsAndLocalDay() {
     var calls: [(UInt32, UInt32, UInt64, UInt32)] = []
     let host = TestSecurityLogHost()
     host.facts = VAULT_FACT_FOREGROUND
-    var ticket: UInt64 = 0
     let observer = IOSWalletSecurityLogObserver(bridge: host, log: testLog(),
       event: { event, facts, arg, day in
         calls.append((event, facts, arg, day))
-        if event == VAULT_SECURITY_EVENT_BEGIN { ticket += 1; return securityLifecycle(ticket: ticket) }
         return securityLifecycle(flags: event == VAULT_SECURITY_EVENT_RECORD ? VAULT_SECURITY_FLAG_LOG_FLUSH : 0)
       }, signal: { _, _, _, _ in securityLifecycle() })
     observer.recordCompletedSetup(mode: .create)
     observer.recordCompletedSetup(mode: .restore)
     observer.flushPending()
-    let started = observer.beginPhraseView()
-    observer.endPhraseView(started)
-    let other = observer.beginPhraseView()
-    observer.cancelPhraseView(other)
     XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_EVENT_RECORD,
-      VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END,
-      VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
-    guard calls.count == 7 else { return }
+      VAULT_SECURITY_EVENT_FLUSH_PENDING])
+    guard calls.count == 3 else { return }
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_CREATED))
     XCTAssertEqual(calls[1].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_RESTORED))
     XCTAssertEqual(calls[0].3, 20_000)
     XCTAssertEqual(calls[2].2, 0)
     XCTAssertEqual(calls[2].3, 20_000)
-    XCTAssertEqual(calls[4].2, started)
-    XCTAssertEqual(calls[4].3, 20_000)
-    XCTAssertEqual(calls[6].2, other)
-    XCTAssertEqual(calls[6].1, 0)
-    XCTAssertEqual(calls[6].3, 0)
   }
 
   func testRelaySignalMapsKindsSchedulesFlushAndRejectsBadArguments() {
@@ -1260,6 +1248,40 @@ final class WalletPresentationChannelTests: XCTestCase {
     XCTAssertEqual(reply["avatar"] as? String, "00")
     XCTAssertTrue(reply["accountName"] is NSNull)
     XCTAssertEqual(reply["session"] as? String, "0102030405060708")
+  }
+
+  @MainActor func testPresentationRelayReleasesWorkAndStorageOnStaleSessionAndReadFailure() throws {
+    let work = IOSTestPrivateWork(), gate = IOSVaultStorageGate()
+    let effects = IOSPrivateWorkEffects { _ in work }
+    let stale = try source.selectionSession()
+    var reads = 0
+    let relay = IOSRustPresentationRelay(worker: .main, workEffects: effects, storageGate: gate,
+      effects: .init(
+        readRoot: { _ in XCTFail("Refused writes must not read the root") },
+        readPresentation: { [source] in
+          reads += 1
+          if reads == 2 { throw IOSVaultFailure.storage }
+          return try source.selectedPresentation()
+        },
+        clock: IOSWalletNative.clock,
+        applyResult: { _ in XCTFail("Refused writes must not start a Rust flow") },
+        wake: { XCTFail("Unexpected wake") }))
+
+    for expected in [IOSVaultFailure.cancelled, .storage] {
+      var failures = [IOSVaultFailure]()
+      relay.begin(name: nil, avatar: 4, session: stale, facts: VAULT_FACT_FOREGROUND) { result in
+        guard case .failure(let failure) = result else { return XCTFail("Unexpected write") }
+        failures.append(failure)
+        XCTAssertFalse(relay.isBusy)
+        XCTAssertFalse(effects.hasWork)
+        XCTAssertTrue(work.pending.isEmpty)
+        XCTAssertFalse(work.faulted)
+        XCTAssertNil(gate.currentOwner)
+      }
+      XCTAssertEqual(failures, [expected])
+      XCTAssertNoThrow(try gate.reserveOwner().close())
+    }
+    XCTAssertEqual(reads, 2)
   }
 
   func testAvatarOnlyAndNameOnlyKeepSeparateReplies() throws {

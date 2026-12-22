@@ -92,3 +92,27 @@ fn committed_jni_receipt_has_no_destructive_delivery_callback() {
         &[0; 100]
     );
 }
+
+#[test]
+fn direct_round_scan_payload_and_token_failure_share_canonical_52_byte_packet_width() {
+    assert_eq!(4 + ROUND_SCAN_PAYLOAD_BYTES, 52);
+    let result = VaultRoundScanResult {
+        status: VaultNativeStatus::Pending,
+        scan: VaultNativeToken { bytes: [0x2a; 32] },
+        unique_fragments: 3,
+        expected_fragments: 7,
+        frame_state: 1,
+        frame_reply: 1,
+    };
+    let payload = scan_bytes(&result);
+    assert_eq!(payload.len(), ROUND_SCAN_PAYLOAD_BYTES);
+    assert_eq!(&payload[..32], &[0x2a; 32]);
+    assert_eq!(&payload[32..36], &3_u32.to_be_bytes());
+    assert_eq!(&payload[36..40], &7_u32.to_be_bytes());
+    assert_eq!(&payload[40..44], &1_u32.to_be_bytes());
+    assert_eq!(&payload[44..48], &1_u32.to_be_bytes());
+
+    let failure = scan_failure_bytes();
+    assert_eq!(failure.len(), payload.len());
+    assert_eq!(failure, [0u8; 48]);
+}

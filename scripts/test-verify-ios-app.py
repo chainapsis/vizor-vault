@@ -54,7 +54,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
         host = (root / "crates/vault-test-host/src/main.rs").read_text()
         usage = re.search(r'"usage: vault-test-host <([^"\n]+)"', host).group(1)
         self.assertIn("vault-account-context-qr-fixture [destination]", usage)
-        self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.cbor>", usage)
+        self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.pb>", usage)
 
 
 class BasicRecoveryEvidenceTests(unittest.TestCase):
@@ -65,13 +65,11 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
         addresses = [{"handle": f"{index + 1:064x}", "name": name,
                       "address": cases[name], "stopped": True} for index, name in enumerate(names)]
         checkpoints = []
-        reads = disclosures = 0
+        reads = 0
         for step, delta, failures in M["BASIC_CHECKPOINTS"]:
             if step in ("coldPending", "emptyPending", "coldFaultPending"):
-                reads = disclosures = 0
+                reads = 0
             reads += delta
-            if step in ("phraseDone", "phraseClosed", "phraseInterrupted"):
-                disclosures += 1
             retired = step in ("removed", "emptyPending")
             restored = step in ("restored", "faultInjected", "faultPending", "fault", "guide",
                                 "guideBackground", "faultBack", "faultBackground", "coldFaultPending", "coldFault")
@@ -82,8 +80,8 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                 "rootSha256": "a" * 64,
                 "documentSha256": ("d" if faulty else "c" if restored else "b" if retired else "a") * 64,
                 "documentBytes": 1652, "documentInode": 3 if restored else 2 if retired else 1,
-                "nativeIdle": step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending"),
-                "phraseDisclosures": disclosures, "faultOffset": 12 if faulty else None,
+                "nativeIdle": step not in ("coldPending", "faultPending", "coldFaultPending"),
+                "faultOffset": 12 if faulty else None,
                 "faultCoverObservations": 1 if step in ("guideBackground", "faultBack") else
                                          2 if step == "faultBackground" else 0,
             })
@@ -119,7 +117,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
     def test_zero_slot_observations_and_occupied_entry(self):
         records = {r["step"]: (r["readDelta"], r["protectedReads"], r["attemptFailures"])
                    for r in self.gate()["checkpoints"]}
-        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 13, 1),
+        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 6, 1),
                                "emptyPending": (4, 4, 1), "restored": (7, 11, 2),
                                "coldFaultPending": (0, 0, 2)}.items():
             self.assertEqual(records[step], expected)
@@ -142,7 +140,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
 
     def test_exact_read_attempt_and_disclosure_counts_are_required(self):
         for index, record in enumerate(self.gate()["checkpoints"]):
-            for key in ("protectedReads", "readDelta", "attemptFailures", "phraseDisclosures",
+            for key in ("protectedReads", "readDelta", "attemptFailures",
                         "faultCoverObservations"):
                 for value in (record[key] + 1, -1, True):
                     with self.subTest(index=index, key=key, value=value):
@@ -164,8 +162,8 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                 with self.subTest(step=item["step"]):
                     self.assert_rejected(lambda gate: gate["checkpoints"][index].update(nativeIdle=False))
 
-    def test_wrong_pin_and_cancellation_cannot_mutate_document(self):
-        for step in ("phraseWrong", "phraseDone", "keep", "removeBack", "removeBackRetry", "emptyPending"):
+    def test_cancellation_cannot_mutate_document(self):
+        for step in ("keep", "removeBack", "removeBackRetry", "emptyPending"):
             index = next(i for i, item in enumerate(self.gate()["checkpoints"]) if item["step"] == step)
             with self.subTest(step=step):
                 self.assert_rejected(lambda gate: gate["checkpoints"][index].update(documentSha256="e" * 64))

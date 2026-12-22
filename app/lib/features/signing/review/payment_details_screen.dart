@@ -28,6 +28,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     required this.onBack,
     this.moveZat,
     this.coinFunding,
+    this.round,
     this.kindLabel,
     this.isPassphraseWallet = false,
   });
@@ -38,6 +39,7 @@ class PaymentDetailsScreen extends StatelessWidget {
   final VoidCallback onBack;
   final int? moveZat;
   final CoinFunding? coinFunding;
+  final NativeSigningRoundReview? round;
   final String? kindLabel;
 
   @override
@@ -57,7 +59,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     final move = moveZat;
     final ownedMove = move != null && decodedDestinationsAreOwned([review]);
     final amount = review.network.amount;
-    final exposure = reviewExposure([review]);
+    final exposure = reviewExposure([review], round: round);
     final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,

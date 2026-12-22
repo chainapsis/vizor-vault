@@ -42,7 +42,6 @@ pub fn signing_round_capacity_fixture(
     } else {
         (40, 96)
     };
-    let counts = signature_counts(members, signatures, maximum);
 
     let account = AccountCommitment::new([0x22; 32]);
     let requests = (0..members)
@@ -79,19 +78,15 @@ pub fn signing_round_capacity_fixture(
         .iter()
         .enumerate()
         .map(|(ordinal, _request)| {
-            let count = counts[ordinal];
+            // Every member has at least two signatures, so all member lengths
+            // use two-byte varints even at the maximum admitted member count.
+            let count = signatures / members + usize::from(ordinal < signatures % members);
             let signatures = (0..count)
                 .map(|local| {
                     let (pool, action_index) = match shape {
-                        SigningRoundCapacityShape::MaximumResponse => {
-                            // Two-byte indices below 64, a Sapling signature in every child.
-                            (
-                                [PoolId::Sapling, PoolId::Orchard][local / 40],
-                                24 + local % 40,
-                            )
-                        }
+                        SigningRoundCapacityShape::MaximumResponse => (PoolId::Sapling, local),
                         SigningRoundCapacityShape::LowIndices => (PoolId::Orchard, local),
-                        SigningRoundCapacityShape::HighIndices => (PoolId::Orchard, 24 + local),
+                        SigningRoundCapacityShape::HighIndices => (PoolId::Orchard, 128 + local),
                         SigningRoundCapacityShape::WiderIndices => (
                             PoolId::Orchard,
                             usize::try_from(u32::MAX).expect("u32 action index")
@@ -129,27 +124,6 @@ pub fn signing_round_capacity_fixture(
     )
     .expect("capacity round response");
     SigningRoundCapacityFixture { request, response }
-}
-
-/// Even counts, or for the maximum as many two-byte (24 or more) counts as the
-/// signature total allows, with every other child at 23 or fewer.
-fn signature_counts(members: usize, signatures: usize, maximum: bool) -> Vec<usize> {
-    if !maximum {
-        return (0..members)
-            .map(|ordinal| signatures / members + usize::from(ordinal < signatures % members))
-            .collect();
-    }
-    let wide = (signatures - members) / 23;
-    let mut counts = vec![1; members];
-    counts[..wide].fill(24);
-    let mut rest = signatures - counts.iter().sum::<usize>();
-    for (ordinal, count) in counts.iter_mut().enumerate().rev() {
-        let room = if ordinal < wide { 64 } else { 23 } - *count;
-        let add = rest.min(room);
-        *count += add;
-        rest -= add;
-    }
-    counts
 }
 
 #[cfg(test)]

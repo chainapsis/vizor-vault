@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 
 import 'dart:async';
@@ -27,17 +28,22 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
-import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/wallet_display_lookup_fake.dart';
 import 'support/receive_address_fixture.dart';
+import 'support/connection_state_fake.dart';
+
+import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
+import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+
 import 'support/address_fakes.dart';
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
@@ -108,20 +114,23 @@ final class _StableCameraProbeState extends State<_StableCameraProbe> {
 }
 
 final class _Rig {
-  _Rig({required String selectionKind, String requestState = 'scanning'})
-    : unified = RecordingUnifiedScanService(
-        selectionKind: selectionKind,
-        requestState: requestState,
-      ) {
+  _Rig({
+    required String selectionKind,
+    String requestState = 'scanning',
+    ConnectionStateController? connections,
+  }) : unified = RecordingUnifiedScanService(
+         selectionKind: selectionKind,
+         requestState: requestState,
+       ) {
     request.installChannel();
     app = AppController(
       signer,
       displayLookupClient: displayLookup,
+      connections: connections,
       passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
 
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: requestCamera,
       addressService: address,
@@ -145,7 +154,6 @@ final class _Rig {
   );
   late final walletSelections = vault.sessions;
   final account = RecordingAccountService();
-  final phrase = RecordingPhraseService();
   final request = RecordingSharedSpendService();
   final address = RecordingAddressService();
   final requestCamera = RequestCamera();
@@ -544,13 +552,142 @@ void main() {
         );
         rigs.add(rig);
         await rig.ready();
-        rig.app.recoveryMessage = AppMessage.phraseExpired;
+        rig.app.recoveryMessage = AppMessage.setupExpired;
         await rig.app.openUnifiedScan(purpose: purpose);
-        expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
+        expect(rig.app.recoveryMessage, AppMessage.setupExpired);
         expect(rig.unified.starts, hasLength(1));
       }
     },
   );
+
+  void prepareReceive(_Rig rig) {
+    rig.account.onReceiveAddressReveal = () async => receiveDisplayFixture({
+      'ok': true,
+      'kind': 'receiveAddress',
+      'quantumSafe': quantumSafeHalfFixture(),
+      'network': kSignerNetwork,
+      'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
+      'frameSize': 21,
+    });
+  }
+
+  testWidgets(
+    'Check an address keeps My address concealed until the scanner covers it',
+    (tester) async {
+      final rig = _Rig(selectionKind: 'address');
+      rigs.add(rig);
+      await rig.ready();
+      prepareReceive(rig);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.keplr.vizor.vault/native'),
+        (call) async {
+          if (call.method != 'beginQrPresentation' &&
+              call.method != 'endQrPresentation') {
+            return null;
+          }
+          return {
+            'version': 1,
+            'id': (call.arguments as Map)['id'],
+            'status': call.method == 'beginQrPresentation' ? 'active' : 'ended',
+          };
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (handle, _) => _StableCameraProbe(handle: handle),
+          ),
+        ),
+      );
+      rig.app.openReceiveAddress();
+      await tester.pumpAndSettle();
+      final display = rig.app.accountDisplay!;
+      final receive = find.byType(ReceiveAddressScreen);
+      final check = vaultControl(VaultSemanticIds.homeCheckReceiveAddress);
+      final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
+      final plate = find.byKey(const ValueKey('qr-plate-square'));
+      expect(qr, findsOneWidget);
+      final plateRect = tester.getRect(plate);
+      final stages = <AppStage>[];
+      void record() => stages.add(rig.app.stage);
+      rig.app.addListener(record);
+      final hidden = rig.hiddenFrameGate = Completer<void>();
+      final cancel = Completer<void>();
+      rig.account.onCancel = () => cancel.future;
+      await tester.tap(check);
+      await tester.pump();
+      expect(display.isClosed, isTrue);
+      expect(rig.account.cancellations, isEmpty);
+      expect(rig.hiddenFrames, 1);
+      hidden.complete();
+      await tester.pump();
+      expect(rig.account.cancellations, rig.account.receiveAddressReveals);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(rig.app.stage, AppStage.accountReveal);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(receive, findsOneWidget);
+        expect(tester.getRect(plate), plateRect);
+        expect(qr, findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.receiveAddressValue),
+          findsNothing,
+        );
+        expect(find.text(ScreenCopy.showMyAddress), findsNothing);
+        expect(find.text(ScreenCopy.addressCannotBeShown), findsNothing);
+        expect(check.hitTestable(), findsNothing);
+        expect(find.text(ScreenCopy.done).hitTestable(), findsNothing);
+        expect(rig.unifiedCamera.permissions, 0);
+        expect(rig.unified.starts, isEmpty);
+      }
+      cancel.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(rig.app.stage, AppStage.unifiedScan);
+      expect(rig.unified.purposes, [UnifiedScanPurpose.address]);
+      expect(rig.unifiedCamera.permissions, 1);
+      for (var i = 0; i < 10; i++) {
+        expect(find.byType(UnifiedScanScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(tester.getRect(plate), plateRect);
+        expect(qr, findsNothing);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(receive, findsNothing);
+      expect(find.byType(_StableCameraProbe), findsOneWidget);
+      expect(stages.toSet(), {AppStage.accountReveal, AppStage.unifiedScan});
+      rig.app.removeListener(record);
+      await rig.app.closeUnifiedScan();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('native scan refusal after My address releases both owners', () async {
+    final rig = _Rig(selectionKind: 'address');
+    rigs.add(rig);
+    await rig.ready();
+    prepareReceive(rig);
+    rig.app.openReceiveAddress();
+    await _flush();
+    rig.unified.startFailure = const NativeFailure('vault_busy');
+    await rig.app.checkFromReceiveAddress();
+    expect(rig.account.cancellations, rig.account.receiveAddressReveals);
+    expect(rig.unified.purposes, [UnifiedScanPurpose.address]);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.unified.hasOwner, isFalse);
+    expect(rig.app.accountDisplay, isNull);
+    rig.unified.startFailure = null;
+    await rig.app.openUnifiedScan();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.unified.starts, hasLength(2));
+  });
 
   for (final change in [
     'republish',
@@ -558,21 +695,21 @@ void main() {
     'switch',
     'inactive',
     'resume',
+    'background',
+    'back',
+    'blocked',
+    'refused',
+    'cleanup failure',
   ]) {
     test('Check address during display close with $change', () async {
-      final rig = _Rig(selectionKind: 'address');
+      final service = ConnectionFake();
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      final rig = _Rig(selectionKind: 'address', connections: connections);
       rigs.add(rig);
       await rig.ready();
-      rig.account.onReceiveAddressReveal = () async =>
-          AccountDisplay.fromReceiveAddress({
-            'ok': true,
-            'kind': 'receiveAddress',
-            'quantumSafe': quantumSafeHalfFixture(),
-            'network': kSignerNetwork,
-            'address':
-                '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
-            'frame': {'size': 21, 'modules': '1' * (21 * 21)},
-          });
+      prepareReceive(rig);
       rig.app.openReceiveAddress();
       await _flush(10);
       expect(rig.app.accountDisplay, isNotNull);
@@ -591,6 +728,28 @@ void main() {
             rig.walletSelections.retire(1);
           case 'switch':
             rig.walletSelections.openBase();
+          case 'background':
+            rig.app.onLifecycle(AppLifecycleState.paused);
+            rig.app.onLifecycle(AppLifecycleState.resumed);
+          case 'back':
+            unawaited(rig.app.goBack());
+          case 'blocked':
+            service.result = const ConnectionObservation(
+              support: ConnectionSupport.observed,
+              airplaneMode: ConnectionSetting.off,
+              wifi: ConnectionSetting.on,
+              bluetooth: ConnectionSetting.off,
+              locationServices: ConnectionSetting.off,
+              usbDebugging: UsbDebuggingSetting.unknown,
+            );
+            await connections.refresh();
+            expect(rig.app.homeConnectionBlocked, isTrue);
+            service.result = quietConnections;
+            await connections.refresh();
+          case 'refused':
+            rig.app.unified.onLifecycle(AppLifecycleState.inactive);
+          case 'cleanup failure':
+            throw const NativeFailure('vault_storage');
           case 'inactive':
           case 'resume':
             rig.app.setActive(false);
@@ -608,7 +767,21 @@ void main() {
         if (change == 'retire') {
           expect(rig.app.walletPresentationEpoch, greaterThan(epoch));
         }
+        expect(rig.unifiedCamera.permissions, 0);
         expect(rig.unified.starts, isEmpty);
+        expect(rig.app.accountDisplay, isNull);
+        expect(rig.app.accountBusy, isFalse);
+        expect(rig.app.leavingReceiveAddressForScan, isFalse);
+        if (change == 'retire') {
+          expect(rig.app.stage, isNot(AppStage.accountReveal));
+        } else {
+          expect(
+            rig.app.stage,
+            change == 'cleanup failure'
+                ? AppStage.storageBlocked
+                : AppStage.shell,
+          );
+        }
       }
     });
   }
@@ -905,9 +1078,19 @@ void main() {
     expect(_StableCameraProbe.disposals, 0);
     expect(_StableCameraProbe.handles.last, rig.unified.session.handle);
 
+    // A slow handoff can paint both intermediate phases before selection.
+    rig.unified.adoptReply = Completer<UnifiedScanSelection>();
+    rig.unified.selectionReceipt = Completer<void>();
     rig.unified.emitCandidate();
     await tester.pump();
-    await opening;
+    expect(rig.app.unified.phase, UnifiedScanPhase.candidate);
+    expect(find.byType(ScanProgressBar), findsNothing);
+    rig.unified.adoptReply!.complete(rig.unified.selected);
+    await tester.pump();
+    expect(rig.app.unified.phase, UnifiedScanPhase.adopting);
+    expect(find.byType(ScanProgressBar), findsNothing);
+    rig.unified.selectionReceipt!.complete();
+    await tester.pump();
     await tester.pump();
     expect(rig.app.stage, AppStage.requestReview);
     expect(rig.app.requests.phase, RequestPhase.scanning);
@@ -918,6 +1101,29 @@ void main() {
       rig.unified.selected.selectedHandle,
     );
 
+    Future<void> expectProgress(int received) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final paint = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('scan-card-progress')),
+      );
+      expect(
+        (paint.painter! as ScanProgressBarPainter).progress,
+        closeTo(received / 9, .001),
+      );
+      expect(
+        find.text(ScreenCopy.receivingRequest((received * 100) ~/ 9)),
+        findsOneWidget,
+      );
+    }
+
+    await expectProgress(1);
+    rig.request.emitProgress(
+      rig.unified.session.id,
+      uniqueFragments: 3,
+      expectedFragments: 9,
+    );
+    await expectProgress(3);
     await rig.app.closeRequestReview();
     await tester.pump();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1623,7 +1829,7 @@ void main() {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
     await rig.ready();
-    rig.app.recoveryMessage = AppMessage.phraseExpired;
+    rig.app.recoveryMessage = AppMessage.setupExpired;
     await rig.app.openUnifiedScan();
     rig.emitUnifiedError('native');
     await tester.pump();
@@ -1648,11 +1854,9 @@ void main() {
     expect(rig.app.unified.terminalFailure, isNull);
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsNothing);
-    expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
+    expect(rig.app.recoveryMessage, AppMessage.setupExpired);
     expect(
-      find.text(
-        'Secret passphrase viewing expired. Start again in a private space.',
-      ),
+      find.text('Setup time ran out. Start again in a private space.'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());

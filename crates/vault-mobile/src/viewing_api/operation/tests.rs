@@ -12,7 +12,6 @@ fn biometric_decision_matrix_for_every_purpose_and_policy() {
     for purpose in [
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT,
-        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE,
@@ -31,7 +30,6 @@ fn biometric_decision_matrix_for_every_purpose_and_policy() {
         policy(true, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL)
     ));
     for purpose in [
-        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE,
     ] {
@@ -43,7 +41,6 @@ fn biometric_decision_matrix_for_every_purpose_and_policy() {
     for purpose in [
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT,
-        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK,
         VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE,
     ] {
@@ -203,7 +200,6 @@ fn purpose_and_kind_matrix_accepts_only_supported_pairs() {
     for kind in [
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
         VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
-        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
     ] {
         assert_eq!(
             initial_prompt_purpose(kind, VAULT_CREDENTIAL_PURPOSE_AUTHORIZE),
@@ -389,7 +385,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
             take_setup_child(&mut owner, parent, 0xdead, 1_000),
             SetupChildTaken::Foreign
         ));
-        let wrong_kind = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_PHRASE_VIEW);
+        let wrong_kind = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL);
         owner.flows.operation.flow = Some(wrong_kind);
         assert!(matches!(
             take_setup_child(&mut owner, parent, child, 1_000),
@@ -632,7 +628,7 @@ mod exhaustive_release_orders {
     fn make_flow(phase: StartPhase, now: u64) -> CredentialFlow {
         let mut flow = CredentialFlow::new(
             TICKET,
-            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             0,
             VAULT_CREDENTIAL_METHOD_PIN,
@@ -641,7 +637,7 @@ mod exhaustive_release_orders {
             now,
             Some(VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL),
             Some([3u8; 17]),
-            VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
+            VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT,
             [1u8; 16],
             false,
         );

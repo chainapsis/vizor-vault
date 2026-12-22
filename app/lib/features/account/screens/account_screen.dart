@@ -68,6 +68,7 @@ class _AccountScreenState extends State<AccountScreen> {
     if (display == null) {
       if (controller.accountBiometricPolicyChanged) {
         final notice = StepScaffold(
+          handlesSystemBack: false,
           title: ShellCopy.notice,
           onBack: controller.closeAccountReveal,
           content: [

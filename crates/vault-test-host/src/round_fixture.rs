@@ -7,28 +7,22 @@ use vault_protocol::SigningRequest;
 use vault_protocol::logical_manifest::LogicalOperationId;
 use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
 
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-mod retained_round_facts;
-
 /// The approved schedules share one frozen public account. Resolve its
 /// current commitment from the same pinned corpus as the retained requests.
 pub fn approved_schedule_account(source: &[u8]) -> Result<Vec<u8>> {
     anyhow::ensure!(
         source
             == include_bytes!(
-                "../../../fixtures/approved-schedule-producer/direct-canonical/account-export.cbor"
+                "../../../fixtures/approved-schedule-producer/direct-canonical/account-export.pb"
             ),
         "unexpected retained schedule account"
     );
     Ok(crate::current_account::encoded(source))
 }
 
-/// Extracts public PCZT facts from the retained synthetic corpus into a new
-/// independent request. The production decoder never admits the former header,
-/// and this helper does not reuse its aggregate review or response binding.
+/// Decode the canonical synthetic request without changing its operation ID.
 pub fn retained_public_request(bytes: &[u8]) -> SigningRoundRequest {
-    use sha2::{Digest as _, Sha256};
-    retained_round_facts::request(bytes, Sha256::digest(bytes).into())
+    SigningRoundRequest::decode(bytes).expect("public request")
 }
 
 /// The public transparent-only Internal/1001 producer pinned by the independent
@@ -122,37 +116,21 @@ fn replace_public_outpoint(bytes: &[u8], previous: [u8; 32], replacement: [u8; 3
     changed
 }
 
-/// Encodes raw current envelopes, including malformed optional information,
-/// without normalizing them through the product encoder before QR ingestion.
-pub fn information_variant_frames(request: &SigningRoundRequest, malformed: bool) -> Vec<String> {
-    let mut bytes = request.encode().expect("public independent envelope");
-    assert_eq!(bytes[0], 0xa4);
-    bytes[0] = 0xa5;
-    // Key 21 is information-only. Nonminimal integer zero must still be refused
-    // before an otherwise identical request can take the replay shortcut.
-    bytes.extend_from_slice(if malformed {
-        &[0x15, 0x18, 0x00]
-    } else {
-        &[0x15, 0x82, 0x01, 0x61, b'x']
-    });
-    if malformed {
-        assert!(SigningRoundRequest::decode(&bytes).is_err());
-    } else {
-        assert_eq!(SigningRoundRequest::decode(&bytes).unwrap(), *request);
-        assert_ne!(bytes, request.encode().unwrap());
+/// The same request repacked at another density, or an invalid extra field.
+pub fn information_variant_frames(
+    request: &SigningRoundRequest,
+    malformed: bool,
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let encoder = vault_protocol::QrFrameEncoder::for_signing_round_request(request, 200).unwrap();
+    if !malformed {
+        let mut single = encoder.with_packing(1).unwrap();
+        return (0..single.fragment_count())
+            .map(|_| single.next_frame().unwrap())
+            .collect();
     }
-    let mut encoder = ur::Encoder::new(
-        &bytes,
-        200,
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
-    )
-    .expect("public raw information frames");
-    assert!(
-        encoder.fragment_count() <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
-    );
-    (0..encoder.fragment_count())
-        .map(|_| encoder.next_part().expect("public raw frame"))
-        .collect()
+    let mut body = crate::binary_qr::body(encoder).unwrap();
+    body.extend_from_slice(&[0xa8, 1, 1]);
+    crate::binary_qr::originals(4, &body, body.len().div_ceil(200), 1).unwrap()
 }
 
 pub fn single_request(request: SigningRequest) -> Result<SigningRoundRequest> {

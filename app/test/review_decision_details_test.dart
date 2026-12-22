@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
@@ -22,6 +23,7 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/independent_native_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -247,6 +249,226 @@ void main() {
     expect(find.text('Ironwood'), findsNWidgets(2));
     expect(find.bySemanticsLabel(RegExp('Show pool amounts')), findsNothing);
     semantics.dispose();
+  });
+
+  group('ReviewPoolFlow Quantum-Safe output labels', () {
+    NativeSigningRoundReview decodeCoinRound(Map<String, dynamic> raw) =>
+        NativeSigningRoundReview.fromNative(
+          raw,
+          expectedBinding: raw['review_binding'] as String,
+        );
+
+    List<String> pillLabels(WidgetTester tester) => tester
+        .widgetList<PoolBadge>(
+          find.descendant(
+            of: find.byType(ReviewPoolFlow),
+            matching: find.byType(PoolBadge),
+          ),
+        )
+        .map((badge) => badge.label!)
+        .toList();
+
+    SpendReview shieldedToQuantumSafeReview(String sourcePool) {
+      final raw = spendReviewFields('quantum-safe-external');
+      raw['inputs'] = [
+        {
+          'pool': sourcePool,
+          'action_index': 0,
+          'value_zat': 1000000,
+          'nullifier': List<int>.filled(32, 11),
+          'randomized_key': List<int>.filled(32, 21),
+          'authorization': 'required',
+          'address_source': 'standard',
+        },
+      ];
+      final qsOutput = Map<String, dynamic>.from(
+        (raw['outputs'] as List).first as Map<String, dynamic>,
+      )..['amount_zat'] = 990000;
+      raw['outputs'] = [qsOutput];
+      raw['pool_balances'] = [
+        for (final pool in ['orchard', 'ironwood', 'transparent'])
+          {
+            'pool': pool,
+            'input_zat': pool == sourcePool ? 1000000 : 0,
+            'output_zat': pool == 'transparent' ? 990000 : 0,
+            'net_zat': pool == sourcePool
+                ? 1000000
+                : pool == 'transparent'
+                ? -990000
+                : 0,
+          },
+      ];
+      raw['action_counts'] = [
+        for (final pool in ['orchard', 'ironwood', 'transparent'])
+          {
+            'pool': pool,
+            'actions': pool == sourcePool || pool == 'transparent' ? 1 : 0,
+          },
+      ];
+      raw['required_signatures'] = [
+        {'pool': sourcePool, 'action_index': 0},
+      ];
+      return SpendReview.fromVerifiedFacts(raw);
+    }
+
+    testWidgets(
+      'Quantum-Safe to Quantum-Safe shows Quantum-Safe on both pill and Pools sheet',
+      (tester) async {
+        final rawSingle = coinRoundCapture('send');
+        final member =
+            (rawSingle['content']['members'] as List).single['review']
+                as Map<String, dynamic>;
+        member['outputs'] = (member['outputs'] as List)
+            .where(
+              (output) => (output as Map)['receiver_kind'] == 'quantum_safe',
+            )
+            .toList();
+        final singleRound = decodeCoinRound(rawSingle);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: ReviewPoolFlow(
+                reviews: [singleRound.members.single.review.review],
+                round: singleRound,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(pillLabels(tester), [
+          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.quantumSafeAddressKind,
+        ]);
+
+        // In a cross-pool batch where member 1 is Quantum-Safe -> Quantum-Safe
+        // and member 2 is Quantum-Safe -> Ironwood, opening the Pools sheet
+        // displays Quantum-Safe on both From and To for member 1.
+        final rawBatch = coinRoundCapture('send_and_shield');
+        final batchMember0 =
+            (rawBatch['content']['members'] as List).first['review']
+                as Map<String, dynamic>;
+        batchMember0['outputs'] = (batchMember0['outputs'] as List)
+            .where(
+              (output) => (output as Map)['receiver_kind'] == 'quantum_safe',
+            )
+            .toList();
+        final batchRound = decodeCoinRound(rawBatch);
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: ReviewPoolFlow(
+                reviews: [
+                  for (final item in batchRound.members) item.review.review,
+                ],
+                round: batchRound,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(pillLabels(tester), [
+          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.mixed,
+        ]);
+        await tester.tap(
+          find.bySemanticsLabel('To pools, Mixed. Show pool amounts'),
+        );
+        await tester.pumpAndSettle();
+        final sheetRows = tester
+            .widgetList<DetailRow>(
+              find.descendant(
+                of: find.byType(VaultSheetContents),
+                matching: find.byType(DetailRow),
+              ),
+            )
+            .map((row) => row.label)
+            .toList();
+        expect(sheetRows, [
+          'Transaction 1 of 2 · Quantum-Safe',
+          'Transaction 2 of 2 · Quantum-Safe',
+          'Transaction 1 of 2 · Quantum-Safe',
+          'Transaction 2 of 2 · Ironwood',
+        ]);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'Quantum-Safe to mixed Quantum-Safe and classic Transparent or TEX shows Quantum-Safe to Mixed',
+      (tester) async {
+        for (final capture in ['send', 'linked_tex']) {
+          final round = decodeCoinRound(coinRoundCapture(capture));
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: ReviewPoolFlow(
+                  key: ValueKey(capture),
+                  reviews: [
+                    for (final member in round.members) member.review.review,
+                  ],
+                  round: round,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(pillLabels(tester), [
+            ScreenCopy.quantumSafeAddressKind,
+            ScreenCopy.mixed,
+          ], reason: capture);
+        }
+      },
+    );
+
+    testWidgets(
+      'Quantum-Safe to classic Transparent still shows Quantum-Safe to Transparent',
+      (tester) async {
+        final round = decodeCoinRound(coinRoundCapture('move_out'));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: ReviewPoolFlow(
+                reviews: [round.members.single.review.review],
+                round: round,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(pillLabels(tester), [
+          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.transparent,
+        ]);
+      },
+    );
+
+    for (final (sourcePool, sourceLabel) in [
+      ('ironwood', ScreenCopy.ironwood),
+      ('orchard', ScreenCopy.orchard),
+    ]) {
+      testWidgets(
+        'Shielded $sourceLabel to Quantum-Safe shows $sourceLabel to Quantum-Safe',
+        (tester) async {
+          final review = shieldedToQuantumSafeReview(sourcePool);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(body: ReviewPoolFlow(reviews: [review])),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(pillLabels(tester), [
+            sourceLabel,
+            ScreenCopy.quantumSafeAddressKind,
+          ]);
+        },
+      );
+    }
   });
 
   testWidgets('data memo and dependent schedule are plain Details facts', (

@@ -176,12 +176,12 @@ final class IOSVaultPresentationStore {
     guard try readAppTheme() == theme else { throw IOSPresentationFailure.storage }
   }
 
-  func passwordKeyboard(writing enabled: Bool? = nil) throws -> Bool {
-    let passwordKeyboardURL = directory.appendingPathComponent(
-      "password-keyboard.v1"
+  func vaultKeyboard(writing enabled: Bool? = nil) throws -> Bool {
+    let vaultKeyboardURL = directory.appendingPathComponent(
+      "vault-keyboard.v1"
     )
     if let enabled {
-      try write(passwordKeyboardURL, bytes: Data([1, enabled ? 1 : 0]))
+      try write(vaultKeyboardURL, bytes: Data([1, enabled ? 1 : 0]))
     }
     var info = stat()
     if lstat(directory.path, &info) != 0 {
@@ -189,7 +189,7 @@ final class IOSVaultPresentationStore {
       throw IOSPresentationFailure.storage
     }
     try validateDirectory()
-    guard let bytes = try read(passwordKeyboardURL, maximum: 2) else {
+    guard let bytes = try read(vaultKeyboardURL, maximum: 2) else {
       if enabled == nil { return true }
       throw IOSPresentationFailure.storage
     }

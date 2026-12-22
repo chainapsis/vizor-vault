@@ -944,7 +944,7 @@ enum SharedOwner {
     Credential,
     Settings,
     Rename,
-    ExtraWord,
+    PassphraseAccount,
     Addition,
     Setup,
 }
@@ -1031,10 +1031,10 @@ fn begin_owner_for_pair(owner_kind: SharedOwner, now_ms: u64) -> u64 {
             assert_eq!(result.reply, 0);
             ticket
         }
-        SharedOwner::ExtraWord => {
+        SharedOwner::PassphraseAccount => {
             let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
             assert_eq!(
-                crate::vault_extra_word_begin(ticket, now_ms, facts).reply,
+                crate::vault_passphrase_account_begin(ticket, now_ms, facts).reply,
                 0
             );
             ticket
@@ -1070,7 +1070,7 @@ fn all_pairs_slot_and_every_shared_owner_refuse_each_other() {
         SharedOwner::Credential,
         SharedOwner::Settings,
         SharedOwner::Rename,
-        SharedOwner::ExtraWord,
+        SharedOwner::PassphraseAccount,
         SharedOwner::Addition,
         SharedOwner::Setup,
     ] {
@@ -1094,7 +1094,7 @@ fn all_pairs_slot_and_every_shared_owner_refuse_each_other() {
         SharedOwner::Credential,
         SharedOwner::Settings,
         SharedOwner::Rename,
-        SharedOwner::ExtraWord,
+        SharedOwner::PassphraseAccount,
         SharedOwner::Addition,
         SharedOwner::Setup,
     ] {
@@ -1158,9 +1158,9 @@ fn all_pairs_slot_and_every_shared_owner_refuse_each_other() {
                 }
                 .reply
             }
-            SharedOwner::ExtraWord => {
+            SharedOwner::PassphraseAccount => {
                 let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
-                crate::vault_extra_word_begin(other, now, facts).reply
+                crate::vault_passphrase_account_begin(other, now, facts).reply
             }
             SharedOwner::Addition => {
                 let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
@@ -1185,7 +1185,9 @@ fn all_pairs_slot_and_every_shared_owner_refuse_each_other() {
             SharedOwner::Rename => {
                 crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
             }
-            SharedOwner::ExtraWord => crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY,
+            SharedOwner::PassphraseAccount => {
+                crate::viewing_api::passphrase_account::VAULT_PASSPHRASE_ACCOUNT_OUTCOME_BUSY
+            }
             SharedOwner::Addition => crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY,
             SharedOwner::Setup => crate::viewing_api::setup_flow::VAULT_SETUP_OUTCOME_BUSY,
         };

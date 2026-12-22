@@ -25,9 +25,9 @@ internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val a
             )
         } } }
 internal class NativeSetupWork( val status: Int, val work: Int, val revision: Int, val reserved: Int, val bytes: ByteArray, ) : AutoCloseable { override fun close() = bytes.fill(0) }
-internal data class NativeExtraWordSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val feedback: Int, val flags: Int, val closeTicket: Long, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeExtraWordSnapshot {
-            val b = ExtraWordSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
-            return NativeExtraWordSnapshot(
+internal data class NativePassphraseAccountSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val feedback: Int, val flags: Int, val closeTicket: Long, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativePassphraseAccountSnapshot {
+            val b = PassphraseAccountSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            return NativePassphraseAccountSnapshot(
                 ticket = b.ticket,
                 phase = b.phase,
                 action = b.action,
@@ -61,7 +61,7 @@ internal interface SetupOwnerBackend { fun snapshot(ticket: Long): NativeSetupSn
     fun work(ticket: Long): NativeSetupWork
     fun workDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): LifecycleResult
     fun erased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): LifecycleResult }
-internal interface ExtraWordOwnerBackend { fun snapshot(ticket: Long): NativeExtraWordSnapshot
+internal interface PassphraseAccountOwnerBackend { fun snapshot(ticket: Long): NativePassphraseAccountSnapshot
     fun begin(ticket: Long, nowMs: Long, facts: Int): LifecycleResult
     fun token(ticket: Long): Pair<Int, ByteArray>
     fun submit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLen: Int, confirmation: ByteBuffer, confirmationLen: Int, nowMs: Long, facts: Int): LifecycleResult
@@ -128,18 +128,18 @@ internal class RustSetupOwnerBackend( private val apply: (LifecycleResult) -> Li
     override fun workDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): LifecycleResult { try { return apply(decodeLifecycle(NativeBridge.setupWorkDone(ticket, work, status, revision, bytes, nowMs)))
         } finally { bytes.fill(0) } }
     override fun erased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.setupErased(ticket, revision, cause, clean, nowMs))) }
-internal class RustExtraWordOwnerBackend( private val apply: (LifecycleResult) -> LifecycleResult, ) : ExtraWordOwnerBackend { override fun snapshot(ticket: Long): NativeExtraWordSnapshot = NativeExtraWordSnapshot.decode(NativeBridge.extraWordSnapshot(ticket))
-    override fun begin(ticket: Long, nowMs: Long, facts: Int): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordBegin(ticket, nowMs, facts)))
-    override fun token(ticket: Long): Pair<Int, ByteArray> = decodeTokenPacket(NativeBridge.extraWordToken(ticket))
-    override fun submit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLen: Int, confirmation: ByteBuffer, confirmationLen: Int, nowMs: Long, facts: Int): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordSubmit(ticket, token, first, firstLen, confirmation, confirmationLen, nowMs, facts)))
-    override fun selectedPayload(ticket: Long, root: ByteArray): Pair<Int, ByteArray> = decodeSelectedPayload(NativeBridge.extraWordSelectedPayload(ticket, root))
-    override fun prepare(ticket: Long, revision: Int, payload: ByteBuffer, payloadLen: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordPrepare(ticket, revision, payload, payloadLen, nowMs)))
-    override fun commit(ticket: Long, revision: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordCommit(ticket, revision, nowMs)))
-    override fun fail(ticket: Long, revision: Int, outcome: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordFail(ticket, revision, outcome, nowMs)))
-    override fun cancel(ticket: Long, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordCancel(ticket, nowMs)))
-    override fun close(ticket: Long, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordClose(ticket, nowMs)))
-    override fun ack(ticket: Long, revision: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordAck(ticket, revision, nowMs)))
-    override fun effectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.extraWordEffectsDone(ticket, revision, facts, nowMs))) }
+internal class RustPassphraseAccountOwnerBackend( private val apply: (LifecycleResult) -> LifecycleResult, ) : PassphraseAccountOwnerBackend { override fun snapshot(ticket: Long): NativePassphraseAccountSnapshot = NativePassphraseAccountSnapshot.decode(NativeBridge.passphraseAccountSnapshot(ticket))
+    override fun begin(ticket: Long, nowMs: Long, facts: Int): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountBegin(ticket, nowMs, facts)))
+    override fun token(ticket: Long): Pair<Int, ByteArray> = decodeTokenPacket(NativeBridge.passphraseAccountToken(ticket))
+    override fun submit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLen: Int, confirmation: ByteBuffer, confirmationLen: Int, nowMs: Long, facts: Int): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountSubmit(ticket, token, first, firstLen, confirmation, confirmationLen, nowMs, facts)))
+    override fun selectedPayload(ticket: Long, root: ByteArray): Pair<Int, ByteArray> = decodeSelectedPayload(NativeBridge.passphraseAccountSelectedPayload(ticket, root))
+    override fun prepare(ticket: Long, revision: Int, payload: ByteBuffer, payloadLen: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountPrepare(ticket, revision, payload, payloadLen, nowMs)))
+    override fun commit(ticket: Long, revision: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountCommit(ticket, revision, nowMs)))
+    override fun fail(ticket: Long, revision: Int, outcome: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountFail(ticket, revision, outcome, nowMs)))
+    override fun cancel(ticket: Long, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountCancel(ticket, nowMs)))
+    override fun close(ticket: Long, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountClose(ticket, nowMs)))
+    override fun ack(ticket: Long, revision: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountAck(ticket, revision, nowMs)))
+    override fun effectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.passphraseAccountEffectsDone(ticket, revision, facts, nowMs))) }
 internal class RustAdditionOwnerBackend( private val apply: (LifecycleResult) -> LifecycleResult, ) : AdditionOwnerBackend { override fun snapshot(ticket: Long): NativeAdditionSnapshot = NativeAdditionSnapshot.decode(NativeBridge.additionSnapshot(ticket))
     override fun begin(ticket: Long, painted: Int, nowMs: Long, facts: Int): LifecycleResult = apply(decodeLifecycle(NativeBridge.additionBegin(ticket, painted, nowMs, facts)))
     override fun step(ticket: Long, revision: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.additionStep(ticket, revision, nowMs)))

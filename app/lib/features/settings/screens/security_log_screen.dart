@@ -14,7 +14,7 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../native/security_log_client.dart';
 
 /// Only the exact, still-open vault can render these private local events. The
-/// extra-word vault shows its in-memory log on the same screen as the standard vault.
+/// passphrase-account vault shows its in-memory log on the same screen as the standard vault.
 class SecurityLogScreen extends StatefulWidget {
   const SecurityLogScreen({
     super.key,
@@ -37,8 +37,8 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
   bool _reading = false;
   late bool _wasCurrent;
 
-  /// The vault context (standard or extra-word, with its generation) these rows
-  /// belong to. Closing an extra-word vault keeps the session and epoch, so rows
+  /// The vault context (standard or passphrase-account, with its generation) these rows
+  /// belong to. Closing an passphrase-account vault keeps the session and epoch, so rows
   /// are bound to this too.
   late final Object _context = widget.controller.walletDisplayContextToken;
   bool _retiring = false;

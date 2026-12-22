@@ -1,10 +1,25 @@
 import CoreGraphics
 import Foundation
 import Vision
+import CoreImage
+
+// Vision's payloadData includes mode, length and padding codewords.
+// Extract the one Byte Mode segment without passing through a string decoder.
+private func qrBytes(_ observation: VNBarcodeObservation) -> Data? {
+  guard let qr = observation.barcodeDescriptor as? CIQRCodeDescriptor,
+        (1...40).contains(qr.symbolVersion) else { return nil }
+  let data = qr.errorCorrectedPayload
+  let offset = qr.symbolVersion < 10 ? 1 : 2
+  guard data.count > offset, data[0] >> 4 == 4 else { return nil }
+  let count = (1...offset).reduce(Int(data[0] & 15)) { ($0 << 8) | Int(data[$1]) } >> 4
+  guard (1...1568).contains(count), offset + count < data.count,
+        data[offset + count] & 15 == 0 else { return nil }
+  return Data((offset..<(offset + count)).map { data[$0] << 4 | data[$0 + 1] >> 4 })
+}
 
 private let requiredTest =
   "VaultTests/testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed()"
-private let evidenceName = "native-pairing-qr-evidence.json"
+private let evidenceName = "native-pairing-qr-evidence.bin"
 private let evidenceSchema = "vault.ios-pairing-qr-evidence.v1"
 private let maximumEvidenceBytes = 96 * 1024
 private let primaryFrames = 2
@@ -61,15 +76,15 @@ private func integer(_ value: Any?, label: String) throws -> Int {
 
 private func decodeHex(_ value: String) throws -> Data {
   try require(!value.isEmpty && value.utf8.count <= 4096 && value.utf8.count.isMultiple(of: 2),
-              "expectedCbor has an invalid length")
+              "expectedProtobuf has an invalid length")
   try require(value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) },
-              "expectedCbor must be lowercase hex")
+              "expectedProtobuf must be lowercase hex")
   var bytes = Data(capacity: value.utf8.count / 2)
   var index = value.startIndex
   while index < value.endIndex {
     let next = value.index(index, offsetBy: 2)
     guard let byte = UInt8(value[index..<next], radix: 16) else {
-      throw VerificationFailure(description: "expectedCbor contains invalid hex")
+      throw VerificationFailure(description: "expectedProtobuf contains invalid hex")
     }
     bytes.append(byte)
     index = next
@@ -98,7 +113,7 @@ private func loadEvidence(from bundle: URL) throws -> Data {
   defer { try? FileManager.default.removeItem(at: temporary) }
   _ = try run("/usr/bin/xcrun", [
     "xcresulttool", "export", "attachments", "--path", bundle.path,
-    "--test-id", requiredTest, "--filter", "*native-pairing-qr-evidence*.json",
+    "--test-id", requiredTest, "--filter", "*native-pairing-qr-evidence*",
     "--output-path", temporary.path,
   ])
   let manifest = try JSONSerialization.jsonObject(
@@ -125,12 +140,13 @@ private func loadEvidence(from bundle: URL) throws -> Data {
   return evidence
 }
 
-private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
+private func raster(size: Int, modules: Data, index: Int) throws -> CGImage {
   let width = (size + quietZone * 2) * moduleScale
   var pixels = [UInt8](repeating: 255, count: width * width)
-  let values = Array(modules.utf8)
   for row in 0..<size {
-    for column in 0..<size where values[row * size + column] == 49 {
+    for column in 0..<size {
+      let bit = row * size + column
+      guard modules[bit / 8] & (0x80 >> (bit % 8)) != 0 else { continue }
       let firstY = (row + quietZone) * moduleScale
       let firstX = (column + quietZone) * moduleScale
       for y in firstY..<(firstY + moduleScale) {
@@ -154,51 +170,53 @@ private func raster(size: Int, modules: String, index: Int) throws -> CGImage {
   return image
 }
 
-private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, cborBytes: Int) {
-  // The current account UR kind is fixed by the protocol.
-  let accountPrefix = "ur:vv-account/"
-  let document = try jsonObject(evidence, label: "pairing evidence")
-  try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedCbor", "frames"],
+private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int, protobufBytes: Int) {
+  // The current account frame kind is fixed by the protocol.
+  let accountPrefix: [UInt8] = [8, 1, 16, 1]
+  try require((5...maximumEvidenceBytes).contains(evidence.count), "invalid pairing packet size")
+  var offset = 4 + evidence.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+  try require(offset > 4 && offset < evidence.count, "invalid pairing metadata size")
+  let document = try jsonObject(evidence.subdata(in: 4..<offset), label: "pairing evidence")
+  try require(Set(document.keys) == ["schema", "syntheticOnly", "expectedProtobuf", "frameSizes"],
               "pairing evidence keys differ")
   try require(document["schema"] as? String == evidenceSchema, "pairing evidence schema differs")
   try require(document["syntheticOnly"] as? Bool == true,
               "pairing evidence is not marked synthetic-only")
-  guard let expectedHex = document["expectedCbor"] as? String,
-        let frames = document["frames"] as? [[String: Any]] else {
+  guard let expectedHex = document["expectedProtobuf"] as? String,
+        let sizes = document["frameSizes"] as? [Any] else {
     throw VerificationFailure(description: "pairing evidence fields have invalid types")
   }
   let expected = try decodeHex(expectedHex)
-  try require(frames.count == primaryFrames, "pairing frame count differs from the current account profile")
-  var decoded = [String]()
-  decoded.reserveCapacity(frames.count)
-  for (index, frame) in frames.enumerated() {
-    try require(Set(frame.keys) == ["size", "modules"], "pairing frame \(index) keys differ")
-    let size = try integer(frame["size"], label: "pairing frame \(index) size")
-    try require((21...maximumSide).contains(size), "pairing frame \(index) size is out of bounds")
-    guard let modules = frame["modules"] as? String else {
-      throw VerificationFailure(description: "pairing frame \(index) modules are not a string")
-    }
-    try require(modules.utf8.count == size * size,
-                "pairing frame \(index) module count differs")
-    try require(modules.utf8.allSatisfy { $0 == 48 || $0 == 49 },
-                "pairing frame \(index) module alphabet differs")
+  try require(sizes.count == primaryFrames, "pairing frame count differs from the current account profile")
+  var decoded = [[UInt8]]()
+  decoded.reserveCapacity(sizes.count)
+  for (index, value) in sizes.enumerated() {
+    let size = try integer(value, label: "pairing frame \(index) size")
+    try require((21...maximumSide).contains(size) && size % 4 == 1,
+                "pairing frame \(index) size is out of bounds")
+    let end = offset + (size * size + 7) / 8
+    try require(end <= evidence.count, "truncated pairing frame \(index)")
+    try require(evidence[end - 1] & 0x7f == 0, "invalid pairing frame \(index) padding")
+    let modules = evidence.subdata(in: offset..<end)
+    offset = end
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
     try VNImageRequestHandler(cgImage: raster(size: size, modules: modules, index: index))
       .perform([request])
     guard let results = request.results, results.count == 1,
-          let payload = results[0].payloadStringValue else {
+          let payload = qrBytes(results[0]) else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    let fragment = payload.lowercased()
-    try require(fragment.hasPrefix(accountPrefix) && payload == payload.uppercased(),
-                "pairing frame \(index) is not an uppercase account UR")
+    let fragment = Array(payload)
+    try require(fragment.starts(with: accountPrefix),
+                "pairing frame \(index) is not a binary account QR")
     decoded.append(fragment)
   }
+  try require(offset == evidence.count, "trailing pairing evidence bytes")
 
   let artifact = root.appendingPathComponent("artifacts/ios-native-pairing", isDirectory: true)
   try FileManager.default.createDirectory(at: artifact, withIntermediateDirectories: true)
-  let expectedPath = artifact.appendingPathComponent("expected.cbor")
+  let expectedPath = artifact.appendingPathComponent("expected.pb")
   let framesPath = artifact.appendingPathComponent("decoded-frames.json")
   try expected.write(to: expectedPath, options: .atomic)
   try JSONSerialization.data(withJSONObject: [
@@ -218,7 +236,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
     "attachment": evidenceName,
     "schema": evidenceSchema,
     "frameCount": decoded.count,
-    "expectedCborBytes": expected.count,
+    "expectedProtobufBytes": expected.count,
     "decoder": "macOS Vision QR software raster",
     "scope": "synthetic native matrices and software raster decode; no camera or physical-device claim",
   ], options: [.prettyPrinted, .sortedKeys])
@@ -237,4 +255,4 @@ try require(FileManager.default.fileExists(atPath: bundle.path, isDirectory: &is
               && isDirectory.boolValue, "xcresult bundle does not exist")
 let evidence = try loadEvidence(from: bundle)
 let result = try verifyEvidence(evidence, root: root)
-print("Verified \(result.frames) attached native account QR frames against \(result.cborBytes) exact canonical account-map CBOR bytes on the macOS host.")
+print("Verified \(result.frames) attached native account QR frames against \(result.protobufBytes) exact canonical account-map PROTOBUF bytes on the macOS host.")

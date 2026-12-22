@@ -120,7 +120,7 @@ internal class CredentialReviewHarness(
             // Two real signing approvals through the public Scan Request route.
             val frames = context.assets.open("${NativeRoundFixture.BASE}-request-frames.json").use {
                 val source = JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
-                (0 until source.length()).map(source::getString)
+                (0 until source.length()).map { source.frameBytes(it) }
             }
             check(frames.isNotEmpty())
             val timings = JSONArray()
@@ -211,23 +211,10 @@ internal class CredentialReviewHarness(
                     awaitHome()
                 }
             }
-            // Phrase view twice in a row.
             awaitHome()
             clickId("vault.settings.entry")
             await(15_000, "settings screen") { node("vault.screen.settings") != null }
-            repeat(2) { index ->
-                stepRecord("phrase-view", index + 1) {
-                    clickId("vault.phrase.entry", scroll = true)
-                    await(15_000, "phrase credential") { ui.isVisible() }
-                    ui.enterPin(pin)
-                    val words = WordDisplayUi(actor)
-                    words.awaitVisible()
-                    check(words.assertPositionsOnly() == 24)
-                    words.hide()
-                    await(15_000, "phrase hidden settings") { node("vault.screen.settings") != null &&
-                        !a.nativeVault.isBusy }
-                }
-            }
+            check(node("vault.phrase.entry") == null)
             actor.uiAutomation.performGlobalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
             )

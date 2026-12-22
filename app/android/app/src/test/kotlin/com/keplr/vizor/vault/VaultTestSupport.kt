@@ -8,18 +8,28 @@ import org.junit.Assert.assertArrayEquals
 
 internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 }
 
-/** Rust's My address display, with both receive addresses; they are placeholders, not derived. */
-internal fun syntheticReceiveAddressDisplay(): ByteArray = "{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}".let { frame ->
-    "{\"ok\":true,\"kind\":\"receiveAddress\",\"network\":\"testnet\",\"address\":\"utest1${"q".repeat(76)}\",\"frame\":$frame," +
-        "\"quantumSafe\":{\"address\":\"tutest1${"q".repeat(40)}\",\"frame\":$frame}}"
-}.encodeToByteArray()
+/** Synthetic displays use 21 x 21 modules, packed MSB first with seven zero padding bits. */
+private fun syntheticDisplay(metadata: String, count: Int): ByteArray {
+    val json = metadata.encodeToByteArray()
+    val frame = ByteArray(56) { 0x55 }.apply { this[lastIndex] = 0x80.toByte() }
+    return ByteBuffer.allocate(4 + json.size + count * frame.size).apply {
+        putInt(json.size)
+        put(json)
+        repeat(count) { put(frame) }
+    }.array()
+}
 
-/** Rust's account display for a QR that carries Quantum-Safe keys; the frame is a placeholder. */
-internal fun syntheticPqAccountQrDisplay(): ByteArray = (
-    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":1,\"network\":\"testnet\",\"accountIndex\":0," +
-        "\"frames\":[{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}],\"coarserFrames\":[[],[]]," +
-        "\"quantumStorage\":true}"
-    ).encodeToByteArray()
+internal fun syntheticReceiveAddressDisplay(): ByteArray = syntheticDisplay(
+    """{"ok":true,"kind":"receiveAddress","network":"testnet","address":"utest1${"q".repeat(76)}","frameSize":21,""" +
+        """"quantumSafe":{"address":"tutest1${"q".repeat(40)}","frameSize":21}}""",
+    2,
+)
+
+internal fun syntheticPqAccountQrDisplay(): ByteArray = syntheticDisplay(
+    """{"ok":true,"kind":"account","protocolVersion":1,"network":"testnet","accountIndex":0,""" +
+        """"frameSizes":[21,21],"coarserFrameSizes":[[21,21,21,21],[21,21,21,21,21,21,21,21]],"quantumStorage":true}""",
+    14,
+)
 
 private fun inspectIncompleteJvmVaultTemporary(path: Path, maximumSize: Int): VaultTemporaryInspection {
     val basic = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
@@ -125,20 +135,6 @@ internal fun addressVerificationPacket(address: ByteArray = syntheticReceiveAddr
 }.array()
 
 internal class SyntheticVaultNative : VaultNativeAccess {
-    var phraseReveals = 0
-    var phrasePacketOverride: ByteArray? = null
-    var afterPhrase: (() -> Unit)? = null
-    val phrasePackets = mutableListOf<ByteArray>()
-    val phraseHandles = mutableListOf<ByteArray>()
-    override fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray {
-        phraseReveals++
-        secretReferences.add(payload)
-        phraseHandles.add(handle)
-        val result = phrasePacketOverride?.copyOf() ?: ByteArray(52).also { it[51] = 102 }
-        phrasePackets.add(result)
-        afterPhrase?.invoke()
-        return result
-    }
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var restores = 0

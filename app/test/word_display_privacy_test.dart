@@ -36,7 +36,7 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   for (final setup in [false, true]) {
     test(
-      'queued ${setup ? 'create' : 'Settings'} consume is retired under global cover; unsafe waits for fresh settlement tuple',
+      'queued setup open=$setup consume is retired under global cover; unsafe waits for fresh settlement tuple',
       () async {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         final native = CredentialOperationActor();
@@ -56,7 +56,7 @@ void main() {
           words,
           setup
               ? WordDisplayRequest.setup('b' * 64, 1, 4)
-              : WordDisplayRequest.phrase('a' * 64),
+              : WordDisplayRequest.setup('a' * 64, 2, 3),
           isCurrent: () => true,
           cancelNative: () async {
             closes++;
@@ -78,21 +78,7 @@ void main() {
         final running = display.run();
         final ended = expectLater(
           running,
-          setup
-              ? completion(
-                  isA<WordDisplayTerminal>().having(
-                    (end) => end.reason,
-                    'reason',
-                    WordDisplayEnd.suspended,
-                  ),
-                )
-              : throwsA(
-                  isA<WordDisplayTerminationFailure>().having(
-                    (e) => e.code,
-                    'code',
-                    'vault_phrase_interrupted',
-                  ),
-                ),
+          completion(isA<WordDisplayTerminal>().having((end) => end.reason, 'reason', WordDisplayEnd.suspended)),
         );
         await _flush();
         // Fake-native ordering only: OS installs cover while Flutter event stalls.
@@ -119,7 +105,7 @@ void main() {
           await drain.future;
           borrowed = false;
           actor.end(
-            setup ? WordDisplayEnd.suspended : WordDisplayEnd.interrupted,
+            WordDisplayEnd.suspended,
           );
           words.publish(PrivacyCover(3, 1, state));
         }());
@@ -131,7 +117,7 @@ void main() {
         expect(nativeCoverInstalled, isFalse);
         expect(
           closes,
-          setup ? 0 : 1,
+          0,
           reason: 'synchronous republish cannot reenter cancellation',
         );
         expect(actor.reads.length, 1);
@@ -151,7 +137,7 @@ void main() {
     native.onReady = (_) async => const PrivacyUnsafe();
     final display = WordDisplayController(
       words,
-      WordDisplayRequest.phrase('a' * 64),
+      WordDisplayRequest.setup('a' * 64, 2, 3),
       isCurrent: () => true,
       cancelNative: () async {
         actor.end(WordDisplayEnd.exposure, uncertain: true);

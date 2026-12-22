@@ -57,7 +57,7 @@ internal object NativeBridge {
     external fun appearanceBegin(nowMs: Long): ByteArray?
     external fun appearanceFinish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
     external fun retirementResult(outcome: Int, targetCurrent: Int): ByteArray?
-    external fun urMessageType(fragment: ByteArray): Int
+    external fun qrFrameKind(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun storageInstall(area: Int, path: ByteArray): Int
@@ -78,18 +78,18 @@ internal object NativeBridge {
     external fun setupWork(ticket: Long): ByteArray?
     external fun setupWorkDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): ByteArray?
     external fun setupErased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): ByteArray?
-    external fun extraWordSnapshot(ticket: Long): ByteArray?
-    external fun extraWordBegin(ticket: Long, nowMs: Long, facts: Int): ByteArray?
-    external fun extraWordToken(ticket: Long): ByteArray?
-    external fun extraWordSubmit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLength: Int, confirmation: ByteBuffer, confirmationLength: Int, nowMs: Long, facts: Int): ByteArray?
-    external fun extraWordSelectedPayload(ticket: Long, root: ByteArray): ByteArray?
-    external fun extraWordPrepare(ticket: Long, revision: Int, payload: ByteBuffer, payloadLength: Int, nowMs: Long): ByteArray?
-    external fun extraWordCommit(ticket: Long, revision: Int, nowMs: Long): ByteArray?
-    external fun extraWordFail(ticket: Long, revision: Int, outcome: Int, nowMs: Long): ByteArray?
-    external fun extraWordCancel(ticket: Long, nowMs: Long): ByteArray?
-    external fun extraWordClose(ticket: Long, nowMs: Long): ByteArray?
-    external fun extraWordAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
-    external fun extraWordEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
+    external fun passphraseAccountSnapshot(ticket: Long): ByteArray?
+    external fun passphraseAccountBegin(ticket: Long, nowMs: Long, facts: Int): ByteArray?
+    external fun passphraseAccountToken(ticket: Long): ByteArray?
+    external fun passphraseAccountSubmit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLength: Int, confirmation: ByteBuffer, confirmationLength: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun passphraseAccountSelectedPayload(ticket: Long, root: ByteArray): ByteArray?
+    external fun passphraseAccountPrepare(ticket: Long, revision: Int, payload: ByteBuffer, payloadLength: Int, nowMs: Long): ByteArray?
+    external fun passphraseAccountCommit(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun passphraseAccountFail(ticket: Long, revision: Int, outcome: Int, nowMs: Long): ByteArray?
+    external fun passphraseAccountCancel(ticket: Long, nowMs: Long): ByteArray?
+    external fun passphraseAccountClose(ticket: Long, nowMs: Long): ByteArray?
+    external fun passphraseAccountAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun passphraseAccountEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
     external fun additionSnapshot(ticket: Long): ByteArray?
     external fun additionBegin(ticket: Long, painted: Int, nowMs: Long, facts: Int): ByteArray?
     external fun additionStep(ticket: Long, revision: Int, nowMs: Long): ByteArray?
@@ -171,9 +171,6 @@ internal object NativeBridge {
     external fun vaultExportFinish(token: ByteArray): ByteArray
     external fun vaultExportCancel(token: ByteArray): Int
     external fun vaultRenderAccount(account: ByteArray): ByteArray
-    external fun beginPhraseReveal(): ByteArray
-    // Fixed status + 48 secret bytes, native-only; the caller must clear it.
-    external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
     external fun flowFragment(ticket: Long, fragment: ByteArray): ByteArray?
     external fun flowSnapshot(ticket: Long): Long
     external fun permissionSnapshot(ticket: Long): ByteArray?

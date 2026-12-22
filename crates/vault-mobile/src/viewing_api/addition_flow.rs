@@ -9,8 +9,8 @@
 //! Pending actions have an independent owner bit and exact revision ACK.
 
 use super::{
-    admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline,
-    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL, *,
+    admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline, lifecycle::*,
+    passphrase_account::merge_owner_result, private_work::VAULT_WORK_CREDENTIAL, *,
 };
 use crate::VaultNativeStatus;
 use crate::wallet_api::steps;
@@ -451,7 +451,7 @@ where
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         }
     };
-    extra_word::merge_direct_result(now_ms, result)
+    passphrase_account::merge_direct_result(now_ms, result)
 }
 
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
@@ -607,7 +607,7 @@ pub extern "C" fn vault_addition_begin(
             return refused_result(VAULT_ADDITION_OUTCOME_STALE);
         }
         if owner.flows.addition.active()
-            || owner.flows.extra_word.active()
+            || owner.flows.passphrase_account.active()
             || owner.flows.operation.active()
             || owner.settings.biometric_settings.active()
             || owner.settings.presentation_write.active()
@@ -997,7 +997,7 @@ pub extern "C" fn vault_addition_ack(
             flow.now_ms = now_ms;
             result_for(flow, VAULT_ADDITION_OUTCOME_NONE, now_ms)
         };
-        extra_word::merge_direct_result(now_ms, result)
+        passphrase_account::merge_direct_result(now_ms, result)
     })
     .unwrap_or_else(|_| {
         if !cleanup_if_poisoned()

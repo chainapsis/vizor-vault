@@ -303,6 +303,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'fullscreen viewfinder renders tabular percentage without RS parts leak',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: SharedScanPresentation(
+            requestViewfinder: true,
+            camera: const ColoredBox(color: Colors.black),
+            message: ScreenCopy.receivingRequest(50),
+            progress: .5,
+            fragmentCounts: (received: 11, expected: 22),
+            onCancel: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final status = find.text('Receiving request · 50%');
+      expect(status, findsOneWidget);
+      expect(find.textContaining('parts'), findsNothing);
+      final text = tester.widget<Text>(status);
+      expect(
+        text.style?.fontFeatures,
+        contains(const ui.FontFeature.tabularFigures()),
+      );
+    },
+  );
+
   testWidgets('bar eases forward for 120ms and never moves backward', (
     tester,
   ) async {
@@ -572,7 +600,7 @@ void main() {
             state.progress == null && !state.verifying
                 ? state.message
                 : state.verifying
-                ? ScreenCopy.checkingRequest
+                ? '${ScreenCopy.checkingRequest}…'
                 : ScreenCopy.receivingRequestLabel,
           );
           if (paragraph.size.height > statusRect.height) {

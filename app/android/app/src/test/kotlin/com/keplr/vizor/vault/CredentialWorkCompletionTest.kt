@@ -214,7 +214,7 @@ class WorkNativeBridge {
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
         val extra = when (command) {
-            // Like Rust presentation(), refused while an extra-word context is open.
+            // Like Rust presentation(), refused while an passphrase-account context is open.
             11 -> if (context != 1) ByteArray(0).also { outcome = 1 } else ByteArray(149).apply {
                 val name = "Public fixture".encodeToByteArray()
                 ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
@@ -222,7 +222,7 @@ class WorkNativeBridge {
                 this[141] = session
             }
             15 -> byteArrayOf(session) + ByteArray(7)
-            // The extra-word context's generation, only while one is open.
+            // The passphrase-account context's generation, only while one is open.
             32 -> if (context == 2) ByteArray(8) { 2 } else ByteArray(0).also { outcome = 1 }
             22 -> byteArrayOf(1) + ByteArray(16) { wallet }
             25 -> ByteArray(0).also {

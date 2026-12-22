@@ -172,7 +172,6 @@ pub(super) fn begin_neutral_locked(
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    session.clear_expired(now);
     if !session.is_idle() || vault_api::has_draft(now) {
         return Err(VaultNativeStatus::Pending);
     }

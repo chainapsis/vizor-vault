@@ -22,63 +22,79 @@ LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())
 CAP = LIMITS["maximumReviewBytes"]
 
 
+def packed_display(encoded):
+    """Read a display packet and verify every packed matrix, including its unused bits."""
+    assert 4 < len(encoded) <= 96 * 1024
+    offset = 4 + int.from_bytes(encoded[:4], "big")
+    assert 4 < offset <= 4 + 1024 and offset < len(encoded)
+    metadata = json.loads(encoded[4:offset])
+    assert metadata["ok"] is True
+    if metadata["kind"] == "receiveAddress":
+        assert set(metadata) == {"ok", "kind", "network", "address", "frameSize", "quantumSafe"}
+        assert set(metadata["quantumSafe"]) == {"address", "frameSize"}
+        sizes = [metadata["frameSize"], metadata["quantumSafe"]["frameSize"]]
+    else:
+        assert metadata["kind"] == "account"
+        assert set(metadata) - {"quantumStorage"} == {
+            "ok", "kind", "network", "protocolVersion", "accountIndex",
+            "frameSizes", "coarserFrameSizes",
+        }
+        assert metadata.get("quantumStorage", True) is True
+        cycles = [metadata["frameSizes"], *metadata["coarserFrameSizes"]]
+        assert all(type(cycle) is list for cycle in cycles)
+        assert list(map(len, cycles)) == [2, 4, 8]
+        sizes = [size for cycle in cycles for size in cycle]
+    for side in sizes:
+        assert type(side) is int and 21 <= side <= LIMITS["maximumSide"] and side % 4 == 1
+        offset += (side * side + 7) // 8
+        assert offset <= len(encoded) and encoded[offset - 1] & 0x7f == 0
+    assert offset == len(encoded)
+    return metadata
+
+
 def response_slots(metadata):
     count = metadata["frameCount"]
     coarser = metadata["coarserFrameCounts"]
     repair = metadata["repairFrameCount"]
     assert type(count) is int and 1 <= count <= LIMITS["maximumFrames"]
     assert isinstance(coarser, list) and len(coarser) <= LIMITS["maximumCoarserCycles"]
-    previous = count
-    for cycle in coarser:
-        assert type(cycle) is int and previous < cycle <= LIMITS["maximumCycleFrames"]
-        previous = cycle
-    if len(coarser) == 2:
-        assert coarser[0] <= LIMITS["maximumFirstOfPair"]
-    budget = LIMITS["responseUniqueFragments"] - count - sum(coarser)
-    assert type(repair) is int and 0 <= repair <= LIMITS["repairSlotsPerFragment"] * budget
-    assert count + sum(coarser) + repair <= LIMITS["maximumResponseSlots"]
-    return [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
+    assert coarser == ([2 * count] if 2 * count <= LIMITS["maximumCycleFrames"] else [])
+    assert type(repair) is int and repair == (count if count > 1 else 0)
+    assert count + repair + 2 * sum(coarser) <= LIMITS["maximumResponseSlots"]
+    return [count] * (count + repair) + [cycle for cycle in coarser for _ in range(2 * cycle)]
 
 
-def canonical_cbor_head(data, offset, major):
-    if offset >= len(data):
-        raise AssertionError("truncated CBOR")
-    initial = data[offset]
-    if initial >> 5 != major:
-        raise AssertionError("unexpected CBOR major type")
-    additional = initial & 31
-    if additional < 24:
-        return additional, offset + 1
-    widths = {24: 1, 25: 2, 26: 4, 27: 8}
-    width = widths.get(additional)
-    if width is None or offset + 1 + width > len(data):
-        raise AssertionError("unsupported or truncated CBOR head")
-    value = int.from_bytes(data[offset + 1:offset + 1 + width], "big")
-    minimum = {1: 24, 2: 256, 4: 65536, 8: 4294967296}[width]
-    if value < minimum:
-        raise AssertionError("noncanonical CBOR integer")
-    return value, offset + 1 + width
+def protobuf_uint32(data, offset):
+    value = 0
+    for shift in range(0, 35, 7):
+        assert offset < len(data), "truncated varint"
+        byte = data[offset]
+        offset += 1
+        assert shift != 28 or byte < 16, "varint overflow"
+        assert not shift or byte, "noncanonical varint"
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("invalid varint")
 
 
 def decode_account_export(data):
-    length, offset = canonical_cbor_head(data, 0, 5)
-    assert 5 <= length <= 6
-    fields = {}
+    fields = {3: 0}  # The only permitted account index is the omitted default.
     offsets = []
-    previous = 0
-    for _ in range(length):
-        key, offset = canonical_cbor_head(data, offset, 0)
-        assert key > previous and key in (2, 3, 4, 5, 6, 21)
+    offset = previous = 0
+    while offset < len(data):
+        tag, offset = protobuf_uint32(data, offset)
+        key, wire = divmod(tag, 8)
+        assert key > previous and key in (2, 4, 5, 6, 21)
+        assert wire == (0 if key == 2 else 2)
         previous = key
         start = offset
-        major = {2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 21: 3}[key]
-        value, offset = canonical_cbor_head(data, offset, major)
-        if major in (2, 3):
+        value, offset = protobuf_uint32(data, offset)
+        if wire == 2:
             end = offset + value
-            if end > len(data):
-                raise AssertionError("truncated AccountExport field")
+            assert end <= len(data), "truncated AccountExport field"
             raw = data[offset:end]
-            value = raw.decode("utf-8") if major == 3 else raw
+            value = raw.decode("utf-8") if key in (5, 21) else raw
             offset = end
         fields[key] = value
         offsets.append((start, offset))
@@ -184,7 +200,7 @@ class SetupWork(ctypes.Structure):
                 ("bytes", Buffer)]
 
 
-class ExtraWordSnapshot(ctypes.Structure):
+class PassphraseAccountSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64)] + [
         (name, ctypes.c_uint32) for name in (
             "phase", "action", "revision", "outcome", "feedback", "flags")] + [
@@ -492,10 +508,6 @@ class RoundFrameResult(ctypes.Structure):
                 ("side", ctypes.c_uint32),]
 
 
-class PhraseBeginResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
-
-
 class ViewingInstallResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
 
@@ -691,7 +703,7 @@ def authorize_public_testnet_fixture(library, *, exercise_owners=False):
             check_setup_abi(library)
             check_settings_abi(library)
             check_presentation_abi(library)
-            check_extra_word_abi(library)
+            check_passphrase_account_abi(library)
             check_addition_abi(library)
             check_protected_abi(library)
             check_switch_abi(library)
@@ -866,30 +878,30 @@ def check_setup_abi(library):
     assert library.vault_setup_begin(0, 1, 1_000_000, 1).status == 1  # INVALID_INPUT
 
 
-def check_extra_word_abi(library):
-    """Check the additive extra-word ABI's geometry and refusal decoders."""
+def check_passphrase_account_abi(library):
+    """Check the additive passphrase-account ABI's geometry and refusal decoders."""
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
-        "vault_extra_word_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+        "vault_passphrase_account_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
                                    LifecycleResult),
-        "vault_extra_word_snapshot": ([ctypes.c_uint64], ExtraWordSnapshot),
-        "vault_extra_word_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
-        "vault_extra_word_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+        "vault_passphrase_account_snapshot": ([ctypes.c_uint64], PassphraseAccountSnapshot),
+        "vault_passphrase_account_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_passphrase_account_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
                                      pointer, ctypes.c_size_t, pointer, ctypes.c_size_t,
                                      ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
-        "vault_extra_word_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+        "vault_passphrase_account_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
                                       ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_prepare_from_root": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+        "vault_passphrase_account_prepare_from_root": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
                                                 ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+        "vault_passphrase_account_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                     LifecycleResult),
-        "vault_extra_word_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+        "vault_passphrase_account_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
                                    ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
-        "vault_extra_word_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+        "vault_passphrase_account_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_passphrase_account_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_passphrase_account_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                  LifecycleResult),
-        "vault_extra_word_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+        "vault_passphrase_account_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
                                            ctypes.c_uint32, ctypes.c_uint64],
                                           LifecycleResult),
     }
@@ -900,20 +912,20 @@ def check_extra_word_abi(library):
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(ExtraWordSnapshot) == 56
-    assert ExtraWordSnapshot.action.offset == 12
-    assert ExtraWordSnapshot.revision.offset == 16
-    assert ExtraWordSnapshot.outcome.offset == 20
-    assert ExtraWordSnapshot.close_ticket.offset == 32
-    assert ExtraWordSnapshot.retry_delay_ms.offset == 48
-    unknown = library.vault_extra_word_snapshot(0xDEAD)
+    assert ctypes.sizeof(PassphraseAccountSnapshot) == 56
+    assert PassphraseAccountSnapshot.action.offset == 12
+    assert PassphraseAccountSnapshot.revision.offset == 16
+    assert PassphraseAccountSnapshot.outcome.offset == 20
+    assert PassphraseAccountSnapshot.close_ticket.offset == 32
+    assert PassphraseAccountSnapshot.retry_delay_ms.offset == 48
+    unknown = library.vault_passphrase_account_snapshot(0xDEAD)
     assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
             unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
-    assert library.vault_extra_word_token(0xDEAD, None) == 1  # INVALID_INPUT
-    assert library.vault_extra_word_begin(0, 1_000_000, 1).status == 1
-    assert library.vault_extra_word_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
-    assert library.vault_extra_word_cancel(0xDEAD, 1_000_000).reply == 4
-    assert library.vault_extra_word_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
+    assert library.vault_passphrase_account_token(0xDEAD, None) == 1  # INVALID_INPUT
+    assert library.vault_passphrase_account_begin(0, 1_000_000, 1).status == 1
+    assert library.vault_passphrase_account_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
+    assert library.vault_passphrase_account_cancel(0xDEAD, 1_000_000).reply == 4
+    assert library.vault_passphrase_account_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
 
 
 def check_addition_abi(library):
@@ -1286,7 +1298,7 @@ def main():
     args = parser.parse_args()
     if args.library is not None and args.target_dir is not None:
         parser.error("use either --library or --target-dir")
-    for name in ("mobile-abi.json", "mobile-response.cbor", "mobile-response-display.json"):
+    for name in ("mobile-abi.json", "mobile-response.pb", "mobile-response-display.json"):
         (ROOT / "artifacts" / name).unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     target_dir = args.target_dir
@@ -1414,6 +1426,8 @@ def main():
     library.vault_custody_export_cancel.restype = ctypes.c_uint32
     library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_custody_validate.restype = ctypes.c_uint32
+    library.vault_custody_render_account.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_render_account.restype = DisplayResult
     library.vault_custody_pq_account_qr.argtypes = [
         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -1492,7 +1506,9 @@ def main():
     def feed_round(scan):
         result = None
         for frame in frames:
-            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(frame.encode("ascii"))
+            assert isinstance(frame, list) and frame[:4] == [8, 1, 16, 4] and len(frame) <= 1568
+            assert all(type(b) is int and 0 <= b <= 255 for b in frame)
+            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(bytes(frame))
             result = library.vault_round_scan_frame(scan, source, len(source))
         assert result is not None
         return result
@@ -1573,8 +1589,8 @@ def main():
             library.vault_mobile_free(response)
 
     fixture = ROOT / "fixtures/hash-domains-v1/native-vault"
-    command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
-               "request": (fixture / "request.cbor").read_bytes().hex()}
+    command = {"op": "open", "account": (fixture / "account-export.pb").read_bytes().hex(),
+               "request": (fixture / "request.pb").read_bytes().hex()}
     assert call({"op": "reset"}) == {"ok": True}
     initial_network = library.vault_network_state()
     assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
@@ -1695,24 +1711,18 @@ def main():
         refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (14, b"")
-    fixture_export = (fixture / "account-export.cbor").read_bytes()
+    fixture_export = (fixture / "account-export.pb").read_bytes()
     # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
-        "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+        "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
     )
     expected_mobile_export = (
-        args.round_fixtures / "base-ordinary-ironwood/account-export.cbor"
+        args.round_fixtures / "base-ordinary-ironwood/account-export.pb"
     ).read_bytes()
     assert fixture_export == expected_mobile_export
-    # The public viewing-account source retains its original commitment.
-    retained = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
-    assert hashlib.sha256(retained).hexdigest() == (
-        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
-    )
-    retained_fields, _ = decode_account_export(retained)
-    current_fields, _ = decode_account_export(expected_mobile_export)
-    assert retained_fields[6] != current_fields[6]
-    assert {**retained_fields, 6: current_fields[6]} == current_fields
+    viewing_account = (ROOT / "fixtures/sapling-viewing-account/testnet-account.pb").read_bytes()
+    assert viewing_account == expected_mobile_export
+    decode_account_export(viewing_account)
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(2, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):
@@ -1737,11 +1747,9 @@ def main():
         try:
             status, encoded = take(library.vault_custody_export_finish(reserved.lease))
             assert status == 0 and len(encoded) <= 96 * 1024
-            display = json.loads(encoded)
-            assert set(display) == {"ok", "kind", "network", "address", "frame", "quantumSafe"}
-            assert display["ok"] and display["kind"] == "receiveAddress"
+            display = packed_display(encoded)
+            assert display["kind"] == "receiveAddress"
             prepared = display["quantumSafe"]
-            assert set(prepared) == {"address", "frame"}
             assert display["network"] == network
             if network == "mainnet":
                 assert display["address"].startswith("u1") and prepared["address"].startswith("tu1")
@@ -1749,8 +1757,6 @@ def main():
                 assert network == "testnet"
                 expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
                 assert prepared["address"] == expected["receiveAddress"]
-            for frame in (display["frame"], prepared["frame"]):
-                assert len(frame["modules"]) == frame["size"] ** 2
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             return prepared
         finally:
@@ -1914,9 +1920,8 @@ def main():
     selected_name = presentation["extra"][2:2 + name_length]
     selected_name.decode("utf-8")
     assert presentation["extra"][2 + name_length:130] == bytes(128 - name_length)
-    assert expected_mobile_export[0] == 0xa5
-    text_head = bytes([0x60 + name_length]) if name_length < 24 else bytes([0x78, name_length])
-    expected_named_export = b"\xa6" + expected_mobile_export[1:] + b"\x15" + text_head + selected_name
+    # Field 21 is length-delimited. The name bound guarantees a one-byte length.
+    expected_named_export = expected_mobile_export + bytes([0xaa, 0x01, name_length]) + selected_name
 
     display_session = wallet_call(15)["extra"]
     display_context = library.vault_passphrase_context_status()
@@ -1924,7 +1929,7 @@ def main():
     display_generation = display_context.generation.to_bytes(8, "little")
     projection = wallet_call(27, token=display_session, kind=display_generation)
     display_account, _ = decode_account_export(expected_mobile_export)
-    # AccountExport CBOR field 6 is the account commitment; field 4 is the seed fingerprint.
+    # AccountExport Protobuf field 6 is the account commitment; field 4 is the seed fingerprint.
     display_digest = hashlib.sha256(
         b"vizor-vault/display-identity/v1\x00" + display_account[6]
     ).digest()
@@ -1971,6 +1976,13 @@ def main():
 
     export_status, mobile_export = export_once()
     assert export_status == 0 and mobile_export == expected_named_export
+    rendered = secret_call(library.vault_custody_render_account, mobile_export)
+    try:
+        assert rendered.status == 0 and rendered.display.data and 4 < rendered.display.len <= 96 * 1024
+        account_display = packed_display(ctypes.string_at(rendered.display.data, rendered.display.len))
+        assert account_display["kind"] == "account" and "quantumStorage" not in account_display
+    finally:
+        library.vault_mobile_free(rendered.display)
     mobile_fields, _ = decode_account_export(mobile_export)
     expected_fields, _ = decode_account_export(expected_named_export)
     assert set(mobile_fields) == {2, 3, 4, 5, 6, 21}
@@ -2015,7 +2027,7 @@ def main():
                 assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
             else:
                 status, encoded = take(secret_call(library.vault_custody_pq_account_qr, record))
-                assert status == 0 and json.loads(encoded)["quantumStorage"]
+                assert status == 0 and packed_display(encoded)["quantumStorage"] is True
                 assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
         finally:
             record[:] = bytes(len(record))

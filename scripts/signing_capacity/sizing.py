@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 
-from transport import MOBILE, WIDE, fits, width
+from transport import MOBILE, WIDE, fits, varint
 
 OPERATION = 64
 STATE = 8388608
-# Members and signatures equal the measured device maxima. The ordinary
-# response ceiling is the widest response those counts admit.
+# Retain all measured device maxima independently of serialization size.
 CHILDREN, PCZT, SIGNATURES = 64, 65536, 817
-ORDINARY_RESPONSE = 57570
+TOTAL_PCZT, ORDINARY_RESPONSE = 130843, 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
 COIN_PCZT = 8192
@@ -31,7 +30,7 @@ class Child:
         previous = (0, 0)
         sapling = 0
         for pool, index in self.actions:
-            width(index)
+            varint(index)
             if pool not in (1, 2, 3, 4, 5) or previous >= (pool, index):
                 raise ValueError("coordinate")
             previous = (pool, index)
@@ -41,19 +40,23 @@ class Child:
             raise ValueError("scopes")
 
 
-def ordinary_sizes(children):
-    """Raw lengths, including oversize controls. Ordinals restart in each slice."""
-    header = width(len(children))
-    request = 74 + header
-    response = 144 + header
+def wire_sizes(children):
+    """Protobuf bodies. Every tag in these two schemas fits in one byte."""
+    def field(length):
+        return 1 + varint(length) + length
+
+    request = 2 * field(32) + 2
+    response = 4 * field(32) + 2
     scopes = set()
     for i, child in enumerate(children):
-        request += 73 + width(i) + width(child.size) + child.size
-        response += width(len(child.actions))
-        response += sum((7817 if pool == 5 else 68) + width(index) for pool, index in child.actions)
+        ordinal = 1 + varint(i) if i else 0
+        request += field(ordinal + 2 * field(32) + field(child.size))
+        pools = field(len(child.actions))
+        indices = field(sum(varint(index) for _, index in child.actions))
+        signatures = sum(field(7812 if pool == 5 else 64) for pool, _ in child.actions)
+        response += field(pools + indices + signatures)
         scopes.update(child.scopes)
-    if scopes:
-        response += 2 + 68 * len(scopes)
+    response += sum(field((2 if scope else 0) + field(64)) for scope in scopes)
     return request, response
 
 
@@ -65,8 +68,9 @@ def ordinary_fits(children, narrow=False):
     if sum(len(c.actions) for c in children) > SIGNATURES:
         return False
     coins = sum(pool == 5 for c in children for pool, _ in c.actions)
-    request, response = ordinary_sizes(children)
-    return (fits(request, MOBILE if narrow else WIDE)
+    request, response = wire_sizes(children)
+    return (sum(c.size for c in children) <= TOTAL_PCZT
+            and fits(request, MOBILE if narrow else WIDE)
             and coins <= PQ_INPUTS and (coins or response <= ORDINARY_RESPONSE)
             and fits(response, WIDE))
 

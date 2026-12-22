@@ -25,7 +25,6 @@ class WordDisplayScreen extends StatelessWidget {
     required this.controller,
     required this.onClose,
     this.onContinue,
-    this.vaultLabel,
     this.preparing,
   });
   const WordDisplayScreen.concealed({
@@ -33,14 +32,12 @@ class WordDisplayScreen extends StatelessWidget {
     this.surfaceKey,
     required this.onClose,
     this.onContinue,
-    this.vaultLabel,
   }) : controller = null,
        preparing = null;
   final Key? surfaceKey;
   final WordDisplayController? controller;
   final VoidCallback? onClose;
   final VoidCallback? onContinue;
-  final String? vaultLabel;
   final Widget? preparing;
 
   @override
@@ -57,13 +54,7 @@ class WordDisplayScreen extends StatelessWidget {
         key: surfaceKey,
         words: words,
         onClose: onClose,
-        onPrimary: onContinue == null
-            ? onClose
-            : words == null
-            ? null
-            : onContinue,
-        setup: onContinue != null,
-        vaultLabel: vaultLabel,
+        onPrimary: words == null ? null : onContinue,
       );
       // Preparation owns its frame. Keep the card in one pane across concealment.
       return VaultTaskFrame(

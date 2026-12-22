@@ -23,7 +23,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
 
@@ -56,7 +55,6 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           final native = CustodyObservationNative();
           final signer = VaultController(native);
-          final phrase = RecordingPhraseService();
           final account = RecordingAccountService();
           final request = RecordingSharedSpendService();
           final address = RecordingAddressService();
@@ -69,7 +67,6 @@ void main() {
             passphraseService: PassphraseFake(sessions: vault.sessions),
             vaultService: vault,
 
-            phraseService: phrase,
             accountService: account,
             sharedSpendService: request,
             addressService: address,
@@ -82,18 +79,14 @@ void main() {
           });
           await app.refreshInventory();
           if (surface != 'security-guide') {
-            phrase.onLaunch = () => Future.error(
+            account.onReveal = () => Future.error(
               surface == 'cleanup'
-                  ? const NativeFailure('invalid_phrase_result')
+                  ? const NativeFailure('vault_storage')
                   : const CustodyFault.corrupt(),
             );
-            if (surface == 'cleanup') {
-              phrase.onCancel = () =>
-                  Future.error(const NativeFailure('vault_storage'));
-            }
-            app.openPhraseView();
-            app.acknowledgePhrase(true);
-            await app.launchPhraseView();
+            app.openAccountReveal();
+            app.acknowledgeAccount(true);
+            await app.revealAccount();
             expect(app.stage, AppStage.storageBlocked);
           }
           if (surface.endsWith('guide')) {
@@ -278,10 +271,9 @@ void main() {
               }
             }
             expect(
-              phrase.launches,
+              account.reveals,
               hasLength(surface == 'security-guide' ? 0 : 1),
             );
-            expect(account.reveals, isEmpty);
             expect(request.starts, isEmpty);
             expect(address.starts, isEmpty);
             expect(tester.takeException(), isNull);

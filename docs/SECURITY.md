@@ -14,11 +14,11 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 ## Wallet custody and authorization
 
-Interactive credential, signing approval, settings authorization, protected reveal and submitted extra-word attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+Interactive credential, signing approval, settings authorization, protected reveal and submitted passphrase-account attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
-- All sensitive actions (signing, recovery-phrase display, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
+- All sensitive actions (signing, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
 - On-device custody faults fail closed; never auto-delete or suggest reinstalling to repair custody.
 
 ### Flutter credential entry
@@ -31,11 +31,15 @@ Bounded exception: transient recovery words during restore may be entered in Flu
 
 ### Flutter recovery-word display
 
+Recovery words can only be shown during creation, before setup finishes. No saved wallet has a recovery-word display route. VoiceOver and TalkBack announce only option numbers for the quiz. Secret fields disable autofill and clipboard actions. Android sets FLAG_SECURE on the app window. iOS uses a secure-field shield in addition to capture and lifecycle handling.
+
 Bounded exception: individual recovery words for backup display and backup quiz may cross into Flutter only under an active, authorized, screen-capture-protected display session; whole-phrase strings, seeds, and spending keys never cross.
 
-### Flutter extra-word entry
+### Flutter passphrase-account entry
 
-Bounded exception: transient BIP39 extra-word input for opening/creating a hidden vault may cross into Flutter only for immediate native handoff and must be zeroized on completion, cancellation, or backgrounding.
+An open passphrase account uses a dedicated 15-second lock deadline from the first external focus loss or background event, independent of the base wallet delay. A safe foreground return before expiry cancels it. Internal biometric and camera permission prompts alone do not start it. No foreground idle timer applies. Expiry locks the session and discards the passphrase account. Unsafe device state and explicit lock still take precedence.
+
+An unsubmitted BIP39 passphrase draft survives only transient focus loss (`inactive`) concealed behind the privacy cover with reveal reset and the keyboard disconnected. Actual backgrounding (`hidden`, `paused`, `detached`), base wallet lock, capture revocation, cancellation, and disposal immediately retire and zeroize the fields. Submission clears the editors and transfers the bytes once to native code.
 
 ## Native ownership, lifecycle and secret memory
 
@@ -58,7 +62,7 @@ Protected QR presentation sessions are bounded by payload size and lifetime. The
 
 ### Account profile and disclosure
 
-Account QR export (`vv-account`) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
+Account QR export (kind 1) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
 
 ### Receive address verification
 
@@ -80,9 +84,9 @@ The precomputed Quantum-Safe receive address is private wallet data; it is displ
 
 An external Ironwood payment funded by Quantum-Safe coins must never be signed under a shielding-only approval; review must disclose the external recipient and amount.
 
-### One external recipient per Quantum-Safe payment
+### External recipients in Quantum-Safe payments
 
-Quantum-Safe payments are restricted to at most one external recipient across all paths (`vault_multiple_external_recipients` refusal otherwise).
+Quantum-Safe payments may pay multiple recipients within the existing output and review limits. Each payment is disclosed separately. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
 
 ### Linked Bonsai payment to TEX
 
@@ -102,11 +106,11 @@ Inactivity deadlines are owned by Rust session state; stale timer callbacks are 
 
 ### iOS screenshot shield
 
-iOS shields sensitive views against app-switcher snapshots and reports screenshots after capture; active recovery/phrase display revokes immediately on capture detection.
+iOS shields sensitive views against app-switcher snapshots and reports screenshots after capture; active recovery display revokes immediately on capture detection.
 
-### App appearance
+### App appearance and presentation preferences
 
-Vault follows system appearance only; no custom theme preference is stored.
+Vault persists only app-wide, non-secret presentation preferences: in-app theme (`system`, `light`, or `dark`), PIN keypad shuffle (including its one-time setup marker), and the in-app Vault keyboard preference. On iOS these 2-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions, and `isExcludedFromBackup = true`; on Android they live in app-private `SharedPreferences("vizor_app_appearance")`, excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). No secret material, credential, wallet identifier, vault name, viewing key, session state, or hidden-vault indicator is ever stored in presentation preferences.
 
 ### Local security activity
 

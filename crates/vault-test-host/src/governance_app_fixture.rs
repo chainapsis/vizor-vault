@@ -15,7 +15,7 @@ use vault_core::{
     signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vault_protocol::{
-    Message, UrFragmentEncoder, UrMessageType,
+    Message, MessageKind, QrFrameEncoder,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
@@ -54,7 +54,7 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
         };
         let root = root.join(name);
         let manifest = leak_string(fs::read_to_string(root.join("manifest.json"))?);
-        let pairing = leak_bytes(fs::read(root.join("account-export.cbor"))?);
+        let pairing = leak_bytes(fs::read(root.join("account-export.pb"))?);
         let member_count = if *index == 6 { 2 } else { 1 };
         let mut pczts = Vec::with_capacity(member_count);
         let mut signatures = Vec::with_capacity(member_count);
@@ -133,11 +133,61 @@ fn verify_source() -> Result<String> {
             fs::symlink_metadata(&path)?.file_type().is_file(),
             "source is not a regular file"
         );
+        let file_bytes = fs::read(path)?;
         ensure!(
-            Some(sha256(&fs::read(path)?).as_str()) == metadata["sha256"].as_str(),
+            Some(file_bytes.len() as u64) == metadata["bytes"].as_u64(),
+            "recoverable source size: {relative}"
+        );
+        ensure!(
+            Some(sha256(&file_bytes).as_str()) == metadata["sha256"].as_str(),
             "recoverable source hash: {relative}"
         );
     }
+    let scenarios = index["scenarios"]
+        .as_array()
+        .context("source scenario inventory")?;
+    ensure!(scenarios.len() == 8, "recoverable scenario count");
+    let mut bundle_count = 0usize;
+    for scenario in scenarios {
+        let label = scenario["scenario"].as_str().context("scenario label")?;
+        for (field, filename) in [
+            ("manifest", "manifest.json"),
+            ("account_export", "account-export.pb"),
+        ] {
+            let key = format!("{label}/{filename}");
+            let expected = files
+                .get(&key)
+                .with_context(|| format!("missing indexed file {key}"))?;
+            ensure!(
+                &scenario[field] == expected,
+                "scenario {label} {field} descriptor diverges from top-level files inventory"
+            );
+        }
+        let bundles = scenario["bundles"]
+            .as_array()
+            .with_context(|| format!("scenario {label} bundles"))?;
+        bundle_count += bundles.len();
+        for bundle in bundles {
+            for field in ["governance_pczt", "reference_signature"] {
+                let desc = &bundle[field];
+                let rel = desc["path"]
+                    .as_str()
+                    .with_context(|| format!("scenario {label} {field} path"))?;
+                let key = format!("{label}/{rel}");
+                let expected = files
+                    .get(&key)
+                    .with_context(|| format!("missing indexed bundle file {key}"))?;
+                ensure!(
+                    desc["bytes"] == expected["bytes"] && desc["sha256"] == expected["sha256"],
+                    "scenario {label} {field} descriptor diverges from top-level files inventory"
+                );
+            }
+        }
+    }
+    ensure!(
+        Some(bundle_count as u64) == index["bundle_count"].as_u64(),
+        "recoverable bundle count"
+    );
     if staged_recoverable_root().is_none() {
         for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
             ensure!(
@@ -147,10 +197,8 @@ fn verify_source() -> Result<String> {
             let material = material(f)?;
             let authenticated_pairing = material.account_export().map_err(debug_error)?;
             let current = crate::current_account::encoded(f.pairing);
-            let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::Account.as_str(),
-                &current,
-            )?
+            let Message::AccountExport(captured_pairing) =
+                Message::decode_for_kind(vault_protocol::MessageKind::Account, &current)?
             else {
                 anyhow::bail!("recoverable pairing has the wrong message kind")
             };
@@ -217,12 +265,15 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
             .map_err(debug_error)?;
         verify_response(case, completed.canonical_response())?;
         let request_bytes = request.encode()?;
-        let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200)?;
+        let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 200)?;
         let frames = (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment())
+            .map(|_| encoder.next_frame())
             .collect::<Result<Vec<_>, _>>()?;
         ensure!(
-            frames.len() <= 128 && frames.iter().all(|frame| frame.len() <= 4096),
+            frames.len() <= 128
+                && frames
+                    .iter()
+                    .all(|frame| frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES),
             "voting request transport bound"
         );
         let mut receiver = SigningRoundRequestReassembler::new();
@@ -251,10 +302,10 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         fs::create_dir(&target)?;
         fs::create_dir(target.join("rounds"))?;
         for (name, bytes) in [
-            ("account-export.cbor", current_pairing_bytes(f)?),
-            ("rounds/000-request.cbor", request_bytes),
+            ("account-export.pb", current_pairing_bytes(f)?),
+            ("rounds/000-request.pb", request_bytes),
             (
-                "rounds/000-response.cbor",
+                "rounds/000-response.pb",
                 completed.canonical_response().to_vec(),
             ),
             (
@@ -263,9 +314,9 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
             ),
             (
                 "rounds/000-request-frames.json",
-                serde_json::to_vec_pretty(&json!({
+                serde_json::to_vec(&json!({
                     "schema": "vault.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
-                    "urType": UrMessageType::RoundRequest.as_str(),
+                    "kind": MessageKind::RoundRequest as u8,
                     "fragmentDataBytes": 200, "frames": frames,
                 }))?,
             ),

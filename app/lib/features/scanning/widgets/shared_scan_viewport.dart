@@ -151,6 +151,7 @@ class SharedScanViewport extends StatelessWidget {
     final safetyStyle = context.type.callout.copyWith(color: Colors.white70);
     final viewfinderStatusStyle = safetyStyle.copyWith(
       fontWeight: FontWeight.w500,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
     // Only the address scan keeps a caption above Cancel; the request scan
     // gives that space to its status area.
@@ -242,7 +243,11 @@ class SharedScanViewport extends StatelessWidget {
             window.center.dy + titleHeight / 2;
     final hintCompact =
         !hintLabelFits || effectiveProgress != null || contextLabel != null;
-    final label = effectiveProgress == null ? message : statusLabel;
+    final label = effectiveProgress == null
+        ? message
+        : statusLabel == ScreenCopy.checkingRequest
+        ? '${ScreenCopy.checkingRequest}…'
+        : statusLabel;
     final showCameraGuidance =
         !verifying &&
         completionVisual?.verifyingOverlay != true &&
@@ -408,19 +413,16 @@ class SharedScanViewport extends StatelessWidget {
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      addressViewfinder
-                                          ? ScreenCopy.checkingAddress
-                                          : '${ScreenCopy.checkingRequest}…',
+                                      label,
                                       style: viewfinderStatusStyle,
                                       textAlign: TextAlign.center,
                                     ),
                                   ),
                                 ],
                               )
-                            else if (fragmentCounts case final count?
-                                when count.received < count.expected)
+                            else if (displayPercent case final percent?)
                               Text(
-                                '${count.received} of ${count.expected} parts',
+                                ScreenCopy.receivingRequest(percent),
                                 style: viewfinderStatusStyle,
                                 textAlign: TextAlign.center,
                               )

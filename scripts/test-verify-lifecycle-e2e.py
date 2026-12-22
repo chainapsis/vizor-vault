@@ -25,7 +25,7 @@ class Lifecycle(unittest.TestCase):
             evidence[field] = True
 
     def test_exposure_is_not_background(self):
-        self.assertNotEqual(journeys.LIFECYCLE["phrase-exposure"], journeys.LIFECYCLE["lifecycle-interruption"])
+        self.assertNotEqual(journeys.LIFECYCLE["setup-words-exposure"], journeys.LIFECYCLE["lifecycle-interruption"])
 
 
 if __name__ == "__main__":

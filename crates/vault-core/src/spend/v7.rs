@@ -100,7 +100,6 @@ impl Authorization for Effects {
 fn pq_error(error: PqError) -> SpendError {
     match error {
         PqError::WrongNetwork => SpendError::NetworkMismatch,
-        PqError::MultipleExternalRecipients => SpendError::MultipleExternalRecipients,
         PqError::ReviewChanged => SpendError::ReviewBinding,
         PqError::WrongAccount => SpendError::AccountMismatch,
         PqError::ResourceLimit => SpendError::ResourceCollections,
@@ -253,17 +252,6 @@ pub(super) fn analyze<R: SpendRequestView>(
     if action_count > 0 && shielded_sighash == [0; 32] {
         return Err(SpendError::ReviewBinding);
     }
-    // Quantum-Safe payments pay one other wallet: an external Ironwood or
-    // Quantum-Safe recipient, never two, as for Quantum-Safe funds.
-    if outputs
-        .iter()
-        .filter(|output| output.role == OutputRole::ExternalPayment)
-        .count()
-        > 1
-    {
-        return Err(SpendError::MultipleExternalRecipients);
-    }
-
     let total_output = ironwood_output_zat
         .checked_add(pq_output_zat)
         .ok_or(SpendError::Overflow)?;
@@ -404,7 +392,7 @@ pub(super) fn analyze<R: SpendRequestView>(
                 .map_err(|_| SpendError::ResourceBytes("length does not fit u32".to_owned()))?,
             total_actions: total_actions as u32,
             required_signatures: 0,
-            review_cbor_bytes: 0,
+            review_protobuf_bytes: 0,
         },
     };
     review.resource_usage.required_signatures = review.required_signatures.len() as u32;

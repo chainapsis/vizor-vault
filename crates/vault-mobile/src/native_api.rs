@@ -74,7 +74,6 @@ pub enum VaultNativeStatus {
     ExpiryOutOfRange = 31,
     PqTransparentNotOwned = 33,
     MultipleExternalRecipients = 34,
-    RetiredRequest = 35,
 }
 
 impl VaultNativeStatus {
@@ -93,7 +92,6 @@ impl VaultNativeStatus {
             Self::OneTimeAddressVerificationDisabled => "one_time_address_verification_disabled",
             Self::UnsupportedRequest => "unsupported_request",
             Self::UnsupportedVersion => "unsupported_version",
-            Self::RetiredRequest => "retired_request",
             Self::RoundContinuationUnavailable => "round_continuation_unavailable",
             Self::ExternalSaplingRecipient => "external_sapling_recipient",
             Self::OrchardInflow => "orchard_inflow",
@@ -174,7 +172,7 @@ pub(super) fn with_owner<T>(
 }
 
 /// Cancels only the exact active common owner. A foreign or stale token never
-/// resets a replacement phrase, address, export, unified-scan, or round owner.
+/// resets a replacement address, export, unified-scan, or round owner.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
@@ -185,7 +183,6 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
         with_owner(
             |owner| match owner.cancel_handle(&handle.bytes, Instant::now()) {
                 Ok(()) => VaultNativeStatus::Ok,
-                Err(StableError::SessionExpired) => VaultNativeStatus::Expired,
                 Err(StableError::InvalidHandle) => VaultNativeStatus::InvalidHandle,
                 Err(_) => VaultNativeStatus::Internal,
             },
@@ -240,7 +237,7 @@ mod tests {
         let names: Vec<_> = (0..=u32::from(u8::MAX))
             .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
             .collect();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 18);
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();
@@ -258,9 +255,9 @@ mod tests {
     }
 
     #[test]
-    fn exact_cancel_retires_phrase_owner_and_foreign_token_does_not() {
+    fn exact_cancel_retires_address_owner_and_foreign_token_does_not() {
         let _guard = crate::global_c_abi_test_guard();
-        let begun = crate::vault_phrase_reveal_begin();
+        let begun = crate::address_api::address_scan_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         assert_eq!(
             vault_native_cancel_handle(VaultNativeToken { bytes: [0x55; 32] }),
@@ -268,7 +265,7 @@ mod tests {
         );
         assert!(!with_owner(|owner| owner.is_idle()).unwrap());
         assert_eq!(
-            vault_native_cancel_handle(begun.handle),
+            vault_native_cancel_handle(begun.lease),
             VaultNativeStatus::Ok
         );
         assert!(with_owner(|owner| owner.is_idle()).unwrap());

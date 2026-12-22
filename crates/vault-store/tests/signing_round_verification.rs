@@ -1,7 +1,3 @@
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 #[path = "../../test-support/domain_vector.rs"]
 mod domain_vector;
 use std::{
@@ -24,9 +20,9 @@ use vault_core::{
     spend::SpendPolicy,
 };
 #[cfg(feature = "test-authorization")]
-use vault_protocol::UrFragmentEncoder;
+use vault_protocol::QrFrameEncoder;
 use vault_protocol::{
-    AccountExport, Message, RequestId, ReviewHash, SigningRequest, UrMessageType,
+    AccountExport, Message, MessageKind, RequestId, ReviewHash, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -37,23 +33,6 @@ use vault_protocol::{
 use vault_store::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
-
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod retained_response_facts;
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-mod retained_round_facts;
-
-// Retained signatures authenticate unchanged transaction effects. The new
-// Hreq/Hreview headers are built from the current verifier, never old authority.
-fn captured_response(
-    body: &[u8],
-    request: &SigningRoundRequest,
-    review: ReviewHash,
-) -> SigningRoundResponse {
-    let facts = retained_response_facts::structural_response(body, request);
-    assert!(facts.sapling_proof_keys().is_empty());
-    SigningRoundResponse::new(request, review, facts.children().to_vec()).unwrap()
-}
 
 const CASES: [&str; 8] = [
     "testnet/base-ordinary-ironwood",
@@ -69,13 +48,13 @@ const CASES: [&str; 8] = [
 #[cfg(feature = "test-authorization")]
 #[test]
 fn canonical_capacity_responses_cover_current_action_index_widths() {
-    // Retiring map entries 5/9 (35 bytes each) and 6 (2 bytes for
-    // index zero) removes exactly 72 bytes from these public shapes.
+    // The synthetic fixtures cover one-, two- and five-byte index varints.
+    // The largest production shape uses the actual one-byte action indices.
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
-        (SigningRoundCapacityShape::MaximumResponse, 57_570, 96),
+        (SigningRoundCapacityShape::LowIndices, 6_946, 8),
+        (SigningRoundCapacityShape::HighIndices, 7_042, 8),
+        (SigningRoundCapacityShape::WiderIndices, 7_330, 9),
+        (SigningRoundCapacityShape::MaximumResponse, 56_280, 64),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         assert_eq!(
@@ -83,7 +62,7 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
             canonical_bytes
         );
         assert_eq!(
-            UrFragmentEncoder::for_signing_round_response(
+            QrFrameEncoder::for_signing_round_response(
                 &fixture.response,
                 vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
             )
@@ -103,11 +82,10 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 }
 
 fn account_export(case: &Path) -> AccountExport {
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &current_account::encoded(&read(case.join("account-export.cbor"))),
-    )
-    .expect("canonical account export") else {
+    let Message::AccountExport(export) =
+        Message::decode_for_kind(MessageKind::Account, &read(case.join("account-export.pb")))
+            .expect("canonical account export")
+    else {
         panic!("account export fixture kind");
     };
     export
@@ -146,10 +124,9 @@ fn load_case(case_name: &str) -> ProjectedCase {
     let mut requests = Vec::new();
     let mut responses = Vec::new();
     for index in 0..count {
-        let body = read(case.join(format!("rounds/{index:03}-request.cbor")));
-        assert!(SigningRoundRequest::decode(&body).is_err());
-        let id: [u8; 32] = Sha256::digest(&body).into();
-        let request = retained_round_facts::request(&body, id);
+        let body = read(case.join(format!("rounds/{index:03}-request.pb")));
+        let request = SigningRoundRequest::decode(&body).unwrap();
+        assert!(request.encode().unwrap() == body);
         let prepared = prepare_request(
             &context,
             SpendPolicy::provisional(account.network),
@@ -157,15 +134,9 @@ fn load_case(case_name: &str) -> ProjectedCase {
             limits(&case),
         )
         .unwrap();
-        let frozen = read(case.join(format!("rounds/{index:03}-response.cbor")));
-        assert!(SigningRoundResponse::decode(&frozen).is_err());
-        let response = captured_response(
-            &frozen,
-            &request,
-            ReviewHash::new(*prepared.review().binding().as_bytes()),
-        )
-        .encode()
-        .unwrap();
+        let response = read(case.join(format!("rounds/{index:03}-response.pb")));
+        let decoded = SigningRoundResponse::decode(&response).unwrap();
+        assert!(decoded.encode().unwrap() == response);
         prepared.verify_response(&response).unwrap();
         requests.push(request);
         responses.push(response);
@@ -243,7 +214,7 @@ fn verify_case(case_name: &str) -> CaseResult {
         assert_eq!(projected.canonical_bytes(), response.len());
         assert_eq!(
             projected.fragment_count(),
-            vault_protocol::UrFragmentEncoder::for_signing_round_response(
+            vault_protocol::QrFrameEncoder::for_signing_round_response(
                 &SigningRoundResponse::decode(response).unwrap(),
                 vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
             )
@@ -256,14 +227,23 @@ fn verify_case(case_name: &str) -> CaseResult {
             .map(|(_, hash)| hex(hash.as_bytes()))
             .collect::<Vec<_>>();
         assert_eq!(hashes.len(), expected_members.len());
+        let pinned = review_facts["memberReviewHashes"].as_array().unwrap();
+        assert_eq!(pinned.len(), hashes.len());
+        for (ordinal, (expected, actual)) in pinned.iter().zip(&hashes).enumerate() {
+            assert_eq!(expected["ordinal"].as_u64(), Some(ordinal as u64));
+            assert!(expected["reviewHash"] == actual.as_str());
+        }
+        assert!(
+            review_facts["aggregateReviewBinding"] == hex(prepared.review().binding().as_bytes())
+        );
+        assert!(review_facts["requestDigest"] == hex(request.round_digest().as_bytes()));
         member_hashes.push(hashes);
         let verified = prepared.verify_response(response).unwrap();
         assert_eq!(verified.response().round_digest(), request.round_digest());
         request_digests.push(*request.round_digest().as_bytes());
         round_requests.push(request);
     }
-    // The original review still pins effects and coordinates. Pin the new
-    // domain's hashes in request order, grouped by independent request.
+    // Pin the member hashes in request order, grouped by independent request.
     domain_vector::assert_vector(
         &format!("member-reviews-{}.json", case_name.replace('/', "-")),
         &serde_json::to_vec_pretty(&member_hashes).unwrap(),
@@ -360,7 +340,7 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
             }
         );
         let request =
-            retained_round_facts::request(&read(case.join("rounds/000-request.cbor")), [0x91; 32]);
+            SigningRoundRequest::decode(&read(case.join("rounds/000-request.pb"))).unwrap();
         assert_eq!(request.account_commitment(), pairing.account_commitment);
         assert_eq!(
             request
@@ -659,7 +639,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         limits(&case),
     )
     .unwrap();
-    let mut malformed = read(case.join("rounds/000-response.cbor"));
+    let mut malformed = read(case.join("rounds/000-response.pb"));
     malformed[0] = 0x80;
     assert!(matches!(
         prepared.verify_response(&malformed),
@@ -923,7 +903,8 @@ fn minimum_accepted_limit(
 }
 
 fn request_child_count(case: &Path) -> usize {
-    retained_round_facts::request(&read(case.join("rounds/000-request.cbor")), [0x94; 32])
+    SigningRoundRequest::decode(&read(case.join("rounds/000-request.pb")))
+        .unwrap()
         .children()
         .len()
 }
@@ -968,11 +949,11 @@ fn review_pool_name(pool: vault_core::spend::ReviewPool) -> &'static str {
 fn verify_inventory() {
     let root = fixture_root();
     let all_paths = collect_relative_files(&root);
-    assert_eq!(all_paths.len(), 109);
+    assert_eq!(all_paths.len(), 101);
 
     let sums = String::from_utf8(read(root.join("SHA256SUMS"))).unwrap();
     let lines = sums.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 108);
+    assert_eq!(lines.len(), 100);
     let mut listed = Vec::with_capacity(lines.len());
     for line in lines {
         let (expected, relative) = line.split_once("  ").unwrap();
@@ -981,7 +962,7 @@ fn verify_inventory() {
         listed.push(relative.to_owned());
     }
     assert!(listed.windows(2).all(|pair| pair[0] < pair[1]));
-    assert_eq!(listed.iter().collect::<BTreeSet<_>>().len(), 108);
+    assert_eq!(listed.iter().collect::<BTreeSet<_>>().len(), 100);
     let expected_listed = all_paths
         .iter()
         .filter(|path| path.as_str() != "SHA256SUMS")

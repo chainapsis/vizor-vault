@@ -764,7 +764,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         require(not any(marker in path.name.lower() for marker in
                         ("vaultbench", "qr_bench", "main_bench", "benchlibs")),
                 "Release contains a QR bench file")
-    expected_symbols = ("_vault_mobile_call", "_vault_mobile_free", "_vault_phrase_reveal_begin", "_vault_custody_reveal_phrase")
+    expected_symbols = ("_vault_mobile_call", "_vault_mobile_free", "_vault_setup_begin")
     images = macho_images(bundle)
     observed_linkage: dict[str, set[str]] = {}
     image_records = []
@@ -772,6 +772,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         architectures = command(["lipo", "-archs", str(path)]).split()
         symbols = command(["nm", "-gU", str(path)])
         for test_symbol in (
+            "_vault_phrase_reveal_begin", "_vault_custody_reveal_phrase",
             "qr_bench", "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery",
             "beforeScanTransferDrain", "SyntheticVaultKeychain", "testMode", "testCapture",
             "setTestCapture", "testShieldVisible", "RecoveryTests", "testVault", "testPresentationSafe",

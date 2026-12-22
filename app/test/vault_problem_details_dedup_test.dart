@@ -241,14 +241,12 @@ void main() {
         custodyFault: CustodyFault.corrupt(diagnostic: diagnostic()),
         entryInspectionCode: 'vault_storage',
         entryInspectionDiagnostic: diagnostic(),
-        primaryPhraseCode: 'vault_denied',
         inspectionCode: VaultInspectionCode.channelUnavailable,
       ),
     );
     for (final code in [
       'vault_custody_corrupt',
       'vault_storage',
-      'vault_denied',
       VaultInspectionCode.channelUnavailable.wireId,
     ]) {
       expect(find.text(code), findsOneWidget);
@@ -288,28 +286,5 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Keychain OSStatus: -25293'), findsNWidgets(2));
-  });
-
-  testWidgets('phrase diagnostic retains its separate operation context', (
-    tester,
-  ) async {
-    await openDetails(
-      tester,
-      VaultProblem.observation(
-        VaultProblemKind.corrupt,
-        primaryPhraseDiagnostic: diagnostic(),
-        inventoryDiagnostic: diagnostic(),
-      ),
-    );
-    expect(
-      find.text('Phrase diagnostic: signing-protected-read / auth-failed'),
-      findsOneWidget,
-    );
-    expect(
-      find.text(
-        'Storage inspection diagnostic: signing-protected-read / auth-failed',
-      ),
-      findsOneWidget,
-    );
   });
 }

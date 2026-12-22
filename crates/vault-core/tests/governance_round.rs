@@ -1,7 +1,5 @@
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
 #[path = "../../test-support/domain_vector.rs"]
 mod domain_vector;
 use vault_core::{
@@ -267,50 +265,33 @@ fn voting_independent_hashes_have_exact_frozen_preimages() {
             limits(),
         )
         .unwrap();
-        let mut e = minicbor::Encoder::new(Vec::new());
-        e.array(4)
-            .unwrap()
-            .bytes(req.round_digest().as_bytes())
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .array(req.children().len() as u64)
-            .unwrap();
-        for (child, (ordinal, hash)) in req.children().iter().zip(p.member_review_hashes()) {
-            e.array(4)
-                .unwrap()
-                .u32(ordinal)
-                .unwrap()
-                .bytes(child.request().request_id.as_bytes())
-                .unwrap()
-                .bytes(child.request().request_digest.as_bytes())
-                .unwrap()
-                .bytes(hash.as_bytes())
-                .unwrap();
-        }
-        let v = p.review().voting_delegation().unwrap();
-        e.array(8)
-            .unwrap()
-            .bytes(&v.round_id)
-            .unwrap()
-            .str(&v.round_name)
-            .unwrap()
-            .u32(v.snapshot_height)
-            .unwrap()
-            .str(&v.hotkey_address)
-            .unwrap()
-            .bytes(&v.hotkey_receiver)
-            .unwrap()
-            .u64(v.raw_amount_zat)
-            .unwrap()
-            .u64(v.delegated_amount_zat)
-            .unwrap()
-            .u64(v.ballot_count)
-            .unwrap();
-        let preimage = e.into_writer();
+        let preimage = vault_protocol::protobuf::encode(limits().max_review_bytes(), |w| {
+            w.bytes(1, req.round_digest().as_bytes())?;
+            w.uint(2, 2)?;
+            for (child, (ordinal, hash)) in req.children().iter().zip(p.member_review_hashes()) {
+                w.nested(3, |w| {
+                    w.uint(1, ordinal.into())?;
+                    w.bytes(2, child.request().request_id.as_bytes())?;
+                    w.bytes(3, child.request().request_digest.as_bytes())?;
+                    w.bytes(4, hash.as_bytes())
+                })?;
+            }
+            let v = p.review().voting_delegation().unwrap();
+            w.nested(5, |w| {
+                w.bytes(1, &v.round_id)?;
+                w.bytes(2, v.round_name.as_bytes())?;
+                w.uint(3, v.snapshot_height.into())?;
+                w.bytes(4, v.hotkey_address.as_bytes())?;
+                w.bytes(5, &v.hotkey_receiver)?;
+                w.uint(6, v.raw_amount_zat)?;
+                w.uint(7, v.delegated_amount_zat)?;
+                w.uint(8, v.ballot_count)
+            })
+        })
+        .unwrap();
         let mut h = Sha256::new();
         h.update(vault_protocol::hash_domains::INDEPENDENT_REVIEW);
-        h.update(&preimage);
+        h.update(preimage.as_slice());
         assert_eq!(
             p.review().binding().as_bytes(),
             &<[u8; 32]>::from(h.finalize())

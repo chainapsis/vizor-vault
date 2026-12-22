@@ -25,7 +25,7 @@ CREDENTIALS = {
     "passcode-change": "testWalletJourneyPasscodeChange",
     "password-change": "testWalletJourneyPasswordChange",
     "passcode-change-durable-lock": "testWalletJourneyDurableLock",
-    "phrase-biometric-and-pq-reveal": "testWalletJourneyPhraseAndPQ",
+    "biometric-policy-cycle": "testWalletJourneyBiometricPolicyCycle",
     "pq-reveal": "testWalletJourneyPQ",
     "pq-reveal-testnet": "testWalletJourneyPQTestnet",
 }
@@ -41,7 +41,7 @@ CORE = {
 
 LIFECYCLE = {
     "lifecycle-interruption": "testWalletJourneyLifecycle",
-    "phrase-exposure": "testWalletJourneyPhraseExposure",
+    "setup-words-exposure": "testWalletJourneySetupWordsExposure",
     "quiz-background": "testWalletJourneyQuizExposure",
     "signing-round-lifetime": "testCanonicalSigningRoundReviewBackgroundDrain",
 }

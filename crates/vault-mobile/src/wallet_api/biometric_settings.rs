@@ -742,6 +742,12 @@ fn settle_ended_cancel_result(
 }
 
 impl BiometricSettings {
+    pub(crate) fn biometric_prompt_pending(&self) -> bool {
+        self.flow.as_ref().is_some_and(|flow| {
+            matches!(flow.phase, Phase::BiometricPrompt | Phase::BiometricCheck)
+        })
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(SettingsFlow::active)
     }
@@ -990,7 +996,7 @@ fn begin_inner(
     if owner.settings.biometric_settings.active()
         || owner.flows.operation.active()
         || owner.settings.presentation_write.active()
-        || owner.flows.extra_word.active()
+        || owner.flows.passphrase_account.active()
         || owner.flows.addition.active()
         || owner.flows.protected.slot_busy()
     {

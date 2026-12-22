@@ -40,7 +40,7 @@ fn captured_response_fixture_authority_is_explicit_and_strict() {
     let ordinary = fs::read(
         workspace_root()
             .join(FIXTURE_RELATIVE_DESTINATION)
-            .join("testnet/base-ordinary-ironwood/rounds/000-response.cbor"),
+            .join("testnet/base-ordinary-ironwood/rounds/000-response.pb"),
     )
     .unwrap();
     assert!(
@@ -60,7 +60,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
     let root = capture.path().join("independent-capture");
     generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
     let ordinary =
-        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
+        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.pb")).unwrap();
     let receipt =
         verify_captured_signing_round_response_at(&root, "base-ordinary-ironwood", 0, &ordinary)
             .unwrap();
@@ -104,7 +104,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
     );
 
     let linked_round_zero =
-        fs::read(root.join("testnet/base-owned-transparent-two-round/rounds/000-response.cbor"))
+        fs::read(root.join("testnet/base-owned-transparent-two-round/rounds/000-response.pb"))
             .unwrap();
     assert!(
         verify_captured_signing_round_response_at(
@@ -125,7 +125,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
         .is_err()
     );
     let request =
-        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap();
+        fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-request.pb")).unwrap();
     assert!(
         verify_captured_signing_round_response_at(&root, "base-ordinary-ironwood", 0, &request,)
             .is_err()
@@ -134,7 +134,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
 
     for round_index in 0..2 {
         let hidden = fs::read(root.join(format!(
-            "testnet/nfkd-hidden-owned-transparent-two-round/rounds/{round_index:03}-response.cbor"
+            "testnet/nfkd-hidden-owned-transparent-two-round/rounds/{round_index:03}-response.pb"
         )))
         .unwrap();
         let receipt = verify_captured_signing_round_response_at(
@@ -170,7 +170,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
             .is_err()
         );
         let base_response = fs::read(root.join(format!(
-            "testnet/base-owned-transparent-two-round/rounds/{round_index:03}-response.cbor"
+            "testnet/base-owned-transparent-two-round/rounds/{round_index:03}-response.pb"
         )))
         .unwrap();
         assert!(
@@ -196,8 +196,8 @@ fn projected_app_cases_use_current_account_and_preserve_signatures() {
         ("nfkd-hidden-owned-transparent-two-round", 2),
     ] {
         let projected = load_captured_case(&root, case).unwrap();
-        let Message::AccountExport(account) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
+        let Message::AccountExport(account) = Message::decode_for_kind(
+            vault_protocol::MessageKind::Account,
             &projected.account_export,
         )
         .unwrap() else {
@@ -213,7 +213,7 @@ fn projected_app_cases_use_current_account_and_preserve_signatures() {
                 &fs::read(
                     root.join("testnet")
                         .join(case)
-                        .join(format!("rounds/{index:03}-response.cbor")),
+                        .join(format!("rounds/{index:03}-response.pb")),
                 )
                 .unwrap(),
             )

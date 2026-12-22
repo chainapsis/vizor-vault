@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, UrFragmentEncoder, UrMessageType,
+    Message, MessageKind, QrFrameEncoder,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
 use vault_test_host::signing_round_verification_fixture::app_capture_for_packaging;
@@ -77,12 +77,11 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
     use vault_protocol::{NetworkId, signing_round::SigningRoundRequestReceiveStatus as Status};
     // package() has replayed all eight cases, including the alternate identity and network.
     let ordinary = "testnet/base-ordinary-ironwood";
-    let load = |case: &str| fs::read(root.join(case).join("rounds/000-request.cbor"));
+    let load = |case: &str| fs::read(root.join(case).join("rounds/000-request.pb"));
     let valid = load(ordinary)?;
     let selected = SigningRoundRequest::decode(&valid)?;
     ensure!(selected.network() == NetworkId::Testnet);
-    let mut malformed = valid.clone();
-    malformed[0] = 0xff; // Unexpected CBOR break. Keep the carrier size and recompute the UR checksum.
+    let malformed = valid.clone();
     let mut cases = Vec::new();
     for (name, payload, expected) in [
         ("valid-current-request", valid, "accepted"),
@@ -98,9 +97,11 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         ),
         ("malformed-envelope", malformed, "invalid_input"),
     ] {
-        let kind = UrMessageType::RoundRequest.as_str();
-        let mut encoder = ur::Encoder::new(&payload, FRAGMENT_BYTES, kind)
-            .map_err(|_| anyhow::anyhow!("encode signer control"))?;
+        let mut encoder = QrFrameEncoder::from_encoded_message(
+            MessageKind::RoundRequest,
+            &payload,
+            FRAGMENT_BYTES,
+        )?;
         let count = encoder.fragment_count();
         ensure!(
             (2..=vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize).contains(&count)
@@ -108,10 +109,11 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         let mut frames = Vec::new();
         let mut replay = SigningRoundRequestReassembler::new();
         for index in 0..count {
-            let frame = encoder
-                .next_part()
-                .map_err(|_| anyhow::anyhow!("encode control frame"))?;
-            ensure!(frame.is_ascii() && frame.len() <= 2048);
+            let mut frame = encoder.next_frame()?;
+            if name == "malformed-envelope" && index + 1 == count {
+                *frame.last_mut().context("empty frame")? ^= 1;
+            }
+            ensure!(frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES);
             let result = replay.receive(&frame, std::time::Duration::from_millis(index as u64));
             frames.push(frame);
             if index + 1 != count {
@@ -129,7 +131,7 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
                         "accepted"
                     }
                 }
-                Err(vault_protocol::Error::IndefiniteCbor) => "invalid_input",
+                Err(vault_protocol::Error::InvalidQrFrame) => "invalid_input",
                 Err(_) => bail!("unexpected {name} refusal"),
                 _ => bail!("unexpected {name} terminal state"),
             };
@@ -142,12 +144,12 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         fs::create_dir_all(&dir)?;
         let encoded = serde_json::to_vec(&frames)?;
         fs::write(dir.join("frames.json"), &encoded)?;
-        fs::write(dir.join("payload.cbor"), &payload)?;
+        fs::write(dir.join("payload.pb"), &payload)?;
         cases.push(json!({
-            "name": name, "expectation": expected, "urType": kind,
+            "name": name, "expectation": expected, "kind": MessageKind::RoundRequest as u8,
             "wireType": if expected == "invalid_input" { "raw-envelope" } else { "SigningRoundRequest" },
             "payloadBytes": payload.len(), "payloadSha256": sha256(&payload),
-            "frameCount": count, "maximumFrameBytes": frames.iter().map(String::len).max(),
+            "frameCount": count, "maximumFrameBytes": frames.iter().map(|frame|frame.len()).max(),
             "framesJsonBytes": encoded.len(), "framesSha256": sha256(&encoded),
         }));
     }
@@ -155,8 +157,8 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         output.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
             "schema": "vizor.signer-fault-fixtures.v1", "synthetic": true, "publicTestMaterialOnly": true,
-            "requestUrType": UrMessageType::RoundRequest.as_str(),
-            "responseUrType": UrMessageType::RoundResponse.as_str(),
+            "requestKind": MessageKind::RoundRequest as u8,
+            "responseKind": MessageKind::RoundResponse as u8,
             "fragmentDataBytes": FRAGMENT_BYTES, "cases": cases,
         }))?,
     )?;
@@ -196,7 +198,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         );
         let target = output.join(case);
         fs::create_dir(&target)?;
-        for name in ["account-export.cbor", "case.json"] {
+        for name in ["account-export.pb", "case.json"] {
             copy_checked(
                 root,
                 output,
@@ -207,7 +209,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 &mut descriptors,
             )?;
             let current = match name {
-                "account-export.cbor" => &projected.account_export,
+                "account-export.pb" => &projected.account_export,
                 "case.json" => &projected.case_json,
                 _ => unreachable!("closed projected case file set"),
             };
@@ -220,8 +222,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         for round in 0..*round_count {
             let prefix = format!("rounds/{round:03}");
             for suffix in [
-                "request.cbor",
-                "response.cbor",
+                "request.pb",
+                "response.pb",
                 "review.json",
                 "projection.json",
             ] {
@@ -238,8 +240,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 )?;
                 let current = &projected.rounds[round];
                 let current = match suffix {
-                    "request.cbor" => &current.request,
-                    "response.cbor" => &current.response,
+                    "request.pb" => &current.request,
+                    "response.pb" => &current.response,
                     "review.json" => &current.review,
                     "projection.json" => &current.projection,
                     _ => unreachable!("closed projected round file set"),
@@ -249,24 +251,26 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 *descriptors.last_mut().context("checked round descriptor")? =
                     descriptor(output, &path)?;
             }
-            let request_bytes = fs::read(rounds.join(format!("{round:03}-request.cbor")))?;
+            let request_bytes = fs::read(rounds.join(format!("{round:03}-request.pb")))?;
             let request = SigningRoundRequest::decode(&request_bytes)
                 .context("decode accepted signing-round request")?;
-            let mut encoder =
-                UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)
-                    .context("encode signing-round request frames")?;
+            let mut encoder = QrFrameEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)
+                .context("encode signing-round request frames")?;
             let frames = (0..encoder.fragment_count())
-                .map(|_| encoder.next_fragment().context("encode request fragment"))
+                .map(|_| encoder.next_frame().context("encode request fragment"))
                 .collect::<Result<Vec<_>>>()?;
             ensure!(
-                frames.len() <= 70 && frames.iter().all(|frame| frame.len() <= 4096),
+                frames.len() <= 70
+                    && frames
+                        .iter()
+                        .all(|frame| frame.len() <= vault_protocol::MAX_QR_FRAME_BYTES),
                 "request frame bounds"
             );
             let frames_path = rounds.join(format!("{round:03}-request-frames.json"));
-            let frame_bytes = serde_json::to_vec_pretty(&json!({
+            let frame_bytes = serde_json::to_vec(&json!({
                 "schema": "vault.signing-round-app-e2e-frames.v1",
                 "message": "SigningRoundRequest",
-                "urType": UrMessageType::RoundRequest.as_str(),
+                "kind": MessageKind::RoundRequest as u8,
                 "fragmentDataBytes": FRAGMENT_BYTES,
                 "frames": &frames,
             }))?;
@@ -302,28 +306,28 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let (request, response, _) = vault_test_host::pq_wallet::pq16_fixture()?;
     let rounds = output.join("pq16/rounds");
     fs::create_dir_all(&rounds)?;
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)?;
+    let mut encoder = QrFrameEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)?;
     let frames = (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment())
+        .map(|_| encoder.next_frame())
         .collect::<Result<Vec<_>, _>>()?;
     let manifest = serde_json::to_vec(&json!({
         "schema":"vault.signing-round-app-e2e-frames.v1", "message":"SigningRoundRequest",
-        "urType":UrMessageType::RoundRequest.as_str(),"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
+        "kind":MessageKind::RoundRequest as u8,"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
     }))?;
     let request_bytes = request.encode()?;
     let response_bytes = response.encode()?;
     for (name, bytes) in [
-        ("request.cbor", request_bytes.as_slice()),
-        ("response.cbor", response_bytes.as_slice()),
+        ("request.pb", request_bytes.as_slice()),
+        ("response.pb", response_bytes.as_slice()),
         ("request-frames.json", manifest.as_slice()),
     ] {
         let path = rounds.join(format!("000-{name}"));
         fs::write(&path, bytes)?;
         descriptors.push(descriptor(output, &path)?);
     }
-    let account_path = output.join("pq16/account-export.cbor");
+    let account_path = output.join("pq16/account-export.pb");
     fs::copy(
-        output.join("base-ordinary-ironwood/account-export.cbor"),
+        output.join("base-ordinary-ironwood/account-export.pb"),
         &account_path,
     )?;
     descriptors.push(descriptor(output, &account_path)?);
@@ -336,10 +340,10 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             serde_json::to_vec_pretty(&json!({
                 "schema": "vault.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
-                "urTypes": {
-                    "account": UrMessageType::Account.as_str(),
-                    "roundRequest": UrMessageType::RoundRequest.as_str(),
-                    "roundResponse": UrMessageType::RoundResponse.as_str(),
+                "kinds": {
+                    "account": MessageKind::Account as u8,
+                    "roundRequest": MessageKind::RoundRequest as u8,
+                    "roundResponse": MessageKind::RoundResponse as u8,
                 },
                 "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
                     .chain(vault_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
@@ -362,24 +366,24 @@ fn annotate_native_account_exports(
 ) -> Result<()> {
     let expected_paths = CASES
         .iter()
-        .map(|(case, _)| format!("{case}/account-export.cbor"))
+        .map(|(case, _)| format!("{case}/account-export.pb"))
         .chain(
             vault_test_host::governance_app_fixture::CASES
                 .iter()
-                .map(|(case, _)| format!("{case}/account-export.cbor")),
+                .map(|(case, _)| format!("{case}/account-export.pb")),
         )
         .chain(
             vault_test_host::sapling_signing_measurement::APP_CASES
                 .iter()
-                .map(|(case, _)| format!("{case}/account-export.cbor")),
+                .map(|(case, _)| format!("{case}/account-export.pb")),
         )
-        .chain(std::iter::once(String::from("pq16/account-export.cbor")))
+        .chain(std::iter::once(String::from("pq16/account-export.pb")))
         .collect::<std::collections::BTreeSet<_>>();
     let mut annotated_paths = std::collections::BTreeSet::new();
 
     for entry in descriptors.iter_mut() {
         let relative = entry["path"].as_str().context("fixture descriptor path")?;
-        if !relative.ends_with("/account-export.cbor") {
+        if !relative.ends_with("/account-export.pb") {
             continue;
         }
         ensure!(
@@ -406,7 +410,7 @@ fn annotate_native_account_exports(
 }
 
 fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
+    let message = Message::decode_for_kind(MessageKind::Account, source)
         .context("decode packaged account export")?;
     ensure!(
         matches!(&message, Message::AccountExport(account)

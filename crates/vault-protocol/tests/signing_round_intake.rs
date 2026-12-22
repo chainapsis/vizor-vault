@@ -1,14 +1,9 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
-    Error, MAX_SEQUENCE_NUMBER, Message, ReceiveStatus, SESSION_TIMEOUT, UrFragmentEncoder,
-    UrMessageType, UrReassembler, signing_round::SigningRoundRequest,
+    Error, Message, MessageKind, QrFrameEncoder, QrReassembler, ReceiveStatus, SESSION_TIMEOUT,
+    signing_round::SigningRoundRequest,
 };
-
-#[path = "../../test-support/domain_capture.rs"]
-mod domain_capture;
-#[path = "support/retained_round_facts.rs"]
-mod retained;
 
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
@@ -32,28 +27,29 @@ fn fixture_requests() -> Vec<SigningRoundRequest> {
             let bytes = fs::read(
                 fixture_root()
                     .join(case)
-                    .join(format!("rounds/{round:03}-request.cbor")),
+                    .join(format!("rounds/{round:03}-request.pb")),
             )
             .unwrap();
-            let mut id = [0x93; 32];
-            id[0] = requests.len() as u8;
-            requests.push(retained::request(&bytes, id));
+            requests.push(SigningRoundRequest::decode(&bytes).unwrap());
         }
     }
     assert_eq!(requests.len(), 14);
     requests
 }
 
-fn fragments(request: &SigningRoundRequest, fragment_bytes: usize) -> Vec<String> {
+fn fragments(
+    request: &SigningRoundRequest,
+    fragment_bytes: usize,
+) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
     let message = Message::SigningRoundRequest(Box::new(request.clone()));
-    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes).unwrap();
+    let mut encoder = QrFrameEncoder::new(&message, fragment_bytes).unwrap();
     (0..encoder.fragment_count())
-        .map(|_| encoder.next_fragment().unwrap())
+        .map(|_| encoder.next_frame().unwrap())
         .collect()
 }
 
-fn reassemble(fragments: &[String], start_ms: u64) -> SigningRoundRequest {
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+fn reassemble(fragments: &[zeroize::Zeroizing<Vec<u8>>], start_ms: u64) -> SigningRoundRequest {
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     let mut complete = None;
     for (index, fragment) in fragments.iter().enumerate() {
         match receiver
@@ -71,7 +67,7 @@ fn reassemble(fragments: &[String], start_ms: u64) -> SigningRoundRequest {
 }
 
 #[test]
-fn frozen_round_request_maps_reassemble_in_primary_and_reverse_order() {
+fn frozen_round_requests_reassemble_in_primary_and_reverse_order() {
     for request in fixture_requests() {
         let primary = fragments(&request, 800);
         assert_eq!(reassemble(&primary, 0), request);
@@ -90,17 +86,17 @@ fn round_request_decoder_is_typed_and_does_not_fall_back_to_sign_request() {
             .encode()
             .unwrap();
         assert_eq!(
-            Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
+            Message::decode_for_kind(MessageKind::RoundRequest, &body),
             Ok(Message::SigningRoundRequest(Box::new(request))),
         );
-        assert!(Message::decode_for_ur_type("vv-sign-request", &body).is_err());
+        assert!(Message::decode_for_kind(vault_protocol::MessageKind::Unknown, &body).is_err());
     }
 }
 
 #[test]
 fn duplicate_fragment_does_not_advance_round_progress() {
     let fragments = fragments(&fixture_requests()[0], 128);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     let first = receiver.receive(&fragments[0], Duration::ZERO).unwrap();
     let ReceiveStatus::Incomplete {
         unique_fragments,
@@ -109,14 +105,14 @@ fn duplicate_fragment_does_not_advance_round_progress() {
     else {
         panic!("multipart fixture")
     };
-    assert_eq!(unique_fragments, 1);
+    assert_eq!(unique_fragments, 2);
     assert!(expected_fragments > 1);
     assert_eq!(
         receiver
             .receive(&fragments[0], Duration::from_millis(1))
             .unwrap(),
         ReceiveStatus::Duplicate {
-            unique_fragments: 1,
+            unique_fragments: 2,
             expected_fragments,
         },
     );
@@ -124,17 +120,15 @@ fn duplicate_fragment_does_not_advance_round_progress() {
 
 #[test]
 fn round_receiver_rejects_other_current_and_removed_families() {
-    let request = &fixture_requests()[0];
-    let round = fragments(request, 128);
-    let sign = round[0].replacen(UrMessageType::RoundRequest.as_str(), "vv-sign-request", 1);
-    let legacy = round[0].replacen(UrMessageType::RoundRequest.as_str(), "bytes", 1);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let sign = b"ur:vv-sign-request/deadbeef";
+    let legacy = b"ur:vv-round-request/deadbeef";
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     assert_eq!(
-        receiver.receive(&sign, Duration::ZERO),
+        receiver.receive(sign, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
     assert_eq!(
-        receiver.receive(&legacy, Duration::ZERO),
+        receiver.receive(legacy, Duration::ZERO),
         Err(Error::UnsupportedRequest),
     );
 }
@@ -144,7 +138,7 @@ fn mixed_round_sessions_fail_closed_and_reset() {
     let requests = fixture_requests();
     let first = fragments(&requests[0], 128);
     let second = fragments(&requests[1], 128);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     assert!(matches!(
         receiver.receive(&first[0], Duration::ZERO).unwrap(),
         ReceiveStatus::Incomplete { .. }
@@ -159,7 +153,7 @@ fn mixed_round_sessions_fail_closed_and_reset() {
 #[test]
 fn round_request_timeout_and_clock_regression_are_enforced() {
     let fragments = fragments(&fixture_requests()[0], 128);
-    let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
+    let mut receiver = QrReassembler::new_for(MessageKind::RoundRequest);
     receiver.receive(&fragments[0], Duration::ZERO).unwrap();
     assert_eq!(
         receiver.receive(&fragments[1], SESSION_TIMEOUT),
@@ -176,14 +170,12 @@ fn round_request_timeout_and_clock_regression_are_enforced() {
 }
 
 #[test]
-fn excessive_round_sequence_is_rejected_before_fountain_decode() {
-    let first = fragments(&fixture_requests()[0], 128)[0].clone();
-    let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
-    let rest = first.strip_prefix(&prefix).unwrap();
-    let (_, body) = rest.split_once('/').unwrap();
-    let excessive = format!("{prefix}{}-1/{body}", MAX_SEQUENCE_NUMBER.saturating_add(1));
-    assert_eq!(
-        UrReassembler::new_for(UrMessageType::RoundRequest).receive(&excessive, Duration::ZERO),
-        Err(Error::SequenceNumberLimit(MAX_SEQUENCE_NUMBER + 1)),
-    );
+fn out_of_range_shard_sequence_is_rejected() {
+    let encoder = QrFrameEncoder::for_signing_round_request(&fixture_requests()[0], 128).unwrap();
+    for invalid in [0, 2 * encoder.fragment_count() as u32 + 1, u32::MAX] {
+        assert_eq!(
+            encoder.frame_with_sequence(invalid),
+            Err(Error::SequenceNumberLimit(invalid))
+        );
+    }
 }

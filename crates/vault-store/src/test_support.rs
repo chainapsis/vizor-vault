@@ -1,4 +1,3 @@
-use crate::current_account;
 use crate::spend::validate_fixture_member;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -10,10 +9,7 @@ use vault_core::{
     AccountContext, NetworkId,
     spend::{ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
 };
-use vault_protocol::{Message, PoolId, UrMessageType, logical_manifest::LogicalOperationId};
-
-#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
-pub(crate) mod retained_round_facts;
+use vault_protocol::{Message, MessageKind, PoolId, logical_manifest::LogicalOperationId};
 
 pub(crate) struct LoadedFixture {
     pub(crate) validated: Vec<ValidatedSpend>,
@@ -138,11 +134,9 @@ pub(crate) fn load_fixture(
     assert_eq!(fixture["source"], index["source"]);
 
     let account_bytes = read_verified(&root, &fixture["account_export"]);
-    let Message::AccountExport(export) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &current_account::encoded(&account_bytes),
-    )
-    .unwrap() else {
+    let Message::AccountExport(export) =
+        Message::decode_for_kind(MessageKind::Account, &account_bytes).unwrap()
+    else {
         panic!("account export");
     };
     assert!(AccountContext::from_account_export(&export).is_ok());
@@ -160,19 +154,12 @@ pub(crate) fn load_fixture(
         let compact = read_verified(&root, &node["compact"]);
         let _original = read_verified(&root, &node["original"]);
         let _resolved = read_verified(&root, &node["resolved"]);
-        // Retain the pinned public PCZT facts, not the retired authority envelope.
-        let round = retained_round_facts::request(&request_bytes, [0x71; 32]);
+        let round =
+            vault_protocol::signing_round::SigningRoundRequest::decode(&request_bytes).unwrap();
         assert_eq!(round.children().len(), 1);
-        let frozen_request = round.children()[0].request();
-        assert_eq!(frozen_request.pczt(), compact);
-        assert_eq!(frozen_request.account_commitment, export.account_commitment);
-        let request = vault_protocol::SigningRequest::new(
-            frozen_request.request_id,
-            frozen_request.network,
-            account.account_commitment(),
-            frozen_request.pczt().to_vec(),
-        )
-        .unwrap();
+        let request = round.children()[0].request().clone();
+        assert!(request.pczt() == compact);
+        assert_eq!(request.account_commitment, export.account_commitment);
         validated.push(
             validate_fixture_member(
                 SpendPolicy::provisional(NetworkId::Testnet),

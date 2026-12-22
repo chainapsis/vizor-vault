@@ -25,7 +25,6 @@ import 'support/custody_fakes.dart';
 
 import 'support/visual_capture_helpers.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/wallet_context_fixture.dart';
@@ -326,33 +325,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final id in ['recovery-expired', 'vault-problem-network-mismatch']) {
+  for (final id in ['vault-problem-network-mismatch']) {
     testWidgets('support actions match the explained cause for $id', (
       tester,
     ) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       late final _Rig rig;
-      if (id == 'vault-problem-network-mismatch') {
-        rig = await _codedProblemRig('APP-I09');
-      } else {
-        final signer = VaultController(CustodyObservationNative());
-        final phrase = RecordingPhraseService()
-          ..onLaunch = () async => throw const NativeFailure('vault_expired');
-        final app = AppController(
-          signer,
-          phraseService: phrase,
-          passphraseService: PassphraseFake(),
-          vaultService: MemoryVaultService(
-            state: VaultState.locked,
-            profile: RecoveryProfile.androidStrongBox.wireId,
-          ),
-        );
-        await app.refreshInventory();
-        app.openPhraseView();
-        app.acknowledgePhrase(true);
-        await app.launchPhraseView();
-        rig = (app: app, signer: signer);
-      }
+      rig = await _codedProblemRig('APP-I09');
       addTearDown(() {
         rig.app.dispose();
         rig.signer.dispose();
@@ -365,14 +344,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          id == 'recovery-expired'
-              ? 'Viewing stopped'
-              : 'Signing network mismatch',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Signing network mismatch'), findsOneWidget);
       expect(find.byType(ResultScaffold), findsOneWidget);
       expect(find.text('Details for support'), findsNothing);
       expect(tester.takeException(), isNull);

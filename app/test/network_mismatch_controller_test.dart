@@ -7,7 +7,6 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 void main() {
@@ -19,13 +18,11 @@ void main() {
       state: VaultState.corrupt,
       recoveryEligible: false,
     );
-    final phrase = RecordingPhraseService();
     final app = AppController(
       signer,
       passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
 
-      phraseService: phrase,
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
@@ -37,16 +34,8 @@ void main() {
     expect(app.stage, AppStage.storageBlocked);
     expect(app.storageProblem.kind, VaultProblemKind.corrupt);
     expect(app.hasLockedVault, isFalse);
-    expect(app.canViewRecoveryWords, isFalse);
     expect(app.canAttemptRecovery, isFalse);
 
-    app.openPhraseView();
     expect(app.stage, AppStage.storageBlocked);
-    app.acknowledgePhrase(true);
-    await app.launchPhraseView();
-    expect(phrase.launches, isEmpty);
-    await app.closePhraseView();
-    expect(app.stage, AppStage.storageBlocked);
-    expect(app.canViewRecoveryWords, isFalse);
   });
 }

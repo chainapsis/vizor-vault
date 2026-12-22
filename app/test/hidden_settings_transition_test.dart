@@ -99,8 +99,8 @@ void main() {
               tester.getRect(vaultControl(VaultSemanticIds.settingsName)),
               profileBounds,
             );
-            expect(find.text('Open with extra word'), findsOneWidget);
-            expect(alpha(tester, find.text('Show secret passphrase')), 1);
+            expect(find.text('Unlock passphrase account'), findsOneWidget);
+            expect(alpha(tester, find.text('Unlock passphrase account')), 1);
             if (_capture.isNotEmpty) {
               await tester.runAsync(() async {
                 final render =
@@ -181,7 +181,7 @@ void main() {
         await tester.pump();
         await frames('base-adopted');
         expect(rig.app.hasPassphraseWallet, isFalse);
-        expect(alpha(tester, find.text('Show secret passphrase')), 1);
+        expect(alpha(tester, find.text('Unlock passphrase account')), 1);
         expect(find.text('Close hidden vault'), findsNothing);
       },
     );

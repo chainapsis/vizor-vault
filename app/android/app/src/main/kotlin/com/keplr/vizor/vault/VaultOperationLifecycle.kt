@@ -15,7 +15,6 @@ internal sealed class VaultOperationLifecycle(
         PREPARING,
         READY_TO_AUTHENTICATE,
         AUTHENTICATING,
-        WORDS_AUTHORIZED,
         RUNNING,
         RESPONDED,
         RENDERING,
@@ -33,8 +32,6 @@ internal sealed class VaultOperationLifecycle(
             val onAuthorized: () -> Unit = {},
         ) : Intent
         class RoundSign(val lease: ByteArray) : Intent
-        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
-            val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
         class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long, val onAuthorized: () -> Unit = {}) : Intent
         fun erase() {
@@ -42,7 +39,6 @@ internal sealed class VaultOperationLifecycle(
                 is NetworkEntry -> token.fill(0)
                 is NetworkAuthorization -> token.fill(0)
                 is RoundSign -> lease.fill(0)
-                is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
                 is PqReveal -> operation.fill(0)
             }
@@ -53,9 +49,6 @@ internal sealed class VaultOperationLifecycle(
         val credential: CredentialOperationHandle? = null)
     protected class UntimedCustody(
         val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
-    )
-    protected class PhraseDisplay(
-        val intent: Intent.PhraseReveal, val packet: ByteArray, val custody: UntimedCustody,
     )
     protected class Operation(
         val reservation: Reservation, val intent: Intent,
@@ -73,8 +66,6 @@ internal sealed class VaultOperationLifecycle(
     }
     protected val lifetime = AndroidVaultLifetime { scheduler.now() }
     protected var operation: Operation? = null
-    protected var phraseDisplay: PhraseDisplay? = null
-        private set
     // Hidden closes whose answer has not arrived yet.
     private var closeReplies = 0
     @Volatile protected var cleanupFault = false
@@ -84,7 +75,7 @@ internal sealed class VaultOperationLifecycle(
     // Retain them behind a process fault; never erase their input concurrently.
     private val unverifiedCleanup = mutableListOf<Any>()
     val hasCleanupFault: Boolean get() = cleanupFault || sessionState().faulted
-    val isBusy: Boolean get() = phraseDisplay != null ||
+    val isBusy: Boolean get() =
         lifetime.hasPending() || cleanupsPending != 0 ||
         closeReplies != 0 || sessionState().closePending
     fun resume() { scheduler.requireMain(); lifetime.resume() }
@@ -131,7 +122,6 @@ internal sealed class VaultOperationLifecycle(
             current != null -> retire(current, VaultFailure(
                 if (current.intent is Intent.RoundSign) VaultFailureCode.INACTIVE else VaultFailureCode.CANCELLED),
                 credentialReason = credentialReason)
-            phraseDisplay != null -> retirePhraseDisplay(checkNotNull(phraseDisplay))
             else -> notifyCleanupWaiters()
         }
     }
@@ -145,31 +135,6 @@ internal sealed class VaultOperationLifecycle(
     protected fun closeUntimedCustody(custody: UntimedCustody) {
         if (hasCleanupFault) custody.use.block()
         custody.use.close()
-    }
-    protected fun installPhraseDisplay(display: PhraseDisplay) {
-        phraseDisplay = display
-    }
-    protected fun retirePhraseDisplay(display: PhraseDisplay) {
-        if (phraseDisplay !== display) return
-        cleanupsPending++
-        phraseDisplay = null
-        if (runCatching { display.intent.conceal(VaultFailure(VaultFailureCode.CANCELLED)) }.isFailure) cleanupFault = true
-        display.packet.fill(0)
-        fun finished() { cleanupsPending--; notifyCleanupWaiters() }
-        try {
-            scheduler.worker {
-                if (runCatching {
-                    admission.transition { check(sessions.cancelHandle(display.intent.handle) in releasedStatuses) }
-                }.isFailure) cleanupFault = true
-                display.intent.erase()
-                closeUntimedCustody(display.custody)
-                scheduler.main { finished() }
-            }
-        } catch (_: Exception) {
-            retainUnverified(display, display.custody.owner)
-            closeUntimedCustody(display.custody)
-            finished()
-        }
     }
     protected fun renderAccount(
         completion: (Result<ByteArray?>) -> Unit,
@@ -263,9 +228,6 @@ internal sealed class VaultOperationLifecycle(
                 .getOrDefault(false)
             if (!invalidated) cleanupFault = true
         }
-        (current.intent as? Intent.PhraseReveal)?.let { intent ->
-            if (runCatching { intent.conceal(failure ?: VaultFailure(VaultFailureCode.CANCELLED)) }.isFailure) cleanupFault = true
-        }
         current.response?.fill(0)
         current.response = null
         val released = releaseNative(current.intent)
@@ -312,15 +274,12 @@ internal sealed class VaultOperationLifecycle(
             is Intent.AccountExport -> runCatching {
                 sessions.cancelAccountExport(intent.token) in exportCancelStatuses
             }.getOrDefault(false)
-            is Intent.PhraseReveal -> runCatching {
-                sessions.cancelHandle(intent.handle) in releasedStatuses
-            }.getOrDefault(false)
             // These leases drain with their Rust work or selected grant.
             is Intent.NetworkEntry, is Intent.NetworkAuthorization, is Intent.RoundSign, is Intent.PqReveal -> true
         }
     }
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
-        val freshRead = intent is Intent.RoundSign || intent is Intent.PhraseReveal ||
+        val freshRead = intent is Intent.RoundSign ||
             intent is Intent.PqReveal
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,

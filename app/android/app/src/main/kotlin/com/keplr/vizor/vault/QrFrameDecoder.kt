@@ -20,19 +20,26 @@ internal class QrFrameDecoder {
 
     // A single capture always gets the full recovery pass. Only the serial
     // CameraX analyzer has another frame on which to retry a fast miss.
-    fun decode(image: ImageProxy): String? = fast.qr(image) ?: thorough.qr(image)
+    fun decode(image: ImageProxy): ByteArray? = fast.qr(image) ?: thorough.qr(image)
 
-    fun decodeLive(image: ImageProxy): String? =
+    fun decodeLive(image: ImageProxy): ByteArray? =
         cadence.decode(fast.qr(image)) { thorough.qr(image) }
 
-    private fun BarcodeReader.qr(image: ImageProxy): String? =
-        read(image).firstOrNull { it.format == BarcodeReader.Format.QR_CODE }?.text
+    private fun BarcodeReader.qr(image: ImageProxy): ByteArray? {
+        val candidates = read(image)
+        try {
+            val result = candidates.firstOrNull { it.format == BarcodeReader.Format.QR_CODE }
+            return result?.bytes?.let(::cameraFrameBytes)
+        } finally {
+            candidates.forEach { it.bytes?.fill(0) }
+        }
+    }
 }
 
 internal class LiveQrCadence {
     private var missed = false
 
-    fun decode(fast: String?, recover: () -> String?): String? {
+    fun <T> decode(fast: T?, recover: () -> T?): T? {
         if (fast != null) {
             missed = false
             return fast
@@ -41,3 +48,8 @@ internal class LiveQrCadence {
         return if (missed) null else recover()
     }
 }
+
+// ZXing owns the decoded bytes and clears its storage on return. The camera
+// owns this copy until Rust consumes it, with text classification in Rust.
+internal fun cameraFrameBytes(payload: ByteArray): ByteArray? =
+    payload.takeIf { it.isNotEmpty() }?.copyOf()

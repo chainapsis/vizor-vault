@@ -469,15 +469,21 @@ class _Row extends StatelessWidget {
 }
 
 class _PreferenceNotice extends StatelessWidget {
-  const _PreferenceNotice({required this.text});
+  const _PreferenceNotice({required this.text, this.danger = false});
   final String text;
+  final bool danger;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
     child: Semantics(
       liveRegion: true,
-      child: Text(text, style: context.type.callout),
+      child: Text(
+        text,
+        style: context.type.callout.copyWith(
+          color: danger ? context.colors.dangerGlint : null,
+        ),
+      ),
     ),
   );
 }

@@ -82,7 +82,7 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
             "signer_pczt_bytes": review.resource_usage.signer_pczt_bytes,
             "total_actions": review.resource_usage.total_actions,
             "required_signatures": review.resource_usage.required_signatures,
-            "review_cbor_bytes": review.resource_usage.review_cbor_bytes,
+            "review_protobuf_bytes": review.resource_usage.review_protobuf_bytes,
         },
     });
     value["quantum_safe_inputs"] = Value::Array(

@@ -175,7 +175,7 @@ pub(super) fn begin_inner(
     {
         return invalid_input();
     }
-    if owner.flows.extra_word.active() || owner.flows.addition.active() {
+    if owner.flows.passphrase_account.active() || owner.flows.addition.active() {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
@@ -536,7 +536,6 @@ pub(super) fn biometric_done_inner(
                     flow.biometric_purpose,
                     VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
                         | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE
-                        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE
                 );
                 flow.retire_continue = continue_with_credential;
                 flow.prepared_outcome = Some(if continue_with_credential {

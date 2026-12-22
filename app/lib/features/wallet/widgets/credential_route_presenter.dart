@@ -12,8 +12,8 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
 import 'credential_route_form.dart';
-import 'password_keyboard.dart';
-import 'password_keyboard_presence.dart';
+import 'vault_keyboard.dart';
+import 'vault_keyboard_presence.dart';
 import '../screens/wallet_entry_public_screen.dart';
 
 /// Local credential form above the Navigator, retained cleared until adoption.
@@ -37,7 +37,9 @@ class CredentialRoutePresenter extends StatefulWidget {
 
 class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  late final _keyboard = PasswordKeyboardPresence(this);
+  VaultKeyboardPresence? _localKeyboard;
+  VaultKeyboardPresence? _hostedKeyboard;
+  VaultKeyboardPresence? get _keyboard => _hostedKeyboard ?? _localKeyboard;
   final _presentation = GlobalKey<_CredentialPresentationState>();
   late final _transition =
       AnimationController(vsync: this, duration: CredentialPageMotion.duration)
@@ -73,6 +75,10 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _hostedKeyboard = VaultKeyboardScope.maybeOf(context);
+    if (_hostedKeyboard == null) {
+      _localKeyboard ??= VaultKeyboardPresence(this);
+    }
     final privacy = AppPrivacyScope.maybeOf(context);
     if (!identical(privacy, _privacy)) {
       _privacy?.removeListener(_privacyChanged);
@@ -100,7 +106,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
 
   void _finish() {
     // A form retired in this frame asks the keyboard to leave after the build.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _keyboard.settle());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _keyboard?.settle());
     _transition.stop();
     _opacity = const AlwaysStoppedAnimation(1);
     _offset = const AlwaysStoppedAnimation(0);
@@ -258,16 +264,20 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                 ),
               ),
             ),
-          // Outside the page pose: the keyboard has its own travel, and it can
-          // finish leaving after its form is gone.
-          if (_active &&
+          // Outside the page pose: when mounted standalone without a hoisted
+          // VaultKeyboardHost, render the local panel here.
+          if (_hostedKeyboard == null &&
+              _localKeyboard != null &&
+              _active &&
               !covered &&
               !concealed &&
               !(_privacy?.covered ?? false))
-            PasswordKeyboardPanel(presence: _keyboard),
+            VaultKeyboardPanel(presence: _localKeyboard!),
         ],
       );
-      return PasswordKeyboardScope(presence: _keyboard, child: page);
+      return _hostedKeyboard != null
+          ? page
+          : VaultKeyboardScope(presence: _localKeyboard!, child: page);
     },
   );
 
@@ -287,7 +297,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     WidgetsBinding.instance.removeObserver(this);
     _privacy?.removeListener(_privacyChanged);
     _transition.dispose();
-    _keyboard.dispose();
+    _localKeyboard?.dispose();
     super.dispose();
   }
 }

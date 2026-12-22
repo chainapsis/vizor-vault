@@ -116,17 +116,10 @@ extension IOSUnifiedScanCoordinator {
 
   private func reportWorkFailure(_ current: Operation, _ status: UInt32,
                                  reportStatus: Bool) {
-    if reportStatus {
-      let failure = VaultNativeStatusTable.unifiedFailure(status)
-      if failure == .storage { markCleanupFault(current) }
-      if snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
-        _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: failure == .storage)
-      }
-    } else {
-      markCleanupFault(current)
-      if snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
-        _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: true)
-      }
+    let fault = !reportStatus || VaultNativeStatusTable.unifiedFailure(status) == .storage
+    if fault { markCleanupFault(current) }
+    if fault || snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
+      _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: fault || hasCleanupFault)
     }
   }
 
@@ -137,7 +130,7 @@ extension IOSUnifiedScanCoordinator {
     current.adoptCompletion = nil
     if operation === current, flowFailure {
       if failure == .storage { markCleanupFault(current) }
-      if snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
+      if failure == .storage || snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
         _ = applyFlowFailure(current, failure)
       }
     }

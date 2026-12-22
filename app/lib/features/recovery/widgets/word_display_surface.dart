@@ -20,15 +20,12 @@ class WordDisplaySurface extends StatelessWidget {
     this.words,
     required this.onClose,
     required this.onPrimary,
-    this.setup = true,
     this.reveal = false,
-    this.vaultLabel,
   });
   final OwnedWordDisplay? words;
   final VoidCallback? onClose;
   final VoidCallback? onPrimary;
-  final bool setup, reveal;
-  final String? vaultLabel;
+  final bool reveal;
 
   @override
   Widget build(BuildContext context) {
@@ -37,29 +34,18 @@ class WordDisplaySurface extends StatelessWidget {
         MediaQuery.sizeOf(context).height < 700;
     final protection = BadgeNote(
       icon: VaultIcons.shield,
-      text: setup
-          ? 'Never type these words into another phone or app.'
-          : 'Anyone who sees these words can take your funds.',
+      text: 'Vizor Vault can never show these words again after setup.',
     );
     return StepScaffold(
-      progress: setup ? SetupStage.backup.at(.08) : null,
-      eyebrow: vaultLabel,
-      title: 'Your secret passphrase',
+      progress: SetupStage.backup.at(.08),
+      title: 'Your recovery words',
       titleMaxWidth: 520,
-      subtitle: setup ? 'Write these 24 words on paper, in order.' : null,
-      headingGap: 20,
+      headingGap: VaultSpace.sm,
       showBack: onClose != null,
       onBack: onClose,
       handlesSystemBack: false,
       animateContent: false,
       animateHeading: false,
-      navigationControl: setup
-          ? null
-          : BackChevron(
-              onPressed: onClose,
-              identifier: 'vault.wordDisplay.close',
-              semanticLabel: 'Hide secret passphrase',
-            ),
       content: [
         _WordWidth(
           child: Column(
@@ -78,7 +64,7 @@ class WordDisplaySurface extends StatelessWidget {
         if (!protectionInScroll)
           _WordWidth(
             child: Padding(
-              padding: const EdgeInsets.only(bottom: VaultSpace.sm),
+              padding: const EdgeInsets.only(bottom: VaultSpace.xxs),
               child: protection,
             ),
           ),
@@ -86,14 +72,8 @@ class WordDisplaySurface extends StatelessWidget {
           child: VaultButton(
             identifier: reveal
                 ? VaultSemanticIds.setupBackupRevealWords
-                : setup
-                ? 'vault.wordDisplay.continue'
-                : 'vault.wordDisplay.done',
-            label: reveal
-                ? 'Show words'
-                : setup
-                ? 'I wrote them down'
-                : 'Hide',
+                : 'vault.wordDisplay.continue',
+            label: reveal ? 'Show words' : 'I wrote them down',
             onPressed: onPrimary,
           ),
         ),
@@ -151,7 +131,7 @@ class RecoveryWordCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 5),
                 child: ExcludeSemantics(
                   child: Text(
-                    'Words 1–24',
+                    'Write all 24 words on paper, in order.',
                     style: context.type.footnote.copyWith(
                       fontWeight: FontWeight.w600,
                       color: onCard.withValues(alpha: .6),

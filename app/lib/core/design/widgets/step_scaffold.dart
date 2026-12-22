@@ -389,10 +389,18 @@ class StepFieldReveal extends StatelessWidget {
     child: child,
     builder: (context, child) {
       MediaQuery.viewInsetsOf(context);
+      MediaQuery.sizeOf(context);
       if (focus.hasFocus) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (context.mounted && focus.hasFocus) {
-            Scrollable.ensureVisible(context, alignment: .5);
+            final viewport = Scrollable.maybeOf(context)?.context
+                .findRenderObject();
+            final field = context.findRenderObject();
+            if (viewport is! RenderBox || field is! RenderBox) return;
+            final top = field.localToGlobal(Offset.zero, ancestor: viewport).dy;
+            if (top < 0 || top + field.size.height > viewport.size.height) {
+              Scrollable.ensureVisible(context, alignment: .5);
+            }
           }
         });
       }

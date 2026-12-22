@@ -8,7 +8,7 @@ use std::{
 };
 use vault_core::{signing_account::SigningAccountContext, spend::SpendPolicy};
 use vault_protocol::{
-    AccountExport, Message, NetworkId, UrMessageType, signing_round::SigningRoundRequest,
+    AccountExport, Message, MessageKind, NetworkId, signing_round::SigningRoundRequest,
 };
 use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 const GOVERNANCE_BIP39: &str = "fixtures/governance-bip39-v1";
@@ -40,7 +40,7 @@ fn main() -> Result<()> {
             ("request", case.request_bytes()),
             ("response", case.response_bytes()),
         ] {
-            let name = format!("{key}.cbor");
+            let name = format!("{key}.pb");
             let file = directory.join(&name);
             ensure!(manifest["files"][key] == descriptor(&name, &fs::read(&file)?));
             fs::write(file, bytes)?;
@@ -61,7 +61,7 @@ fn main() -> Result<()> {
             ("request", case.request_bytes()),
             ("response", case.response_bytes()),
         ] {
-            let name = format!("{}/{key}.cbor", case.label());
+            let name = format!("{}/{key}.pb", case.label());
             let file = immediate.join(&name);
             let entry = files
                 .iter_mut()
@@ -79,9 +79,9 @@ fn main() -> Result<()> {
         if !directory.is_dir() {
             continue;
         }
-        let Message::AccountExport(account) = Message::decode_for_ur_type(
-            UrMessageType::Account.as_str(),
-            &fs::read(directory.join("account-export.cbor"))?,
+        let Message::AccountExport(account) = Message::decode_for_kind(
+            MessageKind::Account,
+            &fs::read(directory.join("account-export.pb"))?,
         )?
         else {
             bail!("account required")
@@ -162,8 +162,8 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
         let network = parse_network(scenario["network"].as_str().context("governance network")?)?;
         let (export, account) = bip39_account(network)?;
         let directory = target.join(label);
-        remove_if_present(&directory.join("pairing.cbor"))?;
-        fs::write(directory.join("account-export.cbor"), &account)?;
+        remove_if_present(&directory.join("pairing.pb"))?;
+        fs::write(directory.join("account-export.pb"), &account)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
         ensure!(
             manifest["public_synthetic_seed_hex"]
@@ -175,12 +175,13 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .context("governance manifest object")?;
         object.remove("pairing");
         object.remove("pairing_derivation");
+        object.remove("account_ur_type");
         manifest["canonical_ufvk"] = json!(export.canonical_ufvk);
         manifest["account_commitment_hex"] =
             json!(hex::encode(export.account_commitment.as_bytes()));
-        manifest["account_export"] = descriptor("account-export.cbor", &account);
+        manifest["account_export"] = descriptor("account-export.pb", &account);
         manifest["account_export_derivation"] = bip39_provenance();
-        manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
+        manifest["account_kind"] = json!(MessageKind::Account as u8);
         if let Some(bundles) = manifest["bundles"].as_array_mut() {
             for bundle in bundles {
                 if let Some(object) = bundle.as_object_mut() {
@@ -199,10 +200,10 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
                 fs::remove_file(path)?;
             }
         }
-        let manifest_bytes = pretty(&manifest)?;
+        let manifest_bytes = pretty_line(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
 
-        let account_path = format!("{label}/account-export.cbor");
+        let account_path = format!("{label}/account-export.pb");
         let manifest_path = format!("{label}/manifest.json");
         scenario
             .as_object_mut()
@@ -232,16 +233,15 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
     let index_object = index.as_object_mut().context("governance index object")?;
     index_object.remove("pairing_derivation");
     if let Some(files) = index_object.get_mut("files").and_then(Value::as_object_mut) {
-        files.retain(|path, _| {
-            !path.ends_with("/pairing.cbor") && !path.ends_with("-keystone.pczt")
-        });
+        files.retain(|path, _| !path.ends_with("/pairing.pb") && !path.ends_with("-keystone.pczt"));
     }
     index["account_export_derivation"] = bip39_provenance();
     index["file_count"] = json!(40);
     index["indexed_artifact_count"] = json!(32);
     index.as_object_mut().unwrap().remove("root");
     index.as_object_mut().unwrap().remove("source_sha");
-    write_json(&target.join("SOURCE_INDEX.json"), &index)
+    fs::write(target.join("SOURCE_INDEX.json"), pretty_line(&index)?)?;
+    Ok(())
 }
 
 fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<()> {
@@ -271,11 +271,11 @@ fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<(
         manifest["canonical_ufvk"] = json!(account.canonical_ufvk);
         write_json(&path, &manifest)?;
         let stem = path.file_stem().context("raw manifest stem")?;
-        remove_if_present(&target.join(stem).with_extension("pairing.cbor"))?;
+        remove_if_present(&target.join(stem).with_extension("pairing.pb"))?;
         fs::write(
             target
                 .join(format!("{}-account-export", stem.to_string_lossy()))
-                .with_extension("cbor"),
+                .with_extension("pb"),
             account_bytes,
         )?;
     }
@@ -328,6 +328,12 @@ fn read_json(path: &Path) -> Result<Value> {
 
 fn pretty(value: &Value) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(value)?)
+}
+
+fn pretty_line(value: &Value) -> Result<Vec<u8>> {
+    let mut bytes = pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 fn write_json(path: &Path, value: &Value) -> Result<()> {

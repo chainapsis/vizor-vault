@@ -46,8 +46,6 @@ extension IOSVaultCoordinator {
     var delivered = false
     var responseStage = ResponseStage.raw
     var selectedGrantCleanupPending = false
-    var phraseRead: (() -> Void)?
-    var cancelPhraseRead: (() -> Void)?
     var accountAuthorizationPending = false
     // Only the continuation is parked. No QR bytes are produced until ACTIVE.
     var pendingAccountExport: (slot: UInt64, dispatch: () -> Void)?
@@ -64,20 +62,6 @@ extension IOSVaultCoordinator {
     }
   }
 
-  final class PhraseDisplay {
-    let ticket: IOSVaultLifetime.Ticket
-    let owner: IOSPhraseOwner
-    let words: IOSPhraseWords
-    let custody: Custody
-
-    init(ticket: IOSVaultLifetime.Ticket, owner: IOSPhraseOwner,
-         words: IOSPhraseWords, custody: Custody) {
-      self.ticket = ticket
-      self.owner = owner
-      self.words = words
-      self.custody = custody
-    }
-  }
 
   final class NetworkActivation {
     let target: IOSVaultNetwork

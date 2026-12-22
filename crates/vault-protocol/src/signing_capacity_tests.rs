@@ -2,6 +2,10 @@
 mod playback;
 
 use super::*;
+use logical_manifest::LogicalOperationId;
+use signing_round::{
+    SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse, SigningRoundResponseItem,
+};
 
 std::thread_local! {
     static FULL_WRITERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -16,7 +20,7 @@ pub(super) fn observe_writer(limit: usize) {
 #[test]
 fn checking_round_capacity_does_not_materialize_a_discarded_body() {
     FULL_WRITERS.set(0);
-    let request = Message::SigningRoundRequest(Box::new(ordinary(&[65535, 65308]).unwrap()));
+    let request = Message::SigningRoundRequest(Box::new(ordinary(&[65536, 65237, 1]).unwrap()));
     let reply = Message::SigningRoundResponse(Box::new(widest_response().unwrap()));
     assert_eq!(FULL_WRITERS.get(), 0);
     for (message, limit) in [
@@ -27,15 +31,14 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
         let body = message.encode_sensitive().unwrap();
         assert_eq!(body.len(), limit);
         assert_eq!(FULL_WRITERS.get(), 1);
-        let decoded = Message::decode_for_ur_type(message.ur_type(), &body).unwrap();
+        let decoded = Message::decode_for_kind(message.message_type(), &body).unwrap();
         assert!(message == decoded);
         assert_eq!(FULL_WRITERS.get(), 1);
     }
 
-    // The first length header grows from three to five bytes. The sum
-    // remains below the compact guard but the complete map no longer fits.
+    // A third member consumes enough framing to hit the exact envelope bound.
     assert!(matches!(
-        ordinary(&[65536, 65306]),
+        ordinary(&[65536, 65238, 1]),
         Err(Error::EnvelopeTooLarge(131073))
     ));
     let mut altered = ordinary(&[1]).unwrap();
@@ -47,67 +50,6 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
             .is_err()
     );
 }
-
-#[test]
-fn sensitive_response_limit_and_reordered_reassembly() {
-    for (kind, limit, piece) in [(UrMessageType::RoundResponse, 131_072, 512)] {
-        let encoder = UrFragmentEncoder::from_sensitive_envelope(
-            Zeroizing::new(vec![42; limit]),
-            piece,
-            kind.as_str(),
-        )
-        .unwrap();
-        assert_eq!(encoder.fragment_count(), 256);
-        let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, kind.codec_limits())
-            .with_family(kind);
-        if kind == UrMessageType::RoundResponse {
-            rx.pending_bonsai = true;
-        }
-        for seq in (1..=256).rev() {
-            let frame = encoder.fragment_with_sequence(seq).unwrap();
-            let result = rx
-                .receive(&frame, Duration::ZERO, |body| Ok(body.len()))
-                .unwrap();
-            if seq == 1 {
-                assert!(matches!(result, BoundedReceiveStatus::Complete(n) if n == limit));
-            }
-        }
-        assert_eq!(
-            UrFragmentEncoder::from_sensitive_envelope(
-                Zeroizing::new(vec![42; limit + 1]),
-                600,
-                kind.as_str()
-            )
-            .map(|_| ()),
-            Err(Error::EnvelopeTooLarge(limit + 1))
-        );
-    }
-}
-
-#[test]
-fn signing_sessions_share_receive_budgets_and_reset() {
-    for family in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
-        let mut encoder = ur::Encoder::new(&[42; 601], 600, family.as_str()).unwrap();
-        let frame = encoder.next_part().unwrap();
-        let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION);
-        rx.receive(&frame, Duration::ZERO, |_| Ok(())).unwrap();
-        assert_eq!(rx.limits.source_parts, 256);
-        assert_eq!(rx.limits.unique_fragments, 512);
-        assert_eq!(rx.limits.ingest_attempts, 1024);
-        assert_eq!(rx.limits.cumulative_ur_bytes, 1572864);
-        rx.attempts = 1023;
-        rx.receive(&frame, Duration::ZERO, |_| Ok(())).unwrap();
-        assert!(matches!(
-            rx.receive(&frame, Duration::ZERO, |_| Ok(())),
-            Err(Error::IngestAttemptLimit)
-        ));
-        assert_eq!(rx.limits.source_parts, 128);
-    }
-}
-use logical_manifest::LogicalOperationId;
-use signing_round::{
-    SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse, SigningRoundResponseItem,
-};
 
 fn ordinary(sizes: &[usize]) -> Result<SigningRoundRequest, Error> {
     let account = AccountCommitment::new([2; 32]);
@@ -134,18 +76,17 @@ fn ordinary(sizes: &[usize]) -> Result<SigningRoundRequest, Error> {
 #[test]
 fn independent_request_structural_boundaries() {
     for (sizes, bytes, piece, count) in [
-        (vec![1; 64], 4980, 600, 9),
-        (vec![1; 64], 4980, 300, 17),
-        (vec![65535, 65308], 131072, 600, 219),
-        (vec![38285, 38286], 76800, 300, 256),
+        (vec![1; 64], 4868, 882, 6),
+        (vec![1; 64], 4868, 420, 12),
+        (vec![65535, 65308], 131067, 882, 149),
+        (vec![53648, 53648], 107520, 420, 256),
     ] {
         let request = ordinary(&sizes).unwrap();
         let body = request.encode_sensitive().unwrap();
         assert_eq!(body.len(), bytes);
         assert!(SigningRoundRequest::decode(&body).unwrap() == request);
         let encoder =
-            UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &body, piece)
-                .unwrap();
+            QrFrameEncoder::from_encoded_message(MessageKind::RoundRequest, &body, piece).unwrap();
         assert_eq!(encoder.fragment_count(), count);
     }
     assert!(matches!(
@@ -157,9 +98,9 @@ fn independent_request_structural_boundaries() {
         ordinary(&[65537]),
         Err(Error::PcztTooLarge(65537))
     ));
-    let narrow = ordinary(&[38285, 38287]).unwrap();
+    let narrow = ordinary(&[53648, 53649]).unwrap();
     assert!(matches!(
-        UrFragmentEncoder::for_signing_round_request(&narrow, 300),
+        QrFrameEncoder::for_signing_round_request(&narrow, 420),
         Err(Error::FragmentCountLimit(257))
     ));
 }
@@ -180,34 +121,28 @@ fn response(signatures: usize, high: usize) -> Result<SigningRoundResponse, Erro
     SigningRoundResponse::new(&request, ReviewHash::new([1; 32]), items)
 }
 
-/// Every signature takes a two-byte action index below 64 and every member a
-/// Sapling signature. `wide` members carry a two-byte signature count.
+// Give each member enough signatures to require the two-byte nested length.
 fn widest_response_items(
     members: usize,
     signatures: usize,
     wide: usize,
 ) -> Vec<SigningRoundResponseItem> {
-    let mut counts = vec![1; members];
-    counts[..wide].fill(24);
-    let mut rest = signatures - counts.iter().sum::<usize>();
-    for (i, count) in counts.iter_mut().enumerate().rev() {
-        let room = if i < wide { 64 } else { 23 } - *count;
-        let add = rest.min(room);
-        *count += add;
-        rest -= add;
-    }
-    assert_eq!(rest, 0);
-    counts
-        .into_iter()
-        .map(|count| {
-            let actions = (0..count)
-                .map(|j| ActionSignature {
-                    pool: [PoolId::Sapling, PoolId::Orchard][j / 40],
-                    action_index: (24 + j % 40) as u32,
-                    signature: [0; 64].into(),
+    let mut n = 0;
+    (0..members)
+        .map(|member| {
+            let count = signatures / members + usize::from(member < signatures % members);
+            let signatures = (0..count)
+                .map(|i| {
+                    let index = i + if n >= signatures - wide { 16384 } else { 0 };
+                    n += 1;
+                    ActionSignature {
+                        pool: PoolId::Sapling,
+                        action_index: index as u32,
+                        signature: [0; 64].into(),
+                    }
                 })
                 .collect();
-            SigningRoundResponseItem::new(actions)
+            SigningRoundResponseItem::new(signatures)
         })
         .collect()
 }
@@ -231,15 +166,11 @@ fn keyed_response(
     )
 }
 
-/// The widest response the caps admit: 64 members, 817 signatures and the
-/// most two-byte signature counts those totals allow.
+/// Structural limit only. Values above 63 cannot map to a reviewed action.
 fn widest_response() -> Result<SigningRoundResponse, Error> {
     let (members, signatures) = (signing_limits::MEMBERS, signing_limits::SIGNATURES);
     let request = ordinary(&vec![1; members])?;
-    keyed_response(
-        &request,
-        widest_response_items(members, signatures, (signatures - members) / 23),
-    )
+    keyed_response(&request, widest_response_items(members, signatures, 645))
 }
 
 #[test]
@@ -249,23 +180,25 @@ fn product_caps_equal_the_measured_device_shapes() {
     assert_eq!(signing_limits::MEMBERS, 64);
     assert_eq!(signing_limits::SIGNATURES, 817);
     assert_eq!(signing_limits::MAX_PLAN_ORIGINALS, 64);
-    // Derived, not measured: the widest response those counts admit also
-    // takes 96 primary frames.
+    // The hard byte limit is unchanged.
     assert_eq!(
         signing_limits::ORDINARY_RESPONSE,
         ResponseLimit {
             bytes: 57_570,
-            frames: 96
+            frames: 66
         }
     );
     // A synthetic low-index response with the bench's member split is narrower.
     let packed = response(817, 0).unwrap();
     assert_eq!(packed.children().len(), 13);
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(&packed, 600)
-            .unwrap()
-            .fragment_count(),
-        95
+        QrFrameEncoder::for_signing_round_response(
+            &packed,
+            signing_limits::RESPONSE_FRAGMENT_BYTES
+        )
+        .unwrap()
+        .fragment_count(),
+        64
     );
 }
 
@@ -276,21 +209,26 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
     assert_eq!(body.len(), signing_limits::ORDINARY_RESPONSE.bytes);
     assert!(SigningRoundResponse::decode(&body).unwrap() == value);
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(&value, 600)
+        QrFrameEncoder::for_signing_round_response(&value, signing_limits::RESPONSE_FRAGMENT_BYTES)
             .unwrap()
             .fragment_count(),
         signing_limits::ORDINARY_RESPONSE.frames
     );
 
-    // Fewer two-byte signature counts only narrow the response. A 33rd would
-    // need 33 * 24 + 31 = 823 signatures.
     let request = ordinary(&[1; 64]).unwrap();
-    for wide in 0..32 {
-        let value = keyed_response(&request, widest_response_items(64, 817, wide)).unwrap();
-        let len = value.encode_sensitive().unwrap().len();
-        assert_eq!(len, signing_limits::ORDINARY_RESPONSE.bytes - (32 - wide));
-    }
-    const _: () = assert!(33 * 24 + 31 > signing_limits::SIGNATURES);
+    let realistic = keyed_response(&request, widest_response_items(64, 817, 0)).unwrap();
+    // 138 fixed header, two scoped proof keys, 7 bytes of member framing,
+    // and 68 bytes for each signature plus its packed coordinates.
+    assert_eq!(
+        realistic.encode_sensitive().unwrap().len(),
+        138 + 138 + 64 * 7 + 817 * 68
+    );
+    let mut over = widest_response_items(64, 817, 645);
+    over[0].signatures.last_mut().unwrap().action_index = 128;
+    assert!(matches!(
+        keyed_response(&request, over),
+        Err(Error::EnvelopeTooLarge(57571))
+    ));
 
     // One more member, one more signature or one more byte is refused.
     let mut items = widest_response_items(64, 817, 32);
@@ -304,7 +242,6 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
         Err(Error::ActionSignatureCount(818))
     ));
     let mut padded = body.to_vec();
-    padded[0] += 1;
     padded.extend_from_slice(&[21, 0x40]);
     assert!(matches!(
         SigningRoundResponse::decode(&padded),
@@ -313,214 +250,16 @@ fn widest_admitted_response_fills_the_derived_ceiling() {
 }
 
 #[test]
-fn account_keeps_its_own_transport_and_body_limits() {
-    let kind = UrMessageType::Account;
-    let mut encoder = ur::Encoder::new(&[42; 1290], 10, kind.as_str()).unwrap();
-    let mut receiver = UrReassembler::new();
-    assert_eq!(
-        receiver.receive(&encoder.next_part().unwrap(), Duration::ZERO),
-        Err(Error::FragmentCountLimit(129))
-    );
-    assert_eq!(kind.admission().envelope_bytes, 70 * 1024);
-    // A canonical map containing two independently permitted information
-    // values still exceeds the account-specific 2 KiB bound.
-    let mut account = minicbor::Encoder::new(Vec::new());
-    account
-        .map(2)
-        .unwrap()
-        .u8(24)
-        .unwrap()
-        .bytes(&[0; 1024])
-        .unwrap()
-        .u8(25)
-        .unwrap()
-        .bytes(&[0; 1024])
-        .unwrap();
-    assert!(matches!(
-        Message::decode_for_ur_type(kind.as_str(), &account.into_writer()),
-        Err(Error::ResourceLimit)
-    ));
-    assert!(matches!(
-        Message::decode_for_ur_type(kind.as_str(), &[0; 71681]),
-        Err(Error::EnvelopeTooLarge(71681))
-    ));
-}
-
-#[test]
-fn family_specific_metadata_and_duplicate_budgets() {
-    for family in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
-        let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION)
-            .with_family(family);
-        let frame = |size, piece| {
-            ur::Encoder::new(&vec![42; size], piece, family.as_str())
-                .unwrap()
-                .next_part()
-                .unwrap()
-        };
-        // An ordinary response has its own derived envelope ceiling.
-        let limit = family.admission().envelope_bytes;
-        let piece = limit.min(76800) / 256;
-        for (size, piece, error) in [
-            (
-                limit + 1,
-                600,
-                Error::ClaimedMessageLength(limit as u32 + 1),
-            ),
-            (256 * piece + 1, piece, Error::FragmentCountLimit(257)),
-        ] {
-            assert!(
-                matches!(rx.receive(&frame(size,piece),Duration::ZERO, |_| Ok(())), Err(e) if e == error)
-            );
-        }
-        let first = frame(256 * piece, piece);
-        rx.receive(&first, Duration::ZERO, |_| Ok(())).unwrap();
-        rx.cumulative_bytes = 1572864 - first.len();
-        assert!(matches!(
-            rx.receive(&first, Duration::ZERO, |_| Ok(())),
-            Ok(BoundedReceiveStatus::Duplicate { .. })
-        ));
-        assert_eq!(rx.cumulative_bytes, 1572864);
-        rx.reset();
-        rx.cumulative_bytes = 1572864 - first.len() + 1;
-        assert!(matches!(
-            rx.receive(&first, Duration::ZERO, |_| Ok(())),
-            Err(Error::CumulativeByteLimit)
-        ));
-        assert!(rx.seen.is_empty());
-        for i in 0..511u32 {
-            rx.seen.insert(Sha256::digest(i.to_be_bytes()).into(), 0);
-        }
-        rx.receive(&first, Duration::ZERO, |_| Ok(())).unwrap();
-        assert_eq!(rx.seen.len(), 512);
-        let mut sender = ur::Encoder::new(&vec![42; 256 * piece], piece, family.as_str()).unwrap();
-        sender.next_part().unwrap();
-        let second = sender.next_part().unwrap();
-        assert!(matches!(
-            rx.receive(&second, Duration::ZERO, |_| Ok(())),
-            Err(Error::UniqueFragmentLimit)
-        ));
-        let second = first.replacen("/1-", "/1025-", 1);
-        assert!(matches!(
-            rx.receive(&second, Duration::ZERO, |_| Ok(())),
-            Err(Error::SequenceNumberLimit(1025))
-        ));
-    }
-}
-
-#[test]
-fn indexed_repair_frames_fit_two_complete_passes() {
-    use std::collections::HashSet;
-    for (bytes, coarse, slots, distinct) in [
-        (601, vec![200, 100], 511, 262),
-        (12800, vec![200, 100], 511, 412),
-        (57570, vec![], 502, 473),
-        (125234, vec![], 509, 499),
-        (131072, vec![], 498, 489),
-    ] {
-        let kind = UrMessageType::RoundResponse;
-        let make = |piece| {
-            UrFragmentEncoder::from_sensitive_envelope(
-                Zeroizing::new(vec![0x42; bytes]),
-                piece,
-                kind.as_str(),
-            )
-            .unwrap()
-        };
-        let primary = make(600);
-        let k = primary.fragment_count();
-        let mut seen = HashSet::new();
-        let mut text = 0;
-        let mut total = 0;
-        let mut charge = |sender: &UrFragmentEncoder, seq: u32| {
-            let frame = Zeroizing::new(sender.fragment_with_sequence(seq).unwrap());
-            let part = preflight(&frame, kind.codec_limits()).unwrap();
-            assert_eq!(part.sequence, seq);
-            assert_eq!(
-                part.metadata.unwrap().sequence_count as usize,
-                sender.fragment_count()
-            );
-            assert!((1..=1024).contains(&seq));
-            seen.insert((sender.fragment_count(), seq));
-            text += frame.len();
-            total += 1;
-        };
-        for seq in 1..=k as u32 {
-            charge(&primary, seq);
-        }
-        let mut counts = Vec::new();
-        for piece in coarse {
-            let sender = make(piece);
-            assert!(sender.fragment_count() <= 128);
-            counts.push(sender.fragment_count());
-            for seq in 1..=sender.fragment_count() as u32 {
-                charge(&sender, seq);
-            }
-        }
-        let budget = signing_response_repair_budget(k, &counts).unwrap();
-        let tail = primary.repair_tail(budget).unwrap();
-        assert_eq!(tail.len(), repair_tail_len(k, budget));
-        for (i, seq) in tail.into_iter().enumerate() {
-            if i % repair_interval(k) == 0 {
-                assert_eq!(seq as usize, i / repair_interval(k) % k + 1);
-            } else {
-                assert!(seq as usize > k);
-            }
-            charge(&primary, seq);
-        }
-        assert_eq!((total, seen.len()), (slots, distinct));
-        assert!(total * 2 <= 1024);
-        assert!(text * 2 <= 1572864);
-        if bytes == 125234 {
-            assert!(text * 2 <= 1298968);
-        }
-    }
-}
-
-#[test]
-fn response_groups_are_maximal_at_every_length() {
-    assert!(signing_response_repair_budget(257, &[]).is_err());
-    assert!(signing_response_repair_budget(22, &[64, 129]).is_err());
-    assert!(signing_response_repair_budget(22, &[22]).is_err());
-    assert!(signing_response_repair_budget(22, &[64, 128, 200]).is_err());
-    let mut violations = 0;
-    for size in 1usize..=131072 {
-        let k = size.div_ceil(600);
-        let mut coarse = Vec::new();
-        for width in [200, 100] {
-            let count = size.div_ceil(width);
-            if count > 128 {
-                break;
-            }
-            if count > coarse.last().copied().unwrap_or(k) {
-                coarse.push(count);
-            }
-        }
-        let originals = k + coarse.iter().sum::<usize>();
-        let budget = signing_response_repair_budget(k, &coarse).unwrap();
-        let m = repair_interval(k);
-        let length = repair_tail_len(k, budget);
-        let slots = originals + length;
-        assert_eq!(length % m, 0);
-        assert!(slots * 2 <= 1024 && slots - length / m <= 512);
-        assert!(k == 1 || (slots + m) * 2 > 1024);
-        if (originals + repair_tail_len(k, 512 - originals)) * 2 > 1024 {
-            violations += 1;
-        }
-    }
-    assert_eq!(violations, 109200);
-}
-
-#[test]
 fn typed_round_receivers_complete_at_directional_limits() {
     use signing_round::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
     };
-    let request = ordinary(&[38285, 38286]).unwrap();
-    let mut tx = UrFragmentEncoder::for_signing_round_request(&request, 300).unwrap();
+    let request = ordinary(&[53648, 53648]).unwrap();
+    let mut tx = QrFrameEncoder::for_signing_round_request(&request, 420).unwrap();
     let mut rx = SigningRoundRequestReassembler::new();
     for part in 1..=256 {
-        let frame = Zeroizing::new(tx.next_fragment().unwrap());
+        let frame = Zeroizing::new(tx.next_frame().unwrap());
         let result = rx
             .receive(&frame, Duration::from_millis(part * 167))
             .unwrap();
@@ -541,10 +280,12 @@ fn typed_round_receivers_complete_at_directional_limits() {
 
     // Independent shape control. The maximum response has a different member set.
     let value = widest_response().unwrap();
-    let tx = UrFragmentEncoder::for_signing_round_response(&value, 600).unwrap();
+    let tx =
+        QrFrameEncoder::for_signing_round_response(&value, signing_limits::RESPONSE_FRAGMENT_BYTES)
+            .unwrap();
     let mut rx = SigningRoundResponseReassembler::new();
-    for seq in (1..=96).rev() {
-        let frame = Zeroizing::new(tx.fragment_with_sequence(seq).unwrap());
+    for seq in (1..=66).rev() {
+        let frame = Zeroizing::new(tx.frame_with_sequence(seq).unwrap());
         let result = rx.receive(&frame, Duration::ZERO).unwrap();
         if seq == 1 {
             assert!(
@@ -554,7 +295,7 @@ fn typed_round_receivers_complete_at_directional_limits() {
             assert!(matches!(
                 result,
                 SigningRoundResponseReceiveStatus::Pending {
-                    expected_fragments: 96,
+                    expected_fragments: 66,
                     ..
                 }
             ));
@@ -563,48 +304,35 @@ fn typed_round_receivers_complete_at_directional_limits() {
 }
 
 #[test]
-fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
-    let request = ordinary(&[65535, 65306]).unwrap();
-    let mut body = request.encode_sensitive().unwrap();
-    assert_eq!(body.len(), 131070);
-    assert_eq!(body[0], 0xa4);
-    body[0] = 0xa5;
-    body.extend_from_slice(&[21, 0x40]);
-    assert!(SigningRoundRequest::decode(&body).unwrap() == request);
-    body[131071] = 0x41;
+fn message_bound_rejects_unknown_fields_and_malformed_claims() {
+    let mut body = ordinary(&[65536, 65237, 1])
+        .unwrap()
+        .encode_sensitive()
+        .unwrap();
+    assert_eq!(body.len(), 131072);
     body.push(0);
     assert!(matches!(
         SigningRoundRequest::decode(&body),
         Err(Error::EnvelopeTooLarge(131073))
     ));
-    for key in [9, 10] {
-        let truncated = [0xa1, key, 0x99, 0x06, 0x93];
-        let kind = if key == 9 {
-            UrMessageType::RoundRequest
-        } else {
-            UrMessageType::RoundResponse
-        };
-        assert!(matches!(
-            Message::decode_for_ur_type(kind.as_str(), &truncated),
-            Err(Error::ResourceLimit)
-        ));
+    for kind in [MessageKind::RoundRequest, MessageKind::RoundResponse] {
+        assert!(Message::decode_for_kind(kind, &[18, 255, 255, 255, 255, 15]).is_err());
     }
     let mut body = ordinary(&[1]).unwrap().encode_sensitive().unwrap();
-    body[0] = 0xa5;
-    body.extend_from_slice(&[21, 0x98, 65]);
+    body.extend_from_slice(&[0xaa, 1, 65]);
     body.extend_from_slice(&[0; 65]);
-    assert!(matches!(
+    assert_eq!(
         SigningRoundRequest::decode(&body),
-        Err(Error::ResourceLimit)
-    ));
+        Err(Error::InvalidProtobuf)
+    );
 }
 
 #[test]
 fn unified_profile_is_scoped_to_signing() {
     assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
-    for kind in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
+    for kind in [MessageKind::RoundRequest, MessageKind::RoundResponse] {
         let limits = kind.admission();
-        let envelope = if kind == UrMessageType::RoundResponse {
+        let envelope = if kind == MessageKind::RoundResponse {
             57_570
         } else {
             131_072
@@ -613,15 +341,15 @@ fn unified_profile_is_scoped_to_signing() {
         assert_eq!(limits.source_parts, 256);
         assert_eq!(limits.unique_fragments, 512);
         assert_eq!(limits.ingest_attempts, 1_024);
-        assert_eq!(limits.cumulative_ur_bytes, 1_572_864);
+        assert_eq!(limits.cumulative_qr_cost, 1_572_864);
     }
-    for kind in [UrMessageType::Account, UrMessageType::Unknown] {
+    for kind in [MessageKind::Account, MessageKind::Unknown] {
         let limits = kind.admission();
         assert_eq!(limits.envelope_bytes, 71_680);
         assert_eq!(limits.source_parts, 128);
         assert_eq!(limits.unique_fragments, 256);
         assert_eq!(limits.ingest_attempts, 512);
-        assert_eq!(limits.cumulative_ur_bytes, 524_288);
+        assert_eq!(limits.cumulative_qr_cost, 524_288);
     }
 }
 
@@ -660,19 +388,19 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
     let r = build(vec![item(pq, 16, size), item(PoolId::Transparent, 1, 64)]).unwrap();
     assert_eq!(r.limit(), signing_limits::PQ_RESPONSE);
     let encoded = r.encode_sensitive().unwrap();
-    assert_eq!(encoded.len(), 125304);
+    assert_eq!(encoded.len(), 125292);
     assert!(matches!(
         SigningRoundResponse::decode(&encoded),
-        Err(Error::EnvelopeTooLarge(125304))
+        Err(Error::EnvelopeTooLarge(125292))
     ));
     assert_eq!(
         SigningRoundResponse::decode_for_pending(&encoded, true).unwrap(),
         r
     );
     assert_eq!(
-        UrFragmentEncoder::for_signing_round_response(&r, 600)
+        QrFrameEncoder::for_signing_round_response(&r, signing_limits::RESPONSE_FRAGMENT_BYTES)
             .unwrap()
             .fragment_count(),
-        209
+        143
     );
 }

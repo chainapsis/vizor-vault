@@ -11,17 +11,17 @@ use vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
 const DOMAIN: &[u8] = b"vizor-vault/scope-account/v1\0";
 
 // SHA-256 checksums of the candidate ID and the PQ binding digest, respectively.
-// Cross-checked using Python hashlib and OpenSSL on public fixtures. Neither
+// Derived from the independently assembled public fixture layout. Neither
 // checksum is a wire field. The candidate ID itself uses one hash.
 fn checksums(network: NetworkId) -> (&'static str, &'static str) {
     match network {
         NetworkId::Mainnet => (
-            "81d2563beced50100e0728ea7421b28f43de01b179dd369587d1ce0d7e8ef819",
-            "e54728163d3e47a533497deb9dfe08529cec182518df3a72a28dd6e6749fb894",
+            "9eb33995b9f4a83507148feaf00a7d54b9e70201068fe01707b5ada06bcf48e6",
+            "313970874ae7d1bd55e3e5ba41421f8ba8a737b169fad4c8db9fa9ca5dc7ee88",
         ),
         NetworkId::Testnet => (
-            "8c3d442d8eb1de403918433fd89865813b2795dffb679a15252e0a306eac446d",
-            "7fc88a58008edc30ad63a88439c6b523afea974fc73e9d7e5da1d77ceaeed68e",
+            "06ca8745f9803810e46dc82e2cce4009b94852c3da8626e5cba50af6fb43ac52",
+            "809756dffca8bf30ec61ce43332508b960f264f2862d6dc746b3bfca5df4e3a2",
         ),
     }
 }
@@ -37,7 +37,7 @@ pub(super) fn candidate_id(input: &[u8]) -> AccountCommitment {
 // Fixed fixture layout checked by the parent module. Derive the verifier
 // from the projected public account rather than consulting the source UFVK.
 fn verifier(input: &[u8]) -> secp256k1::PublicKey {
-    AccountPubKey::deserialize(input[111..176].try_into().unwrap())
+    AccountPubKey::deserialize(input[107..172].try_into().unwrap())
         .unwrap()
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
         .unwrap()
@@ -70,8 +70,8 @@ fn candidate_id_binds_network_index_policy_and_both_scope_slots() {
             assert_ne!(candidate_id(&changed), id, "unbound byte {byte}");
             changed[byte] ^= 1;
         }
-        let (left, right) = changed.split_at_mut(278);
-        left[179..275].swap_with_slice(&mut right[..96]);
+        let (left, right) = changed.split_at_mut(272);
+        left[174..270].swap_with_slice(&mut right[..96]);
         assert_ne!(candidate_id(&changed), id);
         let restored = public_export(network, false);
         assert_eq!(candidate_id(&identity_input(&restored)), id);
@@ -97,25 +97,21 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
             network,
             commitment,
             seed_fingerprint: *export.seed_fingerprint.as_bytes(),
-            transparent_account: input[111..176].try_into().unwrap(),
-            orchard_viewing_key: input[12..108].try_into().unwrap(),
+            transparent_account: input[107..172].try_into().unwrap(),
+            orchard_viewing_key: input[9..105].try_into().unwrap(),
         };
         let issued = vault_core::bonsai::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap();
         assert!(issued.public_keys() == old.public_keys());
         assert!(verifies(&issued, &commitment, &key));
         assert!(!verifies(&issued, &export.account_commitment, &key));
         let binding = issued.binding_digest(&commitment).unwrap();
-        assert_eq!(
-            hex::encode(Sha256::digest(binding)),
-            checksums(network).1,
-            "{network:?}"
-        );
+        assert!(hex::encode(Sha256::digest(binding)) == checksums(network).1);
 
         // Swapping scopes leaves the transparent verifier intact. Binding to
         // the recomputed ID still rejects the unchanged signature.
         let mut changed = input.clone();
-        let (left, right) = changed.split_at_mut(278);
-        left[179..275].swap_with_slice(&mut right[..96]);
+        let (left, right) = changed.split_at_mut(272);
+        left[174..270].swap_with_slice(&mut right[..96]);
         assert!(verifier(&changed) == key);
         assert!(!verifies(&issued, &candidate_id(&changed), &key));
 

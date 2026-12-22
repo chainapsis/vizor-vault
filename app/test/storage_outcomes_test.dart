@@ -85,7 +85,7 @@ void main() {
             addTearDown(rig.dispose);
             await rig.app.refreshInventory();
             app = rig.app;
-            app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+            app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
           }
           await tester.pumpWidget(
             MaterialApp(

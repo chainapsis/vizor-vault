@@ -103,7 +103,6 @@ fn begin(words: Option<&[u16]>) -> Result<VaultNativeToken, VaultNativeStatus> {
     // Serialize admission with Lock in Viewing -> Session -> Draft order.
     viewing_api::with_recovery_admission(|| {
         native_api::with_owner(|owner| {
-            owner.clear_expired(Instant::now());
             if !owner.is_idle() {
                 return Err(VaultNativeStatus::Pending);
             }

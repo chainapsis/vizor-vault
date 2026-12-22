@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/copy/app_messages.dart';
+
 import 'support/credential_terminal_fixture.dart';
 import 'support/credential_operation_actor.dart';
 
@@ -114,6 +116,44 @@ void main() {
     expect(vault.authenticatedInspections, 0);
     expect(calls, isEmpty);
   });
+
+  for (final code in ['vault_inactive', 'vault_busy']) {
+    test(
+      'post-commit $code retries inventory without repeating authorization',
+      () async {
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'ios-keychain-device-passcode',
+        );
+        final app = controller(vault);
+        await app.refreshInventory();
+        app.selectSection(AppSection.settings);
+        app.walletSecurityMessage = AppMessage.passphraseUnavailable;
+        final before = app.inventory!;
+        var observations = 0;
+        vault.onInventory = () async {
+          if (++observations == 1) {
+            if (code == 'vault_inactive') {
+              app.onLifecycle(AppLifecycleState.inactive);
+              Future<void>.delayed(
+                Duration.zero,
+                () => app.onLifecycle(AppLifecycleState.resumed),
+              );
+            }
+            throw NativeFailure(code);
+          }
+          expect(app.isActive, isTrue);
+          return before;
+        };
+        await app.switchNetwork(true);
+        expect(observations, 2);
+        expect(calls.where((c) => c.method == 'networkSwitch'), hasLength(1));
+        expect(app.stage, AppStage.shell);
+        expect(app.networkSwitchFailed, isFalse);
+        expect(app.walletSecurityMessage, isNull);
+      },
+    );
+  }
 
   test('successful target preserves Settings', () async {
     final vault = MemoryVaultService(
@@ -393,7 +433,6 @@ void main() {
     await app.switchNetwork(true);
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
-    expect(app.canViewRecoveryWords, isFalse);
   });
 
   test(

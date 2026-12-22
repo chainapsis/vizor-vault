@@ -15,7 +15,6 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:flutter/services.dart';
@@ -38,7 +37,6 @@ import 'support/account_name_fakes.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -113,7 +111,6 @@ class RetirementRig {
       prepareExplicitLock: prepareExplicitLock,
       recoveryService: recoveryClient ?? recovery,
       oneTimeAddressVerificationService: oneTimeAddressVerificationService,
-      phraseService: phrase,
       accountService: account,
       retirementService:
           retirementService ?? (retirement..sessions = vault.sessions),
@@ -134,7 +131,6 @@ class RetirementRig {
     ..stored = AccountDisplayName.fromLocalInput('Main');
   final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
   final recovery = RecordingRecoveryService();
-  final phrase = RecordingPhraseService();
   final account = RecordingAccountService();
   final request = RecordingSharedSpendService();
   final address = RecordingAddressService();
@@ -145,10 +141,10 @@ class RetirementRig {
   }
 
   Future<void> fault() async {
-    phrase.onLaunch = () => Future.error(const CustodyFault.corrupt());
-    app.openPhraseView();
-    app.acknowledgePhrase(true);
-    await app.launchPhraseView();
+    account.onReveal = () => Future.error(const CustodyFault.corrupt());
+    app.openAccountReveal();
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
     expect(app.custodyFault?.kind, CustodyFaultKind.corrupt);
   }
 
@@ -998,7 +994,7 @@ void main() {
     );
   }
 
-  for (final purpose in ['account', 'phrase', 'request', 'address']) {
+  for (final purpose in ['account', 'request', 'address']) {
     for (final afterProof in [false, true]) {
       test(
         '$purpose late fault survives cancellation but exact removal retires it, afterReceipt=$afterProof',
@@ -1014,15 +1010,6 @@ void main() {
             fail = () => read.completeError(const CustodyFault.corrupt());
             await settle();
             await rig.app.closeAccountReveal();
-          } else if (purpose == 'phrase') {
-            final read = Completer<PhraseOutcome>();
-            rig.phrase.onLaunch = () => read.future;
-            rig.app.openPhraseView();
-            rig.app.acknowledgePhrase(true);
-            oldRead = rig.app.launchPhraseView();
-            fail = () => read.completeError(const CustodyFault.corrupt());
-            await settle();
-            await rig.app.closePhraseView();
           } else if (purpose == 'request') {
             final read = Completer<SharedSpendScanSession>();
             rig.request.onStart = (_) => read.future;

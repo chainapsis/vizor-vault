@@ -3,7 +3,6 @@
 
 use std::io::Write as _;
 
-use minicbor::{Encoder, encode::Write as CborWrite};
 use orchard::{NoteVersion, keys::Scope, value::Sign};
 use pczt::{
     Pczt,
@@ -12,6 +11,7 @@ use pczt::{
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use vault_protocol::protobuf;
 use vault_protocol::{AccountCommitment, RequestDigest, RequestId, ReviewHash, SigningRequest};
 use zcash_protocol::{
     consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters as _},
@@ -157,7 +157,7 @@ impl ValidatedVotingDelegation {
     pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, GovernanceValidationError> {
         let mut bytes = encode_review(
             &self.review,
-            crate::spend::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
+            crate::spend::PROVISIONAL_MAX_REVIEW_PROTOBUF_BYTES,
         )?;
         Ok(std::mem::take(&mut *bytes))
     }
@@ -471,7 +471,7 @@ fn validate_inner(
         shielded_sighash,
         context_digest,
     };
-    let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
+    let encoded = encode_review(&review, policy.max_review_protobuf_bytes)?;
     let mut hash = Sha256::new();
     hash.update(vault_protocol::hash_domains::VOTING_REVIEW);
     hash.update(encoded.as_slice());
@@ -496,106 +496,35 @@ fn encode_review(
     r: &GovernanceReview,
     bound: usize,
 ) -> Result<Zeroizing<Vec<u8>>, GovernanceValidationError> {
-    let mut measurement = ReviewSize(0);
-    encode_review_into(&mut Encoder::new(&mut measurement), r)?;
-    if measurement.0 > bound {
-        return Err(GovernanceValidationError::Resource);
-    }
-    let mut writer = ReviewWriter::new(measurement.0)?;
-    encode_review_into(&mut Encoder::new(&mut writer), r)?;
-    if writer.len() != measurement.0 {
-        return Err(GovernanceValidationError::Review);
-    }
-    Ok(writer.into_bytes())
-}
-
-struct ReviewSize(usize);
-impl CborWrite for &mut ReviewSize {
-    type Error = GovernanceValidationError;
-    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.0 = self
-            .0
-            .checked_add(bytes.len())
-            .ok_or(GovernanceValidationError::Resource)?;
-        Ok(())
-    }
-}
-
-struct ReviewWriter {
-    bytes: Zeroizing<Vec<u8>>,
-    limit: usize,
-}
-
-impl ReviewWriter {
-    fn new(limit: usize) -> Result<Self, GovernanceValidationError> {
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(limit)
-            .map_err(|_| GovernanceValidationError::Resource)?;
-        Ok(Self {
-            bytes: Zeroizing::new(bytes),
-            limit,
-        })
-    }
-
-    fn len(&self) -> usize {
-        self.bytes.len()
-    }
-
-    fn into_bytes(self) -> Zeroizing<Vec<u8>> {
-        self.bytes
-    }
-}
-
-impl CborWrite for &mut ReviewWriter {
-    type Error = GovernanceValidationError;
-
-    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
-        let next = self
-            .bytes
-            .len()
-            .checked_add(incoming.len())
-            .ok_or(GovernanceValidationError::Resource)?;
-        if next > self.limit || next > self.bytes.capacity() {
-            return Err(GovernanceValidationError::Review);
-        }
-        self.bytes.extend_from_slice(incoming);
-        Ok(())
-    }
-}
-
-fn encode_review_into<W: CborWrite>(
-    e: &mut Encoder<W>,
-    r: &GovernanceReview,
-) -> Result<(), GovernanceValidationError> {
-    e.array(20)
-        .and_then(|e| e.str("voting_delegation"))
-        .and_then(|e| e.bytes(&r.request_id))
-        .and_then(|e| e.bytes(&r.request_digest))
-        .and_then(|e| {
-            e.u8(match r.network {
+    protobuf::encode(bound, |w| {
+        w.bytes(1, b"voting_delegation")?;
+        w.bytes(2, &r.request_id)?;
+        w.bytes(3, &r.request_digest)?;
+        w.uint(
+            4,
+            match r.network {
                 ReviewNetwork::Mainnet => 1,
                 ReviewNetwork::Testnet => 2,
-            })
-        })
-        .and_then(|e| e.bytes(&r.account_commitment))
-        .and_then(|e| e.u32(r.consensus_branch_id))
-        .and_then(|e| e.bytes(&r.round_id))
-        .and_then(|e| e.str(&r.round_name))
-        .and_then(|e| e.u32(r.snapshot_height))
-        .and_then(|e| e.u64(r.raw_amount_zat))
-        .and_then(|e| e.u64(r.delegated_amount_zat))
-        .and_then(|e| e.u64(r.ballot_count))
-        .and_then(|e| e.str(&r.hotkey_address))
-        .and_then(|e| e.bytes(&r.hotkey_receiver))
-        .and_then(|e| e.bytes(&r.effect_hash))
-        .and_then(|e| e.bytes(&r.shielded_sighash))
-        .and_then(|e| e.bytes(&r.context_digest))
-        .and_then(|e| e.str("all_proposals"))
-        .and_then(|e| e.u8(vault_protocol::PoolId::Ironwood as u8))
-        .and_then(|e| e.u32(0))
-        .map_err(|_| GovernanceValidationError::Review)?;
-    Ok(())
+            },
+        )?;
+        w.bytes(5, &r.account_commitment)?;
+        w.uint(6, r.consensus_branch_id.into())?;
+        w.bytes(7, &r.round_id)?;
+        w.bytes(8, r.round_name.as_bytes())?;
+        w.uint(9, r.snapshot_height.into())?;
+        w.uint(10, r.raw_amount_zat)?;
+        w.uint(11, r.delegated_amount_zat)?;
+        w.uint(12, r.ballot_count)?;
+        w.bytes(13, r.hotkey_address.as_bytes())?;
+        w.bytes(14, &r.hotkey_receiver)?;
+        w.bytes(15, &r.effect_hash)?;
+        w.bytes(16, &r.shielded_sighash)?;
+        w.bytes(17, &r.context_digest)?;
+        w.bytes(18, b"all_proposals")?;
+        w.uint(19, vault_protocol::PoolId::Ironwood as u64)?;
+        w.uint(20, 0)
+    })
+    .map_err(|_| GovernanceValidationError::Resource)
 }
 
 impl From<GovernanceError> for GovernanceValidationError {

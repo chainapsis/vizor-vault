@@ -50,14 +50,25 @@ final class _ScanRoutes {
     );
   }
 
+  AppRouteStamp? _receiveScanRoute;
+  bool get scanningFromReceiveAddress => _app._state.stamp == _receiveScanRoute;
+
   Future<void> openUnifiedScan({
     UnifiedScanPurpose purpose = UnifiedScanPurpose.any,
+    AppRouteStamp? fromReceiveAddress,
   }) async {
+    if (fromReceiveAddress == null
+        ? _app.stage != AppStage.shell
+        : fromReceiveAddress != _app._state.stamp ||
+              _app.stage != AppStage.accountReveal ||
+              !_app.showingReceiveAddress ||
+              purpose != UnifiedScanPurpose.address) {
+      return;
+    }
     if (_app.homeConnectionBlocked ||
         _app.busy ||
         !_app.hasLockedVault ||
         !_app.hasViewingContext ||
-        _app.stage != AppStage.shell ||
         _app._setupCleanupFault ||
         _app.requests.hasOwner ||
         _app.addresses.hasOwner ||
@@ -66,9 +77,18 @@ final class _ScanRoutes {
     }
     final lease = _app._beginOperation(PrivateOperationKind.unifiedScan);
     if (lease == null) return;
+    if (!_app._dispatch(
+      fromReceiveAddress == null
+          ? AppEvent.openUnifiedScan
+          : AppEvent.checkFromReceiveAddress,
+      from: fromReceiveAddress,
+    )) {
+      _app._settleOperation(lease, PrivateCloseOutcome.released);
+      return;
+    }
+    _receiveScanRoute = fromReceiveAddress == null ? null : _app._state.stamp;
     _clearUnifiedScanFailure();
     _app._newPrivateRoute();
-    _app._dispatch(AppEvent.openUnifiedScan);
     _notify();
     await _app.unified.start(purpose: purpose);
   }

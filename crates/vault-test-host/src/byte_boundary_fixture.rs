@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::spend::{SpendPolicy, SpendReview, SpendScope};
 use vault_protocol::{
-    Error, MAX_SIGNING_ENVELOPE_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES, Message,
-    NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
+    Error, MAX_QR_FRAME_BYTES, MAX_SIGNING_ENVELOPE_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_QR_COST as MAX_CUMULATIVE_QR_COST,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, Message, MessageKind, NetworkId,
+    QrReassembler, ReceiveStatus, SigningRequest,
 };
 
 use crate::{
@@ -87,8 +87,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let boundary_payload =
         crate::round_fixture::single_request(boundary_request.clone())?.encode()?;
 
-    let pairing = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
+    let pairing = Message::decode_for_kind(
+        vault_protocol::MessageKind::Account,
         &source.account_export_bytes()?,
     )?;
     let Message::AccountExport(pairing) = pairing else {
@@ -206,8 +206,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "envelopeBytes": MAX_SIGNING_ENVELOPE_BYTES,
             "fragmentDataBytes": BOUNDARY_FRAGMENT_BYTES,
             "sourceParts": MAX_FRAGMENT_COUNT,
-            "fragmentTextBytes": MAX_UR_FRAGMENT_BYTES,
-            "cumulativeUrBytes": MAX_CUMULATIVE_UR_BYTES,
+            "frameBytes": MAX_QR_FRAME_BYTES,
+            "cumulativeFrameCost": MAX_CUMULATIVE_QR_COST,
         },
         "metadataMutation": {
             "scope": "global proprietary",
@@ -324,50 +324,23 @@ fn ensure_economic_invariance(source: &SpendReview, boundary: &SpendReview) -> R
 fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
     let round =
         crate::round_fixture::single_request(source.clone()).expect("public source request");
-    let mut encoder = minicbor::Encoder::new(Vec::new());
-    encoder
-        .map(4)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(round.operation_id().as_bytes())
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .u8(round.network() as u8)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .bytes(round.account_commitment().as_bytes())
-        .unwrap()
-        .u8(9)
-        .unwrap()
-        .array(1)
-        .unwrap()
-        .map(4)
-        .unwrap()
-        .u8(1)
-        .unwrap()
-        .u32(0)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(source.request_id.as_bytes())
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .bytes(pczt)
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .bytes(source.request_digest.as_bytes())
-        .unwrap();
-    encoder.into_writer()
+    vault_protocol::protobuf::encode(pczt.len() + 256, |e| {
+        e.bytes(2, round.operation_id().as_bytes())?;
+        e.number(3, round.network() as u32)?;
+        e.bytes(4, round.account_commitment().as_bytes())?;
+        e.nested(9, |child| {
+            child.bytes(2, source.request_id.as_bytes())?;
+            child.bytes(3, pczt)?;
+            child.bytes(4, source.request_digest.as_bytes())
+        })
+    })
+    .expect("bounded fixture")
+    .to_vec()
 }
 
 fn raw_structural_envelope(length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
-    bytes[..3].copy_from_slice(&[0xa1, 0x02, 0x00]);
+    bytes[..2].copy_from_slice(&[18, 1]);
     bytes
 }
 
@@ -389,9 +362,9 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     }
     let directory = destination.join(carrier.id);
     fs::create_dir(&directory)?;
-    let payload_path = format!("{}/payload.cbor", carrier.id);
+    let payload_path = format!("{}/payload.pb", carrier.id);
     fs::write(destination.join(&payload_path), &carrier.payload)?;
-    let frame_bytes = serde_json::to_vec_pretty(&json!({
+    let frame_bytes = serde_json::to_vec(&json!({
         "schema": "seal.byte-boundary-carrier.v1",
         "syntheticOnly": true,
         "id": carrier.id,
@@ -413,31 +386,44 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     } else {
         (Value::Null, Value::Null)
     };
-    let accepted_attempts = if carrier.protocol_terminal.is_none() {
+    let accepted_attempts = if carrier.id == "envelope-over-limit" {
+        0
+    } else if carrier.protocol_terminal.is_none() {
         frames.len()
     } else {
         frames.len() - 1
     };
-    let accepted_cumulative_bytes: usize =
-        frames.iter().take(accepted_attempts).map(String::len).sum();
-    let max_frame_bytes = frames.iter().map(String::len).max().unwrap_or_default();
-    let cumulative_frame_bytes: usize = frames.iter().map(String::len).sum();
+    let accepted_cumulative_cost: usize = frames
+        .iter()
+        .take(accepted_attempts)
+        .map(|frame| vault_protocol::frame_cost(frame.len()))
+        .sum();
+    let max_frame_bytes = frames
+        .iter()
+        .map(|frame| frame.len())
+        .max()
+        .unwrap_or_default();
+    let cumulative_frame_bytes: usize = frames.iter().map(|frame| frame.len()).sum();
     ensure!(
         frames.len() <= MAX_FRAGMENT_COUNT as usize,
         "{} exceeds source-part cap",
         carrier.id
     );
     ensure!(
-        max_frame_bytes <= MAX_UR_FRAGMENT_BYTES,
+        max_frame_bytes <= MAX_QR_FRAME_BYTES,
         "{} exceeds frame cap",
         carrier.id
     );
     ensure!(
-        cumulative_frame_bytes <= MAX_CUMULATIVE_UR_BYTES,
+        frames
+            .iter()
+            .map(|frame| vault_protocol::frame_cost(frame.len()))
+            .sum::<usize>()
+            <= MAX_CUMULATIVE_QR_COST,
         "{} exceeds cumulative cap",
         carrier.id
     );
-    let ur_payload = &carrier.payload;
+    let wire = crate::binary_qr::reconstruct(&frames)?;
     Ok(json!({
         "id": carrier.id,
         "frames": frames_path,
@@ -447,13 +433,13 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "payloadSha256": digest_hex(&carrier.payload),
         "payloadBytes": carrier.payload.len(),
         "pcztBytes": carrier.pczt_bytes,
-        "urPayloadBytes": ur_payload.len(),
-        "urPayloadSha256": digest_hex(ur_payload),
+        "protobufBytes": wire.len(),
+        "protobufSha256": digest_hex(&wire),
         "sourceParts": frames.len(),
         "fragmentDataBytes": carrier.fragment_data_bytes,
-        "deliveredAttempts": frames.len(),
+        "deliveredAttempts": (accepted_attempts+1).min(frames.len()),
         "acceptedAttempts": accepted_attempts,
-        "acceptedCumulativeBytes": accepted_cumulative_bytes,
+        "acceptedCumulativeCost": accepted_cumulative_cost,
         "maxFrameBytes": max_frame_bytes,
         "cumulativeFrameBytes": cumulative_frame_bytes,
         "expectedTerminal": carrier.expected_terminal,
@@ -461,42 +447,29 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "protocolTerminal": carrier.protocol_terminal,
         "expectedReview": review_fields.0,
         "expectedReviewSha256": review_fields.1,
-        "canonicalUrBytesWrapper": true,
+        "canonicalQrFrames": true,
         "canonicalProtocolMessage": carrier.protocol_terminal.is_none(),
         "sourceRelation": carrier.source_relation,
     }))
 }
 
-fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Result<Vec<String>> {
-    let mut encoder = ur::Encoder::new(
-        envelope,
-        fragment_data_bytes,
-        UrMessageType::RoundRequest.as_str(),
-    )
-    .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
-    ensure!(
-        encoder.fragment_count() <= MAX_FRAGMENT_COUNT as usize,
-        "carrier exceeds source-part cap"
-    );
-    (0..encoder.fragment_count())
-        .map(|_| {
-            encoder
-                .next_part()
-                .map_err(|error| anyhow::anyhow!("encode UR fragment: {error:?}"))
-        })
-        .collect()
+fn frames_for_raw_envelope(
+    envelope: &[u8],
+    fragment_data_bytes: usize,
+) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
+    crate::binary_qr::originals(4, envelope, envelope.len().div_ceil(fragment_data_bytes), 1)
 }
 
-fn reassemble(frames: &[String]) -> Result<Message, Error> {
-    let mut owner = UrReassembler::new_for(UrMessageType::RoundRequest);
+fn reassemble(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Message, Error> {
+    let mut owner = QrReassembler::new_for(MessageKind::RoundRequest);
     for (index, frame) in frames.iter().enumerate() {
         match owner.receive(frame, Duration::from_millis(index as u64))? {
             ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. } => {}
             ReceiveStatus::Complete(message) if index + 1 == frames.len() => return Ok(message),
-            ReceiveStatus::Complete(_) => return Err(Error::InvalidUrFraming),
+            ReceiveStatus::Complete(_) => return Err(Error::InvalidQrFrame),
         }
     }
-    Err(Error::InvalidUrFraming)
+    Err(Error::InvalidQrFrame)
 }
 
 fn digest_hex(bytes: &[u8]) -> String {

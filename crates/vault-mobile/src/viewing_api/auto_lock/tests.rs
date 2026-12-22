@@ -335,3 +335,38 @@ fn background_never_admits_and_starts_no_grace_after_a_requested_lock() {
         assert_eq!(returned.admitted, !pending);
     }
 }
+
+#[test]
+fn internal_prompt_does_not_arm_hidden_grace_but_background_does() {
+    let mut machine = AutoLock::default();
+    machine.observe_hidden(AutoLockEvent::Inactive, 0, true, true);
+    machine.apply(AutoLockEvent::Inactive, 0, true, false);
+    assert_eq!(machine.grace_ms(0), None);
+    machine.observe_hidden(AutoLockEvent::Background, 40_000, true, true);
+    machine.apply(AutoLockEvent::Background, 40_000, true, false);
+    assert_eq!(machine.grace_ms(40_000), Some(15_000));
+    assert!(
+        machine
+            .apply(AutoLockEvent::Active, 55_000, true, false)
+            .lock
+    );
+}
+
+#[test]
+fn external_inactivity_before_hidden_publish_arms_original_15s_deadline() {
+    for expired in [false, true] {
+        let mut machine = configured(60);
+        machine.observe_hidden(AutoLockEvent::Inactive, 1_000, false, false);
+        machine.apply(AutoLockEvent::Inactive, 1_000, true, false);
+        assert_eq!(machine.grace_ms(1_000), None);
+        machine.arm_hidden_if_inactive();
+        assert_eq!(machine.grace_ms(2_000), Some(14_000));
+        let return_at = if expired { 16_000 } else { 15_999 };
+        assert_eq!(
+            machine
+                .apply(AutoLockEvent::Active, return_at, true, false)
+                .lock,
+            expired
+        );
+    }
+}

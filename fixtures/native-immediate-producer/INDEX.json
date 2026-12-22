@@ -1,9 +1,9 @@
 {
   "files": [
     {
-      "bytes": 3988,
+      "bytes": 3972,
       "path": "cases.json",
-      "sha256": "3772213397b40258e2e63c35f4457a5ef8e7a8408f65ec3c65cc3672ad7a1f39"
+      "sha256": "c715eefe45d8143999561f59005d0b32f8d39121abb3631383ab5ea564021e64"
     },
     {
       "bytes": 41084,
@@ -11,19 +11,19 @@
       "sha256": "29d6eafbf63e3d302f20b90c0bb656d5436b359e0d414c07adfc5c007867935e"
     },
     {
-      "bytes": 21049,
-      "path": "main-immediate-17/request.cbor",
-      "sha256": "052e4b212c82757d03337fdedfd3d1b32d9bd48d58d2a0eb79456d5e64c06f61"
+      "bytes": 20821,
+      "path": "main-immediate-17/request.pb",
+      "sha256": "3b4984a3c82dc999ff3e238440ec9505b247f749ea2f66ce9409df251c1274ee"
     },
     {
-      "bytes": 1391,
-      "path": "main-immediate-17/response.cbor",
-      "sha256": "160bdd7a764f7bf6d0872a09244aa04563ba4450e4376cd32acfe71424334a5a"
+      "bytes": 1301,
+      "path": "main-immediate-17/response.pb",
+      "sha256": "dbd8683528b4354ae4e9b863b0645faf68fdd5197111d5efd8dd47813dbe4b04"
     },
     {
-      "bytes": 8340,
+      "bytes": 8344,
       "path": "main-immediate-17/review.json",
-      "sha256": "284b2a9e204b016e7c40fd8993cd71df092ce27238e1e6591935d35cf1e48a9f"
+      "sha256": "8f0a778d269eb1525ae7829e25e5323cf6532f7a8a0edf843452bdc8c0e39cd8"
     },
     {
       "bytes": 62490,
@@ -36,19 +36,19 @@
       "sha256": "f716f5f5c46f4e1e36bfa92b0415727e7414579c3fddca9fcbd5707222e39ff5"
     },
     {
-      "bytes": 4571,
-      "path": "main-immediate-3/request.cbor",
-      "sha256": "bcad99b41d65ea57f7fddec9fd6ce3ed554fdae86c26e0ca8a5c6b0eee0c3124"
+      "bytes": 4341,
+      "path": "main-immediate-3/request.pb",
+      "sha256": "7478b657311044fa100ea63023357c9b07470937ded333136e31444b17d55458"
     },
     {
-      "bytes": 425,
-      "path": "main-immediate-3/response.cbor",
-      "sha256": "d6703b06bad78b7d185873e4b2e432b028e0ca49aae8436163bc74733d59ade1"
+      "bytes": 349,
+      "path": "main-immediate-3/response.pb",
+      "sha256": "1167e52b0c097e807de53e4a53de4d5d16fab53105abf199f578557246d43636"
     },
     {
-      "bytes": 3990,
+      "bytes": 3994,
       "path": "main-immediate-3/review.json",
-      "sha256": "6527d4d22499cedd506aa05022ab9e548b720676b61e14b00eec696b6feb103a"
+      "sha256": "47e04ec6b0f212be97e27e9e064f0e8bfe4e34b80e313276d89ac317469ec64b"
     },
     {
       "bytes": 18306,
@@ -61,19 +61,19 @@
       "sha256": "e515371ca789b65a4a7233547126a8e4c0e3cffd52d444b5c822af570f4be50d"
     },
     {
-      "bytes": 21048,
-      "path": "test-immediate-17/request.cbor",
-      "sha256": "d3f49f123f83582eaaf52fc8eb0a25e22e4bfbcf838c0fc6b15e384ab76381e1"
+      "bytes": 20820,
+      "path": "test-immediate-17/request.pb",
+      "sha256": "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
     },
     {
-      "bytes": 1391,
-      "path": "test-immediate-17/response.cbor",
-      "sha256": "d63212d5ed722d5c30a2f2a32845d0e9ccda20b3c391f6912f8d904cf76b6cf8"
+      "bytes": 1301,
+      "path": "test-immediate-17/response.pb",
+      "sha256": "65508d3f8e4d46cb1f8d76436f665d51d7bfa6d242d41eafa3e6bab81e2db18c"
     },
     {
-      "bytes": 8344,
+      "bytes": 8348,
       "path": "test-immediate-17/review.json",
-      "sha256": "927078ec5de2d6ae692f32d950d40f09041c805e47a9cf8d3e8922e69ff45921"
+      "sha256": "caf1757f316f136db73dfad6f0a7499d9e11094dbe8f45330e161b4059b86555"
     },
     {
       "bytes": 62490,
@@ -86,19 +86,19 @@
       "sha256": "195c9c30d034c100164a3e94a2ea604d573ca6616e06730716d82a4348e184dc"
     },
     {
-      "bytes": 4570,
-      "path": "test-immediate-3/request.cbor",
-      "sha256": "e9e64c0823abb2d5b416ca3d4fb844ccb611ff1843e574b9bd4295d5e543a3ea"
+      "bytes": 4340,
+      "path": "test-immediate-3/request.pb",
+      "sha256": "e3b22eb11479fbdf10ee4d78b218b259fc3859e19b55b99e37be1fd4061ab381"
     },
     {
-      "bytes": 425,
-      "path": "test-immediate-3/response.cbor",
-      "sha256": "5938504a4ebe2cf977f343efe3797474030128e4f9cb6a4c9d84d30833f35694"
+      "bytes": 349,
+      "path": "test-immediate-3/response.pb",
+      "sha256": "ff823b66313c53f1c00fb5de202d67ddbca71ba5e2348c9543c0d97f3c7018aa"
     },
     {
-      "bytes": 3994,
+      "bytes": 3998,
       "path": "test-immediate-3/review.json",
-      "sha256": "8ca3ce5ac2173d5a8142bcc9b2dd04a5abc8f0f03d86bd4dfa08fc6bf740621c"
+      "sha256": "9e02fbf7a38f7b708f08efe57684b4dd015469061e962b2294bf2137a31d1015"
     },
     {
       "bytes": 18306,

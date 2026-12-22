@@ -117,7 +117,7 @@ internal object DirtyOwner {
     const val SETTINGS = 16
     const val PRESENTATION = 32
     const val SETUP = 64
-    const val EXTRA_WORD = 128
+    const val PASSPHRASE_ACCOUNT = 128
     const val ADDITION = 256
     const val CAMERA = 512
     const val PERMISSION = 1024
@@ -131,7 +131,6 @@ internal object CredentialKind {
     const val SETUP = 3
     const val SIGNING_APPROVAL = 4
     const val ACCOUNT_REVEAL = 5
-    const val PHRASE_VIEW = 6
     const val NETWORK_SWITCH = 7
     const val CHANGE = 8
 }
@@ -206,7 +205,6 @@ internal object CredentialBiometricPurpose {
     const val NONE = 0
     const val SIGNING = 1
     const val ACCOUNT = 2
-    const val PHRASE = 3
     const val UNLOCK = 4
     const val DELETE = 5
 }
@@ -556,7 +554,7 @@ internal object SetupFlag {
     const val ADDITION_LOCKED = 2048
 }
 
-internal object ExtraWordPhase {
+internal object PassphraseAccountPhase {
     const val INPUT = 1
     const val PREPARING = 2
     const val COMMITTING = 3
@@ -569,7 +567,7 @@ internal object ExtraWordPhase {
     const val FAILED = 10
 }
 
-internal object ExtraWordAction {
+internal object PassphraseAccountAction {
     const val INPUT = 1
     const val PREPARE = 2
     const val COMMIT = 4
@@ -578,14 +576,14 @@ internal object ExtraWordAction {
     const val RETIRE = 32
 }
 
-internal object ExtraWordFeedback {
+internal object PassphraseAccountFeedback {
     const val NONE = 0
     const val MISMATCH = 1
     const val INVALID = 2
     const val LIMIT = 3
 }
 
-internal object ExtraWordOutcome {
+internal object PassphraseAccountOutcome {
     const val NONE = 0
     const val OPENED = 1
     const val CANCELLED = 2
@@ -602,7 +600,7 @@ internal object ExtraWordOutcome {
     const val INVALID_REQUEST = 13
 }
 
-internal object ExtraWordFlag {
+internal object PassphraseAccountFlag {
     const val CAPABILITY_READY = 1
     const val CONTEXT_ACTIVE = 2
     const val RETRYING = 4
@@ -821,7 +819,6 @@ internal object SetupCause {
 internal object SetupBorrowKind {
     const val WORDS = 1
     const val QUIZ = 2
-    const val PHRASE = 3
 }
 
 internal object FlowPhase {
@@ -1172,7 +1169,7 @@ internal object VaultLimits {
     const val PASSWORD_MIN_BYTES = 8
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
-    const val UR_FRAGMENT_BYTES = 4096
+    const val QR_FRAME_BYTES = 1568
 }
 
 internal object WalletCommand {
@@ -1219,13 +1216,12 @@ internal object WalletRootFact {
 
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 
-internal enum class VaultUrMessageType(val nativeValue: Int) {
+internal enum class VaultMessageKind(val nativeValue: Int) {
     UNKNOWN(0),
     ACCOUNT(1),
     ROUND_REQUEST(4),
     ROUND_RESPONSE(5),
     UNSUPPORTED_PROTOCOL(8),
-    RETIRED_PROTOCOL(9),
     ;
     companion object
 }
@@ -1268,7 +1264,6 @@ internal enum class ReadPurpose(val wire: Byte) {
     ORDINARY_SIGN(1),
     SHARED_SPEND_FINISH(2),
     SIGNING_ROUND_FINISH(3),
-    PHRASE(4),
     PQ_ACCOUNT_QR(6),
     ;
     companion object

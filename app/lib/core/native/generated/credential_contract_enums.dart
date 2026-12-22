@@ -3,6 +3,7 @@
 enum CredentialMethod {
   /// Native value 1.
   pin,
+
   /// Native value 2.
   password,
 }
@@ -10,14 +11,19 @@ enum CredentialMethod {
 enum CredentialPurpose {
   /// Native value 1.
   unlock,
+
   /// Native value 2.
   current,
+
   /// Native value 3.
   set,
+
   /// Native value 4.
   confirm,
+
   /// Native value 5.
   delete,
+
   /// Native value 6.
   authorize,
 }
@@ -28,7 +34,6 @@ enum CredentialFlow {
   setupRestore,
   change,
   signing,
-  phrase,
   account,
   removal,
   biometricRemoval,
@@ -36,47 +41,49 @@ enum CredentialFlow {
   networkSwitch,
 }
 
-enum CredentialAction {
-  back,
-  cancel,
-  switchToPin,
-  switchToPassword,
-}
+enum CredentialAction { back, cancel, switchToPin, switchToPassword }
 
 enum CredentialFeedback {
   /// Native value 0.
   none,
+
   /// Native value 1.
   mismatch,
+
   /// Native value 2.
   confirmationMismatch,
+
   /// Native value 3.
   duplicate,
+
   /// Native value 4.
   biometricCancelled,
+
   /// Native value 5.
   faceIDUnavailable,
+
   /// Native value 6.
   touchIDUnavailable,
+
   /// Native value 7.
   biometricsUnavailable,
+
   /// Native value 8.
   biometricsLockedOut,
+
   /// Native value 9.
   delayed,
 }
 
-enum CredentialSigningKind {
-  amount,
-  vote,
-  request,
-}
+enum CredentialSigningKind { amount, vote, request }
 
 enum CredentialOutcome {
   /// Native value 1.
   completed,
+
   /// Native value 5.
   cancelled,
+
   /// Native value 6.
   absent,
 }
@@ -84,22 +91,31 @@ enum CredentialOutcome {
 enum CredentialFailureCode {
   /// Native value 17.
   invalidRequest,
+
   /// Native value 9.
   staleOperation,
+
   /// Native value 13.
   denied,
+
   /// Native value 14.
   unavailable,
+
   /// Native value 16.
   cleanupUncertain,
+
   /// Native value 10.
   busy,
+
   /// Native value 11.
   inactive,
+
   /// Native value 12.
   expired,
+
   /// Native value 18.
   custodyMissing,
+
   /// Native value 19.
   custodyCorrupt,
   transport,
@@ -111,25 +127,25 @@ enum CredentialFailureCode {
 enum CredentialRevocationReason {
   /// Native value 1.
   user,
+
   /// Native value 2.
   background,
+
   /// Native value 7.
   capture,
   screenshot,
+
   /// Native value 3.
   lock,
+
   /// Native value 4.
   expired,
+
   /// Native value 5.
   selectionReplaced,
+
   /// Native value 6.
   detached,
 }
 
-enum PrivacyState {
-  open,
-  locked,
-  empty,
-  lockUnconfirmed,
-  unavailable,
-}
+enum PrivacyState { open, locked, empty, lockUnconfirmed, unavailable }

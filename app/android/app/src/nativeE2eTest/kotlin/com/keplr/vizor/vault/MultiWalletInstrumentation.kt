@@ -669,7 +669,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
             onMain {
                 check(!RecoveryInputUi(this, activity).isVisible())
-                check(!ExtraWordUi(this, activity).isVisible())
+                check(!PassphraseAccountUi(this, activity).isVisible())
                 activity.clearGeneratedWords()
             }
         }
@@ -1430,7 +1430,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         val source = targetContext.assets.open("${NativeRoundFixture.BASE}-request-frames.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
         }
-        val frames = (0 until source.length()).map(source::getString)
+        val frames = (0 until source.length()).map { source.frameBytes(it) }
         check(frames.isNotEmpty())
         val readsBefore = activity.selectedPayloadReads.get()
         val finishesBefore = activity.appFaultCounters.finishCalls.get()

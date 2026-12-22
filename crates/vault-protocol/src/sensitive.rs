@@ -1,4 +1,7 @@
-use minicbor::encode::Write;
+pub(crate) trait Write {
+    type Error;
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
+}
 use zeroize::{Zeroize, Zeroizing};
 
 /// Copy directly into a checked allocation for a zeroizing owner.
@@ -11,7 +14,7 @@ pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, crate::Error> {
     Ok(owned)
 }
 
-/// Counts canonical CBOR bytes without retaining the encoded value.
+/// Counts canonical Protobuf bytes without retaining the encoded value.
 #[derive(Default)]
 pub(crate) struct CountingWriter {
     len: usize,
@@ -32,7 +35,7 @@ impl Write for CountingWriter {
     }
 }
 
-/// A fixed-capacity CBOR writer whose owned bytes are erased on every exit path.
+/// A fixed-capacity Protobuf writer whose owned bytes are erased on every exit path.
 ///
 /// Callers measure the canonical encoding first. Rejecting writes beyond that
 /// measurement prevents reallocations from leaving superseded private copies.
@@ -55,6 +58,7 @@ impl SensitiveWriter {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn with_capacity(limit: usize) -> Self {
         Self {
             bytes: Some(Zeroizing::new(Vec::with_capacity(limit))),
@@ -90,58 +94,6 @@ impl Drop for SensitiveWriter {
         if let Some(bytes) = &mut self.bytes {
             bytes.zeroize();
         }
-    }
-}
-
-/// Builds a final private-data string without reallocating it. The string is
-/// erased on errors and deliberately released only when it becomes a QR frame.
-pub(crate) struct SensitiveString {
-    value: Option<String>,
-    limit: usize,
-}
-
-impl SensitiveString {
-    pub(crate) fn with_capacity(limit: usize) -> Self {
-        Self {
-            value: Some(String::with_capacity(limit)),
-            limit,
-        }
-    }
-
-    pub(crate) fn push_ascii(&mut self, bytes: &[u8]) -> Result<(), ()> {
-        if !bytes.is_ascii() {
-            return Err(());
-        }
-        let value = self.value.as_mut().ok_or(())?;
-        let next = value.len().checked_add(bytes.len()).ok_or(())?;
-        if next > self.limit || next > value.capacity() {
-            return Err(());
-        }
-        // The ASCII check above makes this conversion infallible.
-        value.push_str(std::str::from_utf8(bytes).map_err(|_| ())?);
-        Ok(())
-    }
-
-    pub(crate) fn finish(mut self) -> Result<String, ()> {
-        if self.value.as_ref().ok_or(())?.len() != self.limit {
-            return Err(());
-        }
-        self.value.take().ok_or(())
-    }
-}
-
-impl Drop for SensitiveString {
-    fn drop(&mut self) {
-        if let Some(value) = &mut self.value {
-            value.zeroize();
-        }
-    }
-}
-
-impl std::fmt::Write for SensitiveString {
-    fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        self.push_ascii(value.as_bytes())
-            .map_err(|_| std::fmt::Error)
     }
 }
 
@@ -185,20 +137,5 @@ mod tests {
         assert_eq!(writer.bytes.as_ref().unwrap().capacity(), capacity);
         assert_eq!(writer.bytes.as_ref().unwrap().as_ptr(), allocation);
         assert!(writer.finish().is_err());
-    }
-
-    #[test]
-    fn sensitive_string_never_grows_past_its_measured_capacity() {
-        let mut value = SensitiveString::with_capacity(3);
-        value.push_ascii(b"abc").unwrap();
-        assert!(value.push_ascii(b"d").is_err());
-        assert_eq!(value.finish().unwrap(), "abc");
-    }
-
-    #[test]
-    fn sensitive_string_keeps_short_values_guarded_on_finish_error() {
-        let mut value = SensitiveString::with_capacity(4);
-        value.push_ascii(b"abc").unwrap();
-        assert!(value.finish().is_err());
     }
 }
