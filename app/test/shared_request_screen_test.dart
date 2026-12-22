@@ -2499,7 +2499,7 @@ void main() {
             : ScreenCopy.quantumSafeAddressKind;
         expect(
           find.descendant(of: flow, matching: find.text(label)),
-          findsOneWidget,
+          name == 'mixed' ? findsNWidgets(2) : findsOneWidget,
         );
         if (name == 'linked_tex') {
           await Scrollable.ensureVisible(tester.element(flow), alignment: 0.5);
