@@ -122,8 +122,8 @@ EXPECTED_DEPENDENCIES = {
         # links the public framework and retains its existing Swift overlay.
         "/System/Library/Frameworks/CoreLocation.framework/CoreLocation",
         "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
-        # PresentationPreferences hashes its local, vault-bound alias records.
-        "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
+        # The camera and frame coordinator use CoreImage for local QR capture.
+        "/System/Library/Frameworks/CoreImage.framework/CoreImage",
         "/System/Library/Frameworks/Security.framework/Security",
         "/System/Library/Frameworks/UIKit.framework/UIKit",
         "/usr/lib/libc++.1.dylib",
