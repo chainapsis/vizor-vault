@@ -398,7 +398,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       (oldWidget.focusNode ?? _ownedFocusNode).removeListener(_focusChanged);
       _focusNode.addListener(_focusChanged);
     }
-    if (!widget.enabled && widget.controller._passphraseAccount) {
+    if (!widget.enabled &&
+        (widget.controller._passphraseAccount ||
+            widget.controller._recoveryWord)) {
       _concealDraft();
     } else if (!widget.enabled ||
         (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
@@ -408,8 +410,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       if (widget.useVaultKeyboard) {
         _closeInput();
         if (_enabled && _focusNode.hasFocus) _restartCaretBlink();
-      } else if (_enabled && _focusNode.hasFocus) {
-        _openInput();
+      } else {
+        if (!widget.controller.isEmpty) {
+          widget.controller.clear();
+        }
+        if (_enabled && _focusNode.hasFocus) {
+          _openInput();
+        }
       }
     }
     if ((oldWidget.textInputAction != widget.textInputAction ||

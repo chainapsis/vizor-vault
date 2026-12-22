@@ -199,13 +199,16 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       (height - 186).clamp(0.0, 40.0);
 
   bool get _awaitingPreference =>
-      _keyboard != null && _keyboardPref != null && _builtIn == null;
+      _keyboard != null &&
+      _keyboardPref != null &&
+      _token != null &&
+      _builtIn == null;
   bool get _current =>
       mounted && !_retired && widget.flow.ownsRestoreInput(widget.frame);
   bool get _editable =>
       _current && !_submitted && _token != null && !_awaitingPreference;
   bool get _concealed => _inactive || _privacy?.covered == true;
-  bool get _interactive => _editable && !_concealed;
+  bool get _interactive => _editable && !_concealed && !_leavingVaultKeyboard;
   bool get _wantsVaultKeyboard =>
       _keyboard != null &&
       _builtIn == true &&
@@ -236,11 +239,17 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           onSuggestion: _chooseSuggestion,
         ),
         move: !_reduced,
+        route: ModalRoute.of(context),
       );
     } else {
       keyboard.hide(
         _keyboardOwner,
-        move: !_reduced && !_concealed && !_retired && _routeCurrent,
+        move:
+            !_reduced &&
+            !_concealed &&
+            !_retired &&
+            _routeCurrent &&
+            !_viewEntered,
       );
     }
   }
@@ -301,6 +310,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     if (keyboard == null || keyboard.position.value != 0) return;
     keyboard.position.removeListener(_vaultKeyboardMoved);
     if (!mounted) return;
+    _draft.prefix.clear();
+    _focus.unfocus();
     setState(() {
       _leavingVaultKeyboard = false;
       _builtIn = false;
@@ -420,8 +431,13 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         await _client.cancel(binding);
         return;
       }
-      setState(() => _token = token);
+      _keyboard?.position.removeListener(_vaultKeyboardMoved);
       _keyboardPref?.prepareForPrompt();
+      setState(() {
+        _leavingVaultKeyboard = false;
+        _builtIn = null;
+        _token = token;
+      });
       _restoreFocus();
     } on NativeFailure catch (failure) {
       if (!_current) return;
@@ -527,8 +543,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   Future<void> _showEntered() async {
     if (!_interactive || _viewEntered || _draft.count == 0) return;
-    _focus.unfocus();
     setState(() => _viewEntered = true);
+    _keyboard?.hide(_keyboardOwner, move: false);
+    _focus.unfocus();
     final position = await showVaultSheetRoute<int>(
       context,
       privateSurface: context.colors.canvas,
@@ -637,8 +654,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   void _restart() {
     if (!_current || _concealed || !_invalidWords) return;
+    _keyboard?.position.removeListener(_vaultKeyboardMoved);
     _draft.dispose();
     setState(() {
+      _leavingVaultKeyboard = false;
+      _builtIn = null;
       _draft = RecoveryInputDraft();
       _invalidWords = false;
     });
@@ -677,7 +697,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         listenable: pref,
         builder: (context, _) {
           final wasAwaiting = _awaitingPreference;
-          if (!pref.busy) _builtIn ??= pref.useVaultKeyboard;
+          if (!pref.busy && _token != null) {
+            _builtIn ??= pref.useVaultKeyboard;
+          }
           if (wasAwaiting && !_awaitingPreference) {
             _restoreFocus();
           }
@@ -730,7 +752,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           : const <int>[];
       final dockedSuggestions = useVaultKeyboard && _keyboard != null;
 
-      final live = !_retired && !_draft.retired && (_token != null || complete);
+      final live =
+          !_retired &&
+          !_draft.retired &&
+          !_awaitingPreference &&
+          (_token != null || complete);
       final reduced = VaultMotion.reduced(context);
       final next = VaultButton(
         identifier: 'vault.recovery.input.continue',
@@ -849,7 +875,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                                   focusNode: _focus,
                                                   enabled:
                                                       _editable &&
-                                                      !_invalidWords,
+                                                      !_invalidWords &&
+                                                      !_leavingVaultKeyboard,
                                                   error: _draft.invalidPrefix,
                                                   textInputAction:
                                                       TextInputAction.next,

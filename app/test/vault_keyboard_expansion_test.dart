@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
@@ -36,8 +37,13 @@ Finder _kbKey(String id) =>
     vaultControl('${VaultSemanticIds.vaultKeyboard}.$id');
 
 class _RecordingPassphraseClient implements PassphraseAccountInputClient {
+  _RecordingPassphraseClient({List<PassphraseAccountFeedback>? retryFeedbacks})
+    : _retryFeedbacks = List.of(retryFeedbacks ?? const []);
+
+  final List<PassphraseAccountFeedback> _retryFeedbacks;
   String? submittedFirst;
   String? submittedSecond;
+  int submissions = 0;
   final terminal = Completer<bool>();
 
   @override
@@ -53,6 +59,7 @@ class _RecordingPassphraseClient implements PassphraseAccountInputClient {
     CredentialToken token,
     PassphraseAccountPayload payload,
   ) async {
+    submissions++;
     final bytes = token.take();
     bytes.fillRange(0, bytes.length, 0);
     payload.encodeOnce((first, second) {
@@ -60,6 +67,15 @@ class _RecordingPassphraseClient implements PassphraseAccountInputClient {
       if (second != null) submittedSecond = utf8.decode(second);
       return ByteData(1);
     });
+    if (_retryFeedbacks.isNotEmpty) {
+      final feedback = _retryFeedbacks.removeAt(0);
+      return PassphraseAccountInput(
+        CredentialToken.parse(
+          Uint8List.fromList(List.filled(32, submissions + 1)),
+        )!,
+        feedback,
+      );
+    }
     return null;
   }
 
@@ -71,16 +87,31 @@ class _RecordingPassphraseClient implements PassphraseAccountInputClient {
 }
 
 class _StubRecoveryInputClient implements RecoveryInputClient {
+  _StubRecoveryInputClient({List<RecoveryInputSubmit>? submitResults})
+    : _submitResults = List.of(submitResults ?? const []);
+
+  final List<RecoveryInputSubmit> _submitResults;
+  int begins = 0;
+
   @override
-  Future<CredentialToken> begin(RecoveryInputBinding binding) async =>
-      CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 7))!;
+  Future<CredentialToken> begin(RecoveryInputBinding binding) async {
+    begins++;
+    return CredentialToken.parse(
+      Uint8List(32)..fillRange(0, 32, 7 + (begins % 200)),
+    )!;
+  }
 
   @override
   Future<RecoveryInputSubmit> submit(
     RecoveryInputBinding binding,
     CredentialToken token,
     RecoveryWordsPayload payload,
-  ) async => RecoveryInputSubmit.accepted;
+  ) async {
+    if (_submitResults.isNotEmpty) {
+      return _submitResults.removeAt(0);
+    }
+    return RecoveryInputSubmit.accepted;
+  }
 
   @override
   Future<void> cancel(RecoveryInputBinding binding) async {}
@@ -1124,6 +1155,519 @@ void main() {
           vaultControl('vault.passphraseAccount.confirmation'),
         );
         expect(confirmBox.bottom, lessThanOrEqualTo(667 - 300));
+      },
+    );
+  });
+
+  group('Wave 1 keyboard transition, modal, preference & retry regressions', () {
+    testWidgets(
+      'B11-R13-01: View entered sheet and modal sheets pushed during an in-flight keyboard close never paint VaultKeyboard over the sheet',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        final inputClient = _StubRecoveryInputClient();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) =>
+                VaultKeyboardHost(preference: pref, child: child!),
+            home: Builder(
+              builder: (pageContext) => RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () async {
+                  await showVaultDetailsSheet<bool>(
+                    pageContext,
+                    title: 'Discard what you entered?',
+                    closeLabel: 'Keep going',
+                    child: Builder(
+                      builder: (promptContext) => VaultButton(
+                        label: 'Keep going',
+                        identifier: 'vault.setup.discard.keep',
+                        onPressed: () => Navigator.of(promptContext).pop(false),
+                      ),
+                    ),
+                  );
+                },
+                client: inputClient,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter Word 1 ('abandon') so 'View entered' becomes available.
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(_kbKey('key.98'));
+        await tester.pump();
+        await tester.tap(vaultControl('vault.recovery.input.suggestion.0'));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        // 1) Tap 'View entered' while keyboard is open: the sheet must never be
+        // overlaid by a closing VaultKeyboard on the first or intermediate frames.
+        await tester.tap(vaultControl('vault.recovery.input.viewEntered'));
+        await tester.pump();
+        expect(find.byType(VaultKeyboard), findsNothing);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.byType(VaultKeyboard), findsNothing);
+        await tester.pumpAndSettle();
+
+        // Close the entered-words sheet and verify VaultKeyboard returns.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        // 2) Unfocus first so _client becomes null and a closing animation is
+        // already mid-flight, then push a modal bottom sheet before it settles.
+        await tester.tap(find.text('Enter your 24 words in order.'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        // Closing animation is mid-flight (paint-only panel still in tree).
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        // Push the modal sheet mid-close; VaultKeyboard must disappear at once.
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pump();
+        expect(find.byType(VaultKeyboard), findsNothing);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.byType(VaultKeyboard), findsNothing);
+        await tester.pumpAndSettle();
+        expect(find.text('Discard what you entered?'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'B11-R14-01: hardware input during Vault->System closing animation is blocked and never reaches system TextInput on Passphrase or Recovery',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        final client = _RecordingPassphraseClient();
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        // 1) PassphraseAccountScreen transition window.
+        unawaited(route.run('op-passphrase-r14-01', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+
+        await tester.tap(_kbKey('system'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        // Mid-flight closing animation: system IME is not yet attached.
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+
+        // Try refocusing and typing on a hardware keyboard during the close.
+        await tester.tap(vaultControl('vault.passphraseAccount.primary'));
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+        await tester.pump(const Duration(milliseconds: 16));
+
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        final passphraseFields = tester
+            .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .toList();
+        expect(passphraseFields[0].controller.isEmpty, isTrue);
+        expect(passphraseFields[1].controller.isEmpty, isTrue);
+        expect(tester.testTextInput.editingState!['text'], isEmpty);
+
+        // 2) RecoveryInputScreen transition window (preserving entered words).
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        addTearDown(flow.dispose);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () {},
+                client: _StubRecoveryInputClient(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Accept Word 1 ('abandon'), then tap System on Word 2.
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(_kbKey('key.98'));
+        await tester.pump();
+        await tester.tap(vaultControl('vault.recovery.input.suggestion.0'));
+        await tester.pump();
+        expect(find.bySemanticsLabel('Word 2 of 24'), findsOneWidget);
+
+        await tester.tap(_kbKey('system'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+
+        // Attempt to refocus and type 'a' on hardware keyboard mid-close.
+        await tester.tap(vaultControl('vault.recovery.input.word'));
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+        await tester.pump(const Duration(milliseconds: 16));
+
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(find.bySemanticsLabel('Word 2 of 24'), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        final recoveryField = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        expect(recoveryField.controller.isEmpty, isTrue);
+        expect(tester.testTextInput.editingState!['text'], isEmpty);
+
+        // 3) Direct VaultSecretTextField didUpdateWidget true->false defense:
+        // even if a controller holds bytes when useVaultKeyboard flips false,
+        // it clears before attaching system TextInput.
+        final directController = VaultPasswordController.passphraseAccount();
+        final directFocus = FocusNode();
+        addTearDown(() {
+          directController.dispose();
+          directFocus.dispose();
+        });
+        var builtIn = true;
+        late StateSetter updateDirect;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (_, setState) {
+                  updateDirect = setState;
+                  return VaultSecretTextField(
+                    label: 'Passphrase',
+                    controller: directController,
+                    focusNode: directFocus,
+                    enabled: true,
+                    useVaultKeyboard: builtIn,
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        directFocus.requestFocus();
+        await tester.pump();
+        expect(directController.editPassword(0x61), isTrue);
+        expect(directController.length, 1);
+
+        updateDirect(() => builtIn = false);
+        await tester.pump();
+        expect(directController.isEmpty, isTrue);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        expect(tester.testTextInput.editingState!['text'], isEmpty);
+      },
+    );
+
+    testWidgets(
+      'B11-R14-02: lifecycle/privacy rebuilds while Recovery awaits VaultKeyboardPreference do not seal the draft field',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final readCompleter = Completer<Map<String, Object?>>();
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) => readCompleter.future,
+        );
+        final pref = VaultKeyboardPreference();
+        unawaited(pref.load());
+        expect(pref.busy, isTrue);
+
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!readCompleter.isCompleted) {
+            readCompleter.complete({'version': 1, 'enabled': false});
+          }
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () {},
+                client: _StubRecoveryInputClient(),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(VaultSecretTextField), findsNothing);
+
+        // Trigger lifecycle inactive -> resumed rebuilds while preference read
+        // is still in flight.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+
+        // Resolve preference to system keyboard (false) and verify the recovery
+        // word field mounts unsealed, attaches TextInput, and accepts words.
+        readCompleter.complete({'version': 1, 'enabled': false});
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(find.byType(VaultSecretTextField), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        tester.testTextInput.enterText('abandon ');
+        await tester.pump();
+        expect(find.bySemanticsLabel('Word 2 of 24'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'B11-R14-03: Passphrase retry after initial vaultKeyboardRead failure reloads and honors stored system-keyboard preference',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final calls = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (call) async {
+            calls.add(call.method);
+            if (calls.length == 1) {
+              throw PlatformException(code: 'unavailable');
+            }
+            return {'version': 1, 'enabled': false};
+          },
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        expect(pref.enabled, isNull);
+        expect(calls, ['vaultKeyboardRead']);
+
+        final client = _RecordingPassphraseClient(
+          retryFeedbacks: [PassphraseAccountFeedback.mismatch],
+        );
+        final route = PassphraseAccountRouteController();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.terminal.isCompleted) client.terminal.complete(false);
+          pref.dispose();
+          route.dispose();
+        });
+
+        // Admit route BEFORE mounting PassphraseAccountScreen to exercise the
+        // pre-admitted initState/didChangeDependencies ordering.
+        unawaited(route.run('op-passphrase-r14-03', client));
+        route.admit();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: PassphraseAccountScreen(controller: route),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // First prompt shares the failed startup read and falls back to VaultKeyboard.
+        expect(calls, ['vaultKeyboardRead']);
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+
+        // Type 'a' into both fields and submit -> mismatch retry (revision 2).
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(vaultControl('vault.passphraseAccount.confirmation'));
+        await tester.pump();
+        await tester.tap(_kbKey('key.97'));
+        await tester.pump();
+        await tester.tap(vaultControl('vault.passphraseAccount.submit'));
+        await tester.pumpAndSettle();
+
+        // First retry reloads preference, recovers enabled:false, and switches
+        // to the system keyboard.
+        expect(calls, ['vaultKeyboardRead', 'vaultKeyboardRead']);
+        expect(pref.enabled, isFalse);
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+      },
+    );
+
+    testWidgets(
+      'B11-R14-03: Recovery Start over after initial vaultKeyboardRead failure reloads and honors stored system-keyboard preference',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final calls = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (call) async {
+            calls.add(call.method);
+            if (calls.length == 1) {
+              throw PlatformException(code: 'unavailable');
+            }
+            return {'version': 1, 'enabled': false};
+          },
+        );
+        final pref = VaultKeyboardPreference();
+        await pref.load();
+        expect(pref.enabled, isNull);
+        expect(calls, ['vaultKeyboardRead']);
+
+        final native = ControlledSetupClient();
+        final flow = SetupFlowController(native);
+        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+        await nextMicrotasks();
+        native.continueReply = Completer()
+          ..complete(native.receipt(SetupFlowPhase.restoreInput));
+        await flow.continueFlow();
+        final inputClient = _StubRecoveryInputClient(
+          submitResults: [RecoveryInputSubmit.invalidWords],
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          pref.dispose();
+          flow.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: VaultKeyboardHost(
+              preference: pref,
+              child: RecoveryInputScreen(
+                flow: flow,
+                frame: flow.publicFrame!,
+                onBack: () {},
+                client: inputClient,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // First prompt shares the failed startup read -> VaultKeyboard fallback.
+        expect(calls, ['vaultKeyboardRead']);
+        expect(find.byType(VaultKeyboard), findsOneWidget);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+
+        // Enter 24 words ('abandon' x 24) and submit -> invalidWords screen.
+        for (var i = 0; i < 24; i++) {
+          await tester.tap(_kbKey('key.97'));
+          await tester.pump();
+          await tester.tap(_kbKey('key.98'));
+          await tester.pump();
+          await tester.tap(vaultControl('vault.recovery.input.suggestion.0'));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl('vault.recovery.input.continue'));
+        await tester.pumpAndSettle();
+        expect(find.text("These words don't work"), findsOneWidget);
+
+        // Tap 'Start over' -> next prompt reloads preference and honors false.
+        await tester.tap(vaultControl('vault.recovery.input.restart'));
+        await tester.pumpAndSettle();
+
+        expect(calls, ['vaultKeyboardRead', 'vaultKeyboardRead']);
+        expect(pref.enabled, isFalse);
+        expect(find.byType(VaultKeyboard), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
       },
     );
   });

@@ -91,12 +91,14 @@ final class VaultKeyboardPresence extends ChangeNotifier {
       }
       if (!open && _target == 0) {
         _closing = false;
+        _route = null;
       }
     }
   }
 
   final AnimationController _position;
   Object? _owner;
+  Route<dynamic>? _route;
   VaultKeyboardClient? _client;
   VaultKeyboardMode _mode = VaultKeyboardMode.full;
   bool _allowSpace = false;
@@ -112,6 +114,7 @@ final class VaultKeyboardPresence extends ChangeNotifier {
   Animation<double> get position => _position;
   bool get open => _client != null;
   bool get closing => _closing;
+  bool get routeCurrent => _route?.isCurrent ?? true;
   VaultKeyboardMode get mode => _mode;
   bool get allowSpace => _allowSpace;
   bool get signing => _signing;
@@ -131,11 +134,17 @@ final class VaultKeyboardPresence extends ChangeNotifier {
   void chooseSuggestion(int slot, int index) =>
       _client?.onSuggestion?.call(slot, index);
 
-  void show(Object owner, VaultKeyboardClient client, {required bool move}) {
+  void show(
+    Object owner,
+    VaultKeyboardClient client, {
+    required bool move,
+    Route<dynamic>? route,
+  }) {
     if (_disposed) return;
     final previous = _client;
     final changed =
         !identical(_owner, owner) ||
+        !identical(_route, route) ||
         previous == null ||
         previous.mode != client.mode ||
         previous.allowSpace != client.allowSpace ||
@@ -145,28 +154,42 @@ final class VaultKeyboardPresence extends ChangeNotifier {
         (previous.onDismiss != null) != (client.onDismiss != null) ||
         !listEquals(previous.suggestions, client.suggestions);
     _owner = owner;
+    _route = route;
     _client = client;
     _mode = client.mode;
     _allowSpace = client.allowSpace;
     _signing = client.signing;
     _closing = false;
-    if (changed) notifyListeners();
+    if (changed) _notify();
     _moveTo(1, move: move);
   }
 
   /// Only the prompt that opened the keyboard may close it.
   void hide(Object owner, {required bool move}) {
-    if (_disposed || !identical(_owner, owner) || _client == null) return;
+    if (_disposed || !identical(_owner, owner)) return;
+    if (_client == null &&
+        (move ||
+            (!_closing && !_position.isAnimating && _position.value == 0))) {
+      return;
+    }
     _client = null;
+    if (!move) _route = null;
     _closing = move && _position.value > 0;
     _moveTo(0, move: move);
-    _notifyAfterFrame();
+    _notify();
   }
 
   /// Concealment, inactivity and Reduce Motion end any travel at once.
   void settle() {
+    final wasClosing = _closing;
     _closing = false;
-    if (!_disposed && _position.isAnimating) _jump();
+    if (!open) _route = null;
+    if (!_disposed && _position.isAnimating) {
+      _jump();
+      _notify();
+    } else if (wasClosing) {
+      _notify();
+    }
   }
 
   void _moveTo(double target, {required bool move}) {
@@ -204,24 +227,33 @@ final class VaultKeyboardPresence extends ChangeNotifier {
     }
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
+      _position.stop();
       SchedulerBinding.instance.addPostFrameCallback((_) => _jump());
+      SchedulerBinding.instance.ensureVisualUpdate();
       return;
     }
     _position.value = _target;
   }
 
   // A form can release the keyboard while the tree is locked for disposal.
-  void _notifyAfterFrame() {
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (!_disposed) notifyListeners();
-    });
-    SchedulerBinding.instance.ensureVisualUpdate();
+  void _notify() {
+    if (_disposed) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) notifyListeners();
+      });
+      SchedulerBinding.instance.ensureVisualUpdate();
+      return;
+    }
+    notifyListeners();
   }
 
   @override
   void dispose() {
     _disposed = true;
     _client = null;
+    _route = null;
     _closing = false;
     _position.dispose();
     super.dispose();
