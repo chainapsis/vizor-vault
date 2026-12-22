@@ -348,6 +348,7 @@ export class WebcamQrScanner {
     this.running = false;
     this.state = 'stopped';
     this.requestedDeviceId = null;
+    this.activeDeviceId = null;
     this.detachTrackListeners();
     this.detachEnvironmentListeners();
     this.cancelRaf();
@@ -356,7 +357,6 @@ export class WebcamQrScanner {
 
   stop(): void {
     this.generation += 1;
-    this.activeDeviceId = null;
     this.teardownActiveResources();
   }
 

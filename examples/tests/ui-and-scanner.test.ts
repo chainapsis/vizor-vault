@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { chooseSelectedCameraId, mountCompanionApp } from '../src/main';
+import {
+  chooseSelectedCameraId,
+  mountCompanionApp,
+  resolveCommittedCameraId,
+} from '../src/main';
 import { ProtoWriter } from '../src/protocol/protobuf';
 import {
   MessageKind,
@@ -41,7 +45,7 @@ class FakeElement {
   id = '';
   tagName: string;
   textContent = '';
-  innerHTML = '';
+  private _innerHTML = '';
   hidden = false;
   disabled = false;
   value = '';
@@ -63,6 +67,19 @@ class FakeElement {
     this.classList = new FakeClassList(classes);
   }
 
+  get innerHTML(): string {
+    return this._innerHTML;
+  }
+  set innerHTML(val: string) {
+    this._innerHTML = val;
+    if (val === '') {
+      this.children = [];
+      if (this.tagName === 'SELECT') {
+        this.value = '';
+      }
+    }
+  }
+
   setAttribute(name: string, val: string): void {
     this.attrs.set(name, val);
   }
@@ -74,8 +91,16 @@ class FakeElement {
   }
   appendChild(child: FakeElement): FakeElement {
     this.children.push(child);
-    if (this.tagName === 'SELECT' && (child.selected || !this.value)) {
-      this.value = child.value;
+    if (this.tagName === 'SELECT') {
+      if (child.selected) {
+        for (const c of this.children) {
+          if (c !== child) c.selected = false;
+        }
+        this.value = child.value;
+      } else if (this.children.length === 1) {
+        child.selected = true;
+        this.value = child.value;
+      }
     }
     return child;
   }
@@ -490,8 +515,22 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     app.destroy();
   });
 
-  it('chooses a remaining valid camera when the active device is removed', () => {
+  it('prefers activeDeviceId over provisional enumeration fallback and falls back when removed', () => {
+    const dual: CameraDevice[] = [
+      { deviceId: 'cam-front', label: 'Front Camera' },
+      { deviceId: 'cam-env', label: 'Back Camera' },
+    ];
+    expect(resolveCommittedCameraId(dual, null, null)).toBeNull();
+    expect(resolveCommittedCameraId(dual, null, 'cam-env')).toBe('cam-env');
+    expect(resolveCommittedCameraId(dual, 'cam-front', 'cam-env')).toBe('cam-env');
+    expect(resolveCommittedCameraId(dual, 'cam-env', null)).toBe('cam-env');
+
+    expect(chooseSelectedCameraId(dual, null, null)).toBe('cam-front');
+    expect(chooseSelectedCameraId(dual, 'cam-front', 'cam-env')).toBe('cam-env');
+    expect(chooseSelectedCameraId(dual, 'cam-env', null)).toBe('cam-env');
+
     const remaining: CameraDevice[] = [{ deviceId: 'cam-2', label: 'Continuity Camera' }];
+    expect(resolveCommittedCameraId(remaining, 'cam-1', 'cam-1')).toBeNull();
     expect(chooseSelectedCameraId(remaining, 'cam-1', 'cam-1')).toBe('cam-2');
     expect(chooseSelectedCameraId([], 'cam-1', 'cam-1')).toBeNull();
     expect(
@@ -862,5 +901,121 @@ describe('WebcamQrScanner generation isolation & browser camera lifecycle (B11-R
       activeId: null,
     });
     expect(statuses.at(-1)).toBe('Camera paused');
+  });
+
+  it('syncs camera dropdown to acquired environment camera when devices[0] differs, enables switching to devices[0], and preserves camera into Step 3', async () => {
+    const initialGum = deferred<MediaStream>();
+    const initialGumEntered = deferred<void>();
+    const switchFrontGumEntered = deferred<void>();
+    const step3GumEntered = deferred<void>();
+    const createdMocks: Array<{ deviceId: string; track: MockTrack }> = [];
+
+    const harness = setupBrowserMediaHarness({
+      devices: [
+        { kind: 'videoinput', deviceId: 'cam-front', label: 'Front Camera' },
+        { kind: 'videoinput', deviceId: 'cam-env', label: 'Back Environment Camera' },
+      ],
+      getUserMedia: async (constraints) => {
+        const video = constraints.video as MediaTrackConstraints | boolean | undefined;
+        const exactId =
+          typeof video === 'object' &&
+          video !== null &&
+          typeof video.deviceId === 'object' &&
+          video.deviceId !== null &&
+          'exact' in video.deviceId
+            ? (video.deviceId.exact as string)
+            : null;
+
+        if (exactId === null) {
+          initialGumEntered.resolve();
+          return initialGum.promise;
+        }
+        const mock = createMockStream(exactId);
+        createdMocks.push({ deviceId: exactId, track: mock.track });
+        if (exactId === 'cam-front') {
+          switchFrontGumEntered.resolve();
+        } else if (exactId === 'cam-env') {
+          step3GumEntered.resolve();
+        }
+        return mock.stream;
+      },
+    });
+
+    const dom = createFakeCompanionDocument();
+    const app = mountCompanionApp({
+      doc: dom.doc,
+      search: '',
+      wasmReadyOverride: () => true,
+      wasmInitPromise: Promise.resolve(),
+      renderQr: () => {},
+    });
+
+    // 1. Pre-acquisition enumeration runs before getUserMedia resolves:
+    //    devices[0] ('cam-front') is shown provisionally while no stream is active yet.
+    await initialGumEntered.promise;
+    const connectSelect = dom.byId.get('connectCameraSelect')!;
+    const verifySelect = dom.byId.get('verifyCameraSelect')!;
+    expect(dom.byId.get('connectCameraWrap')!.hidden).toBe(false);
+    expect(connectSelect.value).toBe('cam-front');
+
+    // 2. getUserMedia({ facingMode: { ideal: 'environment' } }) resolves with 'cam-env' (!== devices[0]).
+    //    Dropdown MUST synchronize to 'cam-env' instead of staying stuck on 'cam-front'.
+    const initialEnvMock = createMockStream('cam-env');
+    initialGum.resolve(initialEnvMock.stream);
+    await vi.waitFor(() => {
+      expect(dom.byId.get('connectStatus')!.textContent).toBe('Camera ready');
+    });
+
+    expect(connectSelect.value).toBe('cam-env');
+    expect(verifySelect.value).toBe('cam-env');
+    expect(
+      connectSelect.children.map((opt) => ({ value: opt.value, selected: opt.selected }))
+    ).toEqual([
+      { value: 'cam-front', selected: false },
+      { value: 'cam-env', selected: true },
+    ]);
+
+    // 3. Entering Step 3 response scanning without touching the dropdown MUST request
+    //    the acquired 'cam-env' camera used to connect, NOT devices[0] ('cam-front').
+    dom.byId.get('useSampleBtn')!.click();
+    expect(app.getStep()).toBe(2);
+    expect(initialEnvMock.track.stopCalls).toBe(1);
+
+    dom.byId.get('scanResponseBtn')!.click();
+    expect(app.getStep()).toBe(3);
+    await step3GumEntered.promise;
+    await vi.waitFor(() => {
+      expect(dom.byId.get('verifyStatus')!.textContent).toBe('Camera ready');
+    });
+    expect(harness.mediaDevices.getUserMedia).toHaveBeenLastCalledWith({
+      video: expect.objectContaining({ deviceId: { exact: 'cam-env' } }),
+      audio: false,
+    });
+    expect(verifySelect.value).toBe('cam-env');
+
+    // 4. Subsequent user switch to devices[0] ('cam-front') transitions value 'cam-env' -> 'cam-front',
+    //    stops 'cam-env', acquires 'cam-front', and keeps 'cam-front' selected across refreshDevices().
+    expect(verifySelect.value).not.toBe('cam-front');
+    verifySelect.value = 'cam-front';
+    verifySelect.dispatch('change');
+    await switchFrontGumEntered.promise;
+    await vi.waitFor(() => {
+      expect(verifySelect.value).toBe('cam-front');
+      expect(dom.byId.get('verifyStatus')!.textContent).toBe('Camera ready');
+    });
+
+    const step3EnvMock = createdMocks.find((m) => m.deviceId === 'cam-env')!;
+    const switchedFrontMock = createdMocks.find((m) => m.deviceId === 'cam-front')!;
+    expect(step3EnvMock.track.stopCalls).toBe(1);
+    expect(switchedFrontMock.track.stopCalls).toBe(0);
+    expect(harness.mediaDevices.getUserMedia).toHaveBeenLastCalledWith({
+      video: expect.objectContaining({ deviceId: { exact: 'cam-front' } }),
+      audio: false,
+    });
+    expect(verifySelect.value).toBe('cam-front');
+    expect(connectSelect.value).toBe('cam-front');
+
+    app.destroy();
+    expect(switchedFrontMock.track.stopCalls).toBe(1);
   });
 });

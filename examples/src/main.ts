@@ -54,20 +54,32 @@ export interface CachedVerification {
   roundDigestHex: string;
 }
 
+export function resolveCommittedCameraId(
+  devices: readonly CameraDevice[],
+  committedCameraId: string | null,
+  activeDeviceId: string | null
+): string | null {
+  const hasDevice = (id: string | null | undefined): id is string =>
+    Boolean(id && devices.some((d) => d.deviceId === id));
+  if (hasDevice(activeDeviceId)) {
+    return activeDeviceId;
+  }
+  if (hasDevice(committedCameraId)) {
+    return committedCameraId;
+  }
+  return null;
+}
+
 export function chooseSelectedCameraId(
   devices: readonly CameraDevice[],
   currentSelectedId: string | null,
   activeDeviceId: string | null
 ): string | null {
-  const hasDevice = (id: string | null | undefined): id is string =>
-    Boolean(id && devices.some((d) => d.deviceId === id));
-  if (hasDevice(currentSelectedId)) {
-    return currentSelectedId;
-  }
-  if (hasDevice(activeDeviceId)) {
-    return activeDeviceId;
-  }
-  return devices[0]?.deviceId || null;
+  return (
+    resolveCommittedCameraId(devices, currentSelectedId, activeDeviceId) ??
+    devices.find((d) => Boolean(d.deviceId))?.deviceId ??
+    null
+  );
 }
 
 function shortHex(hex: string): string {
@@ -119,7 +131,7 @@ export interface CompanionAppController {
 
 export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppController {
   const doc = opts?.doc ?? document;
-  const search = opts?.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  const search = opts?.search ?? (typeof window !== 'undefined' ? (window.location?.search ?? '') : '');
   const checkWasmReady = opts?.wasmReadyOverride ?? isWasmReady;
   const renderQr = opts?.renderQr ?? renderQrToSvg;
 
@@ -249,7 +261,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   }
 
   function syncCameraSelectors(devices: CameraDevice[], activeDeviceId: string | null): void {
-    selectedCameraId = chooseSelectedCameraId(devices, selectedCameraId, activeDeviceId);
+    selectedCameraId = resolveCommittedCameraId(devices, selectedCameraId, activeDeviceId);
+    const displayedCameraId = chooseSelectedCameraId(devices, selectedCameraId, activeDeviceId);
     const show = devices.length >= 1;
     const pairs: Array<[HTMLDivElement, HTMLSelectElement]> = [
       [connectCameraWrap, connectCameraSelect],
@@ -257,16 +270,19 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     ];
     for (const [wrap, select] of pairs) {
       wrap.hidden = !show;
-      if (!show) continue;
       select.innerHTML = '';
+      if (!show) continue;
       for (const cam of devices) {
         const opt = doc.createElement('option');
         opt.value = cam.deviceId;
         opt.textContent = cam.label;
-        if (cam.deviceId === (selectedCameraId ?? activeDeviceId)) {
+        if (displayedCameraId !== null && cam.deviceId === displayedCameraId) {
           opt.selected = true;
         }
         select.appendChild(opt);
+      }
+      if (displayedCameraId !== null) {
+        select.value = displayedCameraId;
       }
     }
   }
