@@ -175,6 +175,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .context("governance manifest object")?;
         object.remove("pairing");
         object.remove("pairing_derivation");
+        object.remove("account_ur_type");
         manifest["canonical_ufvk"] = json!(export.canonical_ufvk);
         manifest["account_commitment_hex"] =
             json!(hex::encode(export.account_commitment.as_bytes()));
@@ -199,7 +200,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
                 fs::remove_file(path)?;
             }
         }
-        let manifest_bytes = pretty(&manifest)?;
+        let manifest_bytes = pretty_line(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
 
         let account_path = format!("{label}/account-export.pb");
@@ -239,7 +240,8 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
     index["indexed_artifact_count"] = json!(32);
     index.as_object_mut().unwrap().remove("root");
     index.as_object_mut().unwrap().remove("source_sha");
-    write_json(&target.join("SOURCE_INDEX.json"), &index)
+    fs::write(target.join("SOURCE_INDEX.json"), pretty_line(&index)?)?;
+    Ok(())
 }
 
 fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<()> {
@@ -326,6 +328,12 @@ fn read_json(path: &Path) -> Result<Value> {
 
 fn pretty(value: &Value) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(value)?)
+}
+
+fn pretty_line(value: &Value) -> Result<Vec<u8>> {
+    let mut bytes = pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 fn write_json(path: &Path, value: &Value) -> Result<()> {

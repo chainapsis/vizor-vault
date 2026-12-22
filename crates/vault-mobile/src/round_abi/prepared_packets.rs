@@ -27,6 +27,24 @@ pub(crate) fn deliver_prepared<T>(
     delivered
 }
 
+pub(crate) const ROUND_SCAN_PAYLOAD_BYTES: usize = 48;
+
+pub(crate) fn scan_bytes(
+    result: &VaultRoundScanResult,
+) -> Zeroizing<[u8; ROUND_SCAN_PAYLOAD_BYTES]> {
+    let mut output = Zeroizing::new([0; ROUND_SCAN_PAYLOAD_BYTES]);
+    output[..32].copy_from_slice(&result.scan.bytes);
+    output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
+    output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
+    output[40..44].copy_from_slice(&result.frame_state.to_be_bytes());
+    output[44..48].copy_from_slice(&result.frame_reply.to_be_bytes());
+    output
+}
+
+pub(crate) const fn scan_failure_bytes() -> [u8; ROUND_SCAN_PAYLOAD_BYTES] {
+    [0; ROUND_SCAN_PAYLOAD_BYTES]
+}
+
 pub(crate) fn commit_bytes(result: &VaultRoundCommitResult) -> Zeroizing<[u8; 100]> {
     let mut output = Zeroizing::new([0; 100]);
     output[..4].copy_from_slice(&result.state.to_be_bytes());

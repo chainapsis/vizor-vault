@@ -2172,7 +2172,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         check(expected.getString("schema") == "vault.recoverable-voting-app-review.v1")
         check(expected.getString("sourceIndexSha256") ==
-            "ee3ddfdf970db582c8960e84bed465a2d514509879ac316d474e530259d11d5a")
+            "2842dede3b7ca9b3bc97eb2d8f6d07a1064784a9e1ca0f5a70093593265a5693")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
         revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")

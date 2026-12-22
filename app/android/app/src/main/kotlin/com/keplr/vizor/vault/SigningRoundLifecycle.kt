@@ -231,7 +231,7 @@ internal sealed class SigningRoundLifecycle(
         frameResult(alias, { scanning(alias) }) { scan, current ->
             val packet = native.frame(scan.token, fragment)
             try {
-                if (packet.size != 52) fail(VaultFailureCode.NATIVE)
+                if (packet.size != DIRECT_ROUND_SCAN_PACKET_BYTES) fail(VaultFailureCode.NATIVE)
                 val value = packet.packetReader()
                 val status = value.int
                 if (status !in roundProgressStatuses) throw statusFailure(status)

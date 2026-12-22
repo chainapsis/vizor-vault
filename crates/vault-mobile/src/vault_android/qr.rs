@@ -41,12 +41,7 @@ fn append_round_response(output: &mut Vec<u8>, response: VaultRoundResponseHandl
 }
 
 fn round_scan_packet(env: &JNIEnv<'_>, result: VaultRoundScanResult) -> jbyteArray {
-    let mut output = Zeroizing::new([0u8; 48]);
-    output[..32].copy_from_slice(&result.scan.bytes);
-    output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
-    output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    output[40..44].copy_from_slice(&result.frame_state.to_be_bytes());
-    output[44..48].copy_from_slice(&result.frame_reply.to_be_bytes());
+    let output = crate::round_abi::prepared_packets::scan_bytes(&result);
     native_packet(env, result.status, output.as_slice()).unwrap_or_else(|_| {
         if result.status == VaultNativeStatus::Ok || result.status == VaultNativeStatus::Pending {
             let _ = vault_round_cancel_intake(result.scan);
@@ -318,7 +313,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'l
         let scan = match native_token(&env, &scan) {
             Ok(scan) => scan,
             Err(status) => {
-                return native_packet(&env, status, &[0; 44]).unwrap_or(ptr::null_mut());
+                let empty = crate::round_abi::prepared_packets::scan_failure_bytes();
+                return native_packet(&env, status, &empty).unwrap_or(ptr::null_mut());
             }
         };
         let Ok(length) = env.get_array_length(&fragment) else {

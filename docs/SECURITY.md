@@ -108,9 +108,9 @@ Inactivity deadlines are owned by Rust session state; stale timer callbacks are 
 
 iOS shields sensitive views against app-switcher snapshots and reports screenshots after capture; active recovery display revokes immediately on capture detection.
 
-### App appearance
+### App appearance and presentation preferences
 
-Vault follows system appearance only; no custom theme preference is stored.
+Vault persists only app-wide, non-secret presentation preferences: in-app theme (`system`, `light`, or `dark`), PIN keypad shuffle (including its one-time setup marker), and the in-app Vault keyboard preference. On iOS these 2-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions, and `isExcludedFromBackup = true`; on Android they live in app-private `SharedPreferences("vizor_app_appearance")`, excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). No secret material, credential, wallet identifier, vault name, viewing key, session state, or hidden-vault indicator is ever stored in presentation preferences.
 
 ### Local security activity
 

@@ -5,6 +5,12 @@ import org.json.JSONObject
 import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 
+/** Canonical 4-byte native status + 48-byte direct round scan payload. */
+internal const val DIRECT_ROUND_SCAN_PACKET_BYTES = 52
+
+internal fun directRoundScanPacketStatus(packet: ByteArray): Int =
+    if (packet.size == DIRECT_ROUND_SCAN_PACKET_BYTES) packet.packetReader().int else -1
+
 /**
  * Interprets native round packets. A packet that contradicts Rust's contract
  * latches the cleanup fault; only the owner holds the active operation.
@@ -35,7 +41,7 @@ internal sealed class SigningRoundPackets(
         val packet = native.begin()
         try {
             fun malformed(): Nothing { latchCleanupFault(); fail(VaultFailureCode.STORAGE) }
-            if (packet.size != 52) malformed()
+            if (packet.size != DIRECT_ROUND_SCAN_PACKET_BYTES) malformed()
             val value = packet.packetReader()
             val status = value.int
             if (status != 0) {

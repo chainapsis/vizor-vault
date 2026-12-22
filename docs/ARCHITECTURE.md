@@ -70,13 +70,13 @@ Vault exchanges three typed Protobuf messages in binary QR frames (account, sign
 
 Rust owns auto-lock deadlines, hidden-context closure, managed Lock, and retirement epochs (verified by `crates/vault-mobile/tests/session_contract/`). Native hosts supply OS lifecycle/presence facts and execute the returned Lock/close effects.
 
-## Password keyboard preference
+## Vault keyboard and PIN keypad preferences
 
-Password keyboard preference controls only the input method on credential entry screens and never alters custody or validation semantics.
+Vault keyboard (`vaultKeyboardRead` / `vaultKeyboardWrite`) and PIN keypad shuffle (`pinShuffleRead` / `pinShuffleWrite` / `pinShuffleSetupRead` / `pinShuffleSetupComplete`) are non-secret, app-wide presentation preferences routed over `com.keplr.vizor.vault/app_appearance`. They control only the credential-entry input surface and never alter custody, attempt budgets, or validation semantics, and store no wallet, credential, or secret data.
 
 ## App appearance
 
-Appearance follows the system light/dark mode in both Flutter and native hosts with no in-app override.
+Appearance supports `system`, `light`, and `dark` modes across Flutter (`ThemeMode`) and native hosts (`overrideUserInterfaceStyle` on iOS, `AppAppearance` on Android) via `com.keplr.vizor.vault/app_appearance` (`appAppearanceRead`, `appAppearanceWrite`, `bootstrapPublicState`), gated by Rust appearance tickets (`vault_appearance_begin` / `vault_appearance_finish`). Native hosts persist only non-secret presentation preferences (`Application Support/vault-presentation-v1/` on iOS with `FileProtectionType.complete` and backup exclusion; app-private `SharedPreferences("vizor_app_appearance")` on Android excluded from backup and device transfer), preserving zero secret or wallet-identity persistence outside native custody.
 
 ## Private work cleanup registry
 

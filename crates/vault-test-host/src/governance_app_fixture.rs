@@ -133,11 +133,61 @@ fn verify_source() -> Result<String> {
             fs::symlink_metadata(&path)?.file_type().is_file(),
             "source is not a regular file"
         );
+        let file_bytes = fs::read(path)?;
         ensure!(
-            Some(sha256(&fs::read(path)?).as_str()) == metadata["sha256"].as_str(),
+            Some(file_bytes.len() as u64) == metadata["bytes"].as_u64(),
+            "recoverable source size: {relative}"
+        );
+        ensure!(
+            Some(sha256(&file_bytes).as_str()) == metadata["sha256"].as_str(),
             "recoverable source hash: {relative}"
         );
     }
+    let scenarios = index["scenarios"]
+        .as_array()
+        .context("source scenario inventory")?;
+    ensure!(scenarios.len() == 8, "recoverable scenario count");
+    let mut bundle_count = 0usize;
+    for scenario in scenarios {
+        let label = scenario["scenario"].as_str().context("scenario label")?;
+        for (field, filename) in [
+            ("manifest", "manifest.json"),
+            ("account_export", "account-export.pb"),
+        ] {
+            let key = format!("{label}/{filename}");
+            let expected = files
+                .get(&key)
+                .with_context(|| format!("missing indexed file {key}"))?;
+            ensure!(
+                &scenario[field] == expected,
+                "scenario {label} {field} descriptor diverges from top-level files inventory"
+            );
+        }
+        let bundles = scenario["bundles"]
+            .as_array()
+            .with_context(|| format!("scenario {label} bundles"))?;
+        bundle_count += bundles.len();
+        for bundle in bundles {
+            for field in ["governance_pczt", "reference_signature"] {
+                let desc = &bundle[field];
+                let rel = desc["path"]
+                    .as_str()
+                    .with_context(|| format!("scenario {label} {field} path"))?;
+                let key = format!("{label}/{rel}");
+                let expected = files
+                    .get(&key)
+                    .with_context(|| format!("missing indexed bundle file {key}"))?;
+                ensure!(
+                    desc["bytes"] == expected["bytes"] && desc["sha256"] == expected["sha256"],
+                    "scenario {label} {field} descriptor diverges from top-level files inventory"
+                );
+            }
+        }
+    }
+    ensure!(
+        Some(bundle_count as u64) == index["bundle_count"].as_u64(),
+        "recoverable bundle count"
+    );
     if staged_recoverable_root().is_none() {
         for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
             ensure!(

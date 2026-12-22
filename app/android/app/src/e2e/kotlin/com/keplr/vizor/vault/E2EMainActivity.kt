@@ -671,8 +671,8 @@ class E2EMainActivity : MainActivity() {
         return object : SigningRoundNative by DirectSigningRoundNative {
             override fun frame(scan: ByteArray, fragment: ByteArray) =
                 DirectSigningRoundNative.frame(scan, fragment).also { packet ->
-                    val status = if (packet.size == 48) ByteBuffer.wrap(packet).int else -1
-                    if (status != 0 && status != 4) {
+                    val status = directRoundScanPacketStatus(packet)
+                    if (status !in roundProgressStatuses) {
                         appFaultCounters.intakeFailure.set(status)
                         appFaultCounters.intakeFailures.incrementAndGet()
                     }
