@@ -64,8 +64,13 @@ export class WebcamQrScanner {
   };
 
   private readonly handlePageUnload = (): void => {
+    const wasRunning = this.running;
     if (this.running || this.stream) {
       this.stop();
+    }
+    if (wasRunning) {
+      this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Page hidden — camera stopped. Click Retry camera when ready.');
     }
   };
 
@@ -311,7 +316,7 @@ export class WebcamQrScanner {
   private async onDeviceChange(): Promise<void> {
     const gen = this.generation;
     const cameras = await this.refreshDevices(gen);
-    if (!this.running || this.generation !== gen) return;
+    if (!this.running || this.generation !== gen || cameras === null) return;
     if (
       this.state === 'ready' &&
       this.activeDeviceId &&
@@ -325,8 +330,8 @@ export class WebcamQrScanner {
     }
   }
 
-  private async refreshDevices(gen: number, allowWhenStopped = false): Promise<CameraDevice[]> {
-    if (!navigator.mediaDevices?.enumerateDevices) return [];
+  private async refreshDevices(gen: number, allowWhenStopped = false): Promise<CameraDevice[] | null> {
+    if (!navigator.mediaDevices?.enumerateDevices) return null;
     try {
       const all = await navigator.mediaDevices.enumerateDevices();
       const cameras: CameraDevice[] = all
@@ -340,7 +345,7 @@ export class WebcamQrScanner {
       }
       return cameras;
     } catch {
-      return [];
+      return null;
     }
   }
 
