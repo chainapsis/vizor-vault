@@ -1250,6 +1250,40 @@ final class WalletPresentationChannelTests: XCTestCase {
     XCTAssertEqual(reply["session"] as? String, "0102030405060708")
   }
 
+  @MainActor func testPresentationRelayReleasesWorkAndStorageOnStaleSessionAndReadFailure() throws {
+    let work = IOSTestPrivateWork(), gate = IOSVaultStorageGate()
+    let effects = IOSPrivateWorkEffects { _ in work }
+    let stale = try source.selectionSession()
+    var reads = 0
+    let relay = IOSRustPresentationRelay(worker: .main, workEffects: effects, storageGate: gate,
+      effects: .init(
+        readRoot: { _ in XCTFail("Refused writes must not read the root") },
+        readPresentation: { [source] in
+          reads += 1
+          if reads == 2 { throw IOSVaultFailure.storage }
+          return try source.selectedPresentation()
+        },
+        clock: IOSWalletNative.clock,
+        applyResult: { _ in XCTFail("Refused writes must not start a Rust flow") },
+        wake: { XCTFail("Unexpected wake") }))
+
+    for expected in [IOSVaultFailure.cancelled, .storage] {
+      var failures = [IOSVaultFailure]()
+      relay.begin(name: nil, avatar: 4, session: stale, facts: VAULT_FACT_FOREGROUND) { result in
+        guard case .failure(let failure) = result else { return XCTFail("Unexpected write") }
+        failures.append(failure)
+        XCTAssertFalse(relay.isBusy)
+        XCTAssertFalse(effects.hasWork)
+        XCTAssertTrue(work.pending.isEmpty)
+        XCTAssertFalse(work.faulted)
+        XCTAssertNil(gate.currentOwner)
+      }
+      XCTAssertEqual(failures, [expected])
+      XCTAssertNoThrow(try gate.reserveOwner().close())
+    }
+    XCTAssertEqual(reads, 2)
+  }
+
   func testAvatarOnlyAndNameOnlyKeepSeparateReplies() throws {
     try send("vaultAvatarWrite", ["version": 2, "avatar": "04", "session": session])
     XCTAssertNil(submitted?.0)
