@@ -141,11 +141,7 @@ sealed class NativeOutcome<T> {
 
   ProtectedReadReturn get protectedReadReturn => switch (this) {
     NativeDeferred<T>() => ProtectedReadReturn.notAdmitted,
-    NativeFailed<T>(
-      failure: NativeFailure(
-        code: 'passphrase_not_supported',
-      ),
-    ) =>
+    NativeFailed<T>(failure: NativeFailure(code: 'passphrase_not_supported')) =>
       ProtectedReadReturn.notAdmitted,
     _ => ProtectedReadReturn.returned,
   };

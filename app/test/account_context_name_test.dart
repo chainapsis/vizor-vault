@@ -147,10 +147,7 @@ void main() {
         );
         check();
         await capture('home');
-        for (final flow in [
-          CredentialFlow.account,
-          CredentialFlow.signing,
-        ]) {
+        for (final flow in [CredentialFlow.account, CredentialFlow.signing]) {
           expect(app.credentialContext(flow).vault!.name, currentName());
         }
         app.openAccountReveal();

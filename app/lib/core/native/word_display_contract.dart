@@ -39,16 +39,14 @@ final class WordDisplayRequest {
   final int? generation, revision;
   bool get setup => generation != null;
   bool get valid =>
-      credentialOperationId(id) &&
-      _positive(generation) && _positive(revision);
+      credentialOperationId(id) && _positive(generation) && _positive(revision);
   Map<String, Object> get fields => {
     'version': 1,
     'id': id,
     if (setup) 'generation': generation!,
     if (setup) 'revision': revision!,
   };
-  String method(String action) =>
-      'wordDisplay.setup.$action';
+  String method(String action) => 'wordDisplay.setup.$action';
 }
 
 bool _positive(int? value) =>

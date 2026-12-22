@@ -78,7 +78,13 @@ void main() {
         final running = display.run();
         final ended = expectLater(
           running,
-          completion(isA<WordDisplayTerminal>().having((end) => end.reason, 'reason', WordDisplayEnd.suspended)),
+          completion(
+            isA<WordDisplayTerminal>().having(
+              (end) => end.reason,
+              'reason',
+              WordDisplayEnd.suspended,
+            ),
+          ),
         );
         await _flush();
         // Fake-native ordering only: OS installs cover while Flutter event stalls.
@@ -104,9 +110,7 @@ void main() {
         unawaited(() async {
           await drain.future;
           borrowed = false;
-          actor.end(
-            WordDisplayEnd.suspended,
-          );
+          actor.end(WordDisplayEnd.suspended);
           words.publish(PrivacyCover(3, 1, state));
         }());
         drain.complete();
