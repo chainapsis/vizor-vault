@@ -193,6 +193,7 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  final _receiveKey = GlobalKey();
   // This key is still disposed by the wallet-owned route boundary.
   final _publicShellKey = GlobalKey();
   // Reparent only the public frame; display owners remain purpose scoped.
@@ -535,6 +536,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fromReceive =
+        controller.stage == AppStage.unifiedScan &&
+        controller.leavingReceiveAddressForScan;
     // Screens without an app bar would otherwise keep the light status icons
     // that Home and Welcome request for their dark ground.
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -545,6 +549,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               : SystemUiOverlayStyle.dark),
       child: ScanCardBackdrop(
         transitionKey: _scanCardKey,
+        // Only the concealed layout survives the hidden-frame acknowledgement.
+        // Fade the scanner over it, then use Home for the eventual scan exit.
+        entryBackdrop: fromReceive
+            ? ReceiveAddressScreen(key: _receiveKey, controller: controller)
+            : null,
+        // A fullscreen permission prompt may already have replaced My address.
+        // In that case the scanner is on screen and needs no second entrance.
+        animateEntry: !fromReceive || _receiveKey.currentContext != null,
         builder: (context) => HomeScreen(
           key: _homeKey,
           controller: controller,
@@ -665,7 +677,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               _mainShell(),
             AppStage.accountReveal =>
               controller.showingReceiveAddress
-                  ? ReceiveAddressScreen(controller: controller)
+                  ? ReceiveAddressScreen(
+                      key: _receiveKey,
+                      controller: controller,
+                    )
                   : AccountScreen(controller: controller),
             AppStage.recoveryGuide => RecoveryGuide(controller: controller),
             AppStage.retirement => RetirementScreen(

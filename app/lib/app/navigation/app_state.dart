@@ -31,6 +31,7 @@ enum AppEvent {
   openOfflineUpdate,
   closeOfflineUpdate,
   openUnifiedScan,
+  checkFromReceiveAddress,
   selectUnifiedRequest,
   selectUnifiedAddress,
   closeUnifiedScan,
@@ -129,6 +130,8 @@ final class AppState {
       AppEvent.closeAccount when _stage == AppStage.accountReveal =>
         AppStage.shell,
       AppEvent.openUnifiedScan when _stage == AppStage.shell =>
+        AppStage.unifiedScan,
+      AppEvent.checkFromReceiveAddress when _stage == AppStage.accountReveal =>
         AppStage.unifiedScan,
       AppEvent.selectUnifiedRequest when _stage == AppStage.unifiedScan =>
         AppStage.requestReview,

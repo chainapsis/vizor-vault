@@ -57,7 +57,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   // The 16/16pt scroll padding and the 8pt + 48pt Rotate row. At larger text
   // the plate retains its existing compact 200pt limit. The address switch
   // adds its 48pt row and 12pt gap. The Quantum-Safe page has no Rotate row
-  // but keeps its space. Each page sizes its plate around its own address.
+  // but keeps its space. Both plates fit around the taller address.
   static const _scrollPadding = EdgeInsets.fromLTRB(24, 16, 24, 16);
   static const _switchGap = 12.0;
   static const _switchHeight = 48 + _switchGap;
@@ -66,7 +66,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   AppController get controller => widget.controller;
   int _turns = 0;
   final _bodyKey = GlobalKey();
-  final _shieldedTextKey = GlobalKey();
+  final _addressTextKey = GlobalKey();
   Size? _concealedSize;
   double? _concealedTextHeight;
   static const _pageCurve = VaultMotion.drawer;
@@ -118,7 +118,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     final box = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
     if (box != null && box.hasSize && box.attached) _concealedSize = box.size;
     final text =
-        _shieldedTextKey.currentContext?.findRenderObject() as RenderBox?;
+        _addressTextKey.currentContext?.findRenderObject() as RenderBox?;
     if (text != null && text.hasSize && text.attached) {
       _concealedTextHeight = text.size.height;
     }
@@ -157,7 +157,19 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
           _switchHeight +
           _compactPlate,
     ),
-    child: _buildPage(),
+    child: ExcludeFocus(
+      excluding: controller.leavingReceiveAddressForScan,
+      child: IgnorePointer(
+        ignoring: controller.leavingReceiveAddressForScan,
+        child: ExcludeSemantics(
+          excluding: controller.leavingReceiveAddressForScan,
+          child: TickerMode(
+            enabled: !controller.leavingReceiveAddressForScan,
+            child: _buildPage(),
+          ),
+        ),
+      ),
+    ),
   );
 
   Widget _buildPage() {
@@ -165,12 +177,15 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     // immediately. Retain only their layout size during the exact cleanup wait.
     _rememberBodySize();
     final display = controller.accountDisplay;
-    if (display == null && !controller.accountBusy) _concealedSize = null;
+    final leaving = controller.leavingReceiveAddressForScan;
+    final concealing = controller.accountBusy || leaving;
+    if (display == null && !concealing) _concealedSize = null;
     final id = controller.accountDisplayId;
     final wallet = controller.homeWalletName;
     final blocked = controller.homeConnectionBlocked;
-    final message = controller.accountMessage;
-    final showRetry = display == null && _concealedSize == null && !blocked;
+    final message = leaving ? null : controller.accountMessage;
+    final showRetry =
+        !leaving && display == null && _concealedSize == null && !blocked;
     final done = VaultButton(
       label: ScreenCopy.done,
       onPressed: controller.closeAccountReveal,
@@ -289,7 +304,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                         textAlign: TextAlign.center,
                       ),
                     )
-                  else if (controller.accountBusy && _concealedSize != null)
+                  else if (concealing && _concealedSize != null)
                     // Keep only public surfaces and geometry after retirement.
                     _pages(
                       context,
@@ -308,7 +323,8 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                       animation: _page,
                       builder: (_, child) => Visibility(
                         visible:
-                            (display != null || _rotating) && _page.value < .5,
+                            (display != null || _rotating || leaving) &&
+                            _page.value < .5,
                         maintainSize: true,
                         maintainState: true,
                         maintainAnimation: true,
@@ -357,14 +373,63 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     BoxConstraints bounds,
     Animation<double> opacity,
   ) {
-    Widget page(bool quantumSafe) => _addressBody(
-      context,
-      display,
-      wallet,
-      opacity: opacity,
-      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
-      quantumSafe: quantumSafe,
+    Widget plate(List<QrFrame>? frames) => display != null && frames != null
+        ? _qr(display, frames, opacity)
+        : const VaultQrPlate(
+            size: _largePlate,
+            padding: 12,
+            child: SizedBox.expand(),
+          );
+    Widget owner(bool quantum) => Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (quantum)
+          VaultIcon(
+            VaultGlyph.poolQuantumSafe,
+            size: 18,
+            color: context.colors.inkSecondary,
+          )
+        else
+          const PoolIcon(shielded: true),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            quantum
+                ? ScreenCopy.quantumSafeReceiveWallet(wallet)
+                : ScreenCopy.shieldedReceiveWallet(wallet),
+            textAlign: TextAlign.center,
+            style: context.type.callout.copyWith(
+              color: context.colors.inkSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
+    Widget value(String address) => Semantics(
+      identifier: VaultSemanticIds.receiveAddressValue,
+      label: address,
+      excludeSemantics: true,
+      child: FadeTransition(opacity: opacity, child: AddressBlock(address)),
+    );
+
+    // Follow the nearer QR even while a tap is still animating to its target.
+    // Reserve the larger layout, paint and announce just one address at a time.
+    Widget current(
+      List<Widget> choices, {
+      Key? key,
+      required Alignment alignment,
+    }) => AnimatedBuilder(
+      animation: _page,
+      builder: (context, _) => IndexedStack(
+        key: key,
+        index: _page.value < .5 ? 0 : 1,
+        alignment: alignment,
+        sizing: StackFit.passthrough,
+        children: choices,
+      ),
+    );
+
     return _AddressPages(
       page: _page,
       quantumSafe: controller.receiveQuantumSafe,
@@ -373,67 +438,22 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
           ? null
           : _choose,
       onSettle: _settlePage,
-      shielded: page(false),
-      quantum: page(true),
-    );
-  }
-
-  /// One page. Without a [display] it keeps only public surfaces and geometry.
-  Widget _addressBody(
-    BuildContext context,
-    AccountDisplay? display,
-    String wallet, {
-    required Animation<double> opacity,
-    required double availableHeight,
-    required bool quantumSafe,
-  }) {
-    final (address, frames) = quantumSafe
-        ? (display?.quantumSafe?.address, display?.quantumSafe?.frames)
-        : (display?.receiveAddress, display?.frames);
-    return _ReceiveAddressLayout(
-      availableHeight: availableHeight,
+      shielded: plate(display?.frames),
+      quantum: plate(display?.quantumSafe?.frames),
+      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
       maxSide:
           MediaQuery.sizeOf(context).width >= 375 &&
               MediaQuery.textScalerOf(context).scale(16) <= 16
           ? _largePlate
           : _compactPlate,
-      qr: display != null && frames != null
-          ? _qr(display, frames, opacity)
-          : const VaultQrPlate(
-              size: _largePlate,
-              padding: 12,
-              child: SizedBox.expand(),
-            ),
       details: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (quantumSafe)
-                VaultIcon(
-                  VaultGlyph.poolQuantumSafe,
-                  size: 18,
-                  color: context.colors.inkSecondary,
-                )
-              else
-                const PoolIcon(shielded: true),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  quantumSafe
-                      ? ScreenCopy.quantumSafeReceiveWallet(wallet)
-                      : ScreenCopy.shieldedReceiveWallet(wallet),
-                  textAlign: TextAlign.center,
-                  style: context.type.callout.copyWith(
-                    color: context.colors.inkSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          current([
+            owner(false),
+            owner(true),
+          ], alignment: Alignment.bottomCenter),
           if (VaultIdentityScope.maybeOf(context)?.shortId case final id?)
             Center(child: VaultShortId(value: id)),
           const SizedBox(height: 24),
@@ -442,19 +462,15 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: address == null
+                child: display == null
                     ? SizedBox(height: _concealedTextHeight)
-                    : Semantics(
-                        identifier: VaultSemanticIds.receiveAddressValue,
-                        label: address,
-                        excludeSemantics: true,
-                        child: KeyedSubtree(
-                          key: quantumSafe ? null : _shieldedTextKey,
-                          child: FadeTransition(
-                            opacity: opacity,
-                            child: AddressBlock(address),
-                          ),
-                        ),
+                    : current(
+                        [
+                          value(display.receiveAddress!),
+                          value(display.quantumSafe!.address),
+                        ],
+                        key: _addressTextKey,
+                        alignment: Alignment.topLeft,
                       ),
               ),
             ],

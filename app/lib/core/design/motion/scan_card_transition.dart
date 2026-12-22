@@ -9,12 +9,14 @@ class ScanCardTransition extends StatefulWidget {
   const ScanCardTransition({
     super.key,
     required this.backdrop,
+    this.entryBackdrop,
     required this.card,
     this.animate = true,
     this.animateEntry = true,
   });
 
   final Widget backdrop;
+  final Widget? entryBackdrop;
   final Widget Function(BuildContext context, bool cameraReady) card;
   final bool animate;
   final bool animateEntry;
@@ -129,7 +131,9 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     children: [
       RepaintBoundary(
         key: const ValueKey('scan-home-backdrop'),
-        child: widget.backdrop,
+        child: _cameraEntered || _closing
+            ? widget.backdrop
+            : widget.entryBackdrop ?? widget.backdrop,
       ),
       FadeTransition(
         key: const ValueKey('scan-card-scrim'),
