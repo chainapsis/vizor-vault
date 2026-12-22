@@ -179,6 +179,7 @@ export class WebcamQrScanner {
 
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Tab hidden — camera paused. Click Retry camera when ready.');
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
