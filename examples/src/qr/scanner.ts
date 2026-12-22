@@ -1,6 +1,11 @@
 /**
  * Browser webcam QR scanner (`getUserMedia`) using `jsQR` canvas extraction
  * for lossless binary Byte-mode QR frames (`binaryData: number[]`).
+ *
+ * Enforces monotonic generation tokens across concurrent `start()`/`stop()`
+ * transitions so superseded MediaStreams are stopped immediately without leaks
+ * or duplicate rAF loops, and stops capture cleanly on hidden tabs, page unload,
+ * ended tracks, or disconnected cameras.
  */
 
 import jsQR from 'jsqr';
@@ -17,33 +22,165 @@ export interface QrScannerCallbacks {
   onDevices?: (devices: CameraDevice[], activeDeviceId: string | null) => void;
 }
 
+function stopMediaStreamTracks(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop();
+    } catch {
+      // Ignore track stop errors
+    }
+  }
+}
+
+function isTrackEnded(track: MediaStreamTrack | undefined): boolean {
+  return !track || track.readyState === 'ended';
+}
+
 export class WebcamQrScanner {
   private stream: MediaStream | null = null;
   private rafId: number | null = null;
   private running = false;
+  private state: 'stopped' | 'starting' | 'ready' = 'stopped';
+  private generation = 0;
   private lastScanTs = 0;
+  private requestedDeviceId: string | null = null;
   private activeDeviceId: string | null = null;
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D | null;
+  private environmentListenersAttached = false;
+  private trackCleanups: Array<() => void> = [];
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+
   private readonly handleDeviceChange = (): void => {
-    void this.refreshDevices();
+    void this.onDeviceChange();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && this.running) {
+      this.stop();
+      this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Tab hidden — camera stopped. Click Retry camera when ready.');
+    }
+  };
+
+  private readonly handlePageUnload = (): void => {
+    const wasRunning = this.running;
+    if (this.running || this.stream) {
+      this.stop();
+    }
+    if (wasRunning) {
+      this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Page hidden — camera stopped. Click Retry camera when ready.');
+    }
   };
 
   constructor(
     private readonly videoEl: HTMLVideoElement,
     private readonly callbacks: QrScannerCallbacks
   ) {
-    this.canvas = document.createElement('canvas');
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      this.canvas = document.createElement('canvas');
+      this.ctx = this.canvas.getContext?.('2d', { willReadFrequently: true }) ?? null;
+    }
+  }
+
+  private hasLiveStream(): boolean {
+    if (!this.stream) return false;
+    const tracks = this.stream.getVideoTracks();
+    return tracks.length > 0 && tracks.every((t) => t.readyState !== 'ended');
+  }
+
+  private attachEnvironmentListeners(): void {
+    if (this.environmentListenersAttached) return;
+    this.environmentListenersAttached = true;
+    navigator.mediaDevices?.addEventListener?.('devicechange', this.handleDeviceChange);
+    if (typeof document !== 'undefined') {
+      document.addEventListener?.('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener?.('pagehide', this.handlePageUnload);
+      window.addEventListener?.('beforeunload', this.handlePageUnload);
+    }
+  }
+
+  private detachEnvironmentListeners(): void {
+    if (!this.environmentListenersAttached) return;
+    this.environmentListenersAttached = false;
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener?.('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener?.('pagehide', this.handlePageUnload);
+      window.removeEventListener?.('beforeunload', this.handlePageUnload);
+    }
+  }
+
+  private attachTrackListeners(stream: MediaStream, gen: number): void {
+    this.detachTrackListeners();
+    for (const track of stream.getVideoTracks()) {
+      const onEnded = (): void => {
+        if (!this.running || this.generation !== gen) return;
+        this.activeDeviceId = null;
+        this.stop();
+        void this.refreshDevices(this.generation, true);
+        this.callbacks.onStatus?.('Camera paused');
+        this.callbacks.onError?.('Camera disconnected or permission was revoked.');
+      };
+      track.addEventListener?.('ended', onEnded);
+      this.trackCleanups.push(() => {
+        track.removeEventListener?.('ended', onEnded);
+      });
+    }
+  }
+
+  private detachTrackListeners(): void {
+    if (this.trackCleanups.length === 0) return;
+    const cleanups = this.trackCleanups;
+    this.trackCleanups = [];
+    for (const fn of cleanups) {
+      try {
+        fn();
+      } catch {
+        // Ignore listener removal errors
+      }
+    }
+  }
+
+  private cancelRaf(): void {
+    if (this.rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = null;
   }
 
   async start(deviceId?: string | null): Promise<void> {
-    if (this.running) {
-      if (deviceId && deviceId !== this.activeDeviceId) {
-        this.stop();
-      } else {
-        return;
-      }
+    const targetDeviceId = deviceId || null;
+
+    if (
+      this.running &&
+      this.state === 'ready' &&
+      this.hasLiveStream() &&
+      (targetDeviceId === null || targetDeviceId === this.activeDeviceId)
+    ) {
+      return;
+    }
+    if (
+      this.running &&
+      this.state === 'starting' &&
+      targetDeviceId !== null &&
+      targetDeviceId === this.requestedDeviceId
+    ) {
+      return;
+    }
+
+    // Tear down any existing or superseded start cleanly first.
+    this.teardownActiveResources();
+
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Tab hidden — camera paused. Click Retry camera when ready.');
+      return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.callbacks.onStatus?.('Camera unavailable');
@@ -51,40 +188,53 @@ export class WebcamQrScanner {
       return;
     }
 
+    const gen = ++this.generation;
+    const isCurrent = (): boolean => this.running && this.generation === gen;
+
     this.running = true;
+    this.state = 'starting';
+    this.requestedDeviceId = targetDeviceId;
+    this.attachEnvironmentListeners();
     this.callbacks.onStatus?.('Starting camera');
-    navigator.mediaDevices.addEventListener?.('devicechange', this.handleDeviceChange);
+
     const fallbackConstraint: MediaTrackConstraints = {
       facingMode: { ideal: 'environment' },
       width: { ideal: 1280 },
       height: { ideal: 720 },
     };
-    const videoConstraint: MediaTrackConstraints = deviceId
+    const videoConstraint: MediaTrackConstraints = targetDeviceId
       ? {
-          deviceId: { exact: deviceId },
+          deviceId: { exact: targetDeviceId },
           width: { ideal: 1280 },
           height: { ideal: 720 },
         }
       : fallbackConstraint;
+
+    let acquiredStream: MediaStream | null = null;
     try {
-      await this.refreshDevices();
+      await this.refreshDevices(gen);
+      if (!isCurrent()) return;
+
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({
+        acquiredStream = await navigator.mediaDevices.getUserMedia({
           video: videoConstraint,
           audio: false,
         });
       } catch (err) {
+        if (!isCurrent()) return;
         const name = err instanceof DOMException ? err.name : (err as Error)?.name;
         if (
-          deviceId &&
-          (name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'NotReadableError')
+          targetDeviceId &&
+          (name === 'OverconstrainedError' ||
+            name === 'NotFoundError' ||
+            name === 'NotReadableError')
         ) {
-          this.stream = await navigator.mediaDevices.getUserMedia({
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
             video: fallbackConstraint,
             audio: false,
           });
         } else if (name === 'OverconstrainedError' || name === 'NotFoundError') {
-          this.stream = await navigator.mediaDevices.getUserMedia({
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
             video: true,
             audio: false,
           });
@@ -92,32 +242,97 @@ export class WebcamQrScanner {
           throw err;
         }
       }
-      if (!this.running) {
-        this.stopStream();
+
+      if (
+        !isCurrent() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      ) {
+        stopMediaStreamTracks(acquiredStream);
+        acquiredStream = null;
+        if (isCurrent()) {
+          this.stop();
+          this.callbacks.onStatus?.('Camera paused');
+        }
         return;
       }
-      const track = this.stream.getVideoTracks()[0];
-      this.activeDeviceId = track?.getSettings().deviceId ?? deviceId ?? null;
+
+      const track = acquiredStream.getVideoTracks()[0];
+      if (isTrackEnded(track)) {
+        stopMediaStreamTracks(acquiredStream);
+        acquiredStream = null;
+        throw new Error('Camera stream ended before playback started.');
+      }
+
+      this.stopStream();
+      this.stream = acquiredStream;
+      acquiredStream = null;
+      this.activeDeviceId = track.getSettings?.().deviceId || targetDeviceId;
+      this.attachTrackListeners(this.stream, gen);
+
       this.videoEl.srcObject = this.stream;
-      this.videoEl.setAttribute('playsinline', 'true');
+      this.videoEl.setAttribute?.('playsinline', 'true');
       this.videoEl.muted = true;
       await this.videoEl.play();
-      navigator.mediaDevices.addEventListener?.('devicechange', this.handleDeviceChange);
-      await this.refreshDevices();
+
+      if (!isCurrent()) return;
+      if (isTrackEnded(track)) {
+        throw new Error('Camera disconnected during startup.');
+      }
+
+      await this.refreshDevices(gen);
+      if (!isCurrent()) return;
+
+      this.state = 'ready';
       this.callbacks.onStatus?.('Camera ready');
-      this.scheduleNext();
+      this.scheduleNext(gen);
     } catch (err) {
+      stopMediaStreamTracks(acquiredStream);
+      acquiredStream = null;
+      if (!isCurrent()) {
+        return;
+      }
       this.running = false;
+      this.state = 'stopped';
+      this.requestedDeviceId = null;
+      this.activeDeviceId = null;
+      this.detachTrackListeners();
+      this.detachEnvironmentListeners();
+      this.cancelRaf();
       this.stopStream();
-      await this.refreshDevices();
+      await this.refreshDevices(gen, true);
+      if (this.generation !== gen) return;
       const msg = err instanceof Error ? err.message : 'Camera permission denied';
       this.callbacks.onStatus?.('Camera paused');
       this.callbacks.onError?.(msg);
+    } finally {
+      stopMediaStreamTracks(acquiredStream);
+      if (!this.running) {
+        this.detachTrackListeners();
+        this.detachEnvironmentListeners();
+        this.cancelRaf();
+      }
     }
   }
 
-  private async refreshDevices(): Promise<void> {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
+  private async onDeviceChange(): Promise<void> {
+    const gen = this.generation;
+    const cameras = await this.refreshDevices(gen);
+    if (!this.running || this.generation !== gen || cameras === null) return;
+    if (
+      this.state === 'ready' &&
+      this.activeDeviceId &&
+      !cameras.some((c) => c.deviceId === this.activeDeviceId)
+    ) {
+      this.activeDeviceId = null;
+      this.stop();
+      this.callbacks.onDevices?.(cameras, null);
+      this.callbacks.onStatus?.('Camera paused');
+      this.callbacks.onError?.('Active camera was disconnected.');
+    }
+  }
+
+  private async refreshDevices(gen: number, allowWhenStopped = false): Promise<CameraDevice[] | null> {
+    if (!navigator.mediaDevices?.enumerateDevices) return null;
     try {
       const all = await navigator.mediaDevices.enumerateDevices();
       const cameras: CameraDevice[] = all
@@ -126,46 +341,62 @@ export class WebcamQrScanner {
           deviceId: d.deviceId,
           label: d.label.trim() || `Camera ${index + 1}`,
         }));
-      this.callbacks.onDevices?.(cameras, this.activeDeviceId);
+      if (this.generation === gen && (this.running || allowWhenStopped)) {
+        this.callbacks.onDevices?.(cameras, this.activeDeviceId);
+      }
+      return cameras;
     } catch {
-      // Ignore enumerateDevices errors
+      return null;
     }
   }
 
-  stop(): void {
+  private teardownActiveResources(): void {
     this.running = false;
-    navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.state = 'stopped';
+    this.requestedDeviceId = null;
+    this.activeDeviceId = null;
+    this.detachTrackListeners();
+    this.detachEnvironmentListeners();
+    this.cancelRaf();
     this.stopStream();
+  }
+
+  stop(): void {
+    this.generation += 1;
+    this.teardownActiveResources();
   }
 
   private stopStream(): void {
     if (this.stream) {
-      for (const track of this.stream.getTracks()) {
-        track.stop();
-      }
+      const s = this.stream;
       this.stream = null;
+      stopMediaStreamTracks(s);
     }
     this.videoEl.srcObject = null;
   }
 
-  private scheduleNext(): void {
-    if (!this.running) return;
+  private scheduleNext(gen: number): void {
+    if (!this.running || this.generation !== gen) return;
+    this.cancelRaf();
+    if (typeof requestAnimationFrame !== 'function') return;
     this.rafId = requestAnimationFrame((ts) => {
-      void this.tick(ts);
+      this.rafId = null;
+      void this.tick(ts, gen);
     });
   }
 
-  private async tick(ts: number): Promise<void> {
-    if (!this.running) return;
+  private async tick(ts: number, gen: number): Promise<void> {
+    if (!this.running || this.generation !== gen) return;
     // Scan at ~10 Hz to keep CPU/battery cool
     if (ts - this.lastScanTs >= 100 && this.videoEl.readyState >= 2) {
       this.lastScanTs = ts;
       try {
-        if (this.ctx && this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0) {
+        if (
+          this.canvas &&
+          this.ctx &&
+          this.videoEl.videoWidth > 0 &&
+          this.videoEl.videoHeight > 0
+        ) {
           this.canvas.width = this.videoEl.videoWidth;
           this.canvas.height = this.videoEl.videoHeight;
           this.ctx.drawImage(this.videoEl, 0, 0, this.canvas.width, this.canvas.height);
@@ -173,7 +404,12 @@ export class WebcamQrScanner {
           const decoded = jsQR(img.data, img.width, img.height, {
             inversionAttempts: 'dontInvert',
           });
-          if (decoded?.binaryData && decoded.binaryData.length > 0) {
+          if (
+            this.running &&
+            this.generation === gen &&
+            decoded?.binaryData &&
+            decoded.binaryData.length > 0
+          ) {
             this.callbacks.onFrame(Uint8Array.from(decoded.binaryData));
           }
         }
@@ -181,6 +417,8 @@ export class WebcamQrScanner {
         // Ignore transient frame decode errors
       }
     }
-    this.scheduleNext();
+    if (this.running && this.generation === gen) {
+      this.scheduleNext(gen);
+    }
   }
 }

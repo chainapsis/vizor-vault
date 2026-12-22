@@ -4,11 +4,12 @@
  * - Fields in strictly numeric order
  * - Shortest varints only
  * - Scalar zeros and empty byte/string fields omitted
+ * - UTF-8 strings preserve leading U+FEFF (BOM) verbatim like `std::str::from_utf8`
  * - Unknown fields, duplicate singular fields, wrong wire types, and trailing bytes fail closed
  */
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8', { fatal: true });
+const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 export const WIRE_VARINT = 0;
 export const WIRE_BYTES = 2;
@@ -18,6 +19,14 @@ export class ProtoError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ProtoError';
+  }
+}
+
+export function decodeUtf8(bytes: Uint8Array): string {
+  try {
+    return textDecoder.decode(bytes);
+  } catch {
+    throw new ProtoError('Invalid UTF-8 in string field');
   }
 }
 
@@ -141,11 +150,15 @@ export class ProtoReader {
   }
 
   readString(): string {
-    try {
-      return textDecoder.decode(this.readBytes());
-    } catch {
-      throw new ProtoError('Invalid UTF-8 in string field');
+    return decodeUtf8(this.readBytes());
+  }
+
+  readSizedString(maxBytes: number, label: string): string {
+    const raw = this.readBytes();
+    if (raw.length > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes`);
     }
+    return decodeUtf8(raw);
   }
 
   readPackedUint32(): number[] {

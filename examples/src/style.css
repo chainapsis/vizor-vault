@@ -9,6 +9,8 @@
   --hairline-strong: rgba(24, 24, 24, 0.14);
   --verified: #157A4B;
   --verified-soft: rgba(21, 122, 75, 0.09);
+  --warn: #9A5B13;
+  --warn-soft: rgba(154, 91, 19, 0.10);
   --danger: #B42318;
   --danger-soft: rgba(180, 35, 24, 0.09);
   --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
@@ -801,6 +803,11 @@ body {
   border-bottom-color: var(--ink);
 }
 
+.editor-field input[aria-invalid="true"] {
+  border-bottom-color: var(--danger);
+  color: var(--danger);
+}
+
 .cta-primary {
   margin-top: 30px;
   height: 48px;
@@ -843,6 +850,11 @@ body {
   margin-bottom: 22px;
 }
 
+.verified-emblem.is-unverified {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .verified-emblem.is-error {
   background: var(--danger-soft);
   color: var(--danger);
@@ -881,6 +893,10 @@ body {
 
 .kv-status-ok {
   color: var(--verified);
+}
+
+.kv-status-warn {
+  color: var(--warn);
 }
 
 .kv-status-err {

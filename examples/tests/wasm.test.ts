@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { ProtoWriter } from '../src/protocol/protobuf';
 import {
+  AmountValidationError,
   MessageKind,
   NetworkId,
   PoolId,
@@ -11,6 +13,7 @@ import {
   decodeSigningRoundResponseProtobuf,
   encodeSigningRoundRequestProtobuf,
   hexToBytes,
+  verifySigningRoundResponse,
 } from '../src/protocol/protocol';
 import { buildSimulatedResponse, loadSampleTestnetAccount } from '../src/protocol/sample';
 import {
@@ -50,13 +53,14 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
   // Public zero-entropy BIP-39 test vector. The WASM request (0.25 ZEC)
   // was reassembled and signed by vault-store, then framed by vault-protocol.
   it.each(['mainnet-ironwood', 'testnet-quantum'])('verifies %s QR frames in Step 3', (name) => {
+    const pendingBonsai = name === 'testnet-quantum';
     const vector = JSON.parse(
       readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')
     );
     const account = decodeAccountExportProtobuf(hexToBytes(vector.account));
     expect(deriveReceiveAddress(account)).toBe(vector.addr);
     const assemble = (frames: string[], kind: MessageKind) => {
-      const rx = new QrFrameReassembler([kind]);
+      const rx = new QrFrameReassembler([kind], { pendingBonsai });
       for (const frameHex of frames) {
         const progress = rx.receive(hexToBytes(frameHex));
         if (progress.status === 'complete' && progress.payload) return progress.payload;
@@ -67,10 +71,17 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
       assemble(vector.req, MessageKind.RoundRequest)
     );
     const response = decodeSigningRoundResponseProtobuf(
-      assemble(vector.resp, MessageKind.RoundResponse)
+      assemble(vector.resp, MessageKind.RoundResponse),
+      { pendingBonsai }
     );
     const result = verifyLiveRoundResponse(request, response, account.pqKeys?.publicKeys[0]);
+    expect(result.ok, result.reason).toBe(true);
     expect(result.cryptoVerified, result.reason).toBe(true);
+
+    // JS binding-only signature digest matches WASM per-signature digest exactly.
+    const jsResult = verifySigningRoundResponse(request, response);
+    expect(jsResult.signatureDigestHex).toBe(result.signatureDigestHex);
+    expect(jsResult.cryptoVerified).toBe(false);
   });
 
   it('constructs a real synthetic Ironwood/Orchard PCZT for the scanned Testnet UFVK with custom amount & memo', () => {
@@ -132,7 +143,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     expect(result.reason).toContain('Signature set mismatch');
   });
 
-  it('fails cleanly when building a Quantum-Safe request for a shielded-only account without PQ keys', () => {
+  it('fails cleanly when building a Quantum-Safe request for an account without verified PQ keys (G-EX-PQBIND)', () => {
     const account = loadSampleTestnetAccount();
     expect(account.pqKeys).toBeUndefined();
     expect(() =>
@@ -142,5 +153,59 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
         memo: 'No PQ keys',
       })
     ).toThrow(/Quantum-Safe PQ keys/);
+
+    // Unverified in-memory pqKeys (bindingVerified: false or null) must be rejected before WASM.
+    const quantumFixture = JSON.parse(
+      readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
+    );
+    const quantumAccount = decodeAccountExportProtobuf(hexToBytes(quantumFixture.account));
+    for (const badState of [false, null] as const) {
+      expect(() =>
+        buildLiveQuantumRequest({
+          account: {
+            ...quantumAccount,
+            pqKeys: { ...quantumAccount.pqKeys!, bindingVerified: badState },
+          },
+          amountZec: '0.50',
+          memo: '',
+        })
+      ).toThrow(/verified transparent binding signature/);
+    }
+
+    // Tampered rawProtobuf with forged PQ binding signature must also be rejected inside WASM.
+    const rawPq = new ProtoWriter()
+      .uint32(1, 1)
+      .bytes(4, quantumAccount.pqKeys!.publicKeys[0])
+      .finish();
+    const forgedSig = quantumAccount.pqKeys!.bindingSignature.slice();
+    forgedSig[0] ^= 0x80;
+    const forgedRawProtobuf = new ProtoWriter()
+      .uint32(2, quantumAccount.network)
+      .bytes(4, quantumAccount.seedFingerprint)
+      .string(5, quantumAccount.canonicalUfvk)
+      .bytes(6, quantumAccount.accountCommitment)
+      .bytes(23, rawPq)
+      .bytes(24, forgedSig)
+      .finish();
+    expect(() =>
+      deriveReceiveAddress({
+        ...quantumAccount,
+        rawProtobuf: forgedRawProtobuf,
+      })
+    ).toThrow(/PQ key binding/);
+  });
+
+  it('rejects invalid, zero, negative, and u64-overflow ZEC amounts before WASM (B11-R19-05)', () => {
+    const account = loadSampleTestnetAccount();
+    for (const badAmount of ['', '0', '-0.25', 'NaN', 'abc', '21000001', '184467440738']) {
+      expect(() =>
+        buildLiveOrchardRequest({
+          account,
+          amountZec: badAmount,
+          memo: 'amount check',
+          wrongNetwork: false,
+        })
+      ).toThrow(AmountValidationError);
+    }
   });
 });

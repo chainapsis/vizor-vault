@@ -2,18 +2,56 @@
  * Vizor Vault wire protocol (`crates/vault-protocol`) in TypeScript.
  *
  * Implements exact canonical Protobuf codecs, SHA-256 domain separation hashes,
- * binary QR framing, and request/response binding verification for:
+ * Vault/Wallet capacity & structural bounds, binary QR framing, PQ key binding
+ * enforcement, and request/response verification for:
  *   - Account (kind 1)
  *   - SigningRequest (kind 4)
  *   - SigningResponse (kind 5)
  */
 
 import { sha256 } from '@noble/hashes/sha256';
-import { MessageKind, QrFrameEncoder, QrFrameReassembler } from './frame';
-import { ProtoError, ProtoReader, ProtoWriter, WIRE_BYTES, WIRE_VARINT } from './protobuf';
+import {
+  MAX_ACCOUNT_BODY_BYTES,
+  MAX_CUMULATIVE_QR_COST,
+  MAX_INGEST_ATTEMPTS,
+  MAX_QR_FRAME_BYTES,
+  MAX_UNIFIED_CUMULATIVE_QR_COST,
+  MAX_UNIFIED_INGEST_ATTEMPTS,
+  MAX_UNIFIED_UNIQUE_FRAGMENTS,
+  MAX_UNIQUE_FRAGMENTS,
+  MessageKind,
+  MixedSessionError,
+  ORDINARY_RESPONSE_ENVELOPE_BYTES,
+  QrFrameEncoder,
+  QrFrameReassembler,
+  frameCost,
+} from './frame';
+import {
+  ProtoError,
+  ProtoReader,
+  ProtoWriter,
+  WIRE_BYTES,
+  WIRE_VARINT,
+  decodeUtf8,
+} from './protobuf';
 import { decodeUfvk, deriveTransparentP2pkhAddress, verifyPqBindingSignature } from './zcash';
 
-export { MessageKind, QrFrameEncoder, QrFrameReassembler };
+export {
+  MAX_ACCOUNT_BODY_BYTES,
+  MAX_CUMULATIVE_QR_COST,
+  MAX_INGEST_ATTEMPTS,
+  MAX_QR_FRAME_BYTES,
+  MAX_UNIFIED_CUMULATIVE_QR_COST,
+  MAX_UNIFIED_INGEST_ATTEMPTS,
+  MAX_UNIFIED_UNIQUE_FRAGMENTS,
+  MAX_UNIQUE_FRAGMENTS,
+  MessageKind,
+  MixedSessionError,
+  ORDINARY_RESPONSE_ENVELOPE_BYTES,
+  QrFrameEncoder,
+  QrFrameReassembler,
+  frameCost,
+};
 
 const encoder = new TextEncoder();
 
@@ -37,11 +75,92 @@ export enum PoolId {
   QuantumSafe = 5,
 }
 
+export enum SaplingProofKeyScope {
+  External = 0,
+  Internal = 1,
+}
+
 export const PQ_PUBLIC_KEY_BYTES = 40;
 export const PQ_SIGNATURE_BYTES = 7812;
+export const SAPLING_PROOF_KEY_BYTES = 64;
+export const MAX_UFVK_BYTES = 1024;
+export const MAX_DISPLAY_NAME_BYTES = 64;
 export const MAX_PQ_KEYS = 10;
+export const MAX_PQ_INPUTS = 16;
 export const MAX_MEMBERS = 64;
 export const MAX_ACTION_SIGNATURES = 64;
+export const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES = 817;
+export const MAX_SIGNING_ENVELOPE_BYTES = 131_072;
+export const PENDING_PQ_RESPONSE_ENVELOPE_BYTES = MAX_SIGNING_ENVELOPE_BYTES;
+export const MAX_PCZT_BYTES = MAX_SIGNING_ENVELOPE_BYTES / 2; // 65,536
+export const MAX_SIGNING_TOTAL_PCZT_BYTES = 130_843;
+
+export const ZATOSHIS_PER_ZEC = 100_000_000n;
+export const MAX_ZATOSHIS = 21_000_000n * ZATOSHIS_PER_ZEC; // 2,100,000,000,000,000 zatoshis
+
+export class AmountValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AmountValidationError';
+  }
+}
+
+/**
+ * Strictly parses a human ZEC decimal string into positive zatoshis without
+ * floating-point precision loss, silent defaults, or 64-bit wrapping.
+ */
+export function zecStringToZatoshis(amountZec: string): bigint {
+  if (typeof amountZec !== 'string') {
+    throw new AmountValidationError('Enter a valid positive ZEC amount.');
+  }
+  const cleaned = amountZec.trim();
+  if (cleaned.length === 0) {
+    throw new AmountValidationError('Enter a ZEC amount greater than 0.');
+  }
+  if (cleaned.startsWith('-')) {
+    throw new AmountValidationError('Amount must be greater than 0 ZEC.');
+  }
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) {
+    throw new AmountValidationError('Enter a valid positive ZEC amount (for example, 0.25).');
+  }
+  const [wholeRaw = '0', fracRaw = ''] = cleaned.split('.');
+  if (fracRaw.length > 8) {
+    throw new AmountValidationError(
+      'ZEC amounts support at most 8 decimal places (1 zatoshi minimum).'
+    );
+  }
+  const zat = BigInt(wholeRaw || '0') * ZATOSHIS_PER_ZEC + BigInt(fracRaw.padEnd(8, '0'));
+  if (zat <= 0n) {
+    throw new AmountValidationError('Amount must be greater than 0 ZEC.');
+  }
+  if (zat > MAX_ZATOSHIS) {
+    throw new AmountValidationError('Amount exceeds the 21,000,000 ZEC maximum supply.');
+  }
+  return zat;
+}
+
+export function validateZatoshis(amountZat: bigint): bigint {
+  if (typeof amountZat !== 'bigint' || amountZat <= 0n) {
+    throw new AmountValidationError('Amount must be greater than 0 zatoshis.');
+  }
+  if (amountZat > MAX_ZATOSHIS) {
+    throw new AmountValidationError('Amount exceeds the 21,000,000 ZEC maximum supply.');
+  }
+  return amountZat;
+}
+
+export function formatZatoshisAsZec(zatoshis: bigint): string {
+  validateZatoshis(zatoshis);
+  const whole = zatoshis / ZATOSHIS_PER_ZEC;
+  const rem = zatoshis % ZATOSHIS_PER_ZEC;
+  if (rem === 0n) {
+    return `${whole}`;
+  }
+  const padded = rem.toString().padStart(8, '0');
+  const trimmed = padded.replace(/0+$/, '');
+  const frac = trimmed.length < 2 ? padded.slice(0, 2) : trimmed;
+  return `${whole}.${frac}`;
+}
 
 export function poolSignatureBytes(pool: PoolId): number {
   return pool === PoolId.QuantumSafe ? PQ_SIGNATURE_BYTES : 64;
@@ -77,11 +196,12 @@ export function bytesToHex(bytes: Uint8Array): string {
 export function hexToBytes(hex: string): Uint8Array {
   const clean = hex.trim().replace(/^0x/i, '');
   if (clean.length % 2 !== 0) throw new Error('Odd hex length');
+  if (clean.length > 0 && !/^[0-9a-fA-F]+$/.test(clean)) {
+    throw new Error('Invalid hex character');
+  }
   const out = new Uint8Array(clean.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const byte = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-    if (Number.isNaN(byte)) throw new Error('Invalid hex character');
-    out[i] = byte;
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
@@ -100,11 +220,33 @@ function domainHash(domain: Uint8Array, preimage: Uint8Array): Uint8Array {
   return sha256(combined);
 }
 
+export function validateCanonicalUfvk(ufvk: string): void {
+  const bytes = encoder.encode(ufvk);
+  if (bytes.length === 0 || bytes.length > MAX_UFVK_BYTES) {
+    throw new Error(`Invalid canonical UFVK byte length: ${bytes.length}`);
+  }
+  for (let i = 0; i < ufvk.length; i++) {
+    if (ufvk.charCodeAt(i) > 0x7f) {
+      throw new Error('Invalid non-ASCII character in canonical UFVK');
+    }
+  }
+}
+
+export function validatePczt(pczt: Uint8Array): void {
+  if (pczt.length === 0) {
+    throw new Error('PCZT cannot be empty');
+  }
+  if (pczt.length > MAX_PCZT_BYTES) {
+    throw new Error(`PCZT exceeds ${MAX_PCZT_BYTES}-byte limit: ${pczt.length}`);
+  }
+}
+
 export function computeAccountCommitment(
   network: NetworkId,
   accountIndex: number,
   canonicalUfvk: string
 ): Uint8Array {
+  validateCanonicalUfvk(canonicalUfvk);
   const preimage = new ProtoWriter()
     .uint32(1, network)
     .uint32(2, accountIndex)
@@ -121,7 +263,7 @@ export function computeRequestDigest(
 ): Uint8Array {
   if (requestId.length !== 32) throw new Error('requestId must be 32 bytes');
   if (accountCommitment.length !== 32) throw new Error('accountCommitment must be 32 bytes');
-  if (pczt.length === 0) throw new Error('PCZT cannot be empty');
+  validatePczt(pczt);
   const preimage = new ProtoWriter()
     .bytes(1, requestId)
     .uint32(2, network)
@@ -186,6 +328,16 @@ export interface AccountExport {
   rawProtobuf?: Uint8Array;
 }
 
+export function hasVerifiedPqKeys(
+  account: AccountExport | null | undefined
+): account is AccountExport & { pqKeys: AccountPqKeys & { bindingVerified: true } } {
+  return Boolean(
+    account?.pqKeys &&
+      account.pqKeys.bindingVerified === true &&
+      account.pqKeys.publicKeys.length > 0
+  );
+}
+
 function parseNetwork(value: number): NetworkId {
   if (value === NetworkId.Mainnet) return NetworkId.Mainnet;
   if (value === NetworkId.Testnet) return NetworkId.Testnet;
@@ -206,7 +358,7 @@ function expectFixed(bytes: Uint8Array, len: number, label: string): Uint8Array 
 }
 
 export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
-  if (body.length === 0 || body.length > 2048) {
+  if (body.length === 0 || body.length > MAX_ACCOUNT_BODY_BYTES) {
     throw new Error('Account export exceeds 2048-byte bound');
   }
   const r = new ProtoReader(body);
@@ -240,20 +392,23 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
         expectWire(wireType, WIRE_BYTES, 4);
         seedFingerprint = expectFixed(r.readBytes(), 32, 'seed_fingerprint');
         break;
-      case 5:
+      case 5: {
         expectWire(wireType, WIRE_BYTES, 5);
-        canonicalUfvk = r.readString();
+        const ufvkBytes = r.readBytes();
+        if (ufvkBytes.length === 0 || ufvkBytes.length > MAX_UFVK_BYTES) {
+          throw new Error(`Invalid canonical UFVK byte length: ${ufvkBytes.length}`);
+        }
+        canonicalUfvk = decodeUtf8(ufvkBytes);
+        validateCanonicalUfvk(canonicalUfvk);
         break;
+      }
       case 6:
         expectWire(wireType, WIRE_BYTES, 6);
         accountCommitment = expectFixed(r.readBytes(), 32, 'account_commitment');
         break;
       case 21:
         expectWire(wireType, WIRE_BYTES, 21);
-        displayName = r.readString();
-        if (encoder.encode(displayName).length > 64) {
-          throw new Error('Account display name exceeds 64 bytes');
-        }
+        displayName = r.readSizedString(MAX_DISPLAY_NAME_BYTES, 'Account display name');
         break;
       case 23:
         expectWire(wireType, WIRE_BYTES, 23);
@@ -272,7 +427,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
   if (network === undefined) throw new Error('Missing Account network');
   if (accountIndex !== 0) throw new Error(`Unsupported account index: ${accountIndex}`);
   if (!seedFingerprint) throw new Error('Missing Account seed_fingerprint');
-  if (!canonicalUfvk) throw new Error('Missing Account canonical_ufvk');
+  if (canonicalUfvk === undefined) throw new Error('Missing Account canonical_ufvk');
   if (!accountCommitment) throw new Error('Missing Account account_commitment');
 
   const expectedCommitment = computeAccountCommitment(network, accountIndex, canonicalUfvk);
@@ -280,10 +435,17 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     throw new Error('Account commitment digest mismatch');
   }
 
+  const expectedUfvkNetwork = network === NetworkId.Mainnet ? 'mainnet' : 'testnet';
   let derivedTransparentAddress: string | undefined;
   let transparentPubKey: Uint8Array | undefined;
+  let ufvkDecodeError: unknown;
   try {
     const parsedUfvk = decodeUfvk(canonicalUfvk);
+    if (parsedUfvk.network !== expectedUfvkNetwork) {
+      throw new Error(
+        `Account UFVK network mismatch: expected ${expectedUfvkNetwork}, got ${parsedUfvk.network}`
+      );
+    }
     if (parsedUfvk.transparentAccountPubKey) {
       transparentPubKey = parsedUfvk.transparentAccountPubKey;
       derivedTransparentAddress = deriveTransparentP2pkhAddress(
@@ -291,8 +453,11 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
         parsedUfvk.network
       );
     }
-  } catch {
-    // Synthetic test UFVKs still decode cleanly at the wire layer.
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Account UFVK network mismatch')) {
+      throw err;
+    }
+    ufvkDecodeError = err;
   }
 
   let pqKeys: AccountPqKeys | undefined;
@@ -343,16 +508,22 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     }
     if (publicKeys.length === 0) throw new Error('Empty PQ key list');
 
-    let bindingVerified: boolean | null = null;
-    if (transparentPubKey) {
-      const preimage = new Uint8Array(
-        HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length + rawPq.length
+    if (ufvkDecodeError || !transparentPubKey) {
+      throw new Error(
+        'Quantum-Safe PQ key binding requires a valid UFVK with a transparent account key'
       );
-      preimage.set(HASH_DOMAINS.PQ_KEYS, 0);
-      preimage.set(accountCommitment, HASH_DOMAINS.PQ_KEYS.length);
-      preimage.set(rawPq, HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length);
-      const digest = sha256(preimage);
-      bindingVerified = verifyPqBindingSignature(digest, rawPqSig, transparentPubKey);
+    }
+
+    const preimage = new Uint8Array(
+      HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length + rawPq.length
+    );
+    preimage.set(HASH_DOMAINS.PQ_KEYS, 0);
+    preimage.set(accountCommitment, HASH_DOMAINS.PQ_KEYS.length);
+    preimage.set(rawPq, HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length);
+    const digest = sha256(preimage);
+    const bindingVerified = verifyPqBindingSignature(digest, rawPqSig, transparentPubKey);
+    if (!bindingVerified) {
+      throw new Error('Invalid Quantum-Safe PQ key binding signature');
     }
 
     pqKeys = {
@@ -361,7 +532,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
       startIndex,
       publicKeys,
       bindingSignature: rawPqSig,
-      bindingVerified,
+      bindingVerified: true,
     };
   } else if (rawPqSig) {
     throw new Error('Unexpected PQ binding signature without PQ keys');
@@ -407,6 +578,7 @@ export function createSigningRoundRequest(params: {
   if (params.operationId.length !== 32) throw new Error('operationId must be 32 bytes');
   if (params.requestId.length !== 32) throw new Error('requestId must be 32 bytes');
   if (params.accountCommitment.length !== 32) throw new Error('accountCommitment must be 32 bytes');
+  validatePczt(params.pczt);
 
   const requestDigest = computeRequestDigest(
     params.requestId,
@@ -456,6 +628,9 @@ export function encodeSigningRoundRequestProtobuf(req: SigningRoundRequest): Uin
 }
 
 export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoundRequest {
+  if (body.length === 0 || body.length > MAX_SIGNING_ENVELOPE_BYTES) {
+    throw new Error(`SigningRequest body exceeds ${MAX_SIGNING_ENVELOPE_BYTES}-byte envelope limit`);
+  }
   const r = new ProtoReader(body);
   let lastField = 0;
   let operationId: Uint8Array | undefined;
@@ -498,6 +673,10 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
   if (!accountCommitment) throw new Error('Missing SigningRequest account_commitment');
   if (rawChildren.length === 0) throw new Error('Signing round request has no members');
 
+  let totalPcztBytes = 0;
+  const seenRequestIds = new Set<string>();
+  const seenRequestDigests = new Set<string>();
+
   const children: SigningRoundChild[] = rawChildren.map((slice, idx) => {
     const cr = new ProtoReader(slice);
     let lastChildField = 0;
@@ -538,12 +717,28 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
 
     if (ordinal !== idx) throw new Error(`Non-canonical child ordinal ${ordinal}`);
     if (!requestId) throw new Error('Missing Transaction request_id');
-    if (!pczt || pczt.length === 0) throw new Error('Missing Transaction pczt');
+    if (!pczt) throw new Error('Missing Transaction pczt');
+    validatePczt(pczt);
+    totalPcztBytes += pczt.length;
+    if (totalPcztBytes > MAX_SIGNING_TOTAL_PCZT_BYTES) {
+      throw new Error(
+        `Aggregate SigningRequest PCZT bytes exceed ${MAX_SIGNING_TOTAL_PCZT_BYTES}-byte limit`
+      );
+    }
     if (!requestDigest) throw new Error('Missing Transaction request_digest');
     const expected = computeRequestDigest(requestId, network, accountCommitment, pczt);
     if (!bytesEqual(requestDigest, expected)) {
       throw new Error('Child request digest mismatch');
     }
+
+    const requestIdHex = bytesToHex(requestId);
+    const requestDigestHex = bytesToHex(requestDigest);
+    if (seenRequestIds.has(requestIdHex) || seenRequestDigests.has(requestDigestHex)) {
+      throw new Error('Duplicate child request ID or digest in signing round');
+    }
+    seenRequestIds.add(requestIdHex);
+    seenRequestDigests.add(requestDigestHex);
+
     return { ordinal, requestId, pczt, requestDigest };
   });
 
@@ -556,6 +751,8 @@ export function createRequestFrameEncoder(
   maxFragmentBytes: number
 ): QrFrameEncoder {
   const body = encodeSigningRoundRequestProtobuf(req);
+  // Validate against strict request schema/bounds before emitting QR frames.
+  decodeSigningRoundRequestProtobuf(body);
   return new QrFrameEncoder(MessageKind.RoundRequest, body, maxFragmentBytes);
 }
 
@@ -572,10 +769,21 @@ export interface SigningRoundResponse {
   roundDigest: Uint8Array;
   aggregateReviewHash: Uint8Array;
   children: ActionSignature[][];
-  saplingProofKeys: { scope: number; key: Uint8Array }[];
+  saplingProofKeys: { scope: SaplingProofKeyScope; key: Uint8Array }[];
 }
 
-export function decodeSigningRoundResponseProtobuf(body: Uint8Array): SigningRoundResponse {
+export function decodeSigningRoundResponseProtobuf(
+  body: Uint8Array,
+  options?: { pendingBonsai?: boolean }
+): SigningRoundResponse {
+  const envelopeLimit =
+    options?.pendingBonsai === false
+      ? ORDINARY_RESPONSE_ENVELOPE_BYTES
+      : PENDING_PQ_RESPONSE_ENVELOPE_BYTES;
+  if (body.length === 0 || body.length > envelopeLimit) {
+    throw new Error(`SigningResponse body exceeds ${envelopeLimit}-byte envelope limit`);
+  }
+
   const r = new ProtoReader(body);
   let lastField = 0;
   let operationId: Uint8Array | undefined;
@@ -637,6 +845,10 @@ export function decodeSigningRoundResponseProtobuf(body: Uint8Array): SigningRou
   if (!aggregateReviewHash) throw new Error('Missing SigningResponse aggregate_review_hash');
   if (rawMembers.length === 0) throw new Error('Empty response member list');
 
+  let totalSignatures = 0;
+  let pqCount = 0;
+  let hasSapling = false;
+
   const children: ActionSignature[][] = rawMembers.map((memberSlice) => {
     const mr = new ProtoReader(memberSlice);
     let lastMemberField = 0;
@@ -679,6 +891,13 @@ export function decodeSigningRoundResponseProtobuf(body: Uint8Array): SigningRou
       throw new Error('Mismatched member signature list lengths');
     }
 
+    totalSignatures += signatures.length;
+    if (totalSignatures > MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES) {
+      throw new Error(
+        `Aggregate response signatures exceed ${MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES} limit`
+      );
+    }
+
     let prevPool = -1;
     let prevAction = -1;
     return pools.map((poolVal, idx) => {
@@ -695,41 +914,79 @@ export function decodeSigningRoundResponseProtobuf(body: Uint8Array): SigningRou
       if (pool < prevPool || (pool === prevPool && actionIndex <= prevAction)) {
         throw new Error('Non-canonical action signature ordering');
       }
+      if (pool === PoolId.QuantumSafe) {
+        pqCount += 1;
+        if (pqCount > MAX_PQ_INPUTS) {
+          throw new Error(`Bonsai PQ signature count exceeds ${MAX_PQ_INPUTS} limit`);
+        }
+      }
+      if (pool === PoolId.Sapling) {
+        hasSapling = true;
+      }
       prevPool = pool;
       prevAction = actionIndex;
       return { pool, actionIndex, signature };
     });
   });
 
-  const saplingProofKeys: { scope: number; key: Uint8Array }[] = rawProofKeys.map((entry) => {
-    const kr = new ProtoReader(entry);
-    let lastKeyField = 0;
-    let scope = 0;
-    let key: Uint8Array | undefined;
-    while (!kr.done) {
-      const { fieldNumber, wireType } = kr.readTag();
-      if (fieldNumber <= lastKeyField) {
-        throw new ProtoError(`Non-canonical ProofKey field order: ${fieldNumber}`);
+  if (options?.pendingBonsai !== undefined && (pqCount !== 0) !== options.pendingBonsai) {
+    throw new Error('Unexpected Bonsai signature requirement mismatch for pending request state');
+  }
+  if (pqCount === 0 && body.length > ORDINARY_RESPONSE_ENVELOPE_BYTES) {
+    throw new Error(
+      `Ordinary SigningResponse body exceeds ${ORDINARY_RESPONSE_ENVELOPE_BYTES}-byte envelope limit`
+    );
+  }
+
+  const saplingProofKeys: { scope: SaplingProofKeyScope; key: Uint8Array }[] = rawProofKeys.map(
+    (entry) => {
+      const kr = new ProtoReader(entry);
+      let lastKeyField = 0;
+      let scope = SaplingProofKeyScope.External;
+      let key: Uint8Array | undefined;
+      while (!kr.done) {
+        const { fieldNumber, wireType } = kr.readTag();
+        if (fieldNumber <= lastKeyField) {
+          throw new ProtoError(`Non-canonical ProofKey field order: ${fieldNumber}`);
+        }
+        lastKeyField = fieldNumber;
+        switch (fieldNumber) {
+          case 1: {
+            expectWire(wireType, WIRE_VARINT, 1);
+            const rawScope = kr.readVarint();
+            if (rawScope === 0) throw new ProtoError('Non-canonical zero scope');
+            if (rawScope !== SaplingProofKeyScope.Internal) {
+              throw new Error(`Invalid Sapling proof-key scope: ${rawScope}`);
+            }
+            scope = SaplingProofKeyScope.Internal;
+            break;
+          }
+          case 2:
+            expectWire(wireType, WIRE_BYTES, 2);
+            key = kr.readBytes().slice();
+            break;
+          default:
+            throw new ProtoError(`Unknown ProofKey field ${fieldNumber}`);
+        }
       }
-      lastKeyField = fieldNumber;
-      switch (fieldNumber) {
-        case 1:
-          expectWire(wireType, WIRE_VARINT, 1);
-          scope = kr.readVarint();
-          if (scope === 0) throw new ProtoError('Non-canonical zero scope');
-          break;
-        case 2:
-          expectWire(wireType, WIRE_BYTES, 2);
-          key = kr.readBytes().slice();
-          break;
-        default:
-          throw new ProtoError(`Unknown ProofKey field ${fieldNumber}`);
+      kr.expectEnd();
+      if (!key || key.length !== SAPLING_PROOF_KEY_BYTES) {
+        throw new Error(
+          `Expected ${SAPLING_PROOF_KEY_BYTES}-byte Sapling proof key, got ${key?.length ?? 0}`
+        );
       }
+      return { scope, key };
     }
-    kr.expectEnd();
-    if (!key) throw new Error('Missing ProofKey bytes');
-    return { scope, key };
-  });
+  );
+
+  if (hasSapling !== (saplingProofKeys.length > 0)) {
+    throw new Error('Sapling proof-key presence must match Sapling signatures');
+  }
+  for (let i = 1; i < saplingProofKeys.length; i++) {
+    if (saplingProofKeys[i - 1].scope >= saplingProofKeys[i].scope) {
+      throw new Error('Non-canonical or duplicate Sapling proof-key scope ordering');
+    }
+  }
 
   return {
     operationId,
@@ -772,11 +1029,15 @@ export function encodeSigningRoundResponseProtobuf(resp: SigningRoundResponse): 
   return w.finish();
 }
 
+export type VerificationMode = 'cryptographic' | 'binding-only' | 'simulated';
+
 export interface VerificationResult {
   ok: boolean;
   reason?: string;
-  /** True when real RedPallas or Bonsai cryptographic signature verification passed via WASM. */
-  cryptoVerified?: boolean;
+  /** True ONLY when real RedPallas or Bonsai cryptographic signature verification passed via WASM. */
+  cryptoVerified: boolean;
+  /** Verification path that produced this result. */
+  verificationMode?: VerificationMode;
   roundDigestHex: string;
   signatureDigestHex: string;
   reviewHashHex: string;
@@ -786,37 +1047,110 @@ export interface VerificationResult {
   accountShortId: string;
 }
 
-export function verifySigningRoundResponse(
-  request: SigningRoundRequest,
-  response: SigningRoundResponse
-): VerificationResult {
-  const roundDigestHex = bytesToHex(response.roundDigest);
-  const reviewHashHex = bytesToHex(response.aggregateReviewHash);
-  const accountShortId = bytesToHex(response.accountCommitment).slice(0, 8);
+export interface VerificationPresentation {
+  tone: 'verified' | 'unverified' | 'error';
+  title: string;
+  subtitle: string;
+  bindingStatusLabel: string;
+  footnote: string;
+}
 
-  const sigChunks: Uint8Array[] = [];
-  const poolsSet = new Set<string>();
+export function describeVerificationOutcome(result: VerificationResult): VerificationPresentation {
+  if (!result.ok) {
+    return {
+      tone: 'error',
+      title: 'Verification failed',
+      subtitle: result.reason ?? 'Signed response did not match this request.',
+      bindingStatusLabel: 'Mismatch',
+      footnote: 'Response rejected fail-closed. No signature was accepted.',
+    };
+  }
+  if (result.cryptoVerified === true) {
+    return {
+      tone: 'verified',
+      title: 'Signature verified',
+      subtitle: 'Cryptographic proof matched the exact PCZT request.',
+      bindingStatusLabel: 'Matched',
+      footnote: 'Offline verification complete. Real broadcasting happens in Vizor Wallet.',
+    };
+  }
+  if (result.verificationMode === 'simulated') {
+    return {
+      tone: 'unverified',
+      title: 'Simulated response — not cryptographically verified',
+      subtitle:
+        'Synthetic demo response matched request binding fields only; no cryptographic signature was verified.',
+      bindingStatusLabel: 'Binding matched (simulated)',
+      footnote:
+        'Simulation preview only — scan a signed response QR from Vizor Vault to verify real signatures.',
+    };
+  }
+  return {
+    tone: 'unverified',
+    title: 'Binding matched — cryptographic verifier unavailable',
+    subtitle:
+      'Request binding fields matched, but signatures were not cryptographically verified because the offline WASM verifier is unavailable.',
+    bindingStatusLabel: 'Binding matched (unverified)',
+    footnote:
+      'Cryptographic signature verification was not performed. Reload with WASM enabled to verify signatures offline.',
+  };
+}
+
+/**
+ * Matches `examples/wasm/src/lib.rs` per-signature digest:
+ * `SHA-256(concat(uint8(pool) || uint32_le(action_index) || signature))`.
+ */
+export function computeResponseSignatureDigestHex(response: SigningRoundResponse): string {
+  const chunks: Uint8Array[] = [];
   let totalLen = 0;
-  let signatureCount = 0;
   for (const member of response.children) {
     for (const sig of member) {
-      sigChunks.push(sig.signature);
-      totalLen += sig.signature.length;
-      signatureCount++;
-      poolsSet.add(poolLabel(sig.pool));
+      const header = new Uint8Array(5);
+      header[0] = sig.pool & 0xff;
+      new DataView(header.buffer).setUint32(1, sig.actionIndex >>> 0, true);
+      chunks.push(header, sig.signature);
+      totalLen += 5 + sig.signature.length;
     }
   }
   const concat = new Uint8Array(totalLen);
   let off = 0;
-  for (const chunk of sigChunks) {
+  for (const chunk of chunks) {
     concat.set(chunk, off);
     off += chunk.length;
   }
-  const signatureDigestHex = bytesToHex(sha256(concat));
+  return bytesToHex(sha256(concat));
+}
+
+/**
+ * Binding-only JS fallback verifier. Checks `operation_id`, `network`,
+ * `account_commitment`, `round_digest`, and `children.length`.
+ * Never claims cryptographic signature verification (`cryptoVerified: false`).
+ */
+export function verifySigningRoundResponse(
+  request: SigningRoundRequest,
+  response: SigningRoundResponse,
+  options?: { simulated?: boolean }
+): VerificationResult {
+  const verificationMode: VerificationMode = options?.simulated ? 'simulated' : 'binding-only';
+  const roundDigestHex = bytesToHex(response.roundDigest);
+  const reviewHashHex = bytesToHex(response.aggregateReviewHash);
+  const accountShortId = bytesToHex(response.accountCommitment).slice(0, 8);
+  const signatureDigestHex = computeResponseSignatureDigestHex(response);
+
+  const poolsSet = new Set<string>();
+  let signatureCount = 0;
+  for (const member of response.children) {
+    for (const sig of member) {
+      signatureCount++;
+      poolsSet.add(poolLabel(sig.pool));
+    }
+  }
 
   if (!bytesEqual(response.operationId, request.operationId)) {
     return {
       ok: false,
+      cryptoVerified: false,
+      verificationMode,
       reason: 'Operation ID mismatch — response does not match the active signing request.',
       roundDigestHex,
       signatureDigestHex,
@@ -830,6 +1164,8 @@ export function verifySigningRoundResponse(
   if (response.network !== request.network) {
     return {
       ok: false,
+      cryptoVerified: false,
+      verificationMode,
       reason: `Network mismatch — expected ${networkLabel(request.network)}, got ${networkLabel(response.network)}.`,
       roundDigestHex,
       signatureDigestHex,
@@ -843,6 +1179,8 @@ export function verifySigningRoundResponse(
   if (!bytesEqual(response.accountCommitment, request.accountCommitment)) {
     return {
       ok: false,
+      cryptoVerified: false,
+      verificationMode,
       reason: 'Account commitment mismatch — signed by a different Vault account.',
       roundDigestHex,
       signatureDigestHex,
@@ -856,6 +1194,8 @@ export function verifySigningRoundResponse(
   if (!bytesEqual(response.roundDigest, request.roundDigest)) {
     return {
       ok: false,
+      cryptoVerified: false,
+      verificationMode,
       reason: 'Request binding digest mismatch — signed payload differs from this PCZT request.',
       roundDigestHex,
       signatureDigestHex,
@@ -869,6 +1209,8 @@ export function verifySigningRoundResponse(
   if (response.children.length !== request.children.length) {
     return {
       ok: false,
+      cryptoVerified: false,
+      verificationMode,
       reason: `Member count mismatch — expected ${request.children.length}, got ${response.children.length}.`,
       roundDigestHex,
       signatureDigestHex,
@@ -882,6 +1224,8 @@ export function verifySigningRoundResponse(
 
   return {
     ok: true,
+    cryptoVerified: false,
+    verificationMode,
     roundDigestHex,
     signatureDigestHex,
     reviewHashHex,

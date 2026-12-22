@@ -28,6 +28,7 @@ shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
 zip32 = { version = "=0.2.1", default-features = false }
 
 rand = { version = "0.10", default-features = false, features = ["std", "std_rng"] }
+secp256k1 = { version = "=0.33.1", features = ["lowmemory"] }
 sha2 = "=0.10.9"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
