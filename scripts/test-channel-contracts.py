@@ -114,6 +114,41 @@ class ChannelContracts(unittest.TestCase):
                      'case "other":\n      let unused = "probeCapabilities"')
         self.mutated(1, "VaultObservationChannel.kt", '"probeCapabilities" ->', '"other" ->')
 
+    def test_secret_envelope_routes_and_handlers_are_enforced(self):
+        for owner, method in (
+            ("passphrase_client.dart", "passphraseAccount.begin"),
+            ("passphrase_client.dart", "passphraseAccount.submit"),
+            ("passphrase_client.dart", "passphraseAccount.await"),
+            ("passphrase_client.dart", "passphraseAccount.cancel"),
+            ("recovery_input_client.dart", "recoveryInput.begin"),
+            ("recovery_input_client.dart", "recoveryInput.submit"),
+            ("recovery_input_client.dart", "recoveryInput.cancel"),
+        ):
+            with self.subTest(dart=owner, method=method):
+                self.mutated(0, owner, f"'{method}'", f"'{method}Renamed'")
+        for method in (
+            "passphraseAccount.begin",
+            "passphraseAccount.submit",
+            "passphraseAccount.await",
+            "passphraseAccount.cancel",
+            "recoveryInput.begin",
+            "recoveryInput.submit",
+            "recoveryInput.cancel",
+        ):
+            with self.subTest(android=method):
+                self.mutated(1, "AndroidWordChannels.kt", f'"{method}"', f'"{method}Renamed"')
+            with self.subTest(ios=method):
+                self.mutated(2, "NativeBridge+Setup.swift", f'"{method}"', f'"{method}Renamed"')
+
+    def test_unclassified_secret_encode_method_call_is_rejected(self):
+        for owner in ("passphrase_client.dart", "recovery_input_client.dart"):
+            for argument in ("other", "method"):
+                with self.subTest(owner=owner, argument=argument):
+                    files = [group.copy() for group in self.sources]
+                    files[0][owner] += f"\n_codec.encodeMethodCall(MethodCall({argument}, const {{}}));"
+                    with self.assertRaisesRegex(ValueError, "Unclassified secret channel invocation"):
+                        contract["check"](*files)
+
 
 if __name__ == "__main__":
     unittest.main()

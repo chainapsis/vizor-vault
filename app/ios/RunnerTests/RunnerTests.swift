@@ -8,22 +8,78 @@ import XCTest
 
 class RunnerTests: XCTestCase {
   func testByteSegmentsPreserveBinaryWithoutReadingText() throws {
-    for version in [4, 10] {
-      var payload: [UInt8] = [0x40, 0x70, 0x80, 0x11, 0x00, 0x40, 0x0f, 0xf8, 0x00]
-      if version == 10 { payload.insert(0, at: 1) }
-      func read(_ data: [UInt8]) throws -> IOSQrPayload? {
+    func encodeByteSegment(_ bytes: [UInt8], version: Int) -> [UInt8] {
+      var raw: [UInt8]
+      if version < 10 {
+        raw = [0x40 | UInt8(bytes.count >> 4), UInt8((bytes.count & 0x0f) << 4)]
+      } else {
+        raw = [
+          0x40 | UInt8((bytes.count >> 12) & 0x0f),
+          UInt8((bytes.count >> 4) & 0xff),
+          UInt8((bytes.count & 0x0f) << 4),
+        ]
+      }
+      for value in bytes {
+        raw[raw.count - 1] |= value >> 4
+        raw.append((value & 0x0f) << 4)
+      }
+      return raw
+    }
+
+    for (version, expected) in [
+      (4, [UInt8]([8, 1, 16, 4, 0, 255, 128])),
+      (10, [UInt8]([8, 1, 16, 4, 0, 255, 128])),
+      (12, [UInt8]([8, 1, 16, 4]) + (0..<254).map { UInt8(($0 * 37 + 255) & 0xff) }),
+    ] {
+      var payload = encodeByteSegment(expected, version: version)
+      var textReads = 0
+      func read(_ data: [UInt8], fallback: String? = "u1unexpected") throws -> IOSQrPayload? {
         let descriptor = try XCTUnwrap(CIQRCodeDescriptor(
           payload: Data(data), symbolVersion: version, maskPattern: 0, errorCorrectionLevel: .levelM))
-        return IOSQrPayload.read(descriptor, text: nil)
+        return IOSQrPayload.read(descriptor, text: {
+          textReads += 1
+          return fallback
+        }())
       }
       let frame = try XCTUnwrap(read(payload))
-      XCTAssertEqual(frame.withBytes { Array($0) }, [8, 1, 16, 4, 0, 255, 128])
+      XCTAssertEqual(frame.withBytes { Array($0) }, expected)
+      XCTAssertEqual(textReads, 0, "Binary frame at version \(version) must not evaluate text")
+
       XCTAssertNil(try read(Array(payload.dropLast())))
-      payload[payload.count - 1] = 4
+      XCTAssertEqual(textReads, 0, "Truncated binary frame at version \(version) must not evaluate text")
+
+      payload[payload.count - 1] |= 4
       XCTAssertNil(try read(payload))
+      XCTAssertEqual(textReads, 0, "Bad binary terminator at version \(version) must not evaluate text")
     }
-    XCTAssertNil(IOSQrPayload.read(nil, text: "\u{8}not-a-byte-segment"))
-    XCTAssertNotNil(IOSQrPayload.read(nil, text: "u1test"))
+
+    // Non-0x08 byte segment and nil descriptor fall through to lazy text exactly once.
+    let addressBytes = Array("u1test".utf8)
+    let addressDescriptor = try XCTUnwrap(CIQRCodeDescriptor(
+      payload: Data(encodeByteSegment(addressBytes, version: 4)),
+      symbolVersion: 4, maskPattern: 0, errorCorrectionLevel: .levelM))
+    var addressReads = 0
+    let descriptorAddress = try XCTUnwrap(IOSQrPayload.read(addressDescriptor, text: {
+      addressReads += 1
+      return "u1test"
+    }()))
+    XCTAssertEqual(addressReads, 1)
+    XCTAssertEqual(descriptorAddress.withBytes { Array($0) }, addressBytes)
+
+    var plainReads = 0
+    let plainAddress = try XCTUnwrap(IOSQrPayload.read(nil, text: {
+      plainReads += 1
+      return "u1test"
+    }()))
+    XCTAssertEqual(plainReads, 1)
+    XCTAssertEqual(plainAddress.withBytes { Array($0) }, addressBytes)
+
+    var binaryPrefixTextReads = 0
+    XCTAssertNil(IOSQrPayload.read(nil, text: {
+      binaryPrefixTextReads += 1
+      return "\u{8}not-a-byte-segment"
+    }()))
+    XCTAssertEqual(binaryPrefixTextReads, 1)
   }
 
   func testCleanPassphraseAccountRetirementDoesNotReportStorageFailure() {

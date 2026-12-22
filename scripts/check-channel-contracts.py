@@ -55,7 +55,15 @@ INDIRECT = {
     "vault_client.dart": "vaultInspect configureVaultBiometrics configureVaultSigningSettings",
     "recovery_client.dart": "continueSetupFlow",
 }
+SECRET_FORWARDERS = {
+    "passphrase_client.dart": "_call",
+    "credential_operation_client.dart": "_call _quizCall",
+}
+SECRET_INDIRECT = {
+    "credential_operation_client.dart": "commit verify",
+}
 INVOKE = re.compile(r"\.\s*invoke(?:Map|List)?Method\b")
+ENCODE_CALL = re.compile(r"\.\s*encodeMethodCall\s*\(\s*MethodCall\b")
 CALL = re.compile(r"\s*(?:<[^()]*>)?\s*\(")
 ARG_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[(),\[\]{}]""")
 
@@ -78,7 +86,7 @@ def arguments(text, pattern=INVOKE):
             raise ValueError("Unterminated channel invocation")
 
 
-LITERAL = re.compile(r"""['"](\w+)['"]""")
+LITERAL = re.compile(r"""['"](\w+(?:\.\w+)*)['"]""")
 
 
 def strip_comments(text, suffix):
@@ -93,7 +101,14 @@ def sources(folder, suffix):
     files = {}
     for path in folder.rglob("*." + suffix):
         text = strip_comments(path.read_text(), suffix)
-        if path.name in files and (path.name in FORWARDERS or path.name in INDIRECT or INVOKE.search(text)):
+        if path.name in files and (
+            path.name in FORWARDERS
+            or path.name in SECRET_FORWARDERS
+            or path.name in INDIRECT
+            or path.name in SECRET_INDIRECT
+            or INVOKE.search(text)
+            or ENCODE_CALL.search(text)
+        ):
             raise ValueError(f"Ambiguous source owner {path.name}")
         files[path.name] = files.get(path.name, "") + "\n" + text
     return files
@@ -119,6 +134,36 @@ DYNAMIC = {
     "account_avatar_client.dart": ["method"],
     "address_check_client.dart": ["method"],
 }
+SECRET_DYNAMIC = {
+    "passphrase_client.dart": ["method"],
+    "credential_operation_start.dart": ["method"],
+    "credential_operation_client.dart": [
+        "commit ? 'commit' : 'verify'",
+        "method",
+        "request.method(terminal ? 'awaitTerminal' : 'consume')",
+        "method",
+    ],
+}
+
+
+def _collect_forwarder_calls(name, text, wrappers, expected=None):
+    found = set()
+    expected = expected or {}
+    for wrapper in wrappers.split():
+        calls = []
+        forwarded = []
+        for arg in arguments(text, re.compile(r"\b" + wrapper + r"\b(?=\s*\()")):
+            literal = LITERAL.fullmatch(arg)
+            if literal:
+                calls.append(literal[1])
+            elif arg not in ("String method", "String command", "String pattern"):
+                forwarded.append(arg)
+        if forwarded != expected.get((name, wrapper), []):
+            raise ValueError(f"Unclassified forwarder {name} {wrapper}")
+        if not calls:
+            raise ValueError(f"Missing calls to {name} {wrapper}")
+        found.update(calls)
+    return found
 
 
 def methods(dart):
@@ -134,30 +179,61 @@ def methods(dart):
                 dynamic.append(argument.strip())
         if Counter(dynamic) != Counter(DYNAMIC.get(name, [])):
             raise ValueError(f"Unclassified channel invocation in {name}")
-        for wrapper in FORWARDERS.get(name, "").split():
-            calls = []
-            forwarded = []
-            expected = {
-                ("address_check_client.dart", "_call"): ["method"],
-                ("unified_scan_client.dart", "_invoke"): ["method"],
-                ("recovery_client.dart", "_invoke"): ["command"],
-                ("signing_round_client.dart", "_invoke"): ["method"],
-            }
-            for arg in arguments(text, re.compile(r"\b" + wrapper + r"\b(?=\s*\()")):
-                literal = LITERAL.fullmatch(arg)
-                if literal:
-                    calls.append(literal[1])
-                elif arg not in ("String method", "String command", "String pattern"):
-                    forwarded.append(arg)
-            if forwarded != expected.get((name, wrapper), []):
-                raise ValueError(f"Unclassified forwarder {name} {wrapper}")
-            if not calls:
-                raise ValueError(f"Missing calls to {name} {wrapper}")
-            names.update(calls)
+        names.update(
+            _collect_forwarder_calls(
+                name,
+                text,
+                FORWARDERS.get(name, ""),
+                {
+                    ("address_check_client.dart", "_call"): ["method"],
+                    ("unified_scan_client.dart", "_invoke"): ["method"],
+                    ("recovery_client.dart", "_invoke"): ["command"],
+                    ("signing_round_client.dart", "_invoke"): ["method"],
+                },
+            )
+        )
         for method in INDIRECT.get(name, "").split():
             if method not in LITERAL.findall(text):
                 raise ValueError(f"Missing Dart method {name} {method}")
             names.add(method)
+        for method in names:
+            routes[method] = name
+    return routes
+
+
+def secret_methods(dart):
+    routes = {}
+    for name, text in dart.items():
+        names = set()
+        dynamic = []
+        encoded = list(arguments(text, ENCODE_CALL))
+        for argument in encoded:
+            literal = LITERAL.fullmatch(argument.strip())
+            if literal:
+                names.add(literal[1])
+            else:
+                dynamic.append(argument.strip())
+        if Counter(dynamic) != Counter(SECRET_DYNAMIC.get(name, [])):
+            raise ValueError(f"Unclassified secret channel invocation in {name}")
+        if (
+            encoded
+            and name != "credential_operation_start.dart"
+            and not re.search(r"\bexchangeSecretChannel\s*(?:<|\()", text)
+        ):
+            raise ValueError(f"Missing secret channel exchange in {name}")
+        names.update(_collect_forwarder_calls(name, text, SECRET_FORWARDERS.get(name, "")))
+        for method in SECRET_INDIRECT.get(name, "").split():
+            if method not in LITERAL.findall(text):
+                raise ValueError(f"Missing Dart secret method {name} {method}")
+            names.add(method)
+        if name == "credential_operation_client.dart":
+            if "'wordDisplay.setup.$action'" not in dart.get("word_display_contract.dart", ""):
+                raise ValueError("Missing wordDisplay.setup.$action contract template")
+            literals = set(LITERAL.findall(text))
+            for action in ("awaitTerminal", "consume"):
+                if action not in literals:
+                    raise ValueError(f"Missing Dart secret wordDisplay action {action}")
+                names.add(f"wordDisplay.setup.{action}")
         for method in names:
             routes[method] = name
     return routes
@@ -176,16 +252,21 @@ NATIVE = {
         SettingsGuidance.swift WalletPresentationChannel.swift WalletSettingsChannel.swift IOSWalletSecurityLogObserver.swift
     """.split(),
 }
+SECRET_NATIVE = {
+    "Android": "AndroidWordChannels.kt CredentialOperationProtocol.kt SetupFlowRelay.kt".split(),
+    "iOS": "NativeBridge.swift NativeBridge+Setup.swift RustCredentialRelay.swift WordDisplay.swift".split(),
+}
 
 
-def dispatch_bodies(text, owner):
+def dispatch_bodies(text, owner, selector=None, allow_try=False):
     # Keep only direct branches, excluding nested switches and callbacks.
-    selector = r"switch\s+call\.method|when\s*\(\s*call\.method\s*\)"
-    if owner == "WalletPresentationChannel.swift":
-        selector = r"switch\s+self"
+    if selector is None:
+        selector = r"switch\s+call\.method|when\s*\(\s*call\.method\s*\)"
+        if owner == "WalletPresentationChannel.swift":
+            selector = r"switch\s+self"
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
     end = 0
-    spans = list(direct_spans(text))
+    spans = list(direct_spans(text, allow_try=allow_try))
     for start in re.finditer(r"\b(?:" + selector + r")\s*\{", text):
         if start.start() < end or not any(a <= start.start() < b for a, b in spans):
             continue  # A nested dispatch is conditional on the outer route.
@@ -223,20 +304,65 @@ def dispatcher_scopes(text):
                 break
 
 
-def direct_spans(scope):
+def direct_spans(scope, allow_try=False):
     """Keep dispatch labels, but ignore guards inside nested branches or closures."""
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
-    depth = cursor = 0
+    stack = []
+    cursor = 0
     for token in tokens.finditer(scope):
         if token[0] == "{":
-            if not depth:
+            direct = all(kind == "try" for kind in stack)
+            if allow_try and direct and re.search(r"\btry\s*$", scope[cursor:token.start()]):
                 yield cursor, token.start()
-            depth += 1
+                cursor = token.end()
+                stack.append("try")
+            else:
+                if direct:
+                    yield cursor, token.start()
+                stack.append("block")
         elif token[0] == "}":
-            depth -= 1
-            if not depth:
+            kind = stack.pop()
+            if kind == "try":
+                yield cursor, token.start()
+                cursor = token.end()
+            elif all(entry == "try" for entry in stack):
                 cursor = token.end()
     yield cursor, len(scope)
+
+
+def secret_dispatcher_scopes(text):
+    starts = re.compile(
+        r"\b(?:fun|func)\s+(?:receivePassphraseAccountInput|receiveRecoveryInput|receiveDisplay|"
+        r"handlePassphraseAccount|handleRecoveryInput|handleSetupDisplay|handleChannel|"
+        r"parse|parseSetupDisplay)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|"
+        r"\bIOSCredentialChannel\s*\([^;]*?\bhandler\s*:\s*\{"
+    )
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    for start in starts.finditer(text):
+        depth = 1
+        for token in tokens.finditer(text, start.end()):
+            depth += (token[0] == "{") - (token[0] == "}")
+            if not depth:
+                yield text[start.end():token.start()]
+                break
+
+
+def secret_handlers(text, owner):
+    scoped = "\n".join(secret_dispatcher_scopes(text))
+    direct = "\n".join(scoped[a:b] for a, b in direct_spans(scoped, allow_try=True))
+    names = set(re.findall(r'\bmethod\s*[!=]=\s*"(\w+(?:\.\w+)*)"', direct))
+    for pair in re.findall(r'\bmethod\s*==\s*\(\s*\w+\s*\?\s*"(\w+(?:\.\w+)*)"\s*:\s*"(\w+(?:\.\w+)*)"\s*\)', direct):
+        names.update(pair)
+    for group in re.findall(r'\bmethod\s+!?in\s+setOf\(([^)]*)\)', direct):
+        names.update(LITERAL.findall(group))
+    selector = r"switch\s+method|when\s*\(\s*method\s*\)"
+    for body in dispatch_bodies(scoped, owner, selector=selector, allow_try=True):
+        pattern = r'(?m)^\s*("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*->' if owner.endswith(".kt") else (
+            r'(?m)^\s*case\s+("[\w.]+"(?:\s*,\s*"[\w.]+")*)\s*:'
+        )
+        for label in re.findall(pattern, body):
+            names.update(LITERAL.findall(label))
+    return names
 
 
 def handlers(text, owner):
@@ -307,8 +433,13 @@ def check(dart, kotlin, swift):
             raise ValueError(f"Unclassified channels: {sorted(unexpected)}")
     for files, owner, binding in (
         (dart, "secret_channel_exchange.dart", "messenger.send(credentialChannelName,"),
+        (dart, "credential_operation_client.dart", "setMessageHandler(credentialChannelName,"),
+        (dart, "credential_operation_start.dart", ".send(PlatformCapabilityClient.channel.name,"),
         (kotlin, "CredentialOperationChannel.kt", "setMessageHandler(CredentialOperationProtocol.channel)"),
+        (kotlin, "MainActivity.kt", "secretInput={method,arguments,reply->setupSession.receiveInput("),
+        (kotlin, "AndroidSetupSession.kt", "words.receiveInput("),
         (swift, "IOSCredentialChannel.swift", "setMessageHandlerOnChannel(Self.name,"),
+        (swift, "NativeBridge.swift", "credentialChannel=IOSCredentialChannel("),
         (kotlin, "HomePresentationEffects.kt", "MethodChannel(messenger, METHOD_CHANNEL)"),
         (kotlin, "HomePresentationEffects.kt", "EventChannel(messenger, MOTION_CHANNEL)"),
         (swift, "HomePresentationEffects.swift", "FlutterMethodChannel(name: methodChannelName,"),
@@ -335,10 +466,14 @@ def check(dart, kotlin, swift):
         if not re.search(pattern, dart[owner]):
             raise ValueError(f"Missing {kind} for {channel} in {owner}")
     routes = methods(dart)
+    secret_routes = secret_methods(dart)
     for index, (files, excluded, platform) in enumerate(
         ((kotlin, IOS_ONLY, "Android"), (swift, ANDROID_ONLY, "iOS")), start=1
     ):
-        supported = {"native": set().union(*(handlers(files[name], name) for name in NATIVE[platform]))}
+        supported = {
+            "native": set().union(*(handlers(files[name], name) for name in NATIVE[platform])),
+            "secret": set().union(*(secret_handlers(files[name], name) for name in SECRET_NATIVE[platform])),
+        }
         for channel, owners in SPECIAL.items():
             name = owners[index]
             supported[channel] = handlers(files[name], name)
@@ -346,7 +481,10 @@ def check(dart, kotlin, swift):
             channel = next((key for key, group in SPECIAL.items() if owner in group[0].split()), "native")
             if method not in excluded and method not in supported[channel]:
                 raise ValueError(f"{platform} missing handler for {channel}/{method} from {owner}")
-    print(f"Verified {len(CHANNELS)} channel names and {len(routes)} method routes")
+        for method, owner in sorted(secret_routes.items()):
+            if method not in supported["secret"]:
+                raise ValueError(f"{platform} missing handler for secret/{method} from {owner}")
+    print(f"Verified {len(CHANNELS)} channel names and {len(routes) + len(secret_routes)} method routes")
 
 
 if __name__ == "__main__":

@@ -62,11 +62,44 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     for (relative, metadata) in files {
         let bytes = fs::read(root.join(relative)).unwrap();
         assert_eq!(
+            bytes.len() as u64,
+            metadata["bytes"].as_u64().unwrap(),
+            "{relative}"
+        );
+        assert_eq!(
             format!("{:x}", Sha256::digest(bytes)),
             metadata["sha256"].as_str().unwrap(),
             "{relative}"
         );
     }
+    let scenarios = index["scenarios"].as_array().unwrap();
+    assert_eq!(scenarios.len(), 8);
+    let mut bundle_count = 0usize;
+    for scenario in scenarios {
+        let label = scenario["scenario"].as_str().unwrap();
+        assert_eq!(
+            scenario["manifest"],
+            files[&format!("{label}/manifest.json")],
+            "{label} manifest descriptor"
+        );
+        assert_eq!(
+            scenario["account_export"],
+            files[&format!("{label}/account-export.pb")],
+            "{label} account_export descriptor"
+        );
+        let bundles = scenario["bundles"].as_array().unwrap();
+        bundle_count += bundles.len();
+        for bundle in bundles {
+            for field in ["governance_pczt", "reference_signature"] {
+                let desc = &bundle[field];
+                let rel = desc["path"].as_str().unwrap();
+                let expected = &files[&format!("{label}/{rel}")];
+                assert_eq!(desc["bytes"], expected["bytes"], "{label}/{rel} bytes");
+                assert_eq!(desc["sha256"], expected["sha256"], "{label}/{rel} sha256");
+            }
+        }
+    }
+    assert_eq!(bundle_count, 12);
     for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
         let material = restore(f);
         let export = material.account_export().unwrap();

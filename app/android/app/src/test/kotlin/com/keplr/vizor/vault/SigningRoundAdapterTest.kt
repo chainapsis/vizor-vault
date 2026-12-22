@@ -1782,4 +1782,38 @@ class SigningRoundAdapterTest {
         assertTrue(f.native.terminals > 0)
         assertEquals(1, f.protected.reads)
     }
+
+    @Test fun `direct round scan packet width decodes typed failures and classifies malformed widths`() {
+        assertEquals(52, DIRECT_ROUND_SCAN_PACKET_BYTES)
+        val terminal = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES).putInt(VaultStatusCode.OK).array()
+        val progress = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES).putInt(VaultStatusCode.PENDING).array()
+        val typedFailure = ByteBuffer.allocate(DIRECT_ROUND_SCAN_PACKET_BYTES)
+            .putInt(VaultStatusCode.INVALID_INPUT)
+            .array()
+        val legacyShort = ByteBuffer.allocate(48).putInt(VaultStatusCode.OK).array()
+
+        assertEquals(VaultStatusCode.OK, directRoundScanPacketStatus(terminal))
+        assertTrue(directRoundScanPacketStatus(terminal) in roundProgressStatuses)
+        assertEquals(VaultStatusCode.PENDING, directRoundScanPacketStatus(progress))
+        assertTrue(directRoundScanPacketStatus(progress) in roundProgressStatuses)
+        assertEquals(VaultStatusCode.INVALID_INPUT, directRoundScanPacketStatus(typedFailure))
+        assertFalse(directRoundScanPacketStatus(typedFailure) in roundProgressStatuses)
+        assertEquals(-1, directRoundScanPacketStatus(legacyShort))
+        assertFalse(directRoundScanPacketStatus(legacyShort) in roundProgressStatuses)
+
+        // A 52-byte typed failure reply preserves the native refusal code instead of NATIVE.
+        val typed = Fixture()
+        val typedAlias = typed.coordinator.startRound(typed.id).getOrThrow().handle
+        typed.native.framePacketOverride = typedFailure.copyOf()
+        val typedErr = typed.coordinator.scanFrame(typedAlias, byteArrayOf(1)).exceptionOrNull() as VaultFailure
+        assertEquals(VaultStatusCode.INVALID_INPUT.toLong(), typedErr.nativeStatus)
+
+        // A 48-byte short reply is rejected as a malformed native packet.
+        val malformed = Fixture()
+        val malformedAlias = malformed.coordinator.startRound(malformed.id).getOrThrow().handle
+        malformed.native.framePacketOverride = legacyShort.copyOf()
+        val malformedErr = malformed.coordinator.scanFrame(malformedAlias, byteArrayOf(1)).exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.NATIVE, malformedErr.code)
+        assertNull(malformedErr.nativeStatus)
+    }
 }

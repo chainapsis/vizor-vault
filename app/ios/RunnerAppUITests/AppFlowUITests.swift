@@ -1730,7 +1730,7 @@ final class AppFlowUITests: XCTestCase {
     let expected = try XCTUnwrap(cases[profile])
     XCTAssertEqual(expected["schema"] as? String, "vault.recoverable-voting-app-review.v1")
     XCTAssertEqual(expected["sourceIndexSha256"] as? String,
-      "ee3ddfdf970db582c8960e84bed465a2d514509879ac316d474e530259d11d5a")
+      "2842dede3b7ca9b3bc97eb2d8f6d07a1064784a9e1ca0f5a70093593265a5693")
     let delegated = try XCTUnwrap(expected["delegatedAmountZat"] as? Int64)
     let raw = try XCTUnwrap(expected["rawAmountZat"] as? Int64)
     let members = try XCTUnwrap(expected["memberCount"] as? Int)
