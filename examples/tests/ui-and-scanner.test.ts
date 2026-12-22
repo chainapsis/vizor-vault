@@ -454,6 +454,8 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       expect(app.getActiveRequest()).toBeNull();
       expect(app.canEnterStep(3)).toBe(false);
       expect(dom.byId.get('qrPlate')!.hidden).toBe(true);
+      expect(dom.byId.get('qrControls')!.hidden).toBe(true);
+      expect(dom.byId.get('editDisclosureBtn')!.hidden).toBe(false);
       expect(dom.byId.get('scanResponseBtn')!.hidden).toBe(true);
       expect(dom.byId.get('requestError')!.hidden).toBe(false);
       expect(dom.byId.get('requestError')!.textContent.length).toBeGreaterThan(0);
@@ -468,7 +470,44 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(dom.byId.get('amountInput')!.getAttribute('aria-invalid')).toBeNull();
     expect(app.getActiveRequest()).not.toBeNull();
     expect(dom.byId.get('qrReadout')!.innerHTML).toContain('1.25 ZEC');
+    expect(dom.byId.get('qrReadout')!.innerHTML).toContain('class="qr-frame"');
+    expect(dom.byId.get('qrControls')!.hidden).toBe(false);
     expect(app.canEnterStep(3)).toBe(true);
+    app.destroy();
+  });
+
+  it('keeps the separate editor and density controls in sync when switching scenarios', () => {
+    const { doc, byId, pillBtns } = createFakeCompanionDocument();
+    const app = mountCompanionApp({
+      doc,
+      wasmReadyOverride: () => false,
+      renderQr: () => {},
+      createScanner: createNoopScannerFactory().createScanner,
+    });
+    const edit = byId.get('editDisclosureBtn')!;
+    const editor = byId.get('inlineEditor')!;
+    const density = byId.get('qrControls')!;
+    const scan = byId.get('scanResponseBtn')!;
+    byId.get('useSampleBtn')!.click();
+    for (const scenario of ['quantum', 'verify-addr']) {
+      edit.click();
+      expect(editor.classList.contains('is-open')).toBe(true);
+      pillBtns.find((btn) => btn.dataset.scenario === scenario)!.click();
+      expect(edit.hidden).toBe(true);
+      expect(edit.getAttribute('aria-expanded')).toBe('false');
+      expect(editor.classList.contains('is-open')).toBe(false);
+      expect(density.hidden).toBe(true);
+      expect(scan.hidden).toBe(true);
+      expect(byId.get('stageGuardCard')!.hidden).toBe(scenario !== 'quantum');
+      expect(byId.get('qrPlate')!.hidden).toBe(scenario === 'quantum');
+
+      app.selectScenario('wrong-net');
+      expect(edit.hidden).toBe(false);
+      expect(density.hidden).toBe(false);
+      expect(scan.hidden).toBe(true);
+      app.selectScenario('shielded');
+      expect(scan.hidden).toBe(false);
+    }
     app.destroy();
   });
 
@@ -564,6 +603,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'connectProgress',
       'connectError',
       'useSampleBtn',
+      'connectedAccountBar',
       'connectedAccountMeta',
       'switchAccountBtn',
       'stepInstruction',
@@ -584,6 +624,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'scanResponseBtn',
       'verifyScanSubstage',
       'verifyResultSubstage',
+      'verifyContextBar',
       'verifyContextMeta',
       'backToRequestBtn',
       'verifyVideo',
@@ -604,8 +645,54 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'kvAccount',
       'tryAnotherBtn',
     ]) {
-      expect(html).toContain(`id="${requiredId}"`);
+      expect(html.match(new RegExp(`id="${requiredId}"`, 'g')), requiredId).toHaveLength(1);
     }
+  });
+
+  it('places request editing in the guide and keeps guard, QR and density in the media column', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const sign = html.split('id="stage-2"')[1].split('</section>')[0];
+    const [guide, media] = sign.split('class="stage-media');
+    expect(guide).toContain('stage-card split-card');
+    expect(guide).toContain('stage-guide');
+    expect(guide).toContain('id="connectedAccountBar"');
+    expect([...guide.matchAll(/data-scenario="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'shielded', 'quantum', 'verify-addr', 'wrong-net',
+    ]);
+    for (const id of [
+      'stepInstruction', 'editDisclosureBtn', 'inlineEditor', 'requestError', 'scanResponseBtn',
+    ]) {
+      expect(guide).toContain(`id="${id}"`);
+    }
+    for (const id of ['stageGuardCard', 'qrPlate', 'requestQr', 'qrReadout', 'qrControls']) {
+      expect(media).toContain(`id="${id}"`);
+    }
+    expect([...media.matchAll(/data-density="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'low', 'med', 'high',
+    ]);
+  });
+
+  it('shares the scanner card and rail with Connect and keeps both overlays inside the viewfinder', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const verify = html.split('id="stage-3"')[1].split('</section>')[0];
+    const [guide, media] = verify.split('class="stage-media');
+    expect(guide).toContain('stage-card split-card');
+    expect(guide).toContain('id="verifyContextBar"');
+    expect(guide).toContain('← Back to Request QR');
+    expect(guide).toContain('Scan signed response');
+    expect(guide.match(/class="connect-step"/g)).toHaveLength(2);
+    expect(guide).toContain('Approve on Vizor Vault');
+    expect(guide).toContain('Review the details on your phone and slide to sign.');
+    expect(guide).toContain('Hold the response QR to your camera');
+    expect(guide).toContain('Signatures verify locally in your browser.');
+    expect(guide).toContain('Testing without a second device?');
+    expect(guide).toContain('id="simulateVerifyBtn"');
+    expect(media).toContain('class="viewfinder connect-viewfinder"');
+    expect(media).toContain('Align Response QR inside the frame');
+    expect(media).toMatch(
+      /id="verifyProgress" hidden><\/div>\s*<p [^>]*id="verifyScanError" role="alert" hidden><\/p>\s*<\/div>/
+    );
+    expect(media).toContain('stage-card result-card" id="verifyResultSubstage" hidden');
   });
 });
 

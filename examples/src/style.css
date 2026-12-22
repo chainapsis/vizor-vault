@@ -174,7 +174,7 @@ body {
 
 .stage {
   width: 100%;
-  max-width: 660px;
+  max-width: 908px;
   display: none;
   flex-direction: column;
   align-items: center;
@@ -189,25 +189,15 @@ body {
 
 /* ── Context Bar (Step 2 & Step 3) ───────────────────────────────────── */
 .context-bar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: var(--surface);
-  box-shadow:
-    0 0 0 1px rgba(24, 24, 24, 0.07),
-    0 2px 6px -2px rgba(24, 24, 24, 0.04);
+  width: 100%;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 22px;
   font-size: 12.5px;
   color: var(--ink-secondary);
-  margin-bottom: 18px;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.context-bar[hidden] {
-  display: none;
 }
 
 .context-dot {
@@ -219,9 +209,12 @@ body {
 }
 
 .context-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .context-name {
@@ -236,6 +229,7 @@ body {
 }
 
 .context-sep {
+  margin: 0 6px;
   color: #D1D1D6;
 }
 
@@ -248,6 +242,7 @@ body {
 }
 
 .context-action {
+  flex-shrink: 0;
   background: none;
   border: none;
   padding: 0;
@@ -270,14 +265,9 @@ body {
   display: flex;
 }
 
-.verify-substage {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
+.context-bar[hidden],
+.disclosure-btn[hidden],
+.cta-primary[hidden],
 .verify-substage[hidden] {
   display: none;
 }
@@ -299,12 +289,8 @@ body {
   letter-spacing: -0.005em;
 }
 
-/* ── Step 1: Balanced 2-Column Split Card (Option B) ─────────────────── */
-.stage.stage-connect {
-  max-width: 908px;
-}
-
-.connect-split-card {
+/* ── Shared stage cards ─────────────────────────────────────────────── */
+.stage-card {
   width: 100%;
   background: var(--surface);
   border-radius: 28px;
@@ -312,6 +298,9 @@ body {
     0 0 0 1px rgba(24, 24, 24, 0.065),
     0 24px 56px -24px rgba(24, 24, 24, 0.11),
     0 6px 16px -8px rgba(24, 24, 24, 0.04);
+}
+
+.split-card {
   padding: 26px 26px 26px 44px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
@@ -320,7 +309,7 @@ body {
   text-align: left;
 }
 
-.connect-guide {
+.stage-guide {
   min-width: 0;
   padding: 10px 0;
   display: flex;
@@ -457,7 +446,7 @@ body {
   transform: translateX(2px);
 }
 
-.connect-viewfinder-col {
+.stage-media {
   position: relative;
   align-self: stretch;
   display: flex;
@@ -466,7 +455,7 @@ body {
   min-width: 0;
 }
 
-.connect-viewfinder-col::before {
+.stage-media::before {
   content: '';
   position: absolute;
   top: -26px;
@@ -477,36 +466,28 @@ body {
   pointer-events: none;
 }
 
-.viewfinder.connect-viewfinder {
-  margin-top: 0;
+/* ── Camera and request frames ───────────────────────────────────────── */
+.viewfinder,
+.qr-plate,
+.guard-plate {
   width: 100%;
   max-width: 380px;
   min-width: 0;
-  height: auto;
   aspect-ratio: 1 / 1;
   border-radius: 20px;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 18px 40px -20px rgba(0, 0, 0, 0.34),
-    0 4px 12px -6px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-/* ── Camera Viewfinder ───────────────────────────────────────────────── */
 .viewfinder {
-  margin-top: 34px;
-  width: min(480px, 100%);
-  height: 360px;
-  border-radius: 28px;
   position: relative;
   overflow: hidden;
   background: radial-gradient(circle at 50% 42%, #222226 0%, #141416 58%, #0E0E10 100%);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 26px 58px -24px rgba(0, 0, 0, 0.28),
-    0 6px 18px -8px rgba(0, 0, 0, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+    0 18px 40px -20px rgba(0, 0, 0, 0.34),
+    0 4px 12px -6px rgba(0, 0, 0, 0.16);
 }
 
 .viewfinder-video {
@@ -622,17 +603,11 @@ body {
 }
 
 .reticle {
-  width: 196px;
-  height: 196px;
+  width: min(176px, 48%);
+  aspect-ratio: 1 / 1;
   position: relative;
   z-index: 2;
   pointer-events: none;
-}
-
-.connect-viewfinder .reticle {
-  width: min(176px, 48%);
-  height: auto;
-  aspect-ratio: 1 / 1;
 }
 
 .corner {
@@ -762,13 +737,6 @@ body {
   text-decoration-color: #FFFFFF;
 }
 
-.quiet-fallback {
-  margin-top: 26px;
-  font-size: 13.5px;
-  color: var(--ink-tertiary);
-  letter-spacing: -0.005em;
-}
-
 .text-link {
   background: none;
   border: none;
@@ -790,20 +758,46 @@ body {
 }
 
 /* ── Step 2: Sign Request QR ─────────────────────────────────────────── */
+.request-guide {
+  align-self: stretch;
+}
+
+.request-guide .cta-primary {
+  margin-top: auto;
+  width: 100%;
+  justify-content: center;
+}
+
+.request-media {
+  display: grid;
+  grid-template-columns: minmax(0, 380px);
+  align-content: center;
+  text-align: center;
+}
+
+/* Reserve the readout and density rows when a guard replaces the QR. */
+@media (min-width: 840px) {
+  .request-media {
+    grid-template-rows: auto minmax(32px, auto) minmax(33px, auto);
+  }
+}
+
 .pill-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  margin-top: 16px;
+  gap: 4px;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: 18px;
   background: rgba(24, 24, 24, 0.05);
 }
 
 .pill-btn {
   background: transparent;
   border: none;
-  border-radius: 999px;
-  padding: 7px 14px;
+  border-radius: 14px;
+  padding: 10px 4px;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 400;
@@ -811,7 +805,6 @@ body {
   color: var(--ink-secondary);
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-  white-space: nowrap;
 }
 
 .pill-btn:hover {
@@ -826,32 +819,24 @@ body {
 }
 
 .step-instruction {
-  margin-top: 14px;
-  font-size: 14px;
+  margin-top: 22px;
+  font-size: 15px;
   color: var(--ink-secondary);
   letter-spacing: -0.005em;
-  line-height: 1.45;
-  max-width: 580px;
+  line-height: 1.5;
 }
 
-.step-instruction[hidden] {
-  display: none;
+.step-instruction strong,
+.context-mono {
+  white-space: nowrap;
 }
 
 .guard-plate {
-  margin-top: 26px;
-  width: min(460px, 100%);
-  background: var(--surface);
-  padding: 38px 34px 34px;
-  border-radius: 28px;
-  box-shadow:
-    0 0 0 1px rgba(24, 24, 24, 0.06),
-    0 20px 48px -22px rgba(24, 24, 24, 0.11),
-    0 4px 12px -6px rgba(24, 24, 24, 0.04);
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
+  background: var(--canvas);
+  padding: 16px;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
 .guard-plate[hidden] {
@@ -870,7 +855,7 @@ body {
 }
 
 .guard-title {
-  margin-top: 20px;
+  margin-top: 14px;
   font-size: 21px;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -880,21 +865,17 @@ body {
 .guard-body {
   margin-top: 10px;
   font-size: 14.5px;
-  line-height: 1.55;
+  line-height: 1.45;
   color: var(--ink-secondary);
   max-width: 360px;
 }
 
 .guard-actions {
-  margin-top: 26px;
+  margin-top: 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
-}
-
-.guard-actions .cta-primary {
-  margin-top: 0;
 }
 
 .guard-back-link {
@@ -916,18 +897,20 @@ body {
   text-decoration-color: var(--ink);
 }
 
-.qr-plate {
-  margin-top: 22px;
+.qr-plate,
+.qr-plate[hidden] + .qr-readout:not([hidden]) {
+  padding: 18px;
   background: var(--surface);
-  padding: 24px;
-  border-radius: 26px;
-  box-shadow:
-    0 0 0 1px rgba(24, 24, 24, 0.055),
-    0 20px 48px -22px rgba(24, 24, 24, 0.13),
-    0 4px 12px -6px rgba(24, 24, 24, 0.05);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.qr-plate[hidden] + .qr-readout:not([hidden]) {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  aspect-ratio: 1;
+  border-radius: 20px;
+  color: var(--ink-secondary);
 }
 
 .qr-plate[hidden] {
@@ -935,16 +918,17 @@ body {
 }
 
 .qr-svg {
-  width: 268px;
-  height: 268px;
+  width: 100%;
+  height: 100%;
   display: block;
   shape-rendering: crispEdges;
 }
 
 .qr-readout {
-  margin-top: 20px;
+  margin-top: 14px;
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 18px;
   color: var(--ink);
   letter-spacing: -0.01em;
 }
@@ -953,18 +937,18 @@ body {
   display: none;
 }
 
+.qr-readout > span {
+  display: inline-block;
+  white-space: nowrap;
+}
+
 .qr-readout .mid {
   color: var(--ink-faint);
   margin: 0 6px;
 }
 
 .qr-controls {
-  margin-top: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 13px;
-  color: var(--ink-secondary);
+  margin-top: 6px;
 }
 
 .qr-controls[hidden] {
@@ -972,6 +956,8 @@ body {
 }
 
 .disclosure-btn {
+  margin-top: 12px;
+  margin-bottom: 20px;
   background: none;
   border: none;
   padding: 2px 0;
@@ -989,9 +975,12 @@ body {
   color: var(--ink);
 }
 
-.controls-sep {
-  color: #D1D1D6;
-  user-select: none;
+.disclosure-btn[aria-expanded="true"] {
+  margin-bottom: 12px;
+}
+
+.disclosure-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .density-group {
@@ -1005,7 +994,7 @@ body {
 .density-btn {
   background: none;
   border: none;
-  padding: 2px 1px;
+  padding: 5px 3px;
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 400;
@@ -1029,10 +1018,10 @@ body {
 }
 
 .inline-editor {
-  margin-top: 16px;
-  width: 344px;
+  margin-bottom: 20px;
+  width: 100%;
   display: none;
-  grid-template-columns: 110px 1fr;
+  grid-template-columns: 110px minmax(0, 1fr);
   gap: 10px;
   padding: 12px 14px;
   border-radius: 14px;
@@ -1043,6 +1032,10 @@ body {
 
 .inline-editor.is-open {
   display: grid;
+}
+
+.request-guide .stage-error {
+  margin-top: 0;
 }
 
 .editor-field label {
@@ -1074,8 +1067,7 @@ body {
 }
 
 .cta-primary {
-  margin-top: 30px;
-  height: 48px;
+  min-height: 48px;
   padding: 0 28px;
   border: none;
   border-radius: 999px;
@@ -1099,8 +1091,14 @@ body {
 }
 
 /* ── Step 3: Verification Result ─────────────────────────────────────── */
-.stage-verified {
-  max-width: 500px;
+.result-card {
+  max-width: 560px;
+  padding: 36px 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .verified-emblem {
@@ -1126,7 +1124,7 @@ body {
 }
 
 .kv-list {
-  margin-top: 40px;
+  margin-top: 26px;
   width: 100%;
   border-top: 1px solid var(--hairline);
   text-align: left;
@@ -1174,7 +1172,7 @@ body {
 }
 
 .verified-footnote {
-  margin-top: 34px;
+  margin-top: 22px;
   font-size: 13px;
   color: var(--ink-tertiary);
   line-height: 1.5;
@@ -1202,32 +1200,47 @@ body {
   border-color: rgba(24, 24, 24, 0.24);
 }
 
+@media (min-width: 840px) and (max-width: 930px), (max-width: 460px) {
+  .context-bar {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .context-meta {
+    flex-basis: calc(100% - 16px);
+  }
+
+  .context-divider {
+    display: none;
+  }
+}
+
 @media (max-width: 839px) {
   .stage-wrap {
     padding: 12px 20px 44px;
   }
 
-  .stage.stage-connect {
+  .stage {
     max-width: 500px;
     min-width: 0;
   }
 
-  .connect-split-card {
+  .split-card {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
     padding: 28px 24px 24px;
   }
 
-  .connect-guide {
+  .stage-guide {
     padding: 0;
     width: 100%;
   }
 
-  .connect-viewfinder-col {
+  .stage-media {
     width: 100%;
   }
 
-  .connect-viewfinder-col::before {
+  .stage-media::before {
     top: -14px;
     bottom: auto;
     left: 0;
@@ -1235,21 +1248,11 @@ body {
     width: auto;
     height: 1px;
   }
-
-  .viewfinder.connect-viewfinder {
-    max-width: 380px;
-    margin: 0 auto;
-  }
 }
 
 @media (max-width: 680px) {
   .topbar {
     padding: 0 20px;
-  }
-  .pill-switcher {
-    flex-wrap: wrap;
-    justify-content: center;
-    border-radius: 18px;
   }
 }
 
@@ -1287,9 +1290,61 @@ body {
     padding: 8px 16px 36px;
   }
 
-  .connect-split-card {
-    padding: 24px 18px 18px;
+  .stage-card {
     border-radius: 24px;
+  }
+
+  .split-card {
+    padding: 24px 18px 18px;
+  }
+
+  .guard-plate {
+    padding: 12px;
+  }
+
+  .guard-emblem {
+    width: 36px;
+    height: 36px;
+  }
+
+  .guard-title {
+    font-size: 18px;
+    margin-top: 10px;
+  }
+
+  .guard-body {
+    font-size: 13px;
+  }
+
+  .guard-actions {
+    margin-top: 14px;
+    gap: 10px;
+  }
+
+  .qr-readout .qr-frame {
+    display: block;
+  }
+
+  .qr-frame .mid {
+    display: none;
+  }
+
+  .result-card {
+    padding: 28px 20px;
+  }
+
+  .result-card .stage-title {
+    font-size: 23px;
+  }
+
+  .kv-row {
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 0;
+  }
+
+  .kv-val {
+    text-align: left;
   }
 
   .connect-title {
@@ -1306,5 +1361,15 @@ body {
     top: 12px;
     right: 12px;
     max-width: calc(100% - 144px);
+  }
+}
+
+@media (max-width: 340px) {
+  .guard-emblem {
+    display: none;
+  }
+
+  .guard-title {
+    margin-top: 0;
   }
 }
