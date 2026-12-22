@@ -866,8 +866,9 @@ class VaultKeyboardPanel extends StatelessWidget {
     builder: (context, _) => AnimatedBuilder(
       animation: presence.position,
       builder: (context, _) {
-        if (!presence.open &&
-            (!presence.closing || presence.position.value == 0)) {
+        if (!presence.routeCurrent ||
+            (!presence.open &&
+                (!presence.closing || presence.position.value == 0))) {
           return const SizedBox.shrink();
         }
         final media = MediaQuery.of(context);

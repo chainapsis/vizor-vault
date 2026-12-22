@@ -73,6 +73,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   final _keyboardOwner = Object();
   VaultKeyboardPresence? _keyboard;
   VaultKeyboardPreference? _keyboardPref;
+  int? _preparedRevision;
   bool? _builtIn;
   bool _leavingVaultKeyboard = false;
   bool _reduced = false;
@@ -80,7 +81,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   bool _focusedConfirmation = false;
 
   bool get _awaitingPreference =>
-      _keyboard != null && _keyboardPref != null && _builtIn == null;
+      _keyboard != null &&
+      _keyboardPref != null &&
+      _inputs != null &&
+      _builtIn == null;
   bool get _editing =>
       widget.controller.inputEnabled &&
       !_awaitingPreference &&
@@ -117,6 +121,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           onDismiss: _dismissKeyboard,
         ),
         move: !_reduced,
+        route: ModalRoute.of(context),
       );
     } else {
       keyboard.hide(
@@ -173,14 +178,24 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     if (keyboard == null || keyboard.position.value != 0) return;
     keyboard.position.removeListener(_vaultKeyboardMoved);
     if (!mounted) return;
+    final inputs = _inputs;
+    inputs?.first.clear();
+    inputs?.confirmation.clear();
+    inputs?.firstFocus.unfocus();
+    inputs?.confirmationFocus.unfocus();
+    _focusedConfirmation = false;
     setState(() {
       _leavingVaultKeyboard = false;
       _builtIn = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final inputs = _inputs;
-      if (mounted && !_covered && inputs != null && !inputs.retired) {
-        inputs.firstFocus.requestFocus();
+      final current = _inputs;
+      if (mounted &&
+          !_covered &&
+          !_leavingVaultKeyboard &&
+          current != null &&
+          !current.retired) {
+        current.firstFocus.requestFocus();
       }
     });
   }
@@ -202,12 +217,16 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_routeChanged);
-    _syncInputs();
   }
 
   @override
   void didUpdateWidget(PassphraseAccountScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.vaultKeyboard, widget.vaultKeyboard)) {
+      _keyboardPref =
+          widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
+      _preparePromptIfNeeded();
+    }
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_routeChanged);
       _dropInputs();
@@ -223,6 +242,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     _keyboard = VaultKeyboardScope.maybeOf(context);
     _keyboardPref =
         widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
+    _preparePromptIfNeeded();
     _reduced = VaultMotion.reduced(context);
     final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     if (routeCurrent != _routeCurrent) {
@@ -274,6 +294,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
               !_covered &&
+              !_leavingVaultKeyboard &&
               identical(inputs, _inputs) &&
               widget.controller.inputEnabled &&
               inputs?.retired == false) {
@@ -318,6 +339,22 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     if (mounted) setState(() {});
   }
 
+  void _preparePromptIfNeeded() {
+    final inputs = _inputs;
+    final pref = _keyboardPref;
+    if (inputs == null ||
+        inputs.retired ||
+        pref == null ||
+        _preparedRevision == inputs.revision) {
+      return;
+    }
+    _preparedRevision = inputs.revision;
+    _keyboard?.position.removeListener(_vaultKeyboardMoved);
+    _leavingVaultKeyboard = false;
+    _builtIn = null;
+    pref.prepareForPrompt();
+  }
+
   void _syncInputs() {
     final controller = widget.controller;
     if (controller.inputEnabled && _covered) {
@@ -339,8 +376,8 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
       inputs.firstFocus.addListener(_focusChanged);
       inputs.confirmationFocus.addListener(_focusChanged);
       _focusedConfirmation = false;
-      _keyboardPref?.prepareForPrompt();
       _inputs = inputs;
+      _preparePromptIfNeeded();
       inputs.unregister = controller.registerInputRetirement(
         inputs.revision,
         inputs.retire,
@@ -353,6 +390,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           if (mounted &&
               !inputs.confirmationFocus.hasFocus &&
               !_covered &&
+              !_leavingVaultKeyboard &&
               !_awaitingPreference &&
               identical(inputs, _inputs) &&
               !inputs.retired &&
@@ -374,6 +412,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   }
 
   void _dropInputs() {
+    _keyboard?.position.removeListener(_vaultKeyboardMoved);
+    _leavingVaultKeyboard = false;
+    _builtIn = null;
+    _preparedRevision = null;
     _resumeFocus = null;
     _selectionEpochAtAdmission = null;
     _focusedConfirmation = false;
@@ -434,7 +476,9 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         listenable: pref,
         builder: (context, _) {
           final wasAwaiting = _awaitingPreference;
-          if (!pref.busy) _builtIn ??= pref.useVaultKeyboard;
+          if (!pref.busy && _inputs != null) {
+            _builtIn ??= pref.useVaultKeyboard;
+          }
           if (wasAwaiting && !_awaitingPreference) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               final inputs = _inputs;
@@ -486,7 +530,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
                 showKeyboardDismissAction: !useVaultKeyboard,
                 useVaultKeyboard: useVaultKeyboard,
                 controller: inputs.first,
-                enabled: !_covered,
+                enabled: !_covered && !_leavingVaultKeyboard,
                 focusNode: inputs.firstFocus,
                 textInputAction: TextInputAction.next,
                 onSubmitted: inputs.confirmationFocus.requestFocus,
@@ -512,7 +556,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
                 showKeyboardDismissAction: !useVaultKeyboard,
                 useVaultKeyboard: useVaultKeyboard,
                 controller: inputs.confirmation,
-                enabled: !_covered,
+                enabled: !_covered && !_leavingVaultKeyboard,
                 focusNode: inputs.confirmationFocus,
                 onSubmitted: _submit,
               ),
@@ -524,7 +568,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             obscuredLength: _submittedConfirmationLength,
           ),
       ],
-      submit: editing && !_covered && inputs!.canSubmit ? _submit : null,
+      submit:
+          editing && !_covered && !_leavingVaultKeyboard && inputs!.canSubmit
+          ? _submit
+          : null,
       warning: editing && inputs!.first.hasSpaceWarning,
       tooLong:
           editing &&

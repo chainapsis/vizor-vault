@@ -171,6 +171,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onSystemKeyboard: _useSystemKeyboard,
         ),
         move: !_reduced,
+        route: ModalRoute.of(context),
       );
     } else {
       _keyboard.hide(frame.identity, move: !_reduced && _routeCurrent);
