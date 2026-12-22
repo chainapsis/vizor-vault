@@ -18,6 +18,7 @@ import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
@@ -36,6 +37,8 @@ import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
 import 'support/address_fakes.dart';
+import 'support/receive_address_fixture.dart';
+
 import 'support/design_capture.dart';
 import 'support/independent_native_review_fixtures.dart';
 import 'support/custody_fakes.dart';
@@ -187,6 +190,28 @@ void main() {
         ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf')),
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
+  });
+
+  testWidgets('owned Quantum-Safe address shows its own pool icon', (
+    tester,
+  ) async {
+    await _showVerification(
+      tester,
+      result: (id, handle) => _verification(
+        id,
+        handle,
+        receiverMask: 0x20,
+        orchardState: 'absent',
+        address: quantumSafeAddressFixture(),
+      ),
+    );
+    expect(find.text(ScreenCopy.quantumSafeAddress), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is VaultIcon && w.glyph == VaultGlyph.poolQuantumSafe,
+      ),
+      findsOneWidget,
+    );
   });
 
   for (final hasReason in [false, true]) {
@@ -1030,6 +1055,10 @@ void main() {
             await tester.tap(vaultControl(VaultSemanticIds.actionCancel));
           } else {
             await tester.binding.handlePopRoute();
+            await tester.pump();
+            expect(app.stage, AppStage.addressCheck);
+            expect(service.cancellations, isEmpty);
+            await tester.tap(vaultControl(VaultSemanticIds.actionCancel));
           }
           await tester.pumpAndSettle();
           expect(app.stage, AppStage.shell);

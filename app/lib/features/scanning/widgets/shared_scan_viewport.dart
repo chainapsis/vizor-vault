@@ -243,7 +243,11 @@ class SharedScanViewport extends StatelessWidget {
             window.center.dy + titleHeight / 2;
     final hintCompact =
         !hintLabelFits || effectiveProgress != null || contextLabel != null;
-    final label = effectiveProgress == null ? message : statusLabel;
+    final label = effectiveProgress == null
+        ? message
+        : statusLabel == ScreenCopy.checkingRequest
+        ? '${ScreenCopy.checkingRequest}…'
+        : statusLabel;
     final showCameraGuidance =
         !verifying &&
         completionVisual?.verifyingOverlay != true &&
@@ -409,9 +413,7 @@ class SharedScanViewport extends StatelessWidget {
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      addressViewfinder
-                                          ? ScreenCopy.checkingAddress
-                                          : '${ScreenCopy.checkingRequest}…',
+                                      label,
                                       style: viewfinderStatusStyle,
                                       textAlign: TextAlign.center,
                                     ),

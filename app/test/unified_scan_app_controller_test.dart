@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 
 import 'dart:async';
@@ -900,9 +901,19 @@ void main() {
     expect(_StableCameraProbe.disposals, 0);
     expect(_StableCameraProbe.handles.last, rig.unified.session.handle);
 
+    // A slow handoff can paint both intermediate phases before selection.
+    rig.unified.adoptReply = Completer<UnifiedScanSelection>();
+    rig.unified.selectionReceipt = Completer<void>();
     rig.unified.emitCandidate();
     await tester.pump();
-    await opening;
+    expect(rig.app.unified.phase, UnifiedScanPhase.candidate);
+    expect(find.byType(ScanProgressBar), findsNothing);
+    rig.unified.adoptReply!.complete(rig.unified.selected);
+    await tester.pump();
+    expect(rig.app.unified.phase, UnifiedScanPhase.adopting);
+    expect(find.byType(ScanProgressBar), findsNothing);
+    rig.unified.selectionReceipt!.complete();
+    await tester.pump();
     await tester.pump();
     expect(rig.app.stage, AppStage.requestReview);
     expect(rig.app.requests.phase, RequestPhase.scanning);
@@ -913,6 +924,29 @@ void main() {
       rig.unified.selected.selectedHandle,
     );
 
+    Future<void> expectProgress(int received) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final paint = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('scan-card-progress')),
+      );
+      expect(
+        (paint.painter! as ScanProgressBarPainter).progress,
+        closeTo(received / 9, .001),
+      );
+      expect(
+        find.text(ScreenCopy.receivingRequest((received * 100) ~/ 9)),
+        findsOneWidget,
+      );
+    }
+
+    await expectProgress(1);
+    rig.request.emitProgress(
+      rig.unified.session.id,
+      uniqueFragments: 3,
+      expectedFragments: 9,
+    );
+    await expectProgress(3);
     await rig.app.closeRequestReview();
     await tester.pump();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1645,9 +1679,7 @@ void main() {
     expect(find.text('Details for support'), findsNothing);
     expect(rig.app.recoveryMessage, AppMessage.setupExpired);
     expect(
-      find.text(
-        'Setup time ran out. Start again in a private space.',
-      ),
+      find.text('Setup time ran out. Start again in a private space.'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());

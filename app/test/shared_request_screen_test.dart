@@ -2419,13 +2419,13 @@ void main() {
           if (name == 'batch_send') {
             expect(row.subtitle, contains('2 recipients'));
           }
-          // Both transactions spend Quantum-Safe inputs. The badge follows
-          // the destination pool, including a shielded second payment.
+          // Public rows include both classic and Quantum-Safe recipients.
+          // The second mixed_recipients transaction is fully shielded.
           expect(
             (row.trailingBelow as PoolBadge).label,
             name == 'mixed_recipients' && i == 1
                 ? ScreenCopy.ironwood
-                : ScreenCopy.transparent,
+                : ScreenCopy.mixed,
           );
         }
       }
@@ -6694,6 +6694,10 @@ void main() {
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
+    final requestRoute = ModalRoute.of(
+      tester.element(find.byType(SharedRequestScreen)),
+    )!;
+    expect(requestRoute.popDisposition, RoutePopDisposition.doNotPop);
     expect(value.controller.review, same(frozen));
     await tester.scrollUntilVisible(
       find.text(ScreenCopy.signingRequest),
@@ -6713,6 +6717,7 @@ void main() {
     await value.flush();
     await _pumpFrames(tester, count: 6);
     expect(value.controller.phase, RequestPhase.responded);
+    expect(requestRoute.popDisposition, RoutePopDisposition.doNotPop);
     expect(value.controller.review, same(frozen));
     expect(find.text('Show to Vizor Wallet'), findsOneWidget);
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);

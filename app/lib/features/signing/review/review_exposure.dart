@@ -29,6 +29,44 @@ String? reviewExposure(
       CoinWarning.move => ScreenCopy.transparentAmountsDetail,
     };
   }
+  // A batch drill-down has no per-member warning from native. Classify
+  // only that transaction, never the aggregate batch or its other members.
+  if (round == null && spends.length == 1 && spends.single.isCoinFundedV7) {
+    final spend = spends.single;
+    final quantumSafe = spend.quantumSafeInputs.isNotEmpty;
+    final destinations = spend.paymentDestinations;
+    final external = destinations.where(
+      (o) => o.role == SpendOutputRole.externalPayment,
+    );
+    final claimedOwn = destinations.any(
+      (o) => o.role == SpendOutputRole.claimedOwnPayment,
+    );
+    final publicOutput = spend.outputs.any(
+      (o) => o.pool == SpendPool.transparent,
+    );
+    if (external.isEmpty) {
+      if (!quantumSafe && claimedOwn) {
+        return ScreenCopy.quantumSafeFundsMoveInNote;
+      }
+      if (!claimedOwn && (quantumSafe || destinations.isEmpty)) {
+        if (quantumSafe && publicOutput) {
+          return ScreenCopy.quantumSafeFundsMoveOutNote;
+        }
+        return spend.shieldedValueIncreaseZat > 0
+            ? ScreenCopy.quantumSafeFundsShieldNote
+            : ScreenCopy.transparentAmountsDetail;
+      }
+    }
+    if (external.every((o) => o.pool == SpendPool.transparent)) {
+      return ScreenCopy.quantumSafeFundsPaymentNote;
+    }
+    if (!claimedOwn && external.every((o) => o.pool != SpendPool.transparent)) {
+      return publicOutput
+          ? ScreenCopy.shieldedRecipientPublicOwnOutputDetail
+          : ScreenCopy.shieldedRecipientPublicSourceDetail;
+    }
+    // Mixed public and shielded recipients still need the counts below.
+  }
   final recipients = round == null
       ? spends.expand((s) => s.paymentDestinations)
       : round.members.expand(

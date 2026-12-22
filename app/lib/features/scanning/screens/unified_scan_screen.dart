@@ -37,7 +37,10 @@ final class UnifiedScanScreen extends StatelessWidget {
   final Future<void> Function()? onOpenApplicationSettings;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      PopScope(canPop: false, child: _buildScan(context));
+
+  Widget _buildScan(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, ?selectedController]),
     builder: (context, _) {
       final selected = selectedController;
@@ -102,7 +105,10 @@ final class UnifiedScanScreen extends StatelessWidget {
                     controller.acceptCameraResult(id, handle, result),
               )
             : const _IdleCamera(),
-        verifying: transferring,
+        // A request candidate may be only the first of many fragments.
+        // This same camera and monotonic bar survive selection. Only the
+        // selected request can confirm completion via scanReady.
+        verifying: checkingAddress && transferring,
         message: message,
         cancelIdentifier: cancelIdentifier,
         onCancel: onExit,
@@ -151,10 +157,10 @@ final class UnifiedScanScreen extends StatelessWidget {
     final message = delayed
         ? ScreenCopy.closingTakingLonger
         : verifying
-        ? 'Checking request…'
+        ? '${ScreenCopy.checkingRequest}…'
         : estimate == null
-        ? 'Point your camera at the request'
-        : 'Receiving request… ${(estimate * 100).floor()}% estimated';
+        ? ScreenCopy.pointCameraAtRequest
+        : ScreenCopy.receivingRequest((estimate * 100).floor());
     return SharedScanPresentation(
       connectionStatus: connectionStatus,
       requestViewfinder: true,

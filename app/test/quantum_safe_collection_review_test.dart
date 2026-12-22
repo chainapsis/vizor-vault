@@ -1,21 +1,28 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_collection_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
+import 'package:vizor_vault/features/signing/review/review_exposure.dart';
+import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
+import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 
 import 'support/independent_adapter_fixtures.dart';
+import 'support/product_review_harness.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/vault_semantic_finders.dart';
 
 /// A version 7 payment to another wallet's Quantum-Safe address and to this
 /// vault's own Quantum-Safe address, routed as the product routes it. The
@@ -61,6 +68,108 @@ NativeSigningRoundReview _round() {
 }
 
 void main() {
+  for (final (name, funding, title) in [
+    ('linked_tex', 'mixed', ScreenCopy.sendFromMixedFunds),
+    ('linked_tex', 'transparent', ScreenCopy.sendFromTransparentFunds),
+    ('shielding', 'transparent', ScreenCopy.reviewShielding),
+  ]) {
+    testWidgets('$name follows the projected $funding funding', (tester) async {
+      final source = coinRoundCapture(name);
+      source['content']['presentation']['coin_funding'] = funding;
+      await pumpProductReview(tester, source);
+      expect(find.text(title), findsOneWidget);
+    });
+  }
+
+  for (final name in [
+    'send',
+    'move_in',
+    'move_out',
+    'move_in_external',
+    'external_ironwood',
+    'shielding',
+  ]) {
+    test('member disclosure agrees with native $name warning', () {
+      final source = coinRoundCapture(name);
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      final spends = [round.members.single.review.review];
+      expect(reviewExposure(spends), reviewExposure(spends, round: round));
+    });
+  }
+
+  testWidgets(
+    'single payment details retain the native coin warning and icon',
+    (tester) async {
+      await pumpProductReview(tester, coinRoundCapture('move_in_external'));
+      await openProductReviewDetails(tester);
+      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ReviewPoolFlow),
+          matching: find.byWidgetPredicate(
+            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolQuantumSafe,
+          ),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'batch distinguishes mixed and Quantum-Safe rows and keeps member warnings local',
+    (tester) async {
+      final source = coinRoundCapture('batch_send');
+      // Only the second transaction has two Quantum-Safe recipients.
+      final outputs =
+          source['content']['members'][1]['review']['outputs'] as List;
+      outputs[0] = {
+        ...coinRoundCapture(
+          'move_in_external',
+        )['content']['members'][0]['review']['outputs'][0],
+        'amount_zat': outputs[0]['amount_zat'],
+      };
+      final review = await pumpProductReview(tester, source);
+      final collection = find.byType(PaymentCollectionReview);
+      expect(
+        ModalRoute.of(tester.element(collection))!.popDisposition,
+        RoutePopDisposition.doNotPop,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(collection, findsOneWidget);
+      expect(
+        tester
+            .widgetList<PoolBadge>(find.byType(PoolBadge))
+            .map((badge) => badge.label),
+        [ScreenCopy.mixed, ScreenCopy.quantumSafeAddressKind],
+      );
+      await openProductReviewDetails(tester);
+      expect(find.byType(RoundDetailsScreen), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(collection, findsOneWidget);
+      final second = vaultControl(VaultSemanticIds.reviewOutputSummary(1));
+      await tester.ensureVisible(second);
+      await tester.pumpAndSettle();
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      await openProductReviewDetails(tester);
+      expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsNothing);
+      await tester.tap(find.text('Back to summary'));
+      await tester.pumpAndSettle();
+      expect(collection, findsOneWidget);
+      expect(review.service.approvals, isEmpty);
+    },
+  );
+
   testWidgets('a collection names Quantum-Safe outputs by kind and claim', (
     tester,
   ) async {

@@ -29,18 +29,16 @@ String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
       }
     : reviewPoolName(pool);
 
-CoinFunding? reviewTransparentOutputFunding(Iterable<SpendReview> reviews) {
+CoinFunding? reviewTransparentOutputFunding(Iterable<SpendOutput> outputs) {
   var quantumSafe = false;
   var transparent = false;
-  for (final review in reviews) {
-    for (final output in review.outputs) {
-      if (output.pool != SpendPool.transparent) continue;
-      if (output.receiverKind == SpendReceiverKind.quantumSafe ||
-          output.addressKind == SpendAddressKind.quantumSafe) {
-        quantumSafe = true;
-      } else {
-        transparent = true;
-      }
+  for (final output in outputs) {
+    if (output.pool != SpendPool.transparent) continue;
+    if (output.receiverKind == SpendReceiverKind.quantumSafe ||
+        output.addressKind == SpendAddressKind.quantumSafe) {
+      quantumSafe = true;
+    } else {
+      transparent = true;
     }
   }
   return switch ((quantumSafe, transparent)) {
@@ -107,7 +105,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
             )
           : reviewSourceName(
               pool,
-              reviewTransparentOutputFunding([reviews[index]]),
+              reviewTransparentOutputFunding(reviews[index].outputs),
             );
       return reviews.length > 1
           ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · $name'
@@ -216,7 +214,9 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
 
     final funding =
         widget.round?.presentation.coinFunding ?? widget.memberCoinFunding;
-    final outputFunding = reviewTransparentOutputFunding(reviews);
+    final outputFunding = reviewTransparentOutputFunding(
+      reviews.expand((review) => review.outputs),
+    );
     return Wrap(
       spacing: 4,
       runSpacing: 8,

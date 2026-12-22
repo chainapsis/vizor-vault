@@ -1054,7 +1054,12 @@ final class SharedRequestController extends ChangeNotifier {
       unawaited(
         close(
           message: event.network != _expectedNetwork
-              ? requestNetworkMismatchMessage
+              ? ControllerMessage.requestNetworkMismatch(
+                  switch (event.network) {
+                    SpendNetwork.mainnet => ControllerNetworkLabel.mainnet,
+                    SpendNetwork.testnet => ControllerNetworkLabel.testnet,
+                  },
+                )
               : const ControllerMessage(
                   ControllerMessageCode.requestVerificationRescan,
                 ),

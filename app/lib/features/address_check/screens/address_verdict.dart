@@ -180,11 +180,13 @@ class _AddressWell extends StatelessWidget {
   const _AddressWell({
     required this.address,
     required this.kind,
+    this.quantumSafe = false,
     this.wallet,
     this.shielded,
   });
   final String address;
   final String kind;
+  final bool quantumSafe;
   final String? wallet;
   final bool? shielded;
 
@@ -201,7 +203,9 @@ class _AddressWell extends StatelessWidget {
             label: ScreenCopy.addressResultType,
             textStyle: context.type.callout,
             value: kind,
-            valueLeading: shielded == null
+            valueLeading: quantumSafe
+                ? const QuantumSafePoolIcon()
+                : shielded == null
                 ? null
                 : PoolIcon(shielded: shielded!),
           ),
