@@ -586,9 +586,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final ios = Theme.of(context).platform == TargetPlatform.iOS;
       final offlineChecked =
           !ios &&
-          signal?.wifi == ConnectionSetting.off &&
-          signal?.bluetooth == ConnectionSetting.off &&
-          signal?.locationServices == ConnectionSetting.off;
+          signal?.support == ConnectionSupport.observed &&
+          DeviceCheckProjection(
+            observation: signal,
+            support: ConnectionSupport.observed,
+          ).allChecksSafe;
       const gap = SizedBox(height: 28);
       final page = Semantics(
         identifier: VaultSemanticIds.screenSettings,

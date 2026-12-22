@@ -1299,11 +1299,21 @@ fn hidden_deadline_runs_from_first_focus_loss_for_every_base_setting() {
         let payload = payload();
         crate::install_viewing_for_test(&payload);
         open_hidden(&payload);
+        crate::viewing_api::set_auto_lock_delay_seconds(delay);
         wake_at(30_000, 0);
         assert!(!lock_fence());
         let inactive = vault_lifecycle_event(LIFECYCLE_INACTIVE, 31_000, FRONT, 0);
+        if delay == 0 {
+            assert!(drains(&inactive));
+            assert!(lock_fence());
+            settle_at(31_001, 0);
+            let owner = owner().lock().unwrap();
+            assert!(owner.selection.active_hidden.is_none());
+            assert!(owner.selection.closing_hidden.is_none());
+            continue;
+        }
         assert_eq!(inactive.wake_ms, 15_000);
-        let left = background_event(32_000, FRONT, delay);
+        let left = background_event(32_000, FRONT, u64::from(delay));
         assert_eq!(left.wake_ms, 14_000);
         wake_at(45_999, 0);
         assert!(!lock_fence());
@@ -1325,6 +1335,7 @@ fn hidden_focus_grace_cancels_on_safe_return_and_expires_without_background() {
     let payload = payload();
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
     vault_lifecycle_event(LIFECYCLE_INACTIVE, 0, FRONT, 0);
     vault_lifecycle_event(LIFECYCLE_ACTIVE, 14_999, FRONT, 0);
     wake_at(60_000, 0);

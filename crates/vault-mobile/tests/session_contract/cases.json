@@ -499,7 +499,7 @@
   },
   {
    "id": "background_delay_zero_locks_and_closes_hidden",
-   "title": "Background delay 0 with a passphrase account locks at the independent 15-second deadline",
+   "title": "Background delay 0 with a passphrase account locks immediately",
    "status": "passes_today",
    "design": "Background; removes R1 entirely",
    "start": {
@@ -511,10 +511,6 @@
      "event": "background",
      "now_ms": 1000,
      "delay_ms": 0
-    },
-    {
-     "event": "auto_lock_expiry",
-     "now_ms": 16000
     }
    ],
    "end": {
