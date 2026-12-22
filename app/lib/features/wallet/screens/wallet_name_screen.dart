@@ -201,11 +201,9 @@ class _WalletNamePageState extends State<WalletNamePage> {
                 ),
               ),
               child: Padding(
-                padding: EdgeInsets.symmetric(
+                padding: const EdgeInsets.symmetric(
                   horizontal: 24,
-                  vertical: MediaQuery.viewInsetsOf(context).bottom > 0
-                      ? 24
-                      : 40,
+                  vertical: 40,
                 ),
                 child: Column(
                   children: [
