@@ -26,7 +26,79 @@ class _Effects implements HomePresentationClient {
   Future<void> stop() async {}
 }
 
+class _Lock extends Fake implements LoadedPadlock {
+  int disposals = 0;
+  @override
+  void dispose() => disposals++;
+}
+
 void main() {
+  testWidgets('discard serializes late loads and cannot retire a taken lock', (
+    tester,
+  ) async {
+    PadlockPreload.debugReset();
+    final previous = PadlockPreload.debugLoad;
+    addTearDown(() {
+      PadlockPreload.debugReset();
+      PadlockPreload.debugLoad = previous;
+    });
+    final first = Completer<LoadedPadlock>();
+    final abandoned = _Lock(), taken = _Lock();
+    var loads = 0;
+    PadlockPreload.debugLoad = () async => ++loads == 1 ? first.future : taken;
+    final retire = PadlockPreload.start();
+    await tester.pump();
+    retire();
+    final next = PadlockPreload.start();
+    await tester.pump();
+    expect(loads, 1);
+    first.complete(abandoned);
+    await tester.pump();
+    expect(abandoned.disposals, 1);
+    expect(loads, 2);
+    retire();
+    expect(await PadlockPreload.take(), same(taken));
+    next();
+    await tester.pump();
+    expect(taken.disposals, 0);
+    expect(abandoned.disposals, 1);
+  });
+
+  testWidgets('discard retires a delayed or paused start without loading', (
+    tester,
+  ) async {
+    PadlockPreload.debugReset();
+    final previous = PadlockPreload.debugLoad;
+    addTearDown(() {
+      PadlockPreload.debugReset();
+      PadlockPreload.debugLoad = previous;
+    });
+    var loads = 0;
+    final ready = _Lock();
+    PadlockPreload.debugLoad = () async {
+      loads++;
+      return ready;
+    };
+    final cancelTimer = PadlockPreload.start(
+      after: PadlockPreload.afterEntrance,
+    );
+    cancelTimer();
+    await tester.pump(const Duration(seconds: 1));
+    PadlockPreload.setCredentialChecking(true);
+    final cancelCheck = PadlockPreload.start();
+    await tester.pump();
+    cancelCheck();
+    PadlockPreload.setCredentialChecking(false);
+    await tester.pump();
+    expect(loads, 0);
+    final retire = PadlockPreload.start();
+    await tester.pump();
+    expect(loads, 1);
+    retire();
+    await tester.pump();
+    expect(ready.disposals, 1);
+  });
+
   testWidgets('padlock preload waits for credential checks after entrance', (
     tester,
   ) async {
