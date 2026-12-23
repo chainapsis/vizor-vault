@@ -246,23 +246,27 @@ final class ScreenshotShieldTests: XCTestCase {
     guard let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag),
           let mark = cover.subviews.first as? UIImageView else { return XCTFail("Missing cover") }
     XCTAssertTrue(cover.accessibilityElementsHidden)
-    XCTAssertFalse(cover.subviews.contains { $0 is UILabel })
+    XCTAssertEqual(cover.subviews, [mark])
     scene.reconcileCapture(.detected)
     scene.reconcileCapture(.detected)
     window.layoutIfNeeded()
-    let labels = cover.subviews.compactMap { $0 as? UILabel }
-    XCTAssertEqual(labels.count, 1)
-    XCTAssertTrue(labels.first?.isAccessibilityElement == true)
-    XCTAssertTrue(labels.first?.text?.contains("Stop recording or mirroring") == true)
+    XCTAssertEqual(cover.subviews.count, 2)
+    guard let notice = cover.subviews.last as? UIStackView else { return XCTFail("Missing capture notice") }
+    let labels = notice.arrangedSubviews.compactMap { $0 as? UILabel }
+    XCTAssertEqual(labels.map(\.text), ["Screen hidden", "Stop screen recording or mirroring to continue."])
+    XCTAssertTrue(notice.isAccessibilityElement)
+    XCTAssertEqual(notice.accessibilityLabel, "Screen hidden. Stop screen recording or mirroring to continue.")
     XCTAssertTrue(cover.accessibilityViewIsModal)
     XCTAssertFalse(cover.accessibilityElementsHidden)
-    guard let label = labels.first else { return XCTFail("Missing capture notice") }
-    XCTAssertTrue(cover.bounds.contains(label.frame))
-    XCTAssertGreaterThan(label.frame.minY, mark.frame.maxY)
-    XCTAssertGreaterThan(label.frame.height, 0)
+    XCTAssertTrue(cover.bounds.contains(notice.frame))
+    XCTAssertGreaterThan(notice.frame.minY, mark.frame.maxY)
+    XCTAssertEqual((mark.frame.minY + notice.frame.maxY) / 2, cover.safeAreaLayoutGuide.layoutFrame.midY, accuracy: 1)
+    XCTAssertTrue(labels.allSatisfy { $0.bounds.height > 0 })
     XCTAssertTrue(cover.isOpaque)
     XCTAssertEqual(cover.alpha, 1)
     scene.reconcileCapture(.unknown)
+    window.layoutIfNeeded()
+    XCTAssertEqual(mark.frame.midY, cover.bounds.midY, accuracy: 0.5)
     XCTAssertTrue(cover.accessibilityElementsHidden)
     XCTAssertEqual(cover.subviews, [mark])
     XCTAssertTrue(window.subviews.last === cover)
