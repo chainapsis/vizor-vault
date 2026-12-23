@@ -664,7 +664,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.layers,
-                  title: ShellCopy.closePassphraseWallet,
+                  title: ShellCopy.passphraseAccount,
                   identifier: VaultSemanticIds.passphraseEntry,
                   disabledReason: connectionBlocked
                       ? ScreenCopy.connectedToNetwork

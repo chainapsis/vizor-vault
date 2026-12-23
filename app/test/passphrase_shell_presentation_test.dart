@@ -360,7 +360,7 @@ void main() {
     expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
     expect(find.text('Hidden vault'), findsNothing);
-    expect(find.text('Unlock passphrase account'), findsOneWidget);
+    expect(find.text('Passphrase account'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
     expect(find.text('Daily spending'), findsNothing);
     expect(find.text('Vault'), findsWidgets);

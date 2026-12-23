@@ -1497,7 +1497,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     expect(find.text('Show secret passphrase'), findsNothing);
-    expect(find.text('Unlock passphrase account'), findsOneWidget);
+    expect(find.text('Passphrase account'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('About & update guide'), 180);
     expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1530,7 +1530,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    final title = find.text('Unlock passphrase account');
+    final title = find.text('Passphrase account');
     await tester.scrollUntilVisible(
       vaultControl(VaultSemanticIds.passphraseEntry),
       160,
