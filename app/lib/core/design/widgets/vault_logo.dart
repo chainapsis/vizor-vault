@@ -49,7 +49,9 @@ enum LogoSize {
 /// The mark keeps its own margins inside the square, so the picture is about
 /// three fifths of [size] wide.
 class VaultLogoMetal extends StatelessWidget {
-  const VaultLogoMetal({super.key, this.size = heroSize});
+  const VaultLogoMetal({super.key, this.size = heroSize, this.fadeIn = true});
+
+  final bool fadeIn;
 
   /// The side of the square the mark is drawn in.
   final double size;
@@ -67,8 +69,12 @@ class VaultLogoMetal extends StatelessWidget {
   static const String texture = 'assets/brand/vault_mark_metal.webp';
 
   @override
-  Widget build(BuildContext context) =>
-      MetalShape(texture: texture, size: size, label: 'Vizor Vault');
+  Widget build(BuildContext context) => MetalShape(
+    texture: texture,
+    size: size,
+    fadeIn: fadeIn,
+    label: 'Vizor Vault',
+  );
 }
 
 /// A shape in liquid metal: [texture], baked by
@@ -81,9 +87,11 @@ class MetalShape extends StatelessWidget {
     required this.texture,
     required this.size,
     required this.label,
+    this.fadeIn = true,
   });
 
   final String texture;
+  final bool fadeIn;
   final double size;
 
   /// What it is, for screen readers.
@@ -126,6 +134,7 @@ class MetalShape extends StatelessWidget {
             // Softness and scale as Vizor Wallet sets them for a shape on a
             // page: soft bands, the shape filling its box.
             child: LiquidMetal(
+              fadeIn: fadeIn,
               placeholder: CustomPaint(
                 painter: _MarkPainter(
                   color: context.colors.inkSecondary,

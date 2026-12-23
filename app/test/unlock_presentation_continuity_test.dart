@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -98,6 +100,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await native.dispose();
       });
+      app.onNativePrivacyCover(const PrivacyCover(1, 1, PrivacyState.locked));
       final inventory = app.refreshInventory();
       await _paint(tester);
       await tester.pumpWidget(
@@ -158,6 +161,10 @@ void main() {
         expect(find.byType(WalletEntryPublicScreen), findsNothing);
         expect(find.byType(CredentialRouteForm), findsNothing);
         expect(find.byType(HomeContent), findsOneWidget);
+        expect(
+          find.image(const AssetImage('assets/marks/vault-lock.webp')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       }
       expect(native.comparisons, outcome == 'cancelToPin' ? 1 : 0);
@@ -167,6 +174,7 @@ void main() {
   for (final method in CredentialMethod.values) {
     for (final outcome in [
       'ready',
+      'publicLock',
       'failure',
       'expired',
       'metadataExpired',
@@ -235,14 +243,38 @@ void main() {
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           await native.dispose();
         });
+        final privacy = PrivacyCoverController(
+          native,
+          clearInput: credentials.clearForPrivacy,
+        );
+        addTearDown(privacy.dispose);
+        privacy.addListener(() => app.onNativePrivacyCover(privacy.current!));
+        final publicLock = outcome == 'publicLock';
+        final initial = publicLock
+            ? const PrivacyCover(3, 2, PrivacyState.open)
+            : const PrivacyCover(1, 1, PrivacyState.locked);
+        native.covers.add(initial);
+        await privacy.acknowledgeFrame(initial);
+        native.readyCalls.clear();
+        if (publicLock) {
+          native.covers.add(const PrivacyCover.settledLock(5, 3));
+          native.onSubmit = (operation, _) async {
+            native.covers.add(const PrivacyCover(5, 3, PrivacyState.open));
+            return CredentialDone(operation, native.terminal);
+          };
+        }
         final inventory = app.refreshInventory();
         await _paint(tester);
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(Brightness.light),
-            builder: (_, child) => CredentialRoutePresenter(
-              credentials: credentials,
-              child: child!,
+            builder: (_, child) => AppPrivacyHost(
+              privacy: privacy,
+              lockFailure: false,
+              child: CredentialRoutePresenter(
+                credentials: credentials,
+                child: child!,
+              ),
             ),
             home: ProductShell(controller: app),
           ),
@@ -285,6 +317,10 @@ void main() {
           if (!prompt.isCompleted) prompt.complete(reply);
         }
         await submitting;
+        if (publicLock) {
+          expect(privacy.current, const PrivacyCover(5, 3, PrivacyState.open));
+          expect(privacy.covered, isFalse);
+        }
         if (outcome == 'afterPromptCancel') {
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsOneWidget);
@@ -380,6 +416,10 @@ void main() {
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsNothing);
           expect(find.byType(HomeContent), findsOneWidget);
+          expect(
+            find.image(const AssetImage('assets/marks/vault-lock.webp')),
+            findsNothing,
+          );
           expect(find.byType(StorageScreen), findsNothing);
           expect(tester.takeException(), isNull);
         }

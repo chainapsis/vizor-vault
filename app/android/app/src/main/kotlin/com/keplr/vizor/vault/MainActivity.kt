@@ -529,6 +529,11 @@ open class MainActivity : FlutterActivity() {
         // The first draw can be required for window focus. Draw the secure plate
         // immediately; inventory and plate release both require a focused window.
         appPrivacyCover.ensureProtected()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // The secure plate already draws the same mark. Let Flutter own the
+            // final fade without animating a second copy of the system icon.
+            splashScreen.setOnExitAnimationListener { splash -> splash.remove() }
+        }
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
@@ -646,7 +651,7 @@ open class MainActivity : FlutterActivity() {
         ) { method, request, reply -> setupSession.receiveDisplay(flutterEngine, method, request, reply) }
         credentialOperationChannel = operationTransport
         appPrivacyCover.bind(flutterEngine) { tuple ->
-            if (credentialFlutterEngine === flutterEngine) operationTransport.privacyCover(tuple)
+            if (credentialFlutterEngine === flutterEngine) operationTransport.privacyCover(tuple, held = appPrivacyCover.held)
         }
         homePresentationEffects?.dispose()
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger) {

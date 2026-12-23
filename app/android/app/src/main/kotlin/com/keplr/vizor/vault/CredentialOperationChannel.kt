@@ -154,7 +154,8 @@ internal class CredentialOperationChannel(
         }
     }
 
-    fun privacyCover(tuple: AppPrivacyTuple) = event("privacyCover", tuple.fields())
+    fun privacyCover(tuple: AppPrivacyTuple, held: Boolean) =
+        event(if (!held && tuple.state == AppPrivacyState.LOCKED) "privacyLockSettled" else "privacyCover", tuple.fields())
     fun sessionState(fields: Map<String, Any>): Boolean = event("sessionState", fields)
 
     fun operationRevoked(operation: String, reason: String) {

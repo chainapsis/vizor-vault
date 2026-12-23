@@ -26,6 +26,75 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final empty in [true, false]) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+        'Android launch to ${empty ? 'Welcome' : 'Home'} reduced=$reduced',
+        (t) async {
+          final rig = RetirementRig();
+          if (empty) rig.empty();
+          addTearDown(() async {
+            await t.pumpWidget(const SizedBox.shrink());
+            await rig.dispose();
+          });
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.dark),
+              home: MediaQuery(
+                data: MediaQueryData.fromView(t.view)
+                    .copyWith(disableAnimations: reduced),
+                child: ProductShell(controller: rig.app),
+              ),
+            ),
+          );
+          final mark = find.image(
+            const AssetImage('assets/marks/vault-lock.webp'),
+          );
+          expect(mark, findsOneWidget);
+          final start = t.getRect(mark);
+          await rig.app.refreshInventory();
+          await t.pump();
+          expect(rig.app.stage, empty ? AppStage.welcome : AppStage.shell);
+          expect(
+            empty ? find.byType(WelcomeScreen) : find.byType(HomeScreen),
+            findsOneWidget,
+          );
+          if (empty) {
+            expect(
+              t.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).fadeIn,
+              isFalse,
+            );
+          }
+          if (!reduced) {
+            expect(t.getRect(mark), start);
+            await t.pump(const Duration(milliseconds: 110));
+            final fade = find.ancestor(
+              of: mark,
+              matching: find.byType(Opacity),
+            );
+            expect(t.widget<Opacity>(fade).opacity, closeTo(.5, .02));
+            await t.pump(const Duration(milliseconds: 110));
+          }
+          expect(mark, findsNothing);
+          await t.pumpAndSettle();
+          if (empty) {
+            await t.tap(find.byKey(const ValueKey('welcome-create')));
+            await t.pumpAndSettle();
+            await rig.app.goBack();
+            await t.pump();
+            expect(find.byType(WelcomeScreen), findsOneWidget);
+            expect(mark, findsNothing);
+            expect(
+              t.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).fadeIn,
+              isTrue,
+            );
+            await t.pumpAndSettle();
+          }
+        },
+      );
+    }
+  }
+
   for (final addition in [false, true]) {
     testWidgets(
       'split Welcome after ${addition ? 'Add wallet' : 'setup interruption'}',

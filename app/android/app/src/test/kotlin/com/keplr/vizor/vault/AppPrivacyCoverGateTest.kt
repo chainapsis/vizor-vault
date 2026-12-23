@@ -37,6 +37,7 @@ class AppPrivacyCoverGateTest {
         val protections = f.protected
         f.gate.testOperationSettlement(AppPrivacyState.LOCKED, true)
         assertEquals(AppPrivacyState.LOCKED, f.current.state)
+        assertEquals(listOf(f.current), f.events)
         assertFalse(f.gate.held)
         assertEquals(protections, f.protected)
     }

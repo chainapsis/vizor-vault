@@ -185,6 +185,27 @@ void main() {
     expect(events.single.state, PrivacyState.locked);
     await subscription.cancel();
   });
+  test('only a locked tuple can announce a settled lock', () async {
+    final client = create();
+    final events = <PrivacyCover>[];
+    final subscription = client.privacyCovers.listen(events.add);
+    for (final state in PrivacyState.values) {
+      await messenger.handlePlatformMessage(
+        credentialChannelName,
+        codec.encodeMethodCall(
+          MethodCall('privacyLockSettled', PrivacyCover(5, 3, state).fields),
+        ),
+        (_) {},
+      );
+    }
+    expect(events.single.settledLock, isTrue);
+    expect(
+      events.single.fields,
+      const PrivacyCover(5, 3, PrivacyState.locked).fields,
+    );
+    await subscription.cancel();
+  });
+
   test('one handler owner per engine and a replacement after disposal', () {
     final first = create();
     expect(

@@ -55,6 +55,12 @@ final class PrivacyCoverController extends ChangeNotifier {
     }
     _current = next;
     ++_generation;
+    // A public lock frame already replaced the wallet. Synchronize the
+    // selection before restore admission, without releasing any existing cover.
+    if (next.settledLock && !_covered) {
+      notifyListeners();
+      return;
+    }
     _covered = true;
     try {
       clearInput();

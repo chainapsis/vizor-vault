@@ -31,6 +31,38 @@ void main() {
     privacy.dispose();
     await native.dispose();
   });
+  test(
+    'a settled public lock updates selection without covering PIN or Home',
+    () async {
+      const opened = PrivacyCover(3, 2, PrivacyState.open);
+      native.covers.add(opened);
+      await privacy.acknowledgeFrame(opened);
+      native.covers.add(const PrivacyCover.settledLock(5, 3));
+      expect(privacy.current!.selectionEpoch, 3);
+      expect(privacy.covered, isFalse);
+      native.covers.add(const PrivacyCover(5, 3, PrivacyState.open));
+      expect(privacy.current!.state, PrivacyState.open);
+      expect(privacy.covered, isFalse);
+      expect(cleared, 1);
+      expect(native.readyCalls, [opened]);
+      const shade = PrivacyCover(6, 3, PrivacyState.open);
+      native.covers.add(shade);
+      native.covers.add(const PrivacyCover.settledLock(5, 3));
+      expect(privacy.current, shade);
+      expect(privacy.covered, isTrue);
+      expect(cleared, 2);
+    },
+  );
+
+  test('a settlement cannot release a pending OS cover', () async {
+    native.covers.add(first);
+    native.covers.add(const PrivacyCover.settledLock(3, 2));
+    await privacy.acknowledgeFrame(first);
+    expect(privacy.covered, isTrue);
+    expect(native.readyCalls, isEmpty);
+    expect(released, 0);
+  });
+
   test('only the current opaque frame can release a cover', () async {
     native.covers.add(first);
     native.covers.add(next);

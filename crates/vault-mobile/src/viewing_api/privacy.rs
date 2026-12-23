@@ -295,7 +295,11 @@ impl PrivacyCover {
                         return Ok((Reply::Unsafe, INSTALL));
                     }
                     self.current.state = next;
-                    Ok((Reply::Snapshot, 0))
+                    // A public PIN or addition frame already conceals the prior wallet.
+                    // Publish its retired selection before another draft is admitted.
+                    // A managed lock can advance the epoch even if already locked.
+                    let publish = self.attached && next == State::Locked;
+                    Ok((Reply::Snapshot, if publish { PUBLISH } else { 0 }))
                 }
             }
             WORD_SETTLED => {

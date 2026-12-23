@@ -260,9 +260,18 @@ final class PlatformCredentialOperationClient
             throw const CredentialFailure(CredentialFailureCode.transport);
           }
           PlatformSessionStateEvents.instance.publish(state);
-        } else if (call.method == 'privacyCover') {
-          final cover = PrivacyCover.parse(call.arguments);
-          if (cover != null) {
+        } else if (call.method == 'privacyCover' ||
+            call.method == 'privacyLockSettled') {
+          final tuple = PrivacyCover.parse(call.arguments);
+          final settled = call.method == 'privacyLockSettled';
+          if (tuple != null &&
+              (!settled || tuple.state == PrivacyState.locked)) {
+            final cover = settled
+                ? PrivacyCover.settledLock(
+                    tuple.coverEpoch,
+                    tuple.selectionEpoch,
+                  )
+                : tuple;
             if (_lastWordPrivacy == null ||
                 cover.supersedes(_lastWordPrivacy!)) {
               _lastWordPrivacy = cover;

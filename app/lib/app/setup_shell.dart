@@ -209,6 +209,7 @@ extension _SetupShell on _ProductShellPageState {
           child: IgnorePointer(
             ignoring: inert,
             child: WelcomeScreen(
+              fromLaunch: widget.fromLaunch,
               onBack: !resetPending && controller.hasWalletAdditionRoute
                   ? () => unawaited(_goBack())
                   : null,

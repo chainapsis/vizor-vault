@@ -359,8 +359,16 @@ class AppController extends ChangeNotifier {
           recoveryMessage == AppMessage.custodyCleanupUncertain);
   bool get preparingExplicitLock => _entry.preparingExplicitLock;
 
+  // Presentation only. Native reports locked before either a PIN or a
+  // biometric prompt, while a direct inspection can open without either.
+  bool _launchRequiredUnlock = false;
+  bool get launchRequiredUnlock => _launchRequiredUnlock;
+
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed) return;
+    if (stage == AppStage.loading && cover.state == PrivacyState.locked) {
+      _launchRequiredUnlock = true;
+    }
     // Privacy readiness stays on its exact tuple. Session/context and Lock
     // outcomes come exclusively from the preceding Rust sessionState event.
     notifyListeners();

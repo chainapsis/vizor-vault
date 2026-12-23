@@ -27,6 +27,7 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
+    this.fromLaunch = false,
     this.onBack,
     this.onReviewExposure,
     this.resetDelayed = false,
@@ -36,6 +37,7 @@ class WelcomeScreen extends StatelessWidget {
 
   final VoidCallback? onCreate, onRestore;
   final String? notice;
+  final bool fromLaunch;
   final VoidCallback? onReviewExposure, onBack;
   final bool resetDelayed;
   final bool resetPending;
@@ -149,8 +151,8 @@ class WelcomeScreen extends StatelessWidget {
                               : _WelcomeLayout(
                                   children: [
                                     const SizedBox.shrink(),
-                                    const Padding(
-                                      padding: EdgeInsets.symmetric(
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
                                         vertical: 24,
                                       ),
                                       child: Center(
@@ -158,7 +160,9 @@ class WelcomeScreen extends StatelessWidget {
                                           fit: BoxFit.scaleDown,
                                           child: ExcludeSemantics(
                                             child: Reveal(
+                                              enabled: !fromLaunch,
                                               child: VaultLogoMetal(
+                                                fadeIn: !fromLaunch,
                                                 size: VaultLogoMetal.heroSize,
                                               ),
                                             ),
@@ -288,7 +292,13 @@ class WelcomeScreen extends StatelessWidget {
                 child: SizedBox.square(
                   dimension: brandSize,
                   child: ExcludeSemantics(
-                    child: Reveal(child: VaultLogoMetal(size: brandSize)),
+                    child: Reveal(
+                      enabled: !fromLaunch,
+                      child: VaultLogoMetal(
+                        size: brandSize,
+                        fadeIn: !fromLaunch,
+                      ),
+                    ),
                   ),
                 ),
               ),

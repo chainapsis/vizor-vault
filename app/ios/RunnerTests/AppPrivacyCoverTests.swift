@@ -82,8 +82,10 @@ final class AppPrivacyCoverTests: XCTestCase {
     let h = PrivacyHarness(); h.bind(state: .open); h.allowRemoval()
     _ = try h.ready(h.owner.fields)
     let installs = h.installs
-    h.enqueue(4, flags: 18, cover: 3, selection: 3, state: .locked)
+    h.enqueue(4, flags: 22, cover: 3, selection: 3, state: .locked)
     h.owner.observeOperationSettlement()
+    XCTAssertEqual(h.methods.last, "privacyLockSettled")
+    XCTAssertEqual(h.events.last?["selectionEpoch"] as? Int64, 3)
     XCTAssertFalse(h.owner.requiresCover); XCTAssertEqual(h.installs, installs)
     h.protect(cover: 4)
     let old = h.owner.fields
@@ -249,7 +251,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       _ = subject.isPublicGuidance
       return true
     }, facts: { facts += 1; return 6 }, report: h.report,
-      install: {}, release: { _, done in done(false) }, send: { _ in })
+      install: {}, release: { _, done in done(false) }, send: { _, _ in })
     h.enqueue(1, flags: 31); subject.attach()
     h.enqueue(4, flags: 31, cover: 3); subject.observeOperationSettlement()
     XCTAssertEqual(facts, 2); XCTAssertEqual(safety, 1)
@@ -290,7 +292,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       }
       let cover = IOSAppPrivacyCover(safe: { true }, facts: { 6 },
         report: { _, _, _, _, _, _ in result }, install: {},
-        release: { current, done in releases += 1; done(current()) }, send: { _ in XCTFail("Malformed tuple published") })
+        release: { current, done in releases += 1; done(current()) }, send: { _, _ in XCTFail("Malformed tuple published") })
       cover.attach()
       XCTAssertTrue(cover.requiresCover); XCTAssertNil(cover.fields["coverEpoch"])
       XCTAssertFalse(cover.publicGuidanceReleased); XCTAssertEqual(releases, 0)
@@ -333,7 +335,7 @@ final class AppPrivacyCoverTests: XCTestCase {
         var snapshot = decoded; snapshot.reply = 0; snapshot.flags &= ~UInt32(12)
         let cover = IOSAppPrivacyCover(safe: { false }, facts: { 0 },
           report: { _, _, _, _, _, _ in snapshot }, install: {},
-          release: { _, _ in XCTFail("Snapshot must not remove an OS cover") }, send: { _ in })
+          release: { _, _ in XCTFail("Snapshot must not remove an OS cover") }, send: { _, _ in })
         cover.attach()
         XCTAssertEqual(cover.fields["coverEpoch"] as? Int64, Int64(decoded.cover_epoch))
         XCTAssertEqual(cover.fields["selectionEpoch"] as? Int64, Int64(decoded.selection_epoch))
@@ -353,6 +355,7 @@ private final class PrivacyHarness {
   var nativeRemovalBlocked = false, nativeCoverPresent = true, deferRemoval = false
   var finishRemoval: (Bool) -> Void = { _ in }
   var removalPermission: () -> Bool = { false }
+  var methods: [String] = []
   var events: [[String: Any]] = []
   var requests: [(UInt32, UInt64, UInt32, UInt64, UInt64, UInt32)] = []
   var current = VaultPrivacyCoverResult(status: 0, reply: 0, owner: 1,
@@ -411,7 +414,7 @@ private final class PrivacyHarness {
       }
       if !nativeRemovalBlocked, permissionIsCurrent() { nativeCoverPresent = false }
       done(!nativeCoverPresent)
-    }, send: { [unowned self] in events.append($0) })
+    }, send: { [unowned self] in methods.append($0); events.append($1) })
 
   func bind(state: IOSAppPrivacyCover.State = .locked, owner id: UInt64 = 1) {
     enqueue(1, flags: 31, state: state, owner: id); owner.attach()

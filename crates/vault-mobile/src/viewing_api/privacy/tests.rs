@@ -393,6 +393,9 @@ fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequence
                 None,
             );
             assert_eq!(settled.state, State::Locked as u32);
+            if painted && !background {
+                assert_eq!(settled.flags & (PUBLISH | INSTALL | HELD), PUBLISH);
+            }
             if settled.selection_epoch != before.selection_epoch + 1 {
                 failures.push(format!(
                     "{platform} painted={painted} background={background} attempt={attempt}: {} -> {}",

@@ -210,7 +210,14 @@ final class CredentialResult {
 
 /// Process-local OS privacy generations; unrelated to the Rust selection session.
 final class PrivacyCover {
-  const PrivacyCover(this.coverEpoch, this.selectionEpoch, this.state);
+  const PrivacyCover(this.coverEpoch, this.selectionEpoch, this.state)
+    : settledLock = false;
+  const PrivacyCover.settledLock(this.coverEpoch, this.selectionEpoch)
+    : state = PrivacyState.locked,
+      settledLock = true;
+
+  // Delivery metadata only. The proof and its equality remain the native tuple.
+  final bool settledLock;
   final int coverEpoch, selectionEpoch;
   final PrivacyState state;
   Map<String, Object> get fields => {

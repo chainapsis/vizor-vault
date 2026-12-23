@@ -70,6 +70,7 @@ internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCK
                     if (changed) releasing = null
                     if (changed && next != AppPrivacyState.OPEN) { cover++; selection++ }
                     currentState = next
+                    if (attached && next == AppPrivacyState.LOCKED) effects = 4
                 }
             5 -> if (held) protect(retired || changed && next != AppPrivacyState.OPEN, true, false)
             6 -> if (waiting && held && attached && (changed || safe)) {

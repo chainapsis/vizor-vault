@@ -44,6 +44,7 @@ class LiquidMetal extends StatefulWidget {
     this.fit = BoxFit.contain,
     this.adaptive = true,
     this.placeholder,
+    this.fadeIn = true,
   });
 
   static const shaderAsset = 'shaders/liquid_metal.frag';
@@ -92,6 +93,9 @@ class LiquidMetal extends StatefulWidget {
   /// on, the widget always shows the still frame at [frame].
   final bool adaptive;
   final Widget? placeholder;
+
+  /// Disable when a parent already animates the transition from the placeholder.
+  final bool fadeIn;
 
   /// Holds every instance still at its [frame]. Tests set it once (in
   /// `test/flutter_test_config.dart`) so screens that show the endless motion
@@ -293,7 +297,7 @@ class _LiquidMetalState extends State<LiquidMetal>
         // shader and the image load first), so it fades in: it never pops
         // into a page that is already showing.
         : TweenAnimationBuilder<double>(
-            tween: Tween(begin: _arrivedLate ? 0 : 1, end: 1),
+            tween: Tween(begin: _arrivedLate && widget.fadeIn ? 0 : 1, end: 1),
             duration: VaultMotion.reduced(context)
                 ? Duration.zero
                 : VaultMotion.base,
