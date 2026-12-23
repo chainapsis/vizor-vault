@@ -134,6 +134,9 @@ String controllerMessageText(
   ControllerMessageCode.experimentalSettingSaveFailed =>
     'This setting could not be changed. Check it again.',
   ControllerMessageCode.oneTimeAddressVerificationDisabled => 'Turn on One-time address signing in Settings › Experimental to use this request.',
+  ControllerMessageCode.connectionCleared => 'You can continue.',
+  ControllerMessageCode.connectionClearedWithLocation =>
+    'You can continue. We recommend turning off Location Services.',
   ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
   ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
 };

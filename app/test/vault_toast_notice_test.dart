@@ -11,6 +11,8 @@ void main() {
   const neutral = <Enum>{
     AppMessage.closeHiddenVaultFirst,
     AppMessage.vaultCredentialChanged,
+    ControllerMessageCode.connectionCleared,
+    ControllerMessageCode.connectionClearedWithLocation,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,
     ControllerMessageCode.scanStopped,

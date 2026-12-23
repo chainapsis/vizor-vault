@@ -4,12 +4,12 @@ class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
     required this.onIgnore,
-    required this.onCurrentUiChanged,
+    required this.presentation,
   });
 
   final ConnectionStateController connections;
   final bool Function() onIgnore;
-  final ValueChanged<bool> onCurrentUiChanged;
+  final HomeConnectionWarningPresentation presentation;
 
   @override
   State<_ConnectionRemediation> createState() => _ConnectionRemediationState();
@@ -17,10 +17,20 @@ class _ConnectionRemediation extends StatefulWidget {
 
 class _ConnectionRemediationState extends State<_ConnectionRemediation> {
   bool _checking = false;
-  int _misses = 0;
+  int _checks = 0;
 
   String get _heading {
     final observation = widget.connections.observation;
+    if (observation.support == ConnectionSupport.iosPath) {
+      return switch (observation.networkStatus) {
+        NetworkConnectionStatus.detected =>
+          _checks > 0
+              ? 'Network still detected.'
+              : 'This phone is connected to a network',
+        NetworkConnectionStatus.notDetected => 'No network detected.',
+        NetworkConnectionStatus.unknown => 'Check network settings manually.',
+      };
+    }
     final noNetworkIndication =
         observation.networkStatus != NetworkConnectionStatus.detected &&
         observation.wifi != ConnectionSetting.on &&
@@ -41,7 +51,17 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           _checking ||
           widget.connections.settingsFailure != null ||
           homeConnectionWarningNeedsCurrentUi(observation);
-      widget.onCurrentUiChanged(useCurrent);
+      widget.presentation.showCurrentUi(useCurrent);
+      if (_confirmedClear(widget.connections) &&
+          ModalRoute.isCurrentOf(context) == true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.presentation.isCurrent &&
+              _confirmedClear(widget.connections)) {
+            Navigator.of(context).pop(true);
+          }
+        });
+      }
       final online = observation.homeBlockingCauses.isNotEmpty;
       final c = context.colors;
       final notice =
@@ -49,13 +69,13 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               homeConnectionWarningNeedsCurrentUi(observation))
           ? const SizedBox(width: double.infinity)
           : Swap(
-              child: _misses == 0 || !online
+              child: _checks == 0 || !online
                   ? const SizedBox(
                       key: ValueKey('none'),
                       width: double.infinity,
                     )
                   : Padding(
-                      key: ValueKey(_misses),
+                      key: ValueKey(_checks),
                       padding: const EdgeInsets.only(top: VaultSpace.sm),
                       child: Semantics(
                         liveRegion: true,
@@ -310,10 +330,16 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                   return ConstrainedBox(
                     constraints: BoxConstraints(minHeight: height),
                     child: Center(
-                      child: BalancedText(
-                        _heading,
-                        textAlign: TextAlign.center,
-                        style: style,
+                      child: Semantics(
+                        key: ValueKey(_checks),
+                        container: true,
+                        liveRegion:
+                            observation.support == ConnectionSupport.iosPath,
+                        child: BalancedText(
+                          _heading,
+                          textAlign: TextAlign.center,
+                          style: style,
+                        ),
                       ),
                     ),
                   );
@@ -360,7 +386,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           ),
         if (!android) ...[
           help(ScreenCopy.openControlCenterAdvice),
-          if (active.contains(ConnectionWarningCause.locationServicesOn) ||
+          if (observation.locationServices == ConnectionSetting.on ||
               observation.locationServices == ConnectionSetting.unknown)
             help(ScreenCopy.locationSettingsAdvice),
         ],
@@ -380,35 +406,18 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     await widget.connections.refresh();
     if (!mounted) return;
     final observation = widget.connections.observation;
-    final offline =
+    final report =
+        widget.presentation.isCurrent &&
+        widget.connections.hasObservation &&
         widget.connections.settingsFailure == null &&
-        switch (observation.support) {
-          ConnectionSupport.observed =>
-            observation.airplaneMode != ConnectionSetting.off &&
-                observation.wifi == ConnectionSetting.off &&
-                observation.bluetooth == ConnectionSetting.off &&
-                observation.locationServices == ConnectionSetting.off,
-          ConnectionSupport.iosPath =>
-            observation.networkStatus == NetworkConnectionStatus.notDetected &&
-                observation.locationServices == ConnectionSetting.off,
-          ConnectionSupport.staticOnly => false,
-        };
-    final currentUi =
-        widget.connections.settingsFailure != null ||
-        homeConnectionWarningNeedsCurrentUi(widget.connections.observation);
+        (observation.support == ConnectionSupport.iosPath ||
+            !homeConnectionWarningNeedsCurrentUi(observation));
     setState(() {
       _checking = false;
-      if (!offline && !currentUi) _misses++;
+      if (report) _checks++;
     });
-    if (!currentUi) {
-      if (offline) {
-        Haptics.success();
-      } else {
-        Haptics.warning();
-      }
-    }
-    if (offline && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
+    if (report && observation.homeBlockingCauses.isNotEmpty) {
+      Haptics.warning();
     }
   }
 }

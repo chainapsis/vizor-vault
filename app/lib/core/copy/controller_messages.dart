@@ -76,6 +76,8 @@ enum ControllerMessageCode {
   experimentalSettingUnchecked,
   experimentalSettingSaveFailed,
   oneTimeAddressVerificationDisabled,
+  connectionCleared,
+  connectionClearedWithLocation,
   connectionSettingsOpenFailed,
   applicationSettingsOpenFailed,
 }

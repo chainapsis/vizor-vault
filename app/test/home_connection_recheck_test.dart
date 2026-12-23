@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -47,6 +50,151 @@ void main() {
     ConnectionSignalPanel.debugDisableMotion = true;
     addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
   });
+
+  for (final ios in [false, true]) {
+    for (final resume in [false, true]) {
+      testWidgets(
+        'location alone allows continuation ios=$ios resume=$resume',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = ios
+              ? TargetPlatform.iOS
+              : TargetPlatform.android;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final haptics = <Object?>[];
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              haptics.add(call.arguments);
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          final service = _RecheckService()
+            ..support = ios
+                ? ConnectionSupport.iosPath
+                : ConnectionSupport.observed
+            ..result = ios
+                ? const ConnectionObservation.networkPath(
+                    NetworkConnectionStatus.detected,
+                    {ConnectionInterface.wifi},
+                    ConnectionSetting.on,
+                  )
+                : const ConnectionObservation(
+                    support: ConnectionSupport.observed,
+                    airplaneMode: ConnectionSetting.off,
+                    wifi: ConnectionSetting.off,
+                    bluetooth: ConnectionSetting.off,
+                    locationServices: ConnectionSetting.on,
+                    usbDebugging: UsbDebuggingSetting.unknown,
+                  );
+          final connections = ConnectionStateController(service)
+            ..onLifecycle(AppLifecycleState.resumed);
+          final rig = RetirementRig(connections: connections);
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await rig.dispose();
+            connections.dispose();
+          });
+          await rig.app.refreshInventory();
+          await connections.refresh();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: ProductShell(
+                controller: rig.app,
+                connectionState: connections,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (find.byType(BottomSheet).evaluate().isEmpty) {
+            await tester.tap(
+              vaultControl(VaultSemanticIds.homeConnectionWarning),
+            );
+            await tester.pumpAndSettle();
+          }
+          final check = find.text(ScreenCopy.checkAgain);
+          if (ios) {
+            await tester.tap(check);
+            await tester.pumpAndSettle();
+            final notice = find.text('Network still detected.');
+            expect(
+              tester
+                  .getSemantics(notice)
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isLiveRegion,
+              isTrue,
+            );
+            expect(haptics, contains('HapticFeedbackType.warningNotification'));
+          }
+          haptics.clear();
+          service.result = ios
+              ? const ConnectionObservation.networkPath(
+                  NetworkConnectionStatus.notDetected,
+                  {},
+                  ConnectionSetting.on,
+                )
+              : const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.on,
+                  wifi: ConnectionSetting.off,
+                  bluetooth: ConnectionSetting.off,
+                  locationServices: ConnectionSetting.on,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+          if (resume) {
+            connections.onLifecycle(AppLifecycleState.inactive);
+            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(haptics, isEmpty);
+            unawaited(
+              showDialog<void>(
+                context: tester.element(find.byType(BottomSheet)),
+                useRootNavigator: false,
+                builder: (_) => const AlertDialog(title: Text('Another route')),
+              ),
+            );
+            await tester.pumpAndSettle();
+            connections.onLifecycle(AppLifecycleState.resumed);
+            await tester.pumpAndSettle();
+            expect(find.text('Another route'), findsOneWidget);
+            expect(haptics, isEmpty);
+            Navigator.of(tester.element(find.text('Another route'))).pop();
+          } else {
+            await tester.tap(check);
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(
+            find.text(
+              'You can continue. We recommend turning off Location Services.',
+            ),
+            findsOneWidget,
+          );
+          expect(rig.app.homeConnectionBlocked, isFalse);
+          expect(rig.app.ignoredOfflineRisk, isFalse);
+          expect(
+            haptics.where(
+              (value) =>
+                  value ==
+                  (ios
+                      ? 'HapticFeedbackType.successNotification'
+                      : 'HapticFeedbackType.mediumImpact'),
+            ),
+            hasLength(1),
+          );
+        },
+      );
+    }
+  }
 
   for (final sample in [
     (
@@ -179,7 +327,9 @@ void main() {
       expect(rig.app.ignoredOfflineRisk, isFalse);
       expect(
         find.text(
-          sample.detected || sample.observation.wifi == ConnectionSetting.on
+          sample.detected
+              ? 'Network still detected.'
+              : sample.observation.wifi == ConnectionSetting.on
               ? 'This phone is connected to a network'
               : "This phone isn't fully offline",
         ),
@@ -728,6 +878,14 @@ void main() {
             );
             expect(incomplete.bottom, lessThan(facts.top));
             if (ios) {
+              expect(
+                find.text(
+                  partial
+                      ? 'No network detected.'
+                      : 'Check network settings manually.',
+                ),
+                findsOneWidget,
+              );
               expect(
                 find.text('Open Control Center and turn on Airplane Mode.'),
                 findsOneWidget,
