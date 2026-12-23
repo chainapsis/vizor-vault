@@ -27,7 +27,11 @@ internal object HomePresentationRequest {
 }
 
 /** Fixed Home effects only. This object has no wallet or custody dependency. */
-internal class HomePresentationEffects(activity: Activity, messenger: BinaryMessenger) :
+internal class HomePresentationEffects(
+    activity: Activity,
+    messenger: BinaryMessenger,
+    private val backgroundHome: () -> Unit,
+) :
     MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     companion object {
         const val METHOD_CHANNEL = "com.keplr.vizor.vault/home_presentation"
@@ -80,7 +84,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("prepare", "sound", "stop")) {
+        if (call.method !in setOf("prepare", "sound", "stop", "backgroundHome")) {
             result.notImplemented()
             return
         }
@@ -91,6 +95,10 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
         if (disposed) { unavailable(result); return }
         try {
             when (call.method) {
+                "backgroundHome" -> {
+                    if (active) backgroundHome()
+                    result.success(mapOf("version" to 1))
+                }
                 "stop" -> { stop(); result.success(mapOf("version" to 1)) }
                 "prepare" -> {
                     if (!active) { unavailable(result); return }

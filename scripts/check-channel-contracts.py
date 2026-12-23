@@ -26,7 +26,7 @@ CHANNELS = {
 }
 PREFIX = "com.keplr.vizor.vault/"
 # Platform-specific methods. Only Android publishes a durable setup interruption receipt.
-ANDROID_ONLY = {"acknowledgeSetupInterruption", "readConnectionSettings", "openConnectionSettings", "recommendedToastTimeout"}
+ANDROID_ONLY = {"backgroundHome", "acknowledgeSetupInterruption", "readConnectionSettings", "openConnectionSettings", "recommendedToastTimeout"}
 IOS_ONLY = {"startConnectionPath", "stopConnectionPath", "prepareSecretInput", "knock", "unlock"}
 # Wrappers that forward their first argument to invokeMethod or invokeMapMethod.
 FORWARDERS = {

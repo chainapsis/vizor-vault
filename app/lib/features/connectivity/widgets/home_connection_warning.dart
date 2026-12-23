@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'android_connection_facts.dart';
+import '../../../core/copy/controller_messages.dart';
+import '../../../core/design/widgets/vault_toast.dart';
 
 import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
@@ -97,13 +100,13 @@ Future<void> showHomeConnectionWarning(
     return;
   }
   final walletEpoch = controller.walletPresentationEpoch;
-  await showVaultSheet<void>(
+  final cleared = await showVaultSheet<bool>(
     context,
     builder: (context, _) {
       presentation.attach(ModalRoute.of(context)!);
       return _ConnectionRemediation(
         connections: connections,
-        onCurrentUiChanged: presentation.showCurrentUi,
+        presentation: presentation,
         onIgnore: () {
           if (!presentation.isCurrent) return false;
           controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch);
@@ -112,4 +115,35 @@ Future<void> showHomeConnectionWarning(
       );
     },
   );
+  if (cleared == true &&
+      context.mounted &&
+      walletEpoch == controller.walletPresentationEpoch &&
+      _confirmedClear(connections)) {
+    Haptics.success();
+    showVaultToast(
+      context,
+      connections.observation.locationServices == ConnectionSetting.on
+          ? ControllerMessageCode.connectionClearedWithLocation
+          : ControllerMessageCode.connectionCleared,
+    );
+  }
+}
+
+// Absence of a blocker during a lifecycle reset is not a completed check.
+bool _confirmedClear(ConnectionStateController connections) {
+  final observation = connections.observation;
+  if (!connections.hasObservation ||
+      connections.settingsFailure != null ||
+      observation.homeBlockingCauses.isNotEmpty ||
+      observation.locationServices == ConnectionSetting.unknown) {
+    return false;
+  }
+  return switch (observation.support) {
+    ConnectionSupport.observed => !homeConnectionWarningNeedsCurrentUi(
+      observation,
+    ),
+    ConnectionSupport.iosPath =>
+      observation.networkStatus == NetworkConnectionStatus.notDetected,
+    ConnectionSupport.staticOnly => false,
+  };
 }

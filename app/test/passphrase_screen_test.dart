@@ -55,10 +55,7 @@ void main() {
       final entry = vaultControl(VaultSemanticIds.passphraseEntry);
       await tester.ensureVisible(entry);
       expect(
-        find.descendant(
-          of: entry,
-          matching: find.text('Unlock passphrase account'),
-        ),
+        find.descendant(of: entry, matching: find.text('Passphrase account')),
         findsOneWidget,
       );
       expect(find.text('Hidden vault'), findsNothing);
@@ -66,7 +63,7 @@ void main() {
       native.selected = WalletContextKind.base;
       app.onLifecycle(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(find.text('Unlock passphrase account'), findsOneWidget);
+      expect(find.text('Passphrase account'), findsOneWidget);
       expect(
         find.descendant(of: entry, matching: find.text('Open')),
         findsNothing,
@@ -180,7 +177,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          const label = 'Unlock passphrase account';
+          const label = 'Passphrase account';
           final control = vaultControl(VaultSemanticIds.passphraseEntry);
           await Scrollable.ensureVisible(
             tester.element(control),
@@ -190,6 +187,10 @@ void main() {
           expect(find.text(label).hitTestable(), findsOneWidget);
           expect(find.byType(EditableText), findsNothing);
           expect(app.hasPassphraseWallet, derived);
+          final semantics = tester.getSemantics(control);
+          expect(semantics.label, label);
+          expect(semantics.value, isEmpty);
+          expect(semantics.hint, isEmpty);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,

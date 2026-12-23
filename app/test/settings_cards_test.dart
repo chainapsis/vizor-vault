@@ -121,11 +121,7 @@ class _RecordingSecurityLog implements SecurityLogClient {
 
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
-    (
-      'Unlock passphrase account',
-      VaultSemanticIds.passphraseEntry,
-      VaultIcons.layers,
-    ),
+    ('Passphrase account', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
     ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
     ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
@@ -1638,10 +1634,10 @@ void main() {
       platform: TargetPlatform.android,
     );
     final phrase = tester.renderObject<RenderParagraph>(
-      find.text('Unlock passphrase account'),
+      find.text('Passphrase account'),
     );
-    const phraseLabel = 'Unlock passphrase account';
-    final phraseStart = phraseLabel.indexOf('passphrase');
+    const phraseLabel = 'Passphrase account';
+    final phraseStart = phraseLabel.indexOf('Passphrase');
     expect(
       phrase.getBoxesForSelection(
         TextSelection(
@@ -1865,7 +1861,7 @@ void main() {
       expect(find.text('Add more vaults'), findsNothing);
       expect(find.text('Add another vault'), findsOneWidget);
       expect(find.text('Lock Vizor Vault'), findsOneWidget);
-      final label = find.text('Unlock passphrase account');
+      final label = find.text('Passphrase account');
       expect(
         tester.widget<Text>(label).style!.fontSize,
         tester.element(label).type.callout.fontSize,
@@ -2077,7 +2073,7 @@ void main() {
               );
               await tester.pumpAndSettle();
               expect(
-                find.text('Unlock passphrase account').hitTestable(),
+                find.text('Passphrase account').hitTestable(),
                 findsOneWidget,
               );
               expect(find.text('Close now'), findsNothing);

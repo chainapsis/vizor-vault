@@ -94,9 +94,12 @@ final class IOSPrivacyCoverAppearance {
         markView.translatesAutoresizingMaskIntoConstraints = false
         markView.isAccessibilityElement = false
         cover.addSubview(markView)
+        // The capture notice centers the mark and text together while visible.
+        let center = markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor)
+        center.priority = .defaultLow
         NSLayoutConstraint.activate([
           markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+          center,
           markView.widthAnchor.constraint(equalToConstant: 88),
           markView.heightAnchor.constraint(equalToConstant: 88),
         ])
@@ -194,6 +197,58 @@ final class IOSScanPreviewHost: UIView {
   static func installPrivacyCover(in window: UIWindow) {
     privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
     NotificationCenter.default.post(name: privacyCoverInstalled, object: window)
+  }
+
+  // Decoration never owns installation, opacity or release of the cover.
+  static func setCaptureNotice(in window: UIWindow, detected: Bool) {
+    guard let cover = window.viewWithTag(privacyCoverTag), cover.superview === window else { return }
+    let notice = cover.subviews.first { $0 is UIStackView }
+    cover.accessibilityElementsHidden = !detected
+    cover.accessibilityViewIsModal = detected
+    guard detected else {
+      notice?.removeFromSuperview()
+      return
+    }
+    guard notice == nil else { return }
+    let titleText = "Screen hidden"
+    let detailText = "Stop screen recording or mirroring to continue."
+    let title = UILabel()
+    title.text = titleText
+    title.font = UIFontMetrics(forTextStyle: .title2).scaledFont(
+      for: .systemFont(ofSize: 22, weight: .bold))
+    title.textColor = .label
+    let detail = UILabel()
+    detail.text = detailText
+    detail.font = .preferredFont(forTextStyle: .body)
+    detail.textColor = IOSRecoveryStyle.body
+    for label in [title, detail] {
+      label.adjustsFontForContentSizeCategory = true
+      label.adjustsFontSizeToFitWidth = true
+      label.minimumScaleFactor = 0.5
+      label.textAlignment = .center
+      label.numberOfLines = 0
+    }
+    let stack = UIStackView(arrangedSubviews: [title, detail])
+    stack.axis = .vertical
+    stack.spacing = 8
+    stack.isAccessibilityElement = true
+    stack.accessibilityLabel = "\(titleText). \(detailText)"
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(stack)
+    let safe = cover.safeAreaLayoutGuide
+    let mark = cover.subviews.first { $0 is UIImageView }
+    let width = stack.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -48)
+    width.priority = .defaultHigh
+    // Offset the text center by half the 88-point mark and its 24-point gap.
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: safe.centerYAnchor, constant: mark == nil ? 0 : 56),
+      stack.widthAnchor.constraint(lessThanOrEqualToConstant: 264),
+      width,
+      stack.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -12),
+    ])
+    mark?.bottomAnchor.constraint(equalTo: stack.topAnchor, constant: -24).isActive = true
+    UIAccessibility.post(notification: .screenChanged, argument: stack)
   }
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,

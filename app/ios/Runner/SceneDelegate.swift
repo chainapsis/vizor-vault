@@ -1,6 +1,8 @@
 import Flutter
 import UIKit
 
+enum SceneCaptureObservation { case unknown, detected, clear }
+
 class SceneDelegate: FlutterSceneDelegate {
   private var captureObserver: AccountCaptureObserver?
   private var displayClosedObserver: NSObjectProtocol?
@@ -59,6 +61,7 @@ class SceneDelegate: FlutterSceneDelegate {
     #endif
     nativeBridge.wordDisplayWillCover(reason: "suspended")
     installPrivacyCover()
+    setCaptureNotice(false)
     nativeBridge.willResignActive()
     nativeBridge.wordDisplayDidCover()
     super.sceneWillResignActive(scene)
@@ -72,6 +75,7 @@ class SceneDelegate: FlutterSceneDelegate {
     }
     #endif
     installPrivacyCover()
+    setCaptureNotice(false)
     nativeBridge.didEnterBackground()
     super.sceneDidEnterBackground(scene)
   }
@@ -86,17 +90,19 @@ class SceneDelegate: FlutterSceneDelegate {
     #endif
     installCaptureObserver()
     let published = nativeBridge.didBecomeActive()
-    reconcileCapture(safe: captureObserver?.isSafe == true, alreadyProtected: published, activating: true)
+    reconcileCapture(captureObserver?.observation ?? .unknown, alreadyProtected: published, activating: true)
   }
 
-  func reconcileCapture(safe: Bool, alreadyProtected: Bool = false, activating: Bool = false) {
-    guard safe else {
+  func reconcileCapture(_ observation: SceneCaptureObservation, alreadyProtected: Bool = false, activating: Bool = false) {
+    guard observation == .clear else {
       nativeBridge.wordDisplayWillCover(reason: "capture")
       installPrivacyCover()
       nativeBridge.captureProtectionChanged()
       nativeBridge.wordDisplayDidCover()
+      setCaptureNotice(observation == .detected)
       return
     }
+    setCaptureNotice(false)
     Self.ensureProtection(alreadyProtected, needed: activating || nativeBridge.privacyCoverHeld,
                           protect: nativeBridge.resumeCredentialVisualProtectionIfSafe)
     removePrivacyCoverIfSafe()
@@ -116,7 +122,7 @@ class SceneDelegate: FlutterSceneDelegate {
       nativeBridge.screenshotShieldConfirmed = { [weak self] in self?.screenshotShieldConfirmed == true }
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
-        self.reconcileCapture(safe: observer.isSafe)
+        self.reconcileCapture(observer.observation)
       }
       window.addSubview(observer)
       observer.attach()
@@ -168,8 +174,13 @@ class SceneDelegate: FlutterSceneDelegate {
     nativeBridge.retryPrivacyCoverIfSafe()
     guard let window, !nativeBridge.requiresPrivacyCover else { return }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
-      captureSafe: captureObserver?.isSafe == true,
+      captureSafe: captureObserver?.observation == .clear,
       cleanupRequiresCover: nativeBridge.requiresPrivacyCover)
+  }
+
+  private func setCaptureNotice(_ detected: Bool) {
+    guard let window else { return }
+    IOSScanPreviewHost.setCaptureNotice(in: window, detected: detected)
   }
 
   private func installPrivacyCover() {
@@ -184,10 +195,16 @@ private final class AccountCaptureObserver: UIView {
   var onUnsafe: (() -> Void)?
   var onCaptureChange: (() -> Void)?
   private var notifications: [NSObjectProtocol] = []
-  var isSafe: Bool {
-    guard let scene = window?.windowScene, scene.activationState == .foregroundActive else { return false }
-    if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .inactive }
-    return !scene.screen.isCaptured
+  var observation: SceneCaptureObservation {
+    guard let scene = window?.windowScene, scene.activationState == .foregroundActive else { return .unknown }
+    if #available(iOS 17.0, *) {
+      switch traitCollection.sceneCaptureState {
+      case .inactive: return .clear
+      case .active: return .detected
+      default: return .unknown
+      }
+    }
+    return scene.screen.isCaptured ? .detected : .clear
   }
   func attach() {
     if #available(iOS 17.0, *) {

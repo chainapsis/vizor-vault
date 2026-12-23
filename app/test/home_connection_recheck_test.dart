@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -42,11 +45,197 @@ class _RecheckService extends ConnectionFake {
 }
 
 void main() {
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    await loadCaptureFonts();
+    if (iosCaptureFontPath.isEmpty) {
+      await loadIosCaptureFonts(useSdkTestFont: true);
+    }
+  });
   setUp(() {
     ConnectionSignalPanel.debugDisableMotion = true;
     addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
   });
+
+  for (final ios in [false, true]) {
+    for (final resume in [false, true]) {
+      testWidgets(
+        'location alone allows continuation ios=$ios resume=$resume',
+        (tester) async {
+          final viewport = captureViewports.firstWhere(
+            (v) =>
+                v.textScale == (resume ? 2 : 1) &&
+                v.brightness == (ios ? Brightness.light : Brightness.dark),
+          );
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          debugDefaultTargetPlatformOverride = ios
+              ? TargetPlatform.iOS
+              : TargetPlatform.android;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final haptics = <Object?>[];
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              haptics.add(call.arguments);
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          final service = _RecheckService()
+            ..support = ios
+                ? ConnectionSupport.iosPath
+                : ConnectionSupport.observed
+            ..result = ios
+                ? const ConnectionObservation.networkPath(
+                    NetworkConnectionStatus.detected,
+                    {ConnectionInterface.wifi},
+                    ConnectionSetting.on,
+                  )
+                : const ConnectionObservation(
+                    support: ConnectionSupport.observed,
+                    airplaneMode: ConnectionSetting.off,
+                    wifi: ConnectionSetting.off,
+                    bluetooth: ConnectionSetting.off,
+                    locationServices: ConnectionSetting.on,
+                    usbDebugging: UsbDebuggingSetting.unknown,
+                  );
+          final connections = ConnectionStateController(service)
+            ..onLifecycle(AppLifecycleState.resumed);
+          final rig = RetirementRig(connections: connections);
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await rig.dispose();
+            connections.dispose();
+          });
+          await rig.app.refreshInventory();
+          await connections.refresh();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: ProductShell(
+                  controller: rig.app,
+                  connectionState: connections,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (find.byType(BottomSheet).evaluate().isEmpty) {
+            await tester.tap(
+              vaultControl(VaultSemanticIds.homeConnectionWarning),
+            );
+            await tester.pumpAndSettle();
+          }
+          final check = find.text(ScreenCopy.checkAgain);
+          if (ios) {
+            await tester.tap(check);
+            await tester.pumpAndSettle();
+            final notice = find.text('Network still detected.');
+            expect(
+              tester
+                  .getSemantics(notice)
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isLiveRegion,
+              isTrue,
+            );
+            expect(haptics, contains('HapticFeedbackType.warningNotification'));
+          }
+          haptics.clear();
+          service.result = ios
+              ? const ConnectionObservation.networkPath(
+                  NetworkConnectionStatus.notDetected,
+                  {},
+                  ConnectionSetting.on,
+                )
+              : const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.on,
+                  wifi: ConnectionSetting.off,
+                  bluetooth: ConnectionSetting.off,
+                  locationServices: ConnectionSetting.on,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+          if (resume) {
+            connections.onLifecycle(AppLifecycleState.inactive);
+            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(haptics, isEmpty);
+            unawaited(
+              showDialog<void>(
+                context: tester.element(find.byType(BottomSheet)),
+                useRootNavigator: false,
+                builder: (_) => const AlertDialog(title: Text('Another route')),
+              ),
+            );
+            await tester.pumpAndSettle();
+            connections.onLifecycle(AppLifecycleState.resumed);
+            await tester.pumpAndSettle();
+            expect(find.text('Another route'), findsOneWidget);
+            expect(haptics, isEmpty);
+            Navigator.of(tester.element(find.text('Another route'))).pop();
+          } else {
+            await tester.tap(check);
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(
+            find.text(
+              'Ready to scan.\nConsider turning off Location Services.',
+            ),
+            findsOneWidget,
+          );
+          final toast = tester.getRect(
+            find.byKey(const ValueKey('vault-toast-card')),
+          );
+          final settings = vaultControl(VaultSemanticIds.settingsEntry);
+          final gear = tester.getRect(settings);
+          expect(
+            toast.contains(Offset(viewport.size.width / 2, gear.center.dy)),
+            isTrue,
+          );
+          expect(toast.top, greaterThanOrEqualTo(47));
+          expect(toast.left, 16);
+          expect(toast.right, viewport.size.width - 16);
+          expect(toast.contains(gear.center), isTrue);
+          expect(settings.hitTestable(), findsNothing);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'location-only',
+            viewport: viewport,
+            primaryControls: const ['Scan request'],
+          );
+          await tester.tapAt(gear.center);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('vault-toast-card')), findsNothing);
+          expect(settings.hitTestable(), findsOneWidget);
+          expect(rig.app.homeConnectionBlocked, isFalse);
+          expect(rig.app.ignoredOfflineRisk, isFalse);
+          expect(
+            haptics.where(
+              (value) =>
+                  value ==
+                  (ios
+                      ? 'HapticFeedbackType.successNotification'
+                      : 'HapticFeedbackType.mediumImpact'),
+            ),
+            hasLength(1),
+          );
+        },
+      );
+    }
+  }
 
   for (final sample in [
     (
@@ -179,7 +368,9 @@ void main() {
       expect(rig.app.ignoredOfflineRisk, isFalse);
       expect(
         find.text(
-          sample.detected || sample.observation.wifi == ConnectionSetting.on
+          sample.detected
+              ? 'Network still detected.'
+              : sample.observation.wifi == ConnectionSetting.on
               ? 'This phone is connected to a network'
               : "This phone isn't fully offline",
         ),
@@ -681,7 +872,7 @@ void main() {
             await tester.ensureVisible(find.text('Check again'));
             await tester.tap(find.text('Check again'));
             await tester.pumpAndSettle();
-            if (!partial && viewport.textScale == 1) {
+            if (!partial && (ios || viewport.textScale == 1)) {
               await captureDesignSurface(
                 tester,
                 boundaryKey: boundary,
@@ -706,28 +897,70 @@ void main() {
                   .dx,
               greaterThan(viewport.size.width * .8),
             );
-            expect(
-              find.text('Some connection settings could not be checked.'),
-              findsOneWidget,
-            );
-            expect(find.text('Check manually'), findsWidgets);
-            expect(
-              find.text('Confirm the settings this phone cannot read.'),
-              findsNothing,
-            );
-            final incomplete = tester.getRect(
-              find.text('Some connection settings could not be checked.'),
-            );
-            final facts = tester.getRect(
-              find
-                  .descendant(
-                    of: find.byType(BottomSheet),
-                    matching: find.byType(GroupCard),
-                  )
-                  .first,
-            );
-            expect(incomplete.bottom, lessThan(facts.top));
-            if (ios) {
+            if (ios && !partial) {
+              expect(find.text('Check settings manually'), findsOneWidget);
+              final explanation = find.text(
+                "Vault couldn’t verify this phone’s network connection.",
+              );
+              expect(explanation, findsOneWidget);
+              expect(
+                tester
+                    .getSemantics(explanation)
+                    .getSemanticsData()
+                    .flagsCollection
+                    .isLiveRegion,
+                isTrue,
+              );
+              expect(
+                find.text('Some connection settings could not be checked.'),
+                findsNothing,
+              );
+              expect(find.text('Check manually'), findsNothing);
+              expect(find.text('Turn on Airplane Mode.'), findsOneWidget);
+              expect(
+                find.text('Turn off Wi-Fi and Bluetooth.'),
+                findsOneWidget,
+              );
+              final advice = find.text(
+                'For extra privacy, turn off Location Services in Settings › Privacy & Security.',
+              );
+              if (viewport.textScale == 1) {
+                expect(
+                  tester.getRect(advice).bottom,
+                  lessThan(tester.getRect(find.text('Check again')).top),
+                );
+              }
+              await tester.ensureVisible(advice);
+              await tester.pumpAndSettle();
+              expect(advice.hitTestable(), findsOneWidget);
+              expect(find.text('Check again').hitTestable(), findsOneWidget);
+              expect(find.byType(ConnectionSignalPanel), findsNothing);
+            } else {
+              expect(
+                find.text('Some connection settings could not be checked.'),
+                findsOneWidget,
+              );
+              expect(find.text('Check manually'), findsWidgets);
+              expect(
+                find.text('Confirm the settings this phone cannot read.'),
+                findsNothing,
+              );
+              final incomplete = tester.getRect(
+                find.text('Some connection settings could not be checked.'),
+              );
+              final facts = tester.getRect(
+                find
+                    .descendant(
+                      of: find.byType(BottomSheet),
+                      matching: find.byType(GroupCard),
+                    )
+                    .first,
+              );
+              expect(incomplete.bottom, lessThan(facts.top));
+              expect(find.byType(ConnectionSignalPanel), findsOneWidget);
+            }
+            if (ios && partial) {
+              expect(find.text('No network detected.'), findsOneWidget);
               expect(
                 find.text('Open Control Center and turn on Airplane Mode.'),
                 findsOneWidget,
@@ -764,7 +997,6 @@ void main() {
                 findsNothing,
               );
             }
-            expect(find.byType(ConnectionSignalPanel), findsOneWidget);
             expect(find.text('Set this phone offline'), findsNothing);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);

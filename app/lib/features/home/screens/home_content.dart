@@ -83,6 +83,7 @@ class HomeContent extends StatefulWidget {
     required this.onConnect,
     required this.onAddress,
     this.animateEntrance = true,
+    this.onHomeBack,
     this.firstRun = false,
     this.onArrivalComplete,
     this.effects,
@@ -95,6 +96,7 @@ class HomeContent extends StatefulWidget {
 
   final String name;
   final Widget avatar;
+  final VoidCallback? onHomeBack;
   final VoidCallback? onSettings;
   final FutureOr<void> Function()? onScan;
   final VoidCallback? onConnect;
@@ -855,7 +857,12 @@ class _HomeContentState extends State<HomeContent>
       // Back from the presented key returns home instead of leaving the app.
       canPop: _stage == _Stage.home,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _dismissKey();
+        if (didPop) return;
+        if (_shown && _stage == _Stage.home && !_scanOpening && !_relocking) {
+          widget.onHomeBack?.call();
+        } else {
+          _dismissKey();
+        }
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: c.isDark

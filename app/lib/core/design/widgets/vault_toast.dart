@@ -289,6 +289,7 @@ class _VaultToastHostState extends State<VaultToastHost>
         final media = MediaQuery.of(context);
         var top = math.max(32.0, media.padding.top + 8);
         var bottom = bounds.maxHeight - media.padding.bottom;
+        var overlayHeader = false;
         final host = this.context.findRenderObject();
         if (host is RenderBox && host.attached) {
           for (final anchor in _anchors.values) {
@@ -300,15 +301,23 @@ class _VaultToastHostState extends State<VaultToastHost>
               box.getTransformTo(host),
               Offset.zero & box.size,
             );
-            if (anchor.edge == VaultToastEdge.header) {
-              top = math.max(top, rect.bottom + 8);
-            } else {
-              bottom = math.min(bottom, rect.top - 8);
+            switch (anchor.edge) {
+              case VaultToastEdge.header:
+                top = math.max(top, rect.bottom + 8);
+              case VaultToastEdge.dock:
+                bottom = math.min(bottom, rect.top - 8);
+              case VaultToastEdge.overlay:
+                // Home reserves its whole top row for transient feedback.
+                overlayHeader = true;
+                top = math.max(top, rect.top - 12);
             }
           }
         }
         final lineHeight = media.textScaler.scale(16) * 22 / 16;
-        final lines = math.min(2, ((bottom - top - 16) / lineHeight).floor());
+        final availableLines = ((bottom - top - 16) / lineHeight).floor();
+        final lines = overlayHeader
+            ? availableLines
+            : math.min(2, availableLines);
         final entry = _canPaint && lines > 0 && bottom - top >= 44
             ? _visible
             : null;
@@ -337,8 +346,8 @@ class _VaultToastHostState extends State<VaultToastHost>
                       child: Center(
                         heightFactor: 1,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: 420,
+                          constraints: BoxConstraints(
+                            maxWidth: overlayHeader ? double.infinity : 420,
                             minHeight: 44,
                           ),
                           child: Semantics(
@@ -365,7 +374,9 @@ class _VaultToastHostState extends State<VaultToastHost>
                                     vertical: 8,
                                   ),
                                   child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisSize: overlayHeader
+                                        ? MainAxisSize.max
+                                        : MainAxisSize.min,
                                     children: [
                                       Icon(
                                         entry.notice.tone ==

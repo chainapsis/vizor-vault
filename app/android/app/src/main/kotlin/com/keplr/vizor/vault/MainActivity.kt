@@ -655,7 +655,13 @@ open class MainActivity : FlutterActivity() {
             if (credentialFlutterEngine === flutterEngine) operationTransport.privacyCover(tuple)
         }
         homePresentationEffects?.dispose()
-        homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
+        homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger) {
+            if (credentialFlutterEngine === flutterEngine && isForeground && resumedHost() &&
+                hasWindowFocus() && !appPrivacyCover.held && setupFlow?.isSaving != true &&
+                !dismissImeForSystemBack()) {
+                moveTaskToBack(true)
+            }
+        }
         appAppearanceChannel?.dispose()
         appAppearanceChannel = AppAppearanceChannel(this, flutterEngine.dartExecutor.binaryMessenger) {
             AppAppearance.applyWindowBackground(this)

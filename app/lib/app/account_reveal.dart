@@ -63,6 +63,16 @@ final class _AccountReveal {
     });
   }
 
+  bool get isPublicGuide =>
+      !_showReceiveAddress &&
+      !acknowledged &&
+      message == null &&
+      !hasOperation &&
+      _read == null &&
+      _pendingDisplay == null &&
+      display == null &&
+      _app._privateOwner.current == null;
+
   bool get showingReceiveAddress => _showReceiveAddress;
 
   /// My address shows the Quantum-Safe address instead of the shielded one.

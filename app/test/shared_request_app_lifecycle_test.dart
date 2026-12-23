@@ -147,6 +147,48 @@ void main() {
     RequestPhase.scanning,
     RequestPhase.verifying,
     RequestPhase.reviewing,
+    RequestPhase.responded,
+  ]) {
+    testWidgets('Android Back cancels only a simple scan at $phase', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => rig.openAt(phase));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (_, _) => const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final id = rig.app.requests.operationId;
+      await tester.binding.handlePopRoute();
+      if (phase == RequestPhase.scanning) {
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.request.terminated, [id]);
+      } else {
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(rig.app.requests.operationId, id);
+        expect(rig.app.requests.phase, phase);
+        expect(rig.request.terminated, isEmpty);
+      }
+    });
+  }
+
+  for (final phase in [
+    RequestPhase.scanning,
+    RequestPhase.verifying,
+    RequestPhase.reviewing,
   ]) {
     testWidgets(
       '$phase blocks system and edge back but still allows explicit exit',

@@ -36,9 +36,26 @@ class HomePresentationEffectsTest {
         }
     }
 
+    @Test fun backgroundHomeOnlyRunsWhileResumed() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        var calls = 0
+        val helper = HomePresentationEffects(activity.get(), Messenger()) { calls++ }
+        val back = MethodCall("backgroundHome", request)
+        try {
+            helper.onMethodCall(back, Result())
+            assertEquals(0, calls)
+            helper.resume()
+            helper.onMethodCall(back, Result())
+            assertEquals(1, calls)
+            helper.pause()
+            helper.onMethodCall(back, Result())
+            assertEquals(1, calls)
+        } finally { helper.dispose(); activity.pause().stop().destroy() }
+    }
+
     @Test fun stopAndPauseFenceLateSamplesAndRequireFreshSubscription() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
-        val helper = HomePresentationEffects(activity.get(), Messenger())
+        val helper = HomePresentationEffects(activity.get(), Messenger()) {}
         try {
             val manager = activity.get().getSystemService(Context.SENSOR_SERVICE) as SensorManager
             val shadow = shadowOf(manager)
@@ -78,7 +95,7 @@ class HomePresentationEffectsTest {
     @Test fun gyroRatesFollowCurrentDisplayAxesEvenWhenActivityIsPortraitLocked() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         activity.get().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        val helper = HomePresentationEffects(activity.get(), Messenger())
+        val helper = HomePresentationEffects(activity.get(), Messenger()) {}
         try {
             val manager = activity.get().getSystemService(Context.SENSOR_SERVICE) as SensorManager
             val sensorManager = shadowOf(manager)

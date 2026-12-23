@@ -2209,7 +2209,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         openFlutterSettings()
-        revealFlutter("Unlock passphrase account")
+        revealFlutter("Passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val passphraseAccount = PassphraseAccountUi(this, activity)
         passphraseAccount.awaitReady()
@@ -6682,7 +6682,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter hidden vault entry"
         openFlutterSettings()
-        revealFlutter("Unlock passphrase account")
+        revealFlutter("Passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val passphraseAccount = PassphraseAccountUi(this, activity)
         passphraseAccount.awaitReady()
@@ -7829,7 +7829,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
         val beforeEvents = runCatching { JSONObject(toolFile.readText()).getInt("eventsExamined") }.getOrDefault(0)
         openFlutterSettings()
-        revealFlutter("Unlock passphrase account")
+        revealFlutter("Passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val passphraseAccount = PassphraseAccountUi(this, activity)
         passphraseAccount.fill("public-ax-passphrase", "public-ax-passphrase")
@@ -7965,7 +7965,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyNativeHiddenDesign(activity: E2EMainActivity, report: Bundle) {
         stage = "public Flutter hidden-vault form"
         openFlutterSettings()
-        revealFlutter("Unlock passphrase account")
+        revealFlutter("Passphrase account")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val passphraseAccount = PassphraseAccountUi(this, activity)
         passphraseAccount.awaitReady()
@@ -9078,7 +9078,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!polishChangedWords) {
             if (!catalogSettingsOpen) openFlutterSettings()
             catalogSettingsOpen = true
-            revealFlutter("Unlock passphrase account")
+            revealFlutter("Passphrase account")
             clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
             val passphraseAccount = PassphraseAccountUi(this, activity)
             passphraseAccount.awaitReady()
@@ -9105,7 +9105,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter("Close hidden vault")
                 check(!passphraseAccount.isVisible() && activity.testAuth.snapshot().length() == auth)
                 clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-                awaitFlutter("Unlock passphrase account")
+                awaitFlutter("Passphrase account")
                 metrics.put(JSONObject().put("screen_id", "passphrase-space")
                     .put("matching_space_input_opened_hidden_context", true)
                     .put("closed_context_returned_to_base", true))
