@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # operation authority rather than the deleted UIKit renderer's geometry.
 MINIMUM_SUITE_PASSES = {
     "AppPrivacyCoverTests": 9,
-    "AppThemePreferencesTests": 15,
+    "AppThemePreferencesTests": 16,
     "CameraHostDeviceTests": 8,
     "ConnectionPathMonitorTests": 14,
     "HomePresentationEffectsTests": 3,
@@ -298,12 +298,13 @@ PREFERENCE_CHANNEL_TESTS = [
     "AppThemePreferencesTests/testDelayedCommitLeavesMainResponsiveAndRetiredOwnerCannotRepaint()",
     "AppThemePreferencesTests/testFailedStorageWriteDoesNotChangeRegisteredWindows()",
     "AppThemePreferencesTests/testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying()",
+    "AppThemePreferencesTests/testFirstWindowUsesTheStoredThemeBeforeTheChannelRead()",
     "AppThemePreferencesTests/testFreshInstallDefaultsHoldWhileOnlyOtherPreferencesExist()",
     "AppThemePreferencesTests/testNewSelectionSupersedesPendingReadAndSkipsDisconnectedWindows()",
     "AppThemePreferencesTests/testVaultKeyboardDefaultsOnAndPersistsIndependentlyOfTheme()",
     "AppThemePreferencesTests/testPinShuffleDefaultsOnAndPersistsIndependentlyOfTheme()",
     "AppThemePreferencesTests/testPreferencePersistsOutsideVaultSelectionAndReachesEveryRegisteredWindow()",
-    "AppThemePreferencesTests/testRegistrationUsesOnlyTheSnapshotUntilTheChannelRead()",
+    "AppThemePreferencesTests/testSlowLaunchReadStartsInSystemAndTheChannelReadStillApplies()",
     "AppThemePreferencesTests/testSuccessfulChannelReadReconcilesWindowsAfterAnEarlierReadFailed()",
     "AppThemePreferencesTests/testSystemRemovesTheWindowOverrideAndTheExistingCoverInheritsIt()",
     "AppThemePreferencesTests/testThemeFileUsesCompleteProtectionAndBackupExclusion()",
