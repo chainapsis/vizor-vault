@@ -8,6 +8,7 @@ import {
   QrFrameReassembler,
   SigningRoundRequest,
   VerificationResult,
+  bytesEqual,
   bytesToHex,
   createRequestFrameEncoder,
   decodeAccountExportProtobuf,
@@ -185,6 +186,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const tryAnotherBtn = doc.getElementById('tryAnotherBtn') as HTMLButtonElement;
 
   // Application state
+  const accountGuide = doc.getElementById('accountGuide')!;
+  const quantumGuide = doc.getElementById('quantumGuide')!;
+  const cancelQuantum = doc.getElementById('cancelQuantum')!;
+  let addingQuantumKeys = false;
   let currentStep = 1;
   let connectedAccount: AccountExport | null = null;
   let currentScenario: DemoScenario = 'shielded';
@@ -295,12 +300,24 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       syncCameraSelectors(devices, activeId);
     },
     onFrame(raw) {
+      if (currentStep !== 1) return;
       try {
         connectError.hidden = true;
         const progress = accountReassembler.receive(raw);
         if (progress.status === 'complete' && progress.payload) {
           const account = decodeAccountExportProtobuf(progress.payload);
           connectProgress.hidden = true;
+          if (addingQuantumKeys) {
+            if (
+              !connectedAccount ||
+              !bytesEqual(account.accountCommitment, connectedAccount.accountCommitment)
+            ) {
+              throw new Error('Different account. Scan the QR for your connected account.');
+            }
+            if (!hasVerifiedPqKeys(account)) {
+              throw new Error('Select Shielded + Quantum-Safe keys in Vault and show the new QR.');
+            }
+          }
           connectedAccount = account;
           activeRequest = null;
           clearVerificationCache();
@@ -459,7 +476,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     syncStepperState();
   }
 
-  function showStageGuard(title: string, body: string): void {
+  function showStageGuard(title: string, body: string, addKeys = false): void {
+    guardSwitchBtn.textContent = addKeys ? 'Scan account QR' : 'Switch account';
     stopFountain();
     clearVerificationCache();
     clearAmountError();
@@ -531,7 +549,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     } else if (currentScenario === 'shielded' || currentScenario === 'wrong-net') {
       amountInput.value = '0.25';
     }
-    rebuildRequestStage();
+    if (currentStep === 2) rebuildRequestStage();
   }
 
   function rebuildRequestStage(): void {
@@ -551,12 +569,14 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       if (connectedAccount.pqKeys) {
         showStageGuard(
           'Unverified Quantum-Safe key',
-          'The connected account carries Quantum-Safe keys without a verified transparent binding signature. Export a valid Quantum-Safe QR in Vizor Vault and reconnect.'
+          'Scan a new QR from the same account to verify its Quantum-Safe keys.',
+          true
         );
       } else {
         showStageGuard(
-          'Quantum-Safe key required',
-          'The connected account is Shielded-only. Export a Quantum-Safe QR in Vizor Vault and reconnect to test this scenario.'
+          'Connect Quantum-Safe keys',
+          'Only Shielded keys are connected. Scan a new QR from the same account to add Quantum-Safe keys.',
+          true
         );
       }
       return;
@@ -758,6 +778,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     const requested = Math.max(1, Math.min(3, step));
     const next = canEnterStep(requested) ? requested : 1;
     currentStep = next;
+    if (next !== 1) addingQuantumKeys = false;
+    accountGuide.hidden = addingQuantumKeys;
+    quantumGuide.hidden = !addingQuantumKeys;
 
     connectScanner.stop();
     verifyScanner.stop();
@@ -805,7 +828,22 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   });
 
   switchAccountBtn.addEventListener('click', switchAccount);
-  guardSwitchBtn.addEventListener('click', switchAccount);
+  guardSwitchBtn.addEventListener('click', () => {
+    if (
+      currentScenario === 'quantum' &&
+      connectedAccount &&
+      !hasVerifiedPqKeys(connectedAccount)
+    ) {
+      addingQuantumKeys = true;
+      setStep(1);
+    } else {
+      switchAccount();
+    }
+  });
+  cancelQuantum.addEventListener('click', () => {
+    selectScenario('shielded');
+    setStep(2);
+  });
   guardBackBtn.addEventListener('click', () => selectScenario('shielded'));
 
   pillButtons.forEach((btn) => {

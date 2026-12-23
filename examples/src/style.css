@@ -265,6 +265,7 @@ body {
   display: flex;
 }
 
+.connect-guide[hidden],
 .context-bar[hidden],
 .disclosure-btn[hidden],
 .cta-primary[hidden],
@@ -730,7 +731,13 @@ body {
   white-space: nowrap;
 }
 
+#cancelQuantum {
+  margin-top: 22px;
+  min-height: 36px;
+}
+
 .guard-plate {
+  height: fit-content;
   flex-direction: column;
   background: var(--canvas);
   padding: 16px;
