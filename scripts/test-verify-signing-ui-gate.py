@@ -732,6 +732,10 @@ class SigningUiGateTest(unittest.TestCase):
             "selectedPayloadReadsAfter": 1,
             "selectedPayloadReadDelta": 0,
             "backActionReturned": True,
+            "ownerPhaseAfterBack": "REVIEW",
+            "selectedPayloadReadsAfterBack": 1,
+            "selectedPayloadReadsAfterCancel": 1,
+            "requestOwnersAfterCancel": 0,
         }
         validate(observed, "ordinary")
         for invocation in ("independent", "pq16", "voting-single", "voting-multi"):
@@ -744,6 +748,10 @@ class SigningUiGateTest(unittest.TestCase):
             ("selectedPayloadReadsAfter", 2), ("selectedPayloadReadDelta", 1),
             ("backActionReturned", False), ("backActionReturned", 1),
             ("backActionReturned", None),
+            ("ownerPhaseAfterBack", "none"), ("ownerPhaseAfterBack", "RESPONSE"),
+            ("selectedPayloadReadsAfterBack", 2), ("selectedPayloadReadsAfterBack", True),
+            ("selectedPayloadReadsAfterCancel", 2), ("selectedPayloadReadsAfterCancel", True),
+            ("requestOwnersAfterCancel", 1), ("requestOwnersAfterCancel", False),
         ):
             changed = copy.deepcopy(observed)
             changed[field] = value
@@ -752,7 +760,8 @@ class SigningUiGateTest(unittest.TestCase):
                 validate(changed, "ordinary")
         for mutated in (
             None,
-            {key: value for key, value in observed.items() if key != "backActionReturned"},
+            *({key: value for key, value in observed.items() if key != missing}
+              for missing in observed),
             {**observed, "extra": 0},
         ):
             with self.subTest(mutated=mutated), self.assertRaises(android["AdapterError"]):
