@@ -273,9 +273,8 @@ void main() {
               await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
             } else {
               await tester.binding.handlePopRoute();
-              await tester.pump();
-              expect(app.stage, AppStage.unifiedScan);
-              await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+              // Android Back starts the same close as the cancel button.
+              await tester.binding.handlePopRoute();
             }
             await tester.pump();
             if (reduced) {

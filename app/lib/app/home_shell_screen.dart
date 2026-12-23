@@ -89,6 +89,33 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  Future<void> _backgroundHome() async {
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        !controller.isActive ||
+        controller.stage != AppStage.shell ||
+        controller.section != AppSection.home ||
+        controller.busy ||
+        !controller.hasViewingContext ||
+        controller.homeAccessUnavailable ||
+        controller.passphraseAccounts.presented ||
+        controller.setupFlow.active ||
+        controller.pendingHomeAttention != null ||
+        _attentionShowing ||
+        _connectionWarning != null ||
+        ModalRoute.isCurrentOf(context) != true ||
+        View.of(context).viewInsets.bottom > 0 ||
+        PlatformPrivacyEventClient.instance.hasCameraPermissionTicket) {
+      return;
+    }
+    try {
+      await PlatformHomePresentationClient.instance.backgroundHome();
+    } on PlatformException {
+      // Leave the task intact if Android cannot background it.
+    } on MissingPluginException {
+      // The host detached before dispatch.
+    }
+  }
+
   Future<void> _showConnectionWarning() async {
     final connections = controller.connections;
     if (connections == null ||
@@ -406,6 +433,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       name: name,
                       avatar: avatar,
                       onSettings: onSettings,
+                      onHomeBack: _backgroundHome,
                       onConnect: onConnect,
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,

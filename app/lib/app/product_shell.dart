@@ -11,6 +11,14 @@ import '../core/copy/model_copy.dart';
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+
+import '../features/home/native/home_presentation_client.dart';
+import '../features/scanning/state/unified_scan_controller.dart'
+    show UnifiedScanPhase;
+import '../core/native/privacy_event_client.dart'
+    show PlatformPrivacyEventClient;
+
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
@@ -22,7 +30,8 @@ import '../features/setup/screens/setup_lock_screen.dart';
 import '../features/setup/screens/setup_backup_screens.dart';
 import '../features/setup/screens/recovery_input_screen.dart';
 
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart'
+    show SystemUiOverlayStyle, PlatformException, MissingPluginException;
 
 import '../core/native/native_client.dart';
 import '../features/setup/native/recovery_client.dart';
@@ -276,6 +285,37 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   void dispose() {
     controller.removeListener(_observeSetup);
     super.dispose();
+  }
+
+  // Only committed Android Back events enter this path. Re-read the phase
+  // here because the camera can hand off a request during the gesture.
+  Future<void> _systemBack() async {
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        (controller.stage == AppStage.unifiedScan ||
+            controller.stage == AppStage.requestReview)) {
+      if (!controller.isActive ||
+          _closingScan ||
+          _closingResponse ||
+          PlatformPrivacyEventClient.instance.hasCameraPermissionTicket ||
+          View.of(context).viewInsets.bottom > 0) {
+        return;
+      }
+      if (controller.stage == AppStage.unifiedScan &&
+          controller.unified.phase == UnifiedScanPhase.scanning &&
+          !controller.unified.covered &&
+          controller.unified.scanHandle != null) {
+        await _closeUnifiedScan();
+        return;
+      }
+      if (controller.stage == AppStage.requestReview &&
+          controller.requests.phase == RequestPhase.scanning &&
+          !controller.requests.covered &&
+          controller.requests.scanHandle != null) {
+        await _requestRequestExit(_closeRequestReview);
+        return;
+      }
+    }
+    await _goBack();
   }
 
   Future<void> _goBack() async {
@@ -599,7 +639,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_goBack());
+        if (!didPop) unawaited(_systemBack());
       },
       child: VaultIosEdgeBack(
         enabled: _allowsIosEdgeBack,

@@ -8,6 +8,7 @@ import 'support/setup_test_steps.dart';
 
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/home/native/home_presentation_client.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultStatusBlock;
@@ -2947,6 +2948,68 @@ void _homeEntryRouteTests() {
       );
     }
 
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        'only unobscured Android Home backgrounds on Back $platform',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final messenger = tester.binding.defaultBinaryMessenger;
+          const channel = PlatformHomePresentationClient.channel;
+          final requests = <Object?>[];
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'backgroundHome') {
+              requests.add(call.arguments);
+            }
+            return {
+              'version': 1,
+              if (call.method == 'prepare') 'gyroscope': false,
+            };
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          final fixture = await mount(tester);
+          tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+          addTearDown(tester.view.resetViewInsets);
+          await tester.pumpAndSettle();
+          await tester.binding.handlePopRoute();
+          await tester.pump();
+          expect(requests, isEmpty);
+          tester.view.resetViewInsets();
+          await tester.pumpAndSettle();
+          unawaited(
+            showDialog<void>(
+              context: tester.element(find.byType(HomeContent)),
+              builder: (_) => const AlertDialog(title: Text('Modal')),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.text('Modal'), findsNothing);
+          expect(requests, isEmpty);
+          await tester.binding.handlePopRoute();
+          await tester.pump();
+          await tester.pumpAndSettle();
+          expect(requests, [
+            if (platform == TargetPlatform.android) {'version': 1},
+          ]);
+          if (platform == TargetPlatform.android) {
+            await messenger.handlePlatformMessage(
+              SystemChannels.backGesture.name,
+              const StandardMethodCodec().encodeMethodCall(
+                const MethodCall('commitBackGesture'),
+              ),
+              null,
+            );
+            await tester.pump();
+            await tester.pumpAndSettle();
+            expect(requests, hasLength(2));
+          }
+          expect(fixture.app.stage, AppStage.shell);
+        },
+      );
+    }
+
     for (final input in [
       'close',
       'iOS edge',
@@ -2954,7 +3017,7 @@ void _homeEntryRouteTests() {
       'Android predictive',
     ]) {
       testWidgets(
-        '$input keeps the admitted scan active until its explicit close button is used',
+        '$input respects platform scan cancellation and closes exactly once',
         (tester) async {
           debugDefaultTargetPlatformOverride = input == 'iOS edge'
               ? TargetPlatform.iOS
@@ -2985,7 +3048,7 @@ void _homeEntryRouteTests() {
                       null,
                     );
             }
-            if (input != 'close') {
+            if (input == 'iOS edge') {
               await tester.pump();
               await tester.pump(const Duration(milliseconds: 300));
               expect(fixture.app.stage, AppStage.unifiedScan);
@@ -3106,6 +3169,10 @@ void _homeEntryRouteTests() {
         await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getRect(form), rect);
         expect(camera.permissions, 1);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(fixture.app.unified.phase, UnifiedScanPhase.permission);
+        expect(form, findsOneWidget);
         expect(fixture.service.starts, isEmpty);
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await tester.pump();
