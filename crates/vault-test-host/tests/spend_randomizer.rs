@@ -139,7 +139,11 @@ fn zero_real_spend_randomizer_is_refused_even_when_rk_matches() {
     );
     assert!(matches!(
         result,
-        Err(vault_core::signing_round_verification::SigningRoundPrepareError::Binding)
+        Err(
+            vault_core::signing_round_verification::SigningRoundPrepareError::InvalidTransaction(
+                SpendError::InvalidCommitment(_)
+            )
+        )
     ));
 }
 

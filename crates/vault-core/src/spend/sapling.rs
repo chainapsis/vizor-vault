@@ -193,7 +193,8 @@ pub(super) fn analyze(
                 } else {
                     // Do not rely on verify_nullifier's dummy exception to
                     // establish selected-account ownership, even at zero value.
-                    let scope = scope_for_address(dfvk, &recipient).ok_or_else(invalid)?;
+                    let scope =
+                        scope_for_address(dfvk, &recipient).ok_or(SpendError::AccountMismatch)?;
                     if spend.proof_generation_key().is_some() || spend.spend_auth_sig().is_some() {
                         return Err(invalid());
                     }

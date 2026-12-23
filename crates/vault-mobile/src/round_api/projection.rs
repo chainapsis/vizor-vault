@@ -14,9 +14,15 @@ pub(super) fn map_geometry(value: display::SigningRoundResponseGeometry) -> Roun
 pub(super) fn map_prepare(
     error: vault_core::signing_round_verification::SigningRoundPrepareError,
 ) -> VaultNativeStatus {
-    use vault_core::signing_round_verification::SigningRoundPrepareError;
+    use vault_core::{signing_round_verification::SigningRoundPrepareError, spend::SpendError};
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
+        // Scanning again cannot help: the wallet has to prepare a new request.
+        SigningRoundPrepareError::InvalidTransaction(
+            SpendError::MissingData(_)
+            | SpendError::InvalidCommitment(_)
+            | SpendError::TransparentInput(_),
+        ) => VaultNativeStatus::UnsupportedRequest,
         SigningRoundPrepareError::MixedPurpose => VaultNativeStatus::MixedPurpose,
         SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
         SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,

@@ -13,7 +13,7 @@ use sapling::{Node, Note, Rseed, value::NoteValue, zip32::DiversifiableFullViewi
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
-use vault_core::{spend::SpendError, spend::SpendPolicy};
+use vault_core::spend::{MissingData, SpendError, SpendPolicy};
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 use vault_store::native_vault::VaultDraft;
 use vault_test_host::fixture::{
@@ -788,7 +788,12 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         for scope in [Scope::External, Scope::Internal] {
             for (case, expected) in [
-                (OutputCase::Tex, SigningRoundPrepareError::Validation),
+                (
+                    OutputCase::Tex,
+                    SigningRoundPrepareError::InvalidTransaction(SpendError::UnsupportedShape(
+                        "TEX transparent-only source",
+                    )),
+                ),
                 (
                     OutputCase::ForeignSaplingPositive,
                     SigningRoundPrepareError::ExternalSaplingRecipient,
@@ -861,10 +866,15 @@ fn external_ironwood_review_requires_the_matching_user_address() {
             .encode(&Network::TestNetwork);
             positive["output"]["user_address"] = if missing { Value::Null } else { json!(wrong) };
         });
-        assert!(matches!(
-            validate_public(changed),
-            Err(SpendError::InvalidCommitment(_))
-        ));
+        let error = validate_public(changed).err().unwrap();
+        if missing {
+            assert_eq!(
+                error,
+                SpendError::MissingData(MissingData::RecipientAddress)
+            );
+        } else {
+            assert!(matches!(error, SpendError::InvalidCommitment(_)));
+        }
     }
 }
 

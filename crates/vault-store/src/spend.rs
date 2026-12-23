@@ -71,8 +71,7 @@ pub(crate) fn sign_revalidated_spend_prepared(
             validated.account_context(),
             &validated.review().transparent_inputs,
             keys,
-        )
-        .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
+        )?,
         None => Vec::new(),
     };
     let (pczt, sapling_signatures) = sapling_spend::sign_prepared(pczt, &validated, keys)?;
@@ -127,8 +126,7 @@ fn sign_revalidated_spend(
             validated.account_context(),
             &validated.review().transparent_inputs,
             seed,
-        )
-        .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
+        )?,
         None => Vec::new(),
     };
     finish_revalidated_spend(

@@ -3896,8 +3896,8 @@ fn next_independent_child_revalidates_source_and_keeps_predecessor_until_commit(
     let activity = test_activity::counts();
     assert_eq!(
         try_next_request_through_intake(&requests.later()).err(),
-        // Missing transparent input derivation is an ownership binding error.
-        Some(VaultNativeStatus::BindingMismatch)
+        // The request leaves out a key path. Its funds are this account's.
+        Some(VaultNativeStatus::UnsupportedRequest)
     );
     assert_exact_predecessor(&prior);
     let corrected = SigningRequest::new(
@@ -4403,7 +4403,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         release_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
         assert_eq!(
             worker.join().unwrap().err(),
-            Some(VaultNativeStatus::BindingMismatch)
+            Some(VaultNativeStatus::UnsupportedRequest)
         );
         assert!(old_wrapper.upgrade().is_none());
         assert!(old_response.upgrade().is_none());
@@ -5770,4 +5770,36 @@ fn mixed_purpose_preparation_has_its_own_status_and_preserves_binding_mismatch()
         VaultNativeStatus::MixedPurpose
     );
     assert_eq!(VaultNativeStatus::MixedPurpose as u32, 30);
+}
+
+#[test]
+fn an_incomplete_or_invalid_transaction_is_not_reported_as_another_account() {
+    use vault_core::{
+        signing_round_verification::SigningRoundPrepareError,
+        spend::{MissingData, SpendError},
+    };
+    for (error, status) in [
+        (
+            SpendError::MissingData(MissingData::Memo),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+        (
+            SpendError::InvalidCommitment(String::new()),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+        (
+            SpendError::TransparentInput(String::new()),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+        (SpendError::InvalidBalance, VaultNativeStatus::InvalidInput),
+        (
+            SpendError::UnsupportedTransactionVersion,
+            VaultNativeStatus::InvalidInput,
+        ),
+    ] {
+        assert_eq!(
+            map_prepare(SigningRoundPrepareError::InvalidTransaction(error)),
+            status
+        );
+    }
 }

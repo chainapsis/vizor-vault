@@ -695,7 +695,12 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
                 request,
                 SigningRoundLimits::for_signing_request().unwrap(),
             );
-            assert!(matches!(native, Err(SigningRoundPrepareError::Binding)));
+            assert!(matches!(
+                native,
+                Err(SigningRoundPrepareError::InvalidTransaction(
+                    SpendError::InvalidCommitment(_)
+                ))
+            ));
         }
     }
 }

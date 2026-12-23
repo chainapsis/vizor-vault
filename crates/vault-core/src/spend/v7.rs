@@ -455,6 +455,13 @@ fn ironwood_member(
 
     let fvk = &account.orchard_fvk;
     let fvk_bytes = fvk.to_bytes();
+    // Before any output: to this account, the owner's change looks like an external
+    // payment without its address.
+    if shielded.ironwood.iter().any(|reviewed| {
+        reviewed.alpha.is_some() && reviewed.spend_fvk.is_some_and(|key| key != &fvk_bytes)
+    }) {
+        return Err(SpendError::AccountMismatch);
+    }
 
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
@@ -510,29 +517,28 @@ fn ironwood_member(
                 if alpha == [0; 32] {
                     return Err(invalid(&format!("action {index}: zero spend randomizer")));
                 }
+                // Upstream already refused a spend that leaves out a field.
                 if reviewed.spend_fvk != Some(&fvk_bytes)
                     || spend.verify_nullifier(Some(fvk)).is_err()
                     || spend.verify_rk(Some(fvk)).is_err()
                 {
-                    return Err(invalid(&format!("action {index}: foreign spend")));
+                    return Err(SpendError::AccountMismatch);
                 }
                 let recipient = spend
                     .recipient()
-                    .ok_or_else(|| invalid(&format!("action {index}: missing spend recipient")))?;
+                    .ok_or(SpendError::MissingData(MissingData::NoteData))?;
                 if fvk.scope_for_address(&recipient).is_none() {
-                    return Err(invalid(&format!(
-                        "action {index}: standard input recipient"
-                    )));
+                    return Err(SpendError::AccountMismatch);
                 }
                 let note = Note::from_parts(
                     recipient,
                     NoteValue::from_raw(spend_value),
                     spend
                         .rho()
-                        .ok_or_else(|| invalid(&format!("action {index}: missing spend rho")))?,
+                        .ok_or(SpendError::MissingData(MissingData::NoteData))?,
                     spend
                         .rseed()
-                        .ok_or_else(|| invalid(&format!("action {index}: missing spend rseed")))?,
+                        .ok_or(SpendError::MissingData(MissingData::NoteData))?,
                     *spend.note_version(),
                 )
                 .into_option()
@@ -604,13 +610,13 @@ fn ironwood_member(
             None => {
                 let address = reviewed
                     .user_address
-                    .ok_or_else(|| invalid(&format!("action {index}: missing user address")))?;
+                    .ok_or(SpendError::MissingData(MissingData::RecipientAddress))?;
                 crate::verify_user_address(policy.network, address, &recipient)
                     .map_err(|error| invalid(&format!("action {index}: {error}")))?;
                 (OutputRole::ExternalPayment, address.to_owned())
             }
         };
-        let memo = memo.ok_or_else(|| invalid(&format!("action {index}: missing memo")))?;
+        let memo = memo.ok_or(SpendError::MissingData(MissingData::Memo))?;
         let memo_kind = match classify_memo(memo)
             .map_err(|error| invalid(&format!("action {index}: {error}")))?
         {
