@@ -208,10 +208,7 @@ extension _HomeLayout on _HomeContentState {
           Positioned(
             top: gearTop,
             right: -4,
-            child: VaultToastAnchor(
-              edge: VaultToastEdge.topRight,
-              child: _GearButton(onPressed: widget.onSettings),
-            ),
+            child: _GearButton(onPressed: widget.onSettings),
           ),
         ],
       ),
@@ -220,7 +217,7 @@ extension _HomeLayout on _HomeContentState {
     // Below the settings button, so it can use the full width.
     return Column(
       children: [
-        header,
+        VaultToastAnchor(edge: VaultToastEdge.overlay, child: header),
         Visibility(
           visible: widget.isTestnet,
           maintainState: true,

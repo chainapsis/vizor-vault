@@ -19,6 +19,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
   bool _checking = false;
   int _checks = 0;
 
+  bool get _manualPath =>
+      widget.connections.observation.support == ConnectionSupport.iosPath &&
+      widget.connections.observation.networkStatus ==
+          NetworkConnectionStatus.unknown;
+
   String get _heading {
     final observation = widget.connections.observation;
     if (observation.support == ConnectionSupport.iosPath) {
@@ -28,7 +33,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               ? 'Network still detected.'
               : 'This phone is connected to a network',
         NetworkConnectionStatus.notDetected => 'No network detected.',
-        NetworkConnectionStatus.unknown => 'Check network settings manually.',
+        NetworkConnectionStatus.unknown => 'Check settings manually',
       };
     }
     final noNetworkIndication =
@@ -122,33 +127,49 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _labelSignal(
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              final panel = ConnectionSignalPanel(
-                signal: ConnectionSignal.active,
-                height: 144,
-                surface: context.colors.canvas,
-              );
-              if (widget.connections.observation.support !=
-                      ConnectionSupport.observed ||
-                  MediaQuery.textScalerOf(context).scale(16) <= 24) {
-                return panel;
-              }
-              return SizedBox(
-                height: 64,
-                child: FittedBox(
-                  fit: BoxFit.contain,
-                  child: SizedBox(
-                    width: bounds.maxWidth,
-                    height: 144,
-                    child: panel,
-                  ),
+        if (_manualPath)
+          Padding(
+            padding: const EdgeInsets.only(top: 32),
+            child: ExcludeSemantics(
+              child: CircleAvatar(
+                radius: 28,
+                backgroundColor: context.colors.surfaceSunken,
+                child: Icon(
+                  VaultIcons.info,
+                  size: 28,
+                  color: context.colors.inkSecondary,
                 ),
-              );
-            },
+              ),
+            ),
+          )
+        else
+          _labelSignal(
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final panel = ConnectionSignalPanel(
+                  signal: ConnectionSignal.active,
+                  height: 144,
+                  surface: context.colors.canvas,
+                );
+                if (widget.connections.observation.support !=
+                        ConnectionSupport.observed ||
+                    MediaQuery.textScalerOf(context).scale(16) <= 24) {
+                  return panel;
+                }
+                return SizedBox(
+                  height: 64,
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: SizedBox(
+                      width: bounds.maxWidth,
+                      height: 144,
+                      child: panel,
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
-        ),
         Flexible(
           key: const ValueKey('connection-remediation-body'),
           child: EdgeFade.whenScrollable(
@@ -163,7 +184,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _currentContents(context),
+                    child: _manualPath
+                        ? _manualInstructions(context)
+                        : _currentContents(context),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -215,6 +238,95 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       ],
     ),
   );
+
+  Widget _manualInstructions(BuildContext context) {
+    final colors = context.colors;
+    final type = context.type;
+    final secondary = type.callout.copyWith(color: colors.inkSecondary);
+    Widget step(IconData icon, String title, String instruction) =>
+        MergeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 22, color: colors.ink),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        title,
+                        style: type.headline.copyWith(color: colors.ink),
+                      ),
+                      Text(instruction, style: secondary),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    final location = widget.connections.observation.locationServices;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          key: ValueKey(_checks),
+          container: true,
+          liveRegion: true,
+          child: Column(
+            spacing: 6,
+            children: [
+              BalancedText(
+                _heading,
+                textAlign: TextAlign.center,
+                style: type.title2.copyWith(color: colors.ink),
+              ),
+              BalancedText(
+                "Vault couldn’t verify this phone’s network connection.",
+                textAlign: TextAlign.center,
+                style: secondary,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        GroupCard(
+          dividerIndent: 50,
+          children: [
+            step(
+              VaultIcons.airplane,
+              'Control Center',
+              'Turn on Airplane Mode.',
+            ),
+            step(
+              VaultIcons.settings,
+              'Settings',
+              'Turn off Wi-Fi and Bluetooth.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        BalancedText(
+          switch (location) {
+            ConnectionSetting.off => 'Location Services is off.',
+            ConnectionSetting.on => 'Location Services is on. For extra privacy, turn it off in Settings › Privacy & Security.',
+            ConnectionSetting.unknown => 'For extra privacy, turn off Location Services in Settings › Privacy & Security.',
+          },
+          style: secondary,
+          textAlign: TextAlign.center,
+        ),
+        if (widget.connections.settingsFailure case final failure?) ...[
+          const SizedBox(height: 12),
+          Note(controllerMessageText(failure), tone: NoteTone.danger),
+        ],
+      ],
+    );
+  }
 
   Widget _currentContents(BuildContext context) {
     final observation = widget.connections.observation;

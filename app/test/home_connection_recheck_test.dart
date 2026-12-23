@@ -190,7 +190,9 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsNothing);
           expect(
-            find.text('Ready to scan. Consider turning off location.'),
+            find.text(
+              'Ready to scan.\nConsider turning off Location Services.',
+            ),
             findsOneWidget,
           );
           final toast = tester.getRect(
@@ -203,8 +205,10 @@ void main() {
             isTrue,
           );
           expect(toast.top, greaterThanOrEqualTo(47));
-          expect(toast.right, lessThan(gear.left));
-          expect(settings.hitTestable(), findsOneWidget);
+          expect(toast.left, 16);
+          expect(toast.right, viewport.size.width - 16);
+          expect(toast.contains(gear.center), isTrue);
+          expect(settings.hitTestable(), findsNothing);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -212,6 +216,10 @@ void main() {
             viewport: viewport,
             primaryControls: const ['Scan request'],
           );
+          await tester.tapAt(gear.center);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('vault-toast-card')), findsNothing);
+          expect(settings.hitTestable(), findsOneWidget);
           expect(rig.app.homeConnectionBlocked, isFalse);
           expect(rig.app.ignoredOfflineRisk, isFalse);
           expect(
@@ -864,7 +872,7 @@ void main() {
             await tester.ensureVisible(find.text('Check again'));
             await tester.tap(find.text('Check again'));
             await tester.pumpAndSettle();
-            if (!partial && viewport.textScale == 1) {
+            if (!partial && (ios || viewport.textScale == 1)) {
               await captureDesignSurface(
                 tester,
                 boundaryKey: boundary,
@@ -889,36 +897,70 @@ void main() {
                   .dx,
               greaterThan(viewport.size.width * .8),
             );
-            expect(
-              find.text('Some connection settings could not be checked.'),
-              findsOneWidget,
-            );
-            expect(find.text('Check manually'), findsWidgets);
-            expect(
-              find.text('Confirm the settings this phone cannot read.'),
-              findsNothing,
-            );
-            final incomplete = tester.getRect(
-              find.text('Some connection settings could not be checked.'),
-            );
-            final facts = tester.getRect(
-              find
-                  .descendant(
-                    of: find.byType(BottomSheet),
-                    matching: find.byType(GroupCard),
-                  )
-                  .first,
-            );
-            expect(incomplete.bottom, lessThan(facts.top));
-            if (ios) {
+            if (ios && !partial) {
+              expect(find.text('Check settings manually'), findsOneWidget);
+              final explanation = find.text(
+                "Vault couldn’t verify this phone’s network connection.",
+              );
+              expect(explanation, findsOneWidget);
               expect(
-                find.text(
-                  partial
-                      ? 'No network detected.'
-                      : 'Check network settings manually.',
-                ),
+                tester
+                    .getSemantics(explanation)
+                    .getSemanticsData()
+                    .flagsCollection
+                    .isLiveRegion,
+                isTrue,
+              );
+              expect(
+                find.text('Some connection settings could not be checked.'),
+                findsNothing,
+              );
+              expect(find.text('Check manually'), findsNothing);
+              expect(find.text('Turn on Airplane Mode.'), findsOneWidget);
+              expect(
+                find.text('Turn off Wi-Fi and Bluetooth.'),
                 findsOneWidget,
               );
+              final advice = find.text(
+                'For extra privacy, turn off Location Services in Settings › Privacy & Security.',
+              );
+              if (viewport.textScale == 1) {
+                expect(
+                  tester.getRect(advice).bottom,
+                  lessThan(tester.getRect(find.text('Check again')).top),
+                );
+              }
+              await tester.ensureVisible(advice);
+              await tester.pumpAndSettle();
+              expect(advice.hitTestable(), findsOneWidget);
+              expect(find.text('Check again').hitTestable(), findsOneWidget);
+              expect(find.byType(ConnectionSignalPanel), findsNothing);
+            } else {
+              expect(
+                find.text('Some connection settings could not be checked.'),
+                findsOneWidget,
+              );
+              expect(find.text('Check manually'), findsWidgets);
+              expect(
+                find.text('Confirm the settings this phone cannot read.'),
+                findsNothing,
+              );
+              final incomplete = tester.getRect(
+                find.text('Some connection settings could not be checked.'),
+              );
+              final facts = tester.getRect(
+                find
+                    .descendant(
+                      of: find.byType(BottomSheet),
+                      matching: find.byType(GroupCard),
+                    )
+                    .first,
+              );
+              expect(incomplete.bottom, lessThan(facts.top));
+              expect(find.byType(ConnectionSignalPanel), findsOneWidget);
+            }
+            if (ios && partial) {
+              expect(find.text('No network detected.'), findsOneWidget);
               expect(
                 find.text('Open Control Center and turn on Airplane Mode.'),
                 findsOneWidget,
@@ -955,7 +997,6 @@ void main() {
                 findsNothing,
               );
             }
-            expect(find.byType(ConnectionSignalPanel), findsOneWidget);
             expect(find.text('Set this phone offline'), findsNothing);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);

@@ -7,6 +7,7 @@ import '../../../core/design/widgets/vault_toast.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';

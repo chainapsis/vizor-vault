@@ -289,7 +289,7 @@ class _VaultToastHostState extends State<VaultToastHost>
         final media = MediaQuery.of(context);
         var top = math.max(32.0, media.padding.top + 8);
         var bottom = bounds.maxHeight - media.padding.bottom;
-        var rightInset = 16.0;
+        var overlayHeader = false;
         final host = this.context.findRenderObject();
         if (host is RenderBox && host.attached) {
           for (final anchor in _anchors.values) {
@@ -306,30 +306,16 @@ class _VaultToastHostState extends State<VaultToastHost>
                 top = math.max(top, rect.bottom + 8);
               case VaultToastEdge.dock:
                 bottom = math.min(bottom, rect.top - 8);
-              case VaultToastEdge.topRight:
-                // Float over the avatar while keeping Settings tappable.
-                if (rect.bottom > top) {
-                  top = math.max(top, rect.top - 12);
-                  rightInset = math.max(
-                    rightInset,
-                    bounds.maxWidth - media.padding.right - rect.left + 8,
-                  );
-                }
+              case VaultToastEdge.overlay:
+                // Home reserves its whole top row for transient feedback.
+                overlayHeader = true;
+                top = math.max(top, rect.top - 12);
             }
           }
         }
-        // Use the free space on the left when centering beside Settings
-        // would leave too little room for enlarged words.
-        final fontSize = media.textScaler.scale(16);
-        final centeredWidth =
-            bounds.maxWidth - media.padding.horizontal - 2 * rightInset;
-        const iconAndPadding = 20.0 + 8 + 2 * 12;
-        final leftInset = centeredWidth - iconAndPadding >= 11 * fontSize
-            ? rightInset
-            : 16.0;
-        final lineHeight = fontSize * 22 / 16;
+        final lineHeight = media.textScaler.scale(16) * 22 / 16;
         final availableLines = ((bottom - top - 16) / lineHeight).floor();
-        final lines = rightInset > 16
+        final lines = overlayHeader
             ? availableLines
             : math.min(2, availableLines);
         final entry = _canPaint && lines > 0 && bottom - top >= 44
@@ -342,8 +328,8 @@ class _VaultToastHostState extends State<VaultToastHost>
             if (entry != null)
               Positioned(
                 top: top,
-                left: media.padding.left + leftInset,
-                right: media.padding.right + rightInset,
+                left: media.padding.left + 16,
+                right: media.padding.right + 16,
                 child: ClipRect(
                   child: SlideTransition(
                     position: _curve.drive(
@@ -360,8 +346,8 @@ class _VaultToastHostState extends State<VaultToastHost>
                       child: Center(
                         heightFactor: 1,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: 420,
+                          constraints: BoxConstraints(
+                            maxWidth: overlayHeader ? double.infinity : 420,
                             minHeight: 44,
                           ),
                           child: Semantics(
@@ -388,7 +374,9 @@ class _VaultToastHostState extends State<VaultToastHost>
                                     vertical: 8,
                                   ),
                                   child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisSize: overlayHeader
+                                        ? MainAxisSize.max
+                                        : MainAxisSize.min,
                                     children: [
                                       Icon(
                                         entry.notice.tone ==
