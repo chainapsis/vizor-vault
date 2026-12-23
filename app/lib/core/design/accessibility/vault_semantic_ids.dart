@@ -7,6 +7,7 @@ abstract final class VaultSemanticIds {
   static const screenWelcome = 'vault.screen.welcome';
   static const screenHome = 'vault.screen.home';
   static const screenOfflineUpdate = 'vault.screen.offline_update';
+  static const settingsPrivacyPolicy = 'vault.settings.privacy_policy';
   static const settingsOfflineUpdate = 'vault.settings.offline_update';
   static const offlineUpdateDone = 'vault.offline_update.done';
   static const screenSettings = 'vault.screen.settings';
