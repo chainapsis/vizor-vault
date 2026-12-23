@@ -28,6 +28,7 @@ pnpm build:wasm  # Rebuild the Rust WASM bundle (requires wasm32-unknown-unknown
    - The demo decodes the `vv-account` QR (plain shielded or ZIP-333 Quantum-Safe) and verifies the account commitment and Quantum-Safe PQ key binding signature locally.
 2. **Generate Request QR**
    - Pick a scenario: **Shielded Send** (synthetic NU7 Ironwood PCZT with editable amount/memo), **Quantum-Safe** (synthetic NU8 Bonsai v7 PCZT), **Verify Address** (external Orchard index-0 Unified Address QR for Vault’s **Check address** scanner), or **Wrong Network** (opposite-network request for a clean refusal).
+   - If only Shielded keys are connected, choose **Quantum-Safe → Scan account QR**. In Vault, open **Connect Vizor Wallet** for the same account, select **Shielded + Quantum-Safe keys**, and tap **Show QR**. Scan the new QR to resume the request.
    - Both sends use the scanned account’s network (Mainnet or Testnet). Scan the animated QR on Vizor Vault, review and approve, then click **Scan signed response →**.
 3. **Verify Signed Response**
    - Hold Vizor Vault’s signed `vv-round-response` QR up to the webcam.

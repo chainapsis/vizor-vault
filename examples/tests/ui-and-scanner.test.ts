@@ -159,6 +159,9 @@ function createFakeCompanionDocument() {
   }
 
   // Step 1
+  reg('div', 'accountGuide');
+  reg('div', 'quantumGuide');
+  reg('button', 'cancelQuantum');
   reg('video', 'connectVideo');
   reg('span', 'connectDot');
   reg('span', 'connectStatus');
@@ -360,6 +363,58 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(domReal.byId.get('resultEmblem')!.classList.contains('is-unverified')).toBe(false);
     expect(domReal.byId.get('resultEmblem')!.classList.contains('is-error')).toBe(false);
     appReal.destroy();
+  });
+
+  it('adds verified Quantum-Safe keys only for the connected account and supports cancellation', () => {
+    const dom = createFakeCompanionDocument();
+    const app = mountCompanionApp({
+      doc: dom.doc,
+      wasmReadyOverride: () => true,
+      renderQr: () => {},
+      createScanner: createNoopScannerFactory().createScanner,
+    });
+    const scan = (data: Uint8Array) => app.connectCallbacks.onFrame(
+      new QrFrameEncoder(MessageKind.Account, data, 1536, 1).frameWithSequence(1)
+    );
+    const account = hexToBytes(JSON.parse(
+      readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
+    ).account);
+    const full = decodeAccountExportProtobuf(account);
+    const shielded = new ProtoWriter()
+      .uint32(2, full.network)
+      .bytes(4, full.seedFingerprint)
+      .string(5, full.canonicalUfvk)
+      .bytes(6, full.accountCommitment)
+      .finish();
+    scan(shielded);
+    const original = app.getConnectedAccount();
+    app.selectScenario('quantum');
+    expect(app.getActiveRequest()).toBeNull();
+    dom.byId.get('guardSwitchBtn')!.click();
+    expect(app.getStep()).toBe(1);
+    expect(dom.byId.get('quantumGuide')!.hidden).toBe(false);
+    scan(shielded);
+    expect(dom.byId.get('connectError')!.textContent).toContain('Shielded + Quantum-Safe');
+    const other = JSON.parse(
+      readFileSync(new URL('./fixtures/mainnet-ironwood.json', import.meta.url), 'utf8')
+    );
+    scan(hexToBytes(other.account));
+    expect(dom.byId.get('connectError')!.textContent).toContain('Different account');
+    expect(app.getConnectedAccount()).toBe(original);
+    expect(app.canEnterStep(3)).toBe(false);
+    dom.byId.get('cancelQuantum')!.click();
+    expect(app.getScenario()).toBe('shielded');
+    expect(app.getConnectedAccount()).toBe(original);
+    expect(app.getActiveRequest()).not.toBeNull();
+    app.selectScenario('quantum');
+    dom.byId.get('guardSwitchBtn')!.click();
+    scan(account);
+    expect(app.getScenario()).toBe('quantum');
+    expect(app.getStep()).toBe(2);
+    expect(app.getConnectedAccount()?.pqKeys?.bindingVerified).toBe(true);
+    expect(app.canEnterStep(3)).toBe(true);
+    expect(dom.byId.get('quantumGuide')!.hidden).toBe(true);
+    app.destroy();
   });
 
   it('rejects forged PQ account QR at Step 1 and blocks Quantum-Safe UI when bindingVerified !== true', () => {
