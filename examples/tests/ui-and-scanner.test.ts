@@ -16,7 +16,13 @@ import {
 } from '../src/protocol/protocol';
 import { buildSimulatedResponse } from '../src/protocol/sample';
 import { CameraDevice, QrScannerCallbacks, WebcamQrScanner } from '../src/qr/scanner';
+import { decodeQr, loadQrDecoder } from '../src/qr/decoder';
 import { initWasmEngine } from '../src/wasm/engine';
+
+vi.mock('../src/qr/decoder', () => ({
+  loadQrDecoder: vi.fn(async () => {}),
+  decodeQr: vi.fn(async () => null),
+}));
 
 // ── Minimal Deterministic Fake DOM & Browser Media Mocks ─────────────────────
 class FakeClassList {
@@ -587,7 +593,9 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(html).toContain('Tap Connect Vizor Wallet → Show QR');
     expect(html).toContain('Hold the QR in front of your camera');
     expect(html).toContain('Testing without a second device?');
-    expect(html).toContain('Align Account QR inside the frame');
+    expect(html).toContain('On your phone, tap the QR to show it full screen.');
+    expect(html).toContain('If it looks blurry, move your phone back a little.');
+    expect(html).toContain('Keep the whole QR in view');
 
     // All interactive DOM IDs bound by mountCompanionApp must remain present
     for (const requiredId of [
@@ -682,13 +690,17 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(guide).toContain('Scan signed response');
     expect(guide.match(/class="connect-step"/g)).toHaveLength(2);
     expect(guide).toContain('Approve on Vizor Vault');
-    expect(guide).toContain('Review the details on your phone and slide to sign.');
-    expect(guide).toContain('Hold the response QR to your camera');
-    expect(guide).toContain('Signatures verify locally in your browser.');
+    expect(guide).toContain(
+      'Review the details on your phone and slide to sign. Then tap the QR to show it full screen.'
+    );
+    expect(guide).toContain('Hold the response QR in front of your camera');
+    expect(guide).toContain(
+      'If it looks blurry, move your phone back a little. Signatures verify locally in your browser.'
+    );
     expect(guide).toContain('Testing without a second device?');
     expect(guide).toContain('id="simulateVerifyBtn"');
     expect(media).toContain('class="viewfinder connect-viewfinder"');
-    expect(media).toContain('Align Response QR inside the frame');
+    expect(media).toContain('Keep the whole QR in view');
     expect(media).toMatch(
       /id="verifyProgress" hidden><\/div>\s*<p [^>]*id="verifyScanError" role="alert" hidden><\/p>\s*<\/div>/
     );
@@ -1174,5 +1186,87 @@ describe('WebcamQrScanner generation isolation & browser camera lifecycle (B11-R
 
     app.destroy();
     expect(switchedFrontMock.track.stopCalls).toBe(1);
+  });
+
+  /** Runs the scanner's pending animation frame and lets its async decode settle. */
+  async function runScan(harness: ReturnType<typeof setupBrowserMediaHarness>, ts: number) {
+    const [id, frame] = [...harness.pendingRafs][0];
+    harness.pendingRafs.delete(id);
+    frame(ts);
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  function setupScanCanvas(harness: ReturnType<typeof setupBrowserMediaHarness>) {
+    const image = { data: new Uint8ClampedArray(4), width: 1920, height: 1080 };
+    const ctx = { drawImage: vi.fn(), getImageData: vi.fn(() => image) };
+    vi.stubGlobal('document', {
+      ...document,
+      visibilityState: 'visible',
+      createElement: () => ({ getContext: () => ctx }),
+    });
+    Object.assign(harness.videoEl, { videoWidth: 1920, videoHeight: 1080 });
+    return { ctx, image };
+  }
+
+  it('asks for a 1080p stream and decodes the whole camera frame', async () => {
+    const harness = setupBrowserMediaHarness();
+    const { ctx, image } = setupScanCanvas(harness);
+    const payload = Uint8Array.of(0, 0xff, 0x80, 7);
+    vi.mocked(decodeQr).mockResolvedValueOnce(payload);
+    const onFrame = vi.fn();
+    const scanner = new WebcamQrScanner(harness.videoEl, { onFrame });
+
+    await scanner.start('cam-a');
+    expect(harness.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+      video: {
+        deviceId: { exact: 'cam-a' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        frameRate: { ideal: 30 },
+      },
+      audio: false,
+    });
+
+    await runScan(harness, 1000);
+    expect(ctx.getImageData).toHaveBeenCalledWith(0, 0, 1920, 1080);
+    expect(decodeQr).toHaveBeenLastCalledWith(image);
+    expect(onFrame).toHaveBeenCalledExactlyOnceWith(payload);
+    scanner.stop();
+  });
+
+  it('drops a QR that finishes decoding after the scanner stops', async () => {
+    const harness = setupBrowserMediaHarness();
+    setupScanCanvas(harness);
+    const decoding = deferred<Uint8Array | null>();
+    vi.mocked(decodeQr).mockReturnValueOnce(decoding.promise);
+    const onFrame = vi.fn();
+    const scanner = new WebcamQrScanner(harness.videoEl, { onFrame });
+
+    await scanner.start();
+    await runScan(harness, 1000);
+    scanner.stop();
+    decoding.resolve(Uint8Array.of(1));
+    await decoding.promise;
+    await Promise.resolve();
+
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(harness.pendingRafs.size).toBe(0);
+  });
+
+  it('stops the camera and reports when the decoder cannot load', async () => {
+    const mock = createMockStream('cam-a');
+    const harness = setupBrowserMediaHarness({ getUserMedia: async () => mock.stream });
+    vi.mocked(loadQrDecoder).mockRejectedValueOnce(new Error('QR reader failed to load.'));
+    const onError = vi.fn();
+    const onStatus = vi.fn();
+    const scanner = new WebcamQrScanner(harness.videoEl, { onFrame: vi.fn(), onError, onStatus });
+
+    await scanner.start();
+
+    expect(onError).toHaveBeenCalledWith('QR reader failed to load.');
+    expect(onStatus).toHaveBeenLastCalledWith('Camera paused');
+    expect(mock.track.stopCalls).toBe(1);
+    expect(harness.pendingRafs.size).toBe(0);
   });
 });

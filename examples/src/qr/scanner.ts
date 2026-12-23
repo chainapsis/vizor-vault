@@ -1,6 +1,6 @@
 /**
- * Browser webcam QR scanner (`getUserMedia`) using `jsQR` canvas extraction
- * for lossless binary Byte-mode QR frames (`binaryData: number[]`).
+ * Browser webcam QR scanner (`getUserMedia`) for lossless binary Byte-mode QR
+ * frames. Every scan reads the whole camera frame, not only the cropped preview.
  *
  * Enforces monotonic generation tokens across concurrent `start()`/`stop()`
  * transitions so superseded MediaStreams are stopped immediately without leaks
@@ -8,7 +8,7 @@
  * ended tracks, or disconnected cameras.
  */
 
-import jsQR from 'jsqr';
+import { decodeQr, loadQrDecoder } from './decoder';
 
 export interface CameraDevice {
   deviceId: string;
@@ -21,6 +21,17 @@ export interface QrScannerCallbacks {
   onError?: (message: string) => void;
   onDevices?: (devices: CameraDevice[], activeDeviceId: string | null) => void;
 }
+
+/**
+ * Webcams with fixed focus blur a phone held close, so ask for enough pixels to
+ * read a dense Vault QR from farther away. Response frames change every 167 ms;
+ * the frame rate keeps a camera from trading motion for resolution.
+ */
+const CAPTURE_SIZE: MediaTrackConstraints = {
+  width: { ideal: 1920 },
+  height: { ideal: 1080 },
+  frameRate: { ideal: 30 },
+};
 
 function stopMediaStreamTracks(stream: MediaStream | null): void {
   if (!stream) return;
@@ -199,15 +210,10 @@ export class WebcamQrScanner {
 
     const fallbackConstraint: MediaTrackConstraints = {
       facingMode: { ideal: 'environment' },
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
+      ...CAPTURE_SIZE,
     };
     const videoConstraint: MediaTrackConstraints = targetDeviceId
-      ? {
-          deviceId: { exact: targetDeviceId },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        }
+      ? { deviceId: { exact: targetDeviceId }, ...CAPTURE_SIZE }
       : fallbackConstraint;
 
     let acquiredStream: MediaStream | null = null;
@@ -280,6 +286,8 @@ export class WebcamQrScanner {
       }
 
       await this.refreshDevices(gen);
+      if (!isCurrent()) return;
+      await loadQrDecoder();
       if (!isCurrent()) return;
 
       this.state = 'ready';
@@ -401,16 +409,9 @@ export class WebcamQrScanner {
           this.canvas.height = this.videoEl.videoHeight;
           this.ctx.drawImage(this.videoEl, 0, 0, this.canvas.width, this.canvas.height);
           const img = this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height);
-          const decoded = jsQR(img.data, img.width, img.height, {
-            inversionAttempts: 'dontInvert',
-          });
-          if (
-            this.running &&
-            this.generation === gen &&
-            decoded?.binaryData &&
-            decoded.binaryData.length > 0
-          ) {
-            this.callbacks.onFrame(Uint8Array.from(decoded.binaryData));
+          const bytes = await decodeQr(img);
+          if (bytes && this.running && this.generation === gen) {
+            this.callbacks.onFrame(bytes);
           }
         }
       } catch {

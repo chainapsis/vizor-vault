@@ -73,14 +73,14 @@
               <span class="connect-step-badge" aria-hidden="true">2</span>
               <div class="connect-step-body">
                 <p class="connect-step-title">Tap Connect Vizor Wallet → Show QR</p>
-                <p class="connect-step-desc">Choose Show QR to display your account code.</p>
+                <p class="connect-step-desc">On your phone, tap the QR to show it full screen.</p>
               </div>
             </li>
             <li class="connect-step">
               <span class="connect-step-badge" aria-hidden="true">3</span>
               <div class="connect-step-body">
                 <p class="connect-step-title">Hold the QR in front of your camera</p>
-                <p class="connect-step-desc">Scans locally — keys never leave your phone.</p>
+                <p class="connect-step-desc">If it looks blurry, move your phone back a little. Scans locally — keys never leave your phone.</p>
               </div>
             </li>
           </ol>
@@ -97,7 +97,6 @@
         <div class="stage-media connect-viewfinder-col">
           <div class="viewfinder connect-viewfinder" role="region" aria-label="Camera viewfinder for Vizor Vault account QR">
             <video class="viewfinder-video" id="connectVideo" playsinline muted></video>
-            <div class="viewfinder-scrim" aria-hidden="true"></div>
             <div class="viewfinder-live">
               <span class="live-dot" id="connectDot" aria-hidden="true"></span>
               <span id="connectStatus">Camera ready</span>
@@ -109,13 +108,7 @@
               </svg>
               <select class="viewfinder-camera-select" id="connectCameraSelect" aria-label="Select camera"></select>
             </div>
-            <div class="reticle" aria-hidden="true">
-              <span class="corner corner-tl"></span>
-              <span class="corner corner-tr"></span>
-              <span class="corner corner-bl"></span>
-              <span class="corner corner-br"></span>
-            </div>
-            <p class="viewfinder-hint" aria-hidden="true">Align Account QR inside the frame</p>
+            <p class="viewfinder-hint">Keep the whole QR in view</p>
             <div class="viewfinder-progress" id="connectProgress" hidden></div>
             <p class="stage-error connect-viewfinder-error" id="connectError" role="alert" hidden></p>
           </div>
@@ -247,14 +240,14 @@
               <span class="connect-step-badge" aria-hidden="true">1</span>
               <div class="connect-step-body">
                 <p class="connect-step-title">Approve on Vizor Vault</p>
-                <p class="connect-step-desc">Review the details on your phone and slide to sign.</p>
+                <p class="connect-step-desc">Review the details on your phone and slide to sign. Then tap the QR to show it full screen.</p>
               </div>
             </li>
             <li class="connect-step">
               <span class="connect-step-badge" aria-hidden="true">2</span>
               <div class="connect-step-body">
-                <p class="connect-step-title">Hold the response QR to your camera</p>
-                <p class="connect-step-desc">Signatures verify locally in your browser.</p>
+                <p class="connect-step-title">Hold the response QR in front of your camera</p>
+                <p class="connect-step-desc">If it looks blurry, move your phone back a little. Signatures verify locally in your browser.</p>
               </div>
             </li>
           </ol>
@@ -271,7 +264,6 @@
         <div class="stage-media">
           <div class="viewfinder connect-viewfinder" role="region" aria-label="Camera viewfinder for signed response QR">
             <video class="viewfinder-video" id="verifyVideo" playsinline muted></video>
-            <div class="viewfinder-scrim" aria-hidden="true"></div>
             <div class="viewfinder-live">
               <span class="live-dot" id="verifyDot" aria-hidden="true"></span>
               <span id="verifyStatus">Camera ready</span>
@@ -283,13 +275,7 @@
               </svg>
               <select class="viewfinder-camera-select" id="verifyCameraSelect" aria-label="Select camera"></select>
             </div>
-            <div class="reticle" aria-hidden="true">
-              <span class="corner corner-tl"></span>
-              <span class="corner corner-tr"></span>
-              <span class="corner corner-bl"></span>
-              <span class="corner corner-br"></span>
-            </div>
-            <p class="viewfinder-hint" aria-hidden="true">Align Response QR inside the frame</p>
+            <p class="viewfinder-hint">Keep the whole QR in view</p>
             <div class="viewfinder-progress" id="verifyProgress" hidden></div>
             <p class="stage-error connect-viewfinder-error" id="verifyScanError" role="alert" hidden></p>
           </div>
