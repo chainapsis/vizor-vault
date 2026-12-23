@@ -1,9 +1,9 @@
 //! Public account identity used by every protocol-v1 signing path.
 
 use sha2::{Digest, Sha256};
-use transparent::keys::AccountPubKey;
+use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope};
 use vault_protocol::protobuf;
-use vault_protocol::{AccountCommitment, AccountExport, NetworkId};
+use vault_protocol::{AccountCommitment, AccountExport, NetworkId, pq_keys::PQ_PUBLIC_KEY_BYTES};
 
 use crate::{
     AccountContext, Error, VaultAccountIndex,
@@ -89,6 +89,40 @@ impl SigningAccountContext {
 
     pub fn account_export(&self) -> &AccountExport {
         &self.account_export
+    }
+
+    /// The account's Quantum-Safe key, after checking that this account signed
+    /// it. `None` means the account QR carried no key.
+    ///
+    /// Uses public account data only. Importing an account does not run this
+    /// check, so call it before deriving an address from the key.
+    pub fn verified_quantum_safe_key(&self) -> Result<Option<[u8; PQ_PUBLIC_KEY_BYTES]>, Error> {
+        let Some(keys) = &self.account_export.pq_keys else {
+            return Ok(None);
+        };
+        // The wire format allows more keys. Vault exports ACCOUNT_QR_PQ_KEYS, one.
+        let &[key] = keys.public_keys() else {
+            return Err(Error::InvalidQuantumSafeKey);
+        };
+        let signer = AccountPubKey::deserialize(&self.account.transparent_account_pubkey())
+            .and_then(|account| {
+                account.derive_address_pubkey(
+                    TransparentKeyScope::EXTERNAL,
+                    NonHardenedChildIndex::ZERO,
+                )
+            })
+            .map_err(|_| Error::InvalidAccountContext("transparent key 0/0".to_owned()))?;
+        let digest = keys
+            .binding_digest(&self.account_export.account_commitment)
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        let signature = keys
+            .binding_signature()
+            .and_then(|bytes| secp256k1::ecdsa::Signature::from_compact(bytes).ok())
+            .ok_or(Error::InvalidQuantumSafeKey)?;
+        // Verification also refuses a high-S signature.
+        secp256k1::ecdsa::verify(&signature, secp256k1::Message::from_digest(digest), &signer)
+            .map_err(|_| Error::InvalidQuantumSafeKey)?;
+        Ok(Some(key))
     }
 
     /// Validates one immutable payment member with the complete canonical

@@ -31,7 +31,12 @@ pub fn account() -> PqAccount {
 
 /// Derive the real public account export independently of the PQ host's key helpers.
 pub fn selected(network: NetworkId) -> (PqWallet, PqAccount) {
-    let wallet = PqWallet::public_on(network, "").unwrap();
+    selected_with(network, "")
+}
+
+/// The same for the account that `passphrase` selects.
+pub fn selected_with(network: NetworkId, passphrase: &str) -> (PqWallet, PqAccount) {
+    let wallet = PqWallet::public_on(network, passphrase).unwrap();
     let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
     let context = vault_core::AccountContext::from_account_export(&export).unwrap();
     let account = PqAccount {
