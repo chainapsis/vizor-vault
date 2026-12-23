@@ -8,7 +8,6 @@ import '../response_limits.dart';
 import '../qr_frame_source.dart';
 import '../../native/native_client.dart';
 import '../../copy/screen_copy.dart';
-import '../../design/theme/app_theme.dart';
 import '../../design/theme/design_tokens.dart';
 import 'qr_frame_player.dart';
 import '../../design/widgets/task_components.dart';
@@ -100,6 +99,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   int _sourceSerial = 0;
   int _generation = 0;
 
+  QrExpandController _expand = QrExpandController();
+
   @override
   void initState() {
     super.initState();
@@ -122,6 +123,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (replacedSource ||
         oldWidget.maximumFrameCount != widget.maximumFrameCount ||
         oldWidget.frameInterval != widget.frameInterval) {
+      _expand = QrExpandController();
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
@@ -515,44 +517,38 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           );
         }
         final showPreparing = _preparingLabelDelay == null;
-        final plate = Semantics(
-          identifier: visible || showPreparing
-              ? widget.semanticsIdentifierForPosition?.call(_labelIndex + 1)
-              : null,
-          container: true,
-          label: visible
-              ? ScreenCopy.qrFrameSemantics(
-                  widget.label,
-                  _labelIndex + 1,
-                  _frameCount,
+        final identifier = widget.semanticsIdentifierForPosition?.call(
+          _labelIndex + 1,
+        );
+        final plate = Center(
+          heightFactor: 1,
+          child: visible
+              ? ExpandableQrPlate(
+                  controller: _expand,
+                  playing: _playing,
+                  onTogglePlaying: _togglePlaying,
+                  onNext: _showNext,
+                  frame: frame,
+                  label: widget.label,
+                  identifier: identifier,
+                  side: side,
+                  padding: widget.platePadding,
+                  plateKey: widget.plateKey,
+                  index: _labelIndex,
+                  count: _frameCount,
                 )
-              : showPreparing
-              ? ScreenCopy.preparingQr
-              : null,
-          image: visible,
-          child: ExcludeSemantics(
-            child: Center(
-              heightFactor: 1,
-              child: VaultQrPlate(
-                key: widget.plateKey,
-                size: side,
-                padding: widget.platePadding,
-                child: visible
-                    ? RepaintBoundary(
-                        child: CustomPaint(
-                          painter: QrMatrixPainter(
-                            frame,
-                            quietZoneOutside: widget.platePadding,
-                            background: context.qrPlate,
-                          ),
-                        ),
-                      )
-                    : showPreparing
-                    ? null
-                    : const SizedBox.expand(),
-              ),
-            ),
-          ),
+              : Semantics(
+                  identifier: showPreparing ? identifier : null,
+                  container: true,
+                  label: showPreparing ? ScreenCopy.preparingQr : null,
+                  excludeSemantics: true,
+                  child: VaultQrPlate(
+                    key: widget.plateKey,
+                    size: side,
+                    padding: widget.platePadding,
+                    child: showPreparing ? null : const SizedBox.expand(),
+                  ),
+                ),
         );
         return QrHelpPlayback(
           key: const ValueKey('response-qr-card'),
@@ -561,6 +557,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           count: _frameCount,
           playing: _playing,
           helpOpen: widget.helpOpen,
+          onExpand: visible ? _expand.open : null,
           onHelp: visible ? widget.onHelp : null,
           onPrevious: visible ? _showPrevious : null,
           onTogglePlaying: visible ? _togglePlaying : null,

@@ -10,11 +10,13 @@ class QrHelpPlayback extends StatelessWidget {
     required this.playing,
     required this.helpOpen,
     required this.onHelp,
+    this.onExpand,
     required this.onPrevious,
     required this.onTogglePlaying,
     required this.onNext,
   });
   final Widget plate;
+  final VoidCallback? onExpand;
   final int index, count;
   final bool playing, helpOpen;
   final VoidCallback? onHelp, onPrevious, onTogglePlaying, onNext;
@@ -67,6 +69,7 @@ class QrHelpPlayback extends StatelessWidget {
           child: helpOpen
               ? count > 1
                     ? _HelpPlaybackControls(
+                        onExpand: onExpand,
                         index: index,
                         count: count,
                         playing: playing,
@@ -74,7 +77,12 @@ class QrHelpPlayback extends StatelessWidget {
                         onTogglePlaying: onTogglePlaying,
                         onNext: onNext,
                       )
-                    : const SizedBox.shrink()
+                    : Center(
+                        child: TextButton(
+                          onPressed: onExpand,
+                          child: const Text(ScreenCopy.showFullscreen),
+                        ),
+                      )
               : Center(
                   child: Pressable(
                     scale: 1,
@@ -111,6 +119,8 @@ class QrHelpPlayback extends StatelessWidget {
 
 class _HelpPlaybackControls extends StatelessWidget {
   const _HelpPlaybackControls({
+    required this.onExpand,
+
     required this.index,
     required this.count,
     required this.playing,
@@ -120,6 +130,7 @@ class _HelpPlaybackControls extends StatelessWidget {
   });
   final int index, count;
   final bool playing;
+  final VoidCallback? onExpand;
   final VoidCallback? onPrevious, onTogglePlaying, onNext;
 
   @override
@@ -150,6 +161,10 @@ class _HelpPlaybackControls extends StatelessWidget {
       final showPart =
           partWidth + 12 + 3 * 48 + previousInset <= bounds.maxWidth &&
           measure.height <= 48;
+      final showExpand =
+          bounds.maxWidth >= 4 * 48 &&
+          (!showPart ||
+              partWidth + 12 + 4 * 48 + previousInset <= bounds.maxWidth);
       measure.dispose();
       Widget button(
         String id,
@@ -228,6 +243,18 @@ class _HelpPlaybackControls extends StatelessWidget {
                   ),
                 ),
               ],
+              if (showExpand)
+                IconButton(
+                  key: const ValueKey('qr-expand'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 48,
+                    height: 48,
+                  ),
+                  tooltip: ScreenCopy.enlargeQr,
+                  onPressed: onExpand,
+                  icon: VaultCircularButton(child: _ExpandMark()),
+                ),
             ],
           ),
         ),

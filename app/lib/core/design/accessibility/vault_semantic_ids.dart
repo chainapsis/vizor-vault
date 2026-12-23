@@ -163,6 +163,7 @@ abstract final class VaultSemanticIds {
       'vault.qr.account.frame.$position';
   static String qrResponseFrame(int position) =>
       'vault.qr.response.frame.$position';
+  static const qrCloseFullscreen = 'vault.qr.close_fullscreen';
   static const qrPause = 'vault.qr.pause';
   static const qrPlay = 'vault.qr.play';
   static const qrNextFrame = 'vault.qr.next_frame';

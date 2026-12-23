@@ -381,6 +381,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   // Only committed Android Back events enter this path. Re-read the phase
   // here because the camera can hand off a request during the gesture.
   Future<void> _systemBack() async {
+    // This shell vetoes route pops. Consume local history (the enlarged
+    // QR) before dispatching to the task, including a signed response.
+    if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
+      Navigator.of(context).pop();
+      return;
+    }
     if (defaultTargetPlatform == TargetPlatform.android &&
         (controller.stage == AppStage.unifiedScan ||
             controller.stage == AppStage.requestReview)) {

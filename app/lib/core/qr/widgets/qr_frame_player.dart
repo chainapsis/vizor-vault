@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/widgets/vault_text_link.dart';
 import '../../design/widgets/vault_circular_button.dart';
 
+import '../../design/motion/vault_motion.dart' show VaultIosEdgeBack;
+import '../../design/widgets/vault_window_layout.dart';
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';
 import '../../design/theme/theme.dart';
@@ -19,6 +21,7 @@ import '../../design/widgets/vault_icon.dart';
 import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
 import '../../design/theme/tokens.dart';
 
+part 'expandable_qr_plate.dart';
 part 'qr_help_playback.dart';
 part 'qr_playback_controls.dart';
 part 'response_qr_presentation.dart';
@@ -74,6 +77,8 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   bool _playing = true;
   Timer? _timer;
 
+  QrExpandController _expand = QrExpandController();
+
   @override
   void initState() {
     super.initState();
@@ -85,6 +90,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.frames, widget.frames) ||
         _frameCount != widget.frames.length) {
+      _expand = QrExpandController();
       _index = 0;
       _restartPlaybackTimer();
     }
@@ -150,38 +156,34 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             ),
           );
         }
+        final identifier = widget.semanticsIdentifierForPosition?.call(
+          _index + 1,
+        );
         final plate = Center(
           heightFactor: 1,
-          child: Semantics(
-            identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
-            container: true,
-            label: widget.preparing
-                ? ScreenCopy.preparingQr
-                : ScreenCopy.qrFrameSemantics(widget.label, _index + 1, count),
-            image: !widget.preparing,
-            child: ExcludeSemantics(
-              child: VaultQrPlate(
-                size: side,
-                padding: widget.platePadding,
-                child: widget.preparing
-                    ? null
-                    : FadeTransition(
-                        opacity: widget.frameFade,
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: QrMatrixPainter(
-                              widget.frames[_index],
-                              quietZoneOutside: widget.quietZoneInPlate
-                                  ? widget.platePadding
-                                  : 0,
-                              background: context.qrPlate,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            ),
-          ),
+          child: widget.preparing
+              ? Semantics(
+                  identifier: identifier,
+                  container: true,
+                  label: ScreenCopy.preparingQr,
+                  excludeSemantics: true,
+                  child: VaultQrPlate(size: side, padding: widget.platePadding),
+                )
+              : ExpandableQrPlate(
+                  controller: _expand,
+                  playing: _playing,
+                  onTogglePlaying: _togglePlaying,
+                  onNext: _showNext,
+                  frame: widget.frames[_index],
+                  label: widget.label,
+                  identifier: identifier,
+                  side: side,
+                  padding: widget.platePadding,
+                  quietZoneInPlate: widget.quietZoneInPlate,
+                  fade: widget.frameFade,
+                  index: _index,
+                  count: count,
+                ),
         );
         if (widget.accountPlayback) {
           return QrHelpPlayback(
@@ -190,6 +192,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             count: count,
             playing: _playing,
             helpOpen: widget.scanHelpOpen,
+            onExpand: !widget.preparing ? _expand.open : null,
             onHelp: widget.preparing ? null : widget.onCoarserDensity,
             onPrevious: widget.preparing ? null : _showPrevious,
             onTogglePlaying: widget.preparing ? null : _togglePlaying,

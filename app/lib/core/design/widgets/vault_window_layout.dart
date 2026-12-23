@@ -30,6 +30,7 @@ class VaultWindowLayout {
   static VaultWindowLayout of(
     BuildContext context, {
     required Size primaryMinimum,
+    double maxWidth = VaultSizing.contentWidth,
     Size? companionMinimum,
   }) {
     final media = MediaQuery.of(context);
@@ -101,10 +102,11 @@ class VaultWindowLayout {
     }
 
     bool fitsTask(Rect r) => _fits(r, primaryMinimum, split: false);
-    var frames = areas.map(_center);
+    Rect constrain(Rect area) => _center(area, maxWidth);
+    var frames = areas.map(constrain);
     if (cutouts.isNotEmpty && !frames.any(fitsTask)) {
       // These alternatives can overlap. Only the single task may use one.
-      frames = _clearAlternatives(regions, cutouts).map(_center);
+      frames = _clearAlternatives(regions, cutouts).map(constrain);
     }
     if (frames.isEmpty) {
       return const VaultWindowLayout._(VaultWindowMode.compact, Rect.zero);
@@ -154,9 +156,12 @@ class VaultWindowLayout {
     return a.width >= b.width ? a : b;
   }
 
-  static Rect _center(Rect area) => Rect.fromCenter(
+  static Rect _center(
+    Rect area, [
+    double maxWidth = VaultSizing.contentWidth,
+  ]) => Rect.fromCenter(
     center: area.center,
-    width: math.min(area.width, VaultSizing.contentWidth),
+    width: math.min(area.width, maxWidth),
     height: area.height,
   );
 

@@ -79,6 +79,9 @@ class _AddressPagesState extends State<_AddressPages> {
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
         excludeFromSemantics: true,
+        // Keep taps out of the drag recognizer while the sliding plates
+        // ignore input. A zero-distance drag could reselect the old page.
+        onTap: () {},
         onHorizontalDragStart: _start,
         onHorizontalDragUpdate: _update,
         onHorizontalDragEnd: _end,
@@ -118,8 +121,16 @@ class _AddressPagesState extends State<_AddressPages> {
                 fit: StackFit.expand,
                 clipBehavior: Clip.none,
                 children: [
-                  place(widget.shielded, -page, page < .5),
-                  place(widget.quantum, 1 - page, page >= .5),
+                  place(
+                    widget.shielded,
+                    -page,
+                    !widget.quantumSafe && page == 0,
+                  ),
+                  place(
+                    widget.quantum,
+                    1 - page,
+                    widget.quantumSafe && page == 1,
+                  ),
                 ],
               );
             },

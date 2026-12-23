@@ -814,6 +814,9 @@ void main() {
     expect(sideOf(_playPause), BorderSide.none);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
+    // The QR itself is the first keyboard action.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
     final ring = sideOf(_playPause);
     expect(ring.width, 2);
     expect(ring.strokeAlign, BorderSide.strokeAlignOutside);
