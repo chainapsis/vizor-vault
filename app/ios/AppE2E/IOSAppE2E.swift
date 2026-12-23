@@ -1447,7 +1447,7 @@ private enum IOSSigningRoundE2E {
   private static var expectedSigningCycles: Int { includesSaplingCycle ? 3 : (usesSingleReview ? 1 : 2) }
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
-  // Setup reads Root64 once for the PIN check and once for slot staging.
+  // Restore reads Root64 for the PIN check, SAVE_PREPARE and SAVE_STAGE.
   // Enabling Testnet reads once for selected-wallet credential verification
   // and once more to derive the target network.
   // The System Keychain route snapshots its actual count at the first scan.
@@ -1464,9 +1464,11 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
-    // Cold unlock reads the root once, then the Testnet switch reads it twice.
-    if preseeded { return 3 }
-    return usesHiddenContext ? 6 : 4
+    let testnetReads = 2
+    if preseeded { return 1 + testnetReads } // Cold unlock.
+    let restoreReads = 3
+    let hiddenReads = usesHiddenContext ? 2 : 0
+    return restoreReads + testnetReads + hiddenReads
   }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti

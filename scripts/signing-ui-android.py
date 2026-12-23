@@ -817,19 +817,28 @@ def validate_second_request_cancellation(value: object, invocation: str) -> None
         return
     if not isinstance(value, dict) or set(value) != {
         "selectedPayloadReadsBefore", "selectedPayloadReadsAfter",
-        "selectedPayloadReadDelta", "backActionReturned",
+        "selectedPayloadReadDelta", "backActionReturned", "ownerPhaseAfterBack",
+        "selectedPayloadReadsAfterBack", "selectedPayloadReadsAfterCancel",
+        "requestOwnersAfterCancel",
     }:
         raise AdapterError("Android second-request cancellation observation shape changed")
     before = value["selectedPayloadReadsBefore"]
     after = value["selectedPayloadReadsAfter"]
     delta = value["selectedPayloadReadDelta"]
+    after_back = value["selectedPayloadReadsAfterBack"]
+    after_cancel = value["selectedPayloadReadsAfterCancel"]
+    owners = value["requestOwnersAfterCancel"]
     if (type(before) is not int or before != 1
             or type(after) is not int or after != 1
             or type(delta) is not int or delta != 0
-            or value["backActionReturned"] is not True):
+            or value["backActionReturned"] is not True
+            or value["ownerPhaseAfterBack"] != "REVIEW"
+            or type(after_back) is not int or after_back != before
+            or type(after_cancel) is not int or after_cancel != before
+            or type(owners) is not int or owners != 0):
         raise AdapterError(
-            "Android second-request cancellation did not observe one prior selected-payload read "
-            "and zero new reads before Back"
+            "Android second request must stay in review on Back, retire on explicit "
+            "cancellation and retain exactly one prior selected-payload read"
         )
 
 

@@ -54,6 +54,39 @@ class VaultObservationChannelTest {
 
     private val observations = listOf("vaultInventory", "vaultCapacityReached")
 
+    @Test fun coldInventoryRequiresResumeAndFocusBeforeOneActivationAndFreshPrivacyFrame() {
+        val f = Fixture().apply { foreground = false }
+        val window = WindowActivity()
+        val frames = mutableListOf<AppPrivacyTuple>()
+        val gate = AppPrivacyCoverGate(TestPrivacyDriver(), { false }, {}, {}, frames::add)
+        gate.attach()
+        val initial = frames.single()
+        fun activate() {
+            f.events += "active"
+            f.foreground = true
+            gate.requireProtection(force = true)
+        }
+        fun ready(frame: AppPrivacyTuple) = gate.ready(frame, { true },
+            { window.focused && f.foreground }, { true }, { false }).fields()["status"]
+
+        window.resume(::activate)
+        f.dispatch("vaultInventory")
+        assertEquals("vault_inactive", f.error)
+        assertEquals(listOf("error"), f.events)
+        assertTrue(f.worker.empty())
+        assertEquals("unsafe", ready(initial))
+        assertTrue(gate.held)
+
+        frames.clear()
+        repeat(2) { window.focus(true, ::activate, { fail("Unexpected deactivation") }) }
+        assertEquals(listOf("error", "active"), f.events)
+        assertEquals("released", ready(frames.single()))
+        f.dispatch("vaultInventory")
+        f.worker.step()
+        f.ui.step()
+        assertEquals(listOf("error", "active", "inspect", "privacy:EMPTY", "encode", "success"), f.events)
+    }
+
     @Test fun privacyIsObservedBeforeEncodingAndDeliveryForEveryInventoryState() {
         for (state in VaultInventoryState.entries) {
             val f = Fixture()

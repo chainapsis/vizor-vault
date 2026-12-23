@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
@@ -15,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35])
@@ -43,7 +47,10 @@ class LaunchThemeTest {
                 val native = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 cover.draw(Canvas(native))
                 val legacy = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                context.getDrawable(R.drawable.launch_background)!!.apply {
+                val background = TypedValue()
+                assertTrue(context.theme.resolveAttribute(android.R.attr.windowBackground, background, true))
+                assertEquals(R.drawable.launch_background, background.resourceId)
+                context.getDrawable(background.resourceId)!!.apply {
                     setBounds(0, 0, width, height); draw(Canvas(legacy))
                 }
                 System.getenv("VAULT_LAUNCH_CAPTURE_DIRECTORY")?.let { directory ->
@@ -83,6 +90,60 @@ class LaunchThemeTest {
         } finally {
             controller.pause().stop().destroy()
             RuntimeEnvironment.setQualifiers("+notnight")
+        }
+    }
+
+    @Config(sdk = [31, 35], qualifiers = "420dpi")
+    @Test fun systemSplashKeepsTheTileCenteredAfterForegroundScaling() {
+        for (mode in listOf("+notnight", "+night")) {
+            RuntimeEnvironment.setQualifiers(mode)
+            val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.LaunchTheme)
+            val density = context.resources.displayMetrics.density
+            val value = TypedValue()
+            assertTrue(context.theme.resolveAttribute(android.R.attr.windowSplashScreenAnimatedIcon, value, true))
+            val icon = requireNotNull(context.getDrawable(value.resourceId))
+
+            // AOSP SplashscreenIconDrawableFactory rasterizes a static foreground
+            // at 1.5x the 108dp source bounds, then scales the visible area to
+            // 192dp for a transparent icon background. Fixed dp layers grow here.
+            val source = (108 * density).roundToInt()
+            val center = source / 2
+            val half = (source * 0.75f).toInt()
+            val raster = Bitmap.createBitmap(source, source, Bitmap.Config.ARGB_8888)
+            icon.setBounds(center - half, center - half, center + half, center + half)
+            icon.draw(Canvas(raster))
+            val size = (192 * density).roundToInt()
+            val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            Canvas(result).drawBitmap(raster, null, Rect(0, 0, size, size), Paint(Paint.FILTER_BITMAP_FLAG))
+
+            // Allow two output pixels for integer source bounds and filtering.
+            val tile = (88 * density).roundToInt()
+            val start = (size - tile) / 2.0
+            fun opaque(x: Int, y: Int) = Color.alpha(result.getPixel(x, y)) >= 128
+            val axis = 0 until size
+            for (horizontal in listOf(true, false)) {
+                val span = axis.filter { if (horizontal) opaque(it, size / 2) else opaque(size / 2, it) }
+                assertEquals(tile.toDouble(), span.size.toDouble(), 2.0)
+                assertEquals(size / 2.0, (span.first() + span.last() + 1) / 2.0, 2.0)
+            }
+            // A quarter circle meets the diagonal at r * (1 - 1/sqrt(2)).
+            val corner = 20 * density * (1 - 1 / kotlin.math.sqrt(2.0))
+            assertEquals(start + corner, axis.first { opaque(it, it) }.toDouble(), 2.0)
+
+            // The foreground bitmap must scale with the tile as well.
+            val reference = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            requireNotNull(context.getDrawable(R.drawable.vault_launch_tile)).apply {
+                setBounds(0, 0, size, size)
+                draw(Canvas(reference))
+            }
+            fun markWidth(bitmap: Bitmap): Int {
+                val pixels = axis.filter {
+                    val color = bitmap.getPixel(it, size / 2)
+                    Color.red(color) - Color.green(color) > 80
+                }
+                return pixels.last() - pixels.first() + 1
+            }
+            assertEquals(markWidth(reference).toDouble(), markWidth(result).toDouble(), 3.0)
         }
     }
 

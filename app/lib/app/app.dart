@@ -10,7 +10,8 @@ import '../core/design/widgets/keyboard_toolbar.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../core/design/widgets/step_progress.dart';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
@@ -190,7 +191,12 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           _lastPrivacySelectionEpoch = cover.selectionEpoch;
         }
       },
-      released: _credentials.restoreAfterPrivacy,
+      released: () {
+        _credentials.restoreAfterPrivacy();
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          _appController.onAndroidPrivacyReleased();
+        }
+      },
     );
     _privacy.addListener(_privacyChanged);
     _screenshotsBlocked =

@@ -983,16 +983,14 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             stage = "app-fault ${scenario.wireName} scan"
+            val readsBeforeReview = activity.selectedPayloadReads.get()
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             when (scenario) {
                 AppFaultScenario.VALID_A_REVIEW_CANCEL -> {
                     awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
                     check(E2EVaultKeys.protectedReads.get() == 0)
-                    check(uiAutomation.performGlobalAction(
-                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                    ))
-                    awaitSharedSpendHome()
+                    cancelReviewAfterBlockedBack(activity, "Review payment", readsBeforeReview, ::awaitSharedSpendHome)
                 }
                 AppFaultScenario.WRONG_ACCOUNT -> {
                     awaitFlutter("Couldn't verify this request")
@@ -1279,6 +1277,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             stage = "source-part boundary ${scenario.wireName} scan"
+            val readsBeforeReview = activity.selectedPayloadReads.get()
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             var reviewMatched = false
@@ -1294,11 +1293,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val projected = signingRoundOracle(actualReview)
                 reviewMatched = matchesExpectedJson(reviewOracle, projected)
                 check(reviewMatched) { "Boundary review differs from the signing-round oracle" }
-                check(uiAutomation.performGlobalAction(
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                ))
-                awaitSharedSpendHome()
-                awaitAppFaultRetired(activity)
+                cancelReviewAfterBlockedBack(activity, "Review transactions", readsBeforeReview, ::awaitSharedSpendHome)
             }
 
             // The release callback precedes the real RELEASED transition. Wait for
@@ -3337,6 +3332,66 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    // Review owns the request until an explicit UI action. System Back must
+    // leave both the Flutter review and its native owner intact.
+    private fun cancelReviewAfterBlockedBack(
+        activity: E2EMainActivity,
+        title: String,
+        readsBeforeReview: Int,
+        awaitHome: () -> Unit,
+    ): JSONObject {
+        val protectedReads = E2EVaultKeys.protectedReads.get()
+        val authEvents = activity.testAuth.snapshot().length()
+        val finishCalls = activity.appFaultCounters.finishCalls.get()
+        fun checkNoAuthorization() {
+            check(E2EVaultKeys.protectedReads.get() == protectedReads)
+            check(activity.testAuth.snapshot().length() == authEvents)
+            check(activity.appFaultCounters.finishCalls.get() == finishCalls)
+        }
+
+        stage = "system Back keeps the request in review"
+        awaitFlutterActions(FlutterControlId.REQUEST_CANCEL)
+        val readsAfterReview = activity.selectedPayloadReads.get()
+        check(readsAfterReview == readsBeforeReview)
+        check(activity.hasWindowFocus())
+        val backActionReturned = uiAutomation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+        )
+        check(backActionReturned)
+        waitForIdleSync()
+        uiAutomation.waitForIdle(300, 5_000)
+        awaitFlutterScreenText(FlutterScreenId.REVIEW, title, readyAction = FlutterControlId.REQUEST_CANCEL)
+        val review = mainNowResult { activity.signingRoundRuntimeDiagnostic() }
+        val phaseAfterBack = review.getString("ownerPhase")
+        check(phaseAfterBack == "REVIEW" && review.getBoolean("ownerPresent"))
+        check(review.getBoolean("reviewPresent") && !review.getBoolean("responsePresent"))
+        val readsAfterBack = activity.selectedPayloadReads.get()
+        check(readsAfterBack == readsBeforeReview)
+        checkNoAuthorization()
+
+        clickFlutter(FlutterControlId.REQUEST_CANCEL)
+        stage = "explicit review cancellation returns Home and retires the request"
+        awaitHome()
+        awaitAppFaultRetired(activity)
+        val retired = mainNowResult { activity.appFaultRuntimeDiagnostic() }
+        val ownersAfterCancel = retired.getInt("requestOwnersAfter")
+        check(ownersAfterCancel == 0 && retired.getInt("cameraOwnersAfter") == 0)
+        check(!retired.getBoolean("cleanupFault") && !retired.getBoolean("responseRetained"))
+        check(!retired.getBoolean("frameRetained"))
+        val readsAfterCancel = activity.selectedPayloadReads.get()
+        check(readsAfterCancel == readsBeforeReview)
+        checkNoAuthorization()
+        return JSONObject()
+            .put("selectedPayloadReadsBefore", readsBeforeReview)
+            .put("selectedPayloadReadsAfter", readsAfterReview)
+            .put("selectedPayloadReadDelta", readsAfterReview - readsBeforeReview)
+            .put("backActionReturned", backActionReturned)
+            .put("ownerPhaseAfterBack", phaseAfterBack)
+            .put("selectedPayloadReadsAfterBack", readsAfterBack)
+            .put("selectedPayloadReadsAfterCancel", readsAfterCancel)
+            .put("requestOwnersAfterCancel", ownersAfterCancel)
+    }
+
     private fun runSigningRoundPath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -3443,18 +3498,9 @@ class RecoveryInstrumentation : Instrumentation() {
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment", readyAction = FlutterControlId.REVIEW_APPROVE)
-            val readsAfterReview = activity.selectedPayloadReads.get()
-            check(readsAfterReview == readsBeforeReview)
-            val backActionReturned = uiAutomation.performGlobalAction(
-                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-            )
-            check(backActionReturned)
-            awaitSigningRoundHome(expectedOwners = 0)
-            secondRequestCancellationEvidence = JSONObject()
-                .put("selectedPayloadReadsBefore", readsBeforeReview)
-                .put("selectedPayloadReadsAfter", readsAfterReview)
-                .put("selectedPayloadReadDelta", readsAfterReview - readsBeforeReview)
-                .put("backActionReturned", backActionReturned)
+            secondRequestCancellationEvidence = cancelReviewAfterBlockedBack(
+                activity, "Review payment", readsBeforeReview,
+            ) { awaitSigningRoundHome(expectedOwners = 0) }
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
