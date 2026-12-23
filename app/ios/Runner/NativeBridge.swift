@@ -187,12 +187,13 @@ final class NativeBridge {
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
       }
-    }, release: { [weak self] permissionIsCurrent, completion in
+    }, release: { [weak self] waitingMarkCanvas, permissionIsCurrent, completion in
       guard let self, let window = self.privacyWindow else { completion(false); return }
       let context = self.privacyCover.nativeContext
       let engine = self.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
       IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
         captureSafe: self.accountDisplayIsSafe, cleanupRequiresCover: self.blocksPrivacyCoverRemoval,
+        waitingMarkCanvas: waitingMarkCanvas,
         stillSafe: { [weak self, weak window] in
           guard let self, let window else { return false }
           return permissionIsCurrent() && self.privacyCover.nativeContext == context &&

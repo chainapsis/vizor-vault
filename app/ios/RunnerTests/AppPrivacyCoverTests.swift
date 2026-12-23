@@ -161,12 +161,27 @@ final class AppPrivacyCoverTests: XCTestCase {
 
   func testExpandedMalformedAndBooleanEpochPacketsNeverRelease() throws {
     let h = PrivacyHarness(); h.bind()
-    for key in ["version", "coverEpoch", "selectionEpoch", "state", "extra"] {
+    for key in ["version", "coverEpoch", "selectionEpoch", "state", "extra", "waitingMarkCanvas"] {
       var fields = h.owner.fields
       if key == "state" { fields[key] = "home" } else { fields[key] = true }
       XCTAssertEqual(try h.ready(fields)["status"] as? String, "unsafe")
     }
     XCTAssertEqual(h.releases, 0)
+  }
+
+  func testWaitingMarkDoesNotReplacePermissionOrSkipGuidanceTransition() throws {
+    for state in IOSAppPrivacyCover.State.allCases {
+      let h = PrivacyHarness(); h.bind(state: state)
+      var fields = h.owner.fields
+      let canvas = IOSVaultFoundation.Dark.canvas
+      fields["waitingMarkCanvas"] = Int64(canvas)
+      h.enqueue(7, reply: 3, flags: 17)
+      XCTAssertEqual(try h.ready(fields)["status"] as? String, "unsafe")
+      XCTAssertEqual(h.releases, 0)
+      h.allowRemoval()
+      XCTAssertEqual(try h.ready(fields)["status"] as? String, "released")
+      XCTAssertEqual(h.releasedCanvas, [.lockUnconfirmed, .unavailable].contains(state) ? nil : canvas)
+    }
   }
 
   func testOldWindowRemovalCannotMutateAReattachedContext() throws {
@@ -251,7 +266,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       _ = subject.isPublicGuidance
       return true
     }, facts: { facts += 1; return 6 }, report: h.report,
-      install: {}, release: { _, done in done(false) }, send: { _, _ in })
+      install: {}, release: { _, _, done in done(false) }, send: { _, _ in })
     h.enqueue(1, flags: 31); subject.attach()
     h.enqueue(4, flags: 31, cover: 3); subject.observeOperationSettlement()
     XCTAssertEqual(facts, 2); XCTAssertEqual(safety, 1)
@@ -292,7 +307,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       }
       let cover = IOSAppPrivacyCover(safe: { true }, facts: { 6 },
         report: { _, _, _, _, _, _ in result }, install: {},
-        release: { current, done in releases += 1; done(current()) }, send: { _, _ in XCTFail("Malformed tuple published") })
+        release: { _, current, done in releases += 1; done(current()) }, send: { _, _ in XCTFail("Malformed tuple published") })
       cover.attach()
       XCTAssertTrue(cover.requiresCover); XCTAssertNil(cover.fields["coverEpoch"])
       XCTAssertFalse(cover.publicGuidanceReleased); XCTAssertEqual(releases, 0)
@@ -335,7 +350,7 @@ final class AppPrivacyCoverTests: XCTestCase {
         var snapshot = decoded; snapshot.reply = 0; snapshot.flags &= ~UInt32(12)
         let cover = IOSAppPrivacyCover(safe: { false }, facts: { 0 },
           report: { _, _, _, _, _, _ in snapshot }, install: {},
-          release: { _, _ in XCTFail("Snapshot must not remove an OS cover") }, send: { _, _ in })
+          release: { _, _, _ in XCTFail("Snapshot must not remove an OS cover") }, send: { _, _ in })
         cover.attach()
         XCTAssertEqual(cover.fields["coverEpoch"] as? Int64, Int64(decoded.cover_epoch))
         XCTAssertEqual(cover.fields["selectionEpoch"] as? Int64, Int64(decoded.selection_epoch))
@@ -398,10 +413,12 @@ private final class PrivacyHarness {
     current = answer.2 ?? answer.1
     return answer.1
   }
+  var releasedCanvas: UInt32?
   lazy var owner: IOSAppPrivacyCover = IOSAppPrivacyCover(safe: { [unowned self] in safe },
     facts: { 6 }, report: { [unowned self] in report($0, $1, $2, $3, $4, $5) },
     install: { [unowned self] in installs += 1; nativeCoverPresent = true },
-    release: { [unowned self] permissionIsCurrent, done in
+    release: { [unowned self] canvas, permissionIsCurrent, done in
+      releasedCanvas = canvas
       releases += 1
       removalPermission = permissionIsCurrent
       if deferRemoval {

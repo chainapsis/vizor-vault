@@ -22,11 +22,15 @@ class LoadedPadlock {
   final Node model;
   final PadlockLook look;
   final KeyDisintegration keyDisintegration;
+
+  void dispose() => scene.dispose();
 }
 
 // Scene.warmUp yields between pipeline slices. Check again at each actual
 // draw, including a slice resumed after waiting for the raster thread.
 final class _PreloadScene extends Scene {
+  _PreloadScene(this.load);
+  final _PadlockLoad load;
   bool warming = false;
   bool skipped = false;
 
@@ -37,11 +41,47 @@ final class _PreloadScene extends Scene {
     ui.Rect? region,
     double? pixelRatio,
   }) {
-    if (warming && PadlockPreload._resume != null) {
+    if (warming && (load.cancelled || PadlockPreload._resume != null)) {
       skipped = true;
       return;
     }
     super.renderViews(views, canvas, region: region, pixelRatio: pixelRatio);
+  }
+}
+
+// A cancelled load may still be inside an async GPU call. Stop at the next
+// slice and let the scene owner dispose it before another load starts.
+final class _PadlockLoad {
+  Timer? timer;
+  Future<LoadedPadlock>? loading;
+  final _cancel = Completer<void>();
+  bool get cancelled => _cancel.isCompleted;
+
+  Future<void> whenIdle() async {
+    while (!cancelled && PadlockPreload._resume != null) {
+      await Future.any([PadlockPreload._resume!.future, _cancel.future]);
+    }
+    if (cancelled) throw StateError('Padlock preload retired');
+  }
+
+  Future<LoadedPadlock> begin() {
+    timer?.cancel();
+    timer = null;
+    return loading ??= PadlockPreload._load(this);
+  }
+
+  void discard() {
+    if (!identical(PadlockPreload._waiting, this)) return;
+    PadlockPreload._waiting = null;
+    timer?.cancel();
+    _cancel.complete();
+    final pending = loading;
+    if (pending != null) {
+      PadlockPreload._draining = pending.then<void>(
+        (lock) => lock.dispose(),
+        onError: (Object _) {}, // A failed load already disposed its scene.
+      );
+    }
   }
 }
 
@@ -60,10 +100,8 @@ abstract final class PadlockPreload {
   static const String environment =
       'assets/home3d/environments/product_studio.hdr';
 
-  static Future<LoadedPadlock>? _waiting;
-
-  /// A start asked for, not yet begun (see [start]'s `after`).
-  static Timer? _soon;
+  static _PadlockLoad? _waiting;
+  static Future<void>? _draining;
   static Completer<void>? _resume;
 
   static void setCredentialChecking(bool checking) {
@@ -73,12 +111,6 @@ abstract final class PadlockPreload {
       final resume = _resume;
       _resume = null;
       resume?.complete();
-    }
-  }
-
-  static Future<void> _whenIdle() async {
-    while (_resume != null) {
-      await _resume!.future;
     }
   }
 
@@ -96,35 +128,35 @@ abstract final class PadlockPreload {
   /// once, as the light around the lock is prepared), so a screen passes
   /// [after]: long enough for its own entrance to have played, so the moment
   /// lands on a screen at rest. Taken sooner, it starts then.
-  static void start({Duration after = Duration.zero}) {
-    if (after > Duration.zero) {
-      if (_waiting == null) _soon ??= Timer(after, start);
-      return;
+  ///
+  /// The returned callback retires only this unclaimed preload. Once Home
+  /// takes it, a late cancellation cannot dispose Home or a successor.
+  static VoidCallback start({Duration after = Duration.zero}) {
+    final load = _waiting ??= _PadlockLoad();
+    void begin() {
+      load.begin().ignore();
     }
-    _soon?.cancel();
-    _soon = null;
-    final waiting = _waiting ??= _load();
-    // Nobody may ever take it (the person goes elsewhere): a failure is
-    // then nobody's to report. Whoever takes it still hears of it.
-    waiting.ignore();
+
+    if (after <= Duration.zero) {
+      begin();
+    } else if (load.loading == null) {
+      load.timer ??= Timer(after, begin);
+    }
+    return load.discard;
   }
 
   /// What [start] loaded, or a fresh load. Either way it is now the caller's.
   static Future<LoadedPadlock> take() {
-    _soon?.cancel();
-    _soon = null;
-    final waiting = _waiting ?? _load();
+    final load = _waiting ?? _PadlockLoad();
     _waiting = null;
-    return waiting;
+    return load.begin();
   }
 
-  /// Forgets what was started, without disposing of it: for tests.
   @visibleForTesting
   static void debugReset() {
+    _waiting?.discard();
+    _draining = null;
     setCredentialChecking(false);
-    _waiting = null;
-    _soon?.cancel();
-    _soon = null;
   }
 
   /// After the screen's own entrance has played: the PIN screen, the end of
@@ -134,24 +166,31 @@ abstract final class PadlockPreload {
   /// After the end of setup's picture has landed (the tick, then its spring).
   static const Duration afterConnected = Duration(milliseconds: 1300);
 
-  static Future<LoadedPadlock> _load() async {
-    if (_resume != null) await _whenIdle();
+  static Future<LoadedPadlock> _load(_PadlockLoad load) async {
+    if (_draining case final draining?) {
+      await draining;
+      if (identical(_draining, draining)) _draining = null;
+    }
+    await load.whenIdle();
     final stand = debugLoad;
     if (stand != null) return stand();
-    return _loadScene();
+    return _loadScene(load);
   }
 
-  static Future<LoadedPadlock> _loadScene() async {
+  static Future<LoadedPadlock> _loadScene(_PadlockLoad load) async {
     await Scene.initializeStaticResources();
-    final scene = _PreloadScene();
+    await load.whenIdle();
+    final scene = _PreloadScene(load);
     try {
       final look = await PadlockLook.load();
+      await load.whenIdle();
       final lock = await loadScene(
         model,
         onReload: (node) => onReload?.call(node),
       );
-      await _whenIdle();
+      await load.whenIdle();
       await scene.loadEnvironment(environment, showSkybox: false);
+      await load.whenIdle();
       look.applyToScene(scene);
       look.applyToModel(lock);
       scene.add(lock);
@@ -161,7 +200,7 @@ abstract final class PadlockPreload {
       // the same from every side.
       Future<void> warmUp() async {
         do {
-          await _whenIdle();
+          await load.whenIdle();
           scene.skipped = false;
           scene.warming = true;
           try {

@@ -23,7 +23,7 @@ final class IOSAppPrivacyCover {
   private let facts: () -> UInt32
   private let report: Report
   private let install: () -> Void
-  private let release: (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void
+  private let release: (UInt32?, @escaping () -> Bool, @escaping (Bool) -> Void) -> Void
   private let send: (String, [String: Any]) -> Void
   // Issued engine/window binding only; no native tuple or policy state copy.
   // nil is never bound; zero retires this OS binding until explicit attach.
@@ -34,7 +34,7 @@ final class IOSAppPrivacyCover {
   init(safe: @escaping () -> Bool, facts: @escaping () -> UInt32,
        report: @escaping Report = { vault_privacy_transition($0, $1, $2, $3, $4, $5) },
        install: @escaping () -> Void,
-       release: @escaping (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void,
+       release: @escaping (UInt32?, @escaping () -> Bool, @escaping (Bool) -> Void) -> Void,
        send: @escaping (String, [String: Any]) -> Void) {
     self.safe = safe; self.facts = facts; self.report = report
     self.install = install; self.release = release; self.send = send
@@ -175,6 +175,15 @@ final class IOSAppPrivacyCover {
   func ready(fields candidate: [String: IOSCredentialWirePacket.Value],
              packet: IOSCredentialWirePacket, reply: @escaping ([String: Any]) -> Void) {
     precondition(Thread.isMainThread)
+    // Presentation metadata stays outside the Rust permission tuple.
+    var candidate = candidate
+    var waitingMarkCanvas: UInt32?
+    if let value = candidate.removeValue(forKey: "waitingMarkCanvas") {
+      guard case .integer(let canvas) = value, let color = UInt32(exactly: canvas) else {
+        reply(["version": 1, "status": "unsafe"]); return
+      }
+      waitingMarkCanvas = color
+    }
     guard Set(candidate.keys) == ["version", "coverEpoch", "selectionEpoch", "state"],
           case .integer(1)? = candidate["version"],
           case .integer(let cover)? = candidate["coverEpoch"], cover > 0,
@@ -203,7 +212,7 @@ final class IOSAppPrivacyCover {
     guard context == owner, snapshot()?.owner == owner else {
       reply(["version": 1, "status": "unsafe"]); return
     }
-    release({ [weak self] in
+    release(Self.guides(begun) ? nil : waitingMarkCanvas, { [weak self] in
       guard let self, self.context == owner, let current = self.snapshot() else { return false }
       // The OS remover borrows this exact Rust permission. A later Protect
       // must stop it before it touches the successor plate, not just at reply.

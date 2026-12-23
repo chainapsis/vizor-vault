@@ -10,6 +10,7 @@ class CredentialOperationActor implements CredentialOperationClient {
   final covers = StreamController<PrivacyCover>.broadcast(sync: true);
   final revoked = StreamController<OperationRevoked>.broadcast(sync: true);
   final submissions = <String>[];
+  final waitingMarkCanvases = <int?>[];
   final readyCalls = <PrivacyCover>[];
   final consumed = <String>{};
   void Function(Uint8List, Uint8List?)? onPayload;
@@ -48,7 +49,11 @@ class CredentialOperationActor implements CredentialOperationClient {
   }
 
   @override
-  Future<PrivacyReadyResult> ready(PrivacyCover cover) async {
+  Future<PrivacyReadyResult> ready(
+    PrivacyCover cover, {
+    int? waitingMarkCanvas,
+  }) async {
+    waitingMarkCanvases.add(waitingMarkCanvas);
     readyCalls.add(cover);
     return onReady == null ? const PrivacyReleased() : onReady!(cover);
   }

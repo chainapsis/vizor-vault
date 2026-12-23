@@ -204,7 +204,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
                 PlatformPrivacyEventClient.instance.screenshotsBlocked)
             .listen((_) => _showScreenshotBlocked());
     WidgetsBinding.instance.deferFirstFrame();
-    _appController.addListener(_releaseInitialFrameWhenReady);
+    _appController.addListener(_presentationChanged);
     if (kDebugMode) bindFixtureNetwork(_appController);
     WidgetsBinding.instance.addObserver(this);
     _connectionState.onLifecycle(
@@ -268,7 +268,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       _lastPrivacySelectionEpoch = tuple.selectionEpoch;
       _appController.onNativePrivacyCover(tuple);
     }
-    _releaseInitialFrameWhenReady();
+    _presentationChanged();
   }
 
   void _schedulePresentationReadiness() {
@@ -291,14 +291,49 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     }
   }
 
+  VoidCallback? _discardPinPreload;
+
+  void _updatePinPreload() {
+    final frame = _credentials.frame;
+    if (!_effectiveCover &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        frame?.purpose == CredentialPurpose.unlock &&
+        frame?.method == CredentialMethod.pin) {
+      if (_credentials.phase == CredentialRoutePhase.active) {
+        _discardPinPreload ??= PadlockPreload.start(
+          after: PadlockPreload.afterEntrance,
+        );
+      }
+      return; // Keep the same load paused across checks and retries.
+    }
+    final discard = _discardPinPreload;
+    if (discard == null) return;
+    _discardPinPreload = null;
+    if (!_effectiveCover &&
+        _credentials.phase == CredentialRoutePhase.absent &&
+        _appController.stage == AppStage.shell) {
+      // Home takes ownership in initState on the incoming frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => discard());
+    } else {
+      discard();
+    }
+  }
+
   void _credentialChanged() {
     PadlockPreload.setCredentialChecking(
       _credentials.phase == CredentialRoutePhase.checking,
     );
-    _releaseInitialFrameWhenReady();
+    _presentationChanged();
   }
 
-  void _releaseInitialFrameWhenReady() {
+  @override
+  void didHaveMemoryPressure() {
+    // Leave the callback in place so a retry cannot immediately reload it.
+    _discardPinPreload?.call();
+  }
+
+  void _presentationChanged() {
+    _updatePinPreload();
     if (_holdingInitialFrame &&
         _appController.appearance.ready &&
         _appController.pinShuffle.ready &&
@@ -344,8 +379,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void dispose() {
     ++_presentationReadinessEpoch;
     unawaited(_screenshotsBlocked?.cancel());
-    _appController.removeListener(_releaseInitialFrameWhenReady);
+    _appController.removeListener(_presentationChanged);
     _credentials.removeListener(_credentialChanged);
+    _discardPinPreload?.call();
     PadlockPreload.setCredentialChecking(false);
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();

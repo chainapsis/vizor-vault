@@ -23,6 +23,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
     this.retrying = false,
     this.retryFailed = false,
     this.onRetry,
+    this.onWaitingMark,
   });
 
   static const _mark = AssetImage('assets/marks/vault-lock.webp');
@@ -50,6 +51,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
   final bool retrying;
   final bool retryFailed;
   final VoidCallback? onRetry;
+  final ValueChanged<int?>? onWaitingMark;
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +79,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
                   : Scaffold(
                       backgroundColor: colors.canvas,
                       resizeToAvoidBottomInset: false,
-                      body: waitingArtwork(context),
+                      body: waitingArtwork(context, onFrame: onWaitingMark),
                     ),
             ),
           ),
@@ -123,8 +125,14 @@ class WalletEntryPublicScreen extends StatelessWidget {
     );
   }
 
-  static Widget waitingArtwork(BuildContext context) {
+  static Widget waitingArtwork(
+    BuildContext context, {
+    ValueChanged<int?>? onFrame,
+  }) {
     const tileSize = 88.0;
+    final canvas = MediaQuery.displayFeaturesOf(context).isEmpty
+        ? context.colors.canvas.toARGB32()
+        : null;
     // Keep the opaque scaffold window-wide. A retiring keyboard must not
     // change which pane holds the tile while the cover is visible.
     return MediaQuery(
@@ -136,8 +144,14 @@ class WalletEntryPublicScreen extends StatelessWidget {
           child: ExcludeSemantics(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
-              child: const Image(
+              child: Image(
                 image: _mark,
+                frameBuilder: onFrame == null
+                    ? null
+                    : (_, child, frame, _) {
+                        onFrame(frame == null ? null : canvas);
+                        return child;
+                      },
                 width: tileSize,
                 height: tileSize,
               ),

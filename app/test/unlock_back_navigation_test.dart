@@ -10,6 +10,9 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 
@@ -25,6 +28,113 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  testWidgets(
+    'only the visible unlock PIN preloads once, pauses and hands off to Home',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final native = CredentialOperationActor();
+      native.onAttach = () =>
+          native.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+      final signer = VaultController(ProductNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final previous = PadlockPreload.debugLoad;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        PadlockPreload.debugReset();
+        PadlockPreload.debugLoad = previous;
+        signer.dispose();
+        await native.dispose();
+      });
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          credentialClient: native,
+          vaultService: vault,
+          recoveryService: RecordingRecoveryService(),
+          passphraseService: PassphraseFake(sessions: vault.sessions),
+          connectionStateService: ConnectionFake(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      final credentials = tester
+          .widget<CredentialRoutePresenter>(
+            find.byType(CredentialRoutePresenter),
+          )
+          .credentials;
+      final operation = '3'.padLeft(64, '0');
+      final check = Completer<CredentialStep>();
+      native.onSubmit = (_, _) => check.future;
+      vault.onEntry = () async {
+        await credentials.run(
+          operation,
+          CredentialFlow.unlock,
+          () async => native.need(operation, method: CredentialMethod.password),
+        );
+        return VaultEntryOpened(await vault.inventory());
+      };
+      var loads = 0;
+      PadlockPreload.debugLoad = () {
+        loads++;
+        return Completer<LoadedPadlock>().future;
+      };
+      unawaited(app.lockWallet());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      expect(credentials.frame?.method, CredentialMethod.password);
+      expect(loads, 0);
+      await credentials.perform(CredentialAction.switchToPin);
+      await tester.pump(const Duration(milliseconds: 200));
+      await credentials.perform(CredentialAction.switchToPassword);
+      await tester.pump(const Duration(seconds: 1));
+      expect(loads, 0);
+      await credentials.perform(CredentialAction.switchToPin);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 1));
+      expect(loads, 0);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump();
+      }
+      expect(credentials.frame?.method, CredentialMethod.pin);
+      await tester.pump(const Duration(milliseconds: 349));
+      expect(loads, 0);
+      unawaited(
+        credentials.submit(
+          SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54])),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(loads, 0);
+      check.complete(
+        native.need(operation, feedback: CredentialFeedback.mismatch),
+      );
+      await tester.pumpAndSettle();
+      expect(loads, 1);
+      expect(find.byType(HomeContent), findsNothing);
+      native.onSubmit = null;
+      native.terminal = const CredentialResult(
+        CredentialOutcome.completed,
+        '0100000000000000',
+        false,
+        null,
+      );
+      await credentials.submit(
+        SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54])),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeContent), findsOneWidget);
+      expect(loads, 1);
+    },
   );
 
   for (final method in CredentialMethod.values) {
