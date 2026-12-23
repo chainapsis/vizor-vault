@@ -391,6 +391,82 @@ class NativeCredentialOperationTest {
         assertTrue(other.work.pending.isEmpty())
     }
 
+    @Test fun pinCompletedUnderNotificationShadeFinishesOnceOnFirstSafeResume() {
+        val f = Fixture()
+        var focused = true
+        val owner = f.owner(safe = { focused })
+        val deliveries = mutableListOf<Boolean>()
+        f.start(owner, onTerminal = { _, _ ->
+            owner.finishUnlockInspection { active ->
+                deliveries += active && focused
+                owner.completed(if (active && focused) "completed" else "cancelled")
+            }
+        })
+        focused = false
+        assertNull(f.submit(owner))
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        owner.resume()
+        assertTrue(deliveries.isEmpty())
+        assertEquals(0L, owner.unlockResume)
+        assertTrue(owner.awaitingUnlockInspection)
+        focused = true
+        owner.resume()
+        owner.resume()
+        f.drain()
+        assertEquals(listOf(true), deliveries)
+        assertEquals(1L, owner.unlockResume)
+        assertEquals(1, f.backend.submitCalls)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun focusReturningBeforeTheObserverRepliesDoesNotNeedAnotherResume() {
+        val f = Fixture()
+        var focused = true
+        val owner = f.owner(safe = { focused })
+        f.start(owner, onTerminal = { _, _ -> })
+        assertNull(f.submit(owner))
+        f.drain()
+        val started = owner.unlockResume
+        focused = false
+        owner.resume()
+        assertEquals(started, owner.unlockResume)
+        focused = true
+        owner.resume()
+        assertNotEquals(started, owner.unlockResume)
+        owner.finishUnlockInspection { active ->
+            assertTrue(active)
+            owner.completed("completed")
+        }
+        assertTrue(f.work.pending.isEmpty())
+        assertEquals(1, f.backend.submitCalls)
+        owner.close()
+    }
+
+    @Test fun retiredUnlockCannotPublishAParkedInspectionOnResume() {
+        for (reason in listOf("background", "lock", "detached", "revoke")) {
+            val f = Fixture()
+            var focused = true
+            val owner = f.owner(safe = { focused })
+            val deliveries = mutableListOf<Boolean>()
+            f.start(owner, onTerminal = { _, _ -> })
+            assertNull(f.submit(owner))
+            f.drain()
+            focused = false
+            owner.finishUnlockInspection { active ->
+                deliveries += active
+                owner.completed(if (active) "completed" else "cancelled")
+            }
+            if (reason == "revoke") owner.revoke {} else owner.retire(reason)
+            assertTrue(f.work.pending.isEmpty())
+            focused = true
+            owner.resume()
+            assertEquals(listOf(false), deliveries)
+            owner.close()
+        }
+    }
+
     @Test fun anotherSuccessfulCredentialPurposeCannotEnterUnlockInspection() {
         val f = Fixture()
         f.backend.prompt = NativeCredentialPrompt(

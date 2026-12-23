@@ -1542,7 +1542,11 @@ class E2EMainActivity : MainActivity() {
     private fun ensureE2EWalletStorage(): Boolean =
         AndroidWalletStorage.ensureInstalled(testRoot.resolve("multi-wallet"))
 
+    // Instrumentation may pause a real inventory read to order an OS interruption.
+    @Volatile internal var beforeInventoryRead: (() -> Unit)? = null
+
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
+        beforeInventoryRead?.invoke()
         inventoryReads.incrementAndGet()
         check(ensureE2EWalletStorage())
         return MultiWalletInventory.read(

@@ -93,14 +93,14 @@ class SetupCoverSuspensionTest {
                 phase = phase,
                 action = 0,
                 revision = revision,
-                outcome = SetupOutcome.NONE,
+                outcome = if (phase == SetupPhase.COMPLETED) SetupOutcome.COMPLETED else SetupOutcome.NONE,
                 mode = SetupMode.CREATE,
                 method = SetupMethod.PIN,
                 feedback = 0,
                 round = if (phase == SetupPhase.QUIZ_READY) 1 else 0,
                 triesLeft = if (phase == SetupPhase.QUIZ_READY) 3 else 0,
                 quizEnd = SetupCause.NONE,
-                cleanup = 0,
+                cleanup = if (flags and SetupFlag.RETIRED != 0) 1 else 0,
                 refusal = SetupRefusal.NONE,
                 flags = activeFlags,
                 savingRevision = if (phase == SetupPhase.SAVING) revision else 0,
@@ -199,7 +199,8 @@ class SetupCoverSuspensionTest {
             type.getMethod("allocateInstance", Class::class.java)
                 .invoke(access, FlutterEngine::class.java) as FlutterEngine
         }
-        val cover = AppPrivacyCover(activity, { true }, { true }, { null }, driver = TestPrivacyDriver()).also {
+        val privacy = TestPrivacyDriver(AppPrivacyState.EMPTY)
+        val cover = AppPrivacyCover(activity, { true }, { true }, { null }, driver = privacy).also {
             val events = mutableListOf<AppPrivacyTuple>()
             it.bind(engine, events::add)
             it.attach(engine) {}
@@ -281,6 +282,20 @@ class SetupCoverSuspensionTest {
             val unwrapped = (result?.get("value") as? Map<*, *>) ?: step
             return reply to unwrapped
         }
+    }
+
+    @Test fun completedSetupSettlesBeforeTheFirstInventoryObservation() {
+        val h = Harness(SetupPhase.SAVING, 0)
+        val before = h.privacy.tuple
+        h.privacy.selected = AppPrivacyState.OPEN
+        h.backend.phase = SetupPhase.COMPLETED
+        h.backend.flags = SetupFlag.RETIRED
+        h.backend.revision++
+        h.relay.onNativeChanged()
+        assertNull(h.host.setupFlow)
+        assertEquals(before.copy(state = AppPrivacyState.OPEN), h.privacy.tuple)
+        h.cover.observeInventory(PrivacyInventory.OCCUPIED)
+        assertFalse(h.cover.held)
     }
 
     @Test fun transientCoverOnBackupConfirmedDoesNotSuspendOrWedgeSave() {

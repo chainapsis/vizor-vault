@@ -355,6 +355,9 @@ internal class NativeCredentialOperation(
     private var terminalScheduled = false
     private var terminalDelivered = false
     private var unlockSucceeded = false
+    internal var unlockResume = 0L
+        private set
+    private var pendingUnlockInspection: ((Boolean) -> Unit)? = null
     internal val awaitingUnlockInspection: Boolean
         get() = unlockSucceeded && hasPrivateWork && !retiring && !cleanupFailed
     private var deferredTerminal: CredentialOperationStep? = null
@@ -581,6 +584,10 @@ internal class NativeCredentialOperation(
         if (disposed) { reply(failed(CredentialOperationFailure.STALE_OPERATION)); return }
         if (cancellationReply != null) { reply(failed(CredentialOperationFailure.BUSY)); return }
         cancellationReply = reply
+        if (pendingUnlockInspection != null) {
+            resolveUnlockInspection(false)
+            return
+        }
         if (!retiring && !terminalDelivered) explicitUserRevoke = true
         val active = request
         if (active == null) {
@@ -628,7 +635,9 @@ internal class NativeCredentialOperation(
         if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         try { protect() } finally {
             try { revoked(operation, reason) } finally {
-                if (interruptCredential) {
+                if (pendingUnlockInspection != null) {
+                    resolveUnlockInspection(false)
+                } else if (interruptCredential) {
                     val active = request
                     if (active == null) cancelParent()
                     else {
@@ -648,7 +657,25 @@ internal class NativeCredentialOperation(
     }
 
     override fun resume() {
-        if (!disposed && !retiring && terminal == null) dispatch()
+        if (disposed || retiring || terminal != null) return
+        if (awaitingUnlockInspection && safe()) unlockResume++
+        if (pendingUnlockInspection != null) {
+            if (safe()) resolveUnlockInspection(awaitingUnlockInspection)
+        } else dispatch()
+    }
+
+    // The PIN has already been consumed. Wait for a safe foreground before
+    // checking the original admission and storage tickets, never replay the PIN.
+    internal fun finishUnlockInspection(deliver: (Boolean) -> Unit) {
+        if (!awaitingUnlockInspection || cancellationReply != null) deliver(false)
+        else if (safe()) deliver(true)
+        else pendingUnlockInspection = deliver
+    }
+
+    private fun resolveUnlockInspection(active: Boolean) {
+        val deliver = pendingUnlockInspection ?: return
+        pendingUnlockInspection = null
+        deliver(active)
     }
 
     fun nativeChanged() = dispatch()
@@ -1006,6 +1033,7 @@ internal class NativeCredentialOperation(
     }
 
     private fun finish(result: CredentialOperationStep) {
+        pendingUnlockInspection = null
         deferredTerminal = null
         relay.clearRetry()
         if (!relay.workerBusy) { credential.clear(); candidate.clear() }
