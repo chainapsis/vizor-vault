@@ -4,7 +4,6 @@ import {
   AmountValidationError,
   MessageKind,
   NetworkId,
-  PoolId,
   QrFrameEncoder,
   QrFrameReassembler,
   SigningRoundRequest,
@@ -20,12 +19,7 @@ import {
   verifySigningRoundResponse,
   zecStringToZatoshis,
 } from './protocol/protocol';
-import {
-  DemoScenario,
-  buildDemoSigningRequest,
-  buildSimulatedResponse,
-  loadSampleTestnetAccount,
-} from './protocol/sample';
+import type { DemoScenario } from './protocol/sample';
 import { renderQrToSvg } from './qr/render';
 import { CameraDevice, QrScannerCallbacks, WebcamQrScanner } from './qr/scanner';
 import {
@@ -107,7 +101,6 @@ function escapeHtml(text: string): string {
 
 export interface CompanionAppOptions {
   doc?: Document;
-  search?: string;
   wasmReadyOverride?: () => boolean;
   wasmInitPromise?: Promise<unknown>;
   renderQr?: (svg: SVGSVGElement, data: Uint8Array | string) => void;
@@ -121,7 +114,7 @@ export interface CompanionAppController {
   getActiveRequest: () => SigningRoundRequest | null;
   getLastVerification: () => CachedVerification | null;
   canEnterStep: (step: number) => boolean;
-  setStep: (step: number, options?: { showDemoResult?: boolean }) => void;
+  setStep: (step: number) => void;
   selectScenario: (scenario: DemoScenario) => void;
   setConnectedAccountForTest: (account: AccountExport | null) => void;
   connectCallbacks: QrScannerCallbacks;
@@ -131,7 +124,6 @@ export interface CompanionAppController {
 
 export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppController {
   const doc = opts?.doc ?? document;
-  const search = opts?.search ?? (typeof window !== 'undefined' ? (window.location?.search ?? '') : '');
   const checkWasmReady = opts?.wasmReadyOverride ?? isWasmReady;
   const renderQr = opts?.renderQr ?? renderQrToSvg;
 
@@ -147,7 +139,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const connectCameraSelect = doc.getElementById('connectCameraSelect') as HTMLSelectElement;
   const connectProgress = doc.getElementById('connectProgress') as HTMLDivElement;
   const connectError = doc.getElementById('connectError') as HTMLParagraphElement;
-  const useSampleBtn = doc.getElementById('useSampleBtn') as HTMLButtonElement;
 
   // Step 2
   const connectedAccountMeta = doc.getElementById('connectedAccountMeta') as HTMLSpanElement;
@@ -183,7 +174,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const verifyCameraSelect = doc.getElementById('verifyCameraSelect') as HTMLSelectElement;
   const verifyProgress = doc.getElementById('verifyProgress') as HTMLDivElement;
   const verifyScanError = doc.getElementById('verifyScanError') as HTMLParagraphElement;
-  const simulateVerifyBtn = doc.getElementById('simulateVerifyBtn') as HTMLButtonElement;
   const resultEmblem = doc.getElementById('resultEmblem') as HTMLDivElement;
   const resultIcon = doc.getElementById('resultIcon') as unknown as SVGSVGElement;
   const resultTitle = doc.getElementById('resultTitle') as HTMLHeadingElement;
@@ -404,16 +394,13 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       : connectedAccount.pqKeys
         ? 'Shielded only (PQ unverified)'
         : 'Shielded only';
-    const sampleTag = connectedAccount.isSample
-      ? '<span class="context-sep">·</span><span>Sample Testnet</span>'
-      : '';
     connectedAccountMeta.innerHTML =
       `<span><span class="context-name">${name}</span>` +
       `<span class="context-sep">·</span>` +
       `<span class="context-mono">${shortId}</span>` +
       `<span class="context-sep">·</span>` +
       `<span>${net}</span></span>` +
-      `<span>${mode}${sampleTag}</span>`;
+      `<span>${mode}</span>`;
   }
 
   function renderVerifyContextBar(): void {
@@ -604,7 +591,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
       let addr: string;
       try {
-        addr = connectedAccount.sampleUnifiedAddress ?? deriveReceiveAddress(connectedAccount);
+        addr = deriveReceiveAddress(connectedAccount);
       } catch {
         showStageGuard('Unable to derive address', 'Reload the page and reconnect your account.');
         return;
@@ -617,7 +604,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       return;
     }
 
-    // Strictly validate ZEC amount before building any live or sample signing request.
+    // Strictly validate ZEC amount before building a signing request.
     let amountZat: bigint;
     try {
       amountZat = zecStringToZatoshis(amountInput.value);
@@ -667,42 +654,11 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
           showAmountValidationError(err.message);
           return;
         }
-        if (!connectedAccount.isSample) {
-          showStageGuard(
-            'Unable to build live request',
-            err instanceof Error
-              ? err.message
-              : 'The offline WASM engine could not construct a PCZT for this account.'
-          );
-          return;
-        }
-        try {
-          activeRequest = buildDemoSigningRequest({
-            account: connectedAccount,
-            scenario: currentScenario,
-            amountZec: activeAmountDisplay,
-            memo: memoInput.value,
-          });
-        } catch (fallbackErr) {
-          showStageGuard(
-            'Unable to build demo request',
-            fallbackErr instanceof Error ? fallbackErr.message : 'Invalid demo request parameters.'
-          );
-          return;
-        }
-      }
-    } else if (connectedAccount.isSample) {
-      try {
-        activeRequest = buildDemoSigningRequest({
-          account: connectedAccount,
-          scenario: currentScenario,
-          amountZec: activeAmountDisplay,
-          memo: memoInput.value,
-        });
-      } catch (err) {
         showStageGuard(
-          'Unable to build demo request',
-          err instanceof Error ? err.message : 'Invalid demo request parameters.'
+          'Unable to build live request',
+          err instanceof Error
+            ? err.message
+            : 'The offline WASM engine could not construct a PCZT for this account.'
         );
         return;
       }
@@ -798,7 +754,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     setStep(1);
   }
 
-  function setStep(step: number, options?: { showDemoResult?: boolean }): void {
+  function setStep(step: number): void {
     const requested = Math.max(1, Math.min(3, step));
     const next = canEnterStep(requested) ? requested : 1;
     currentStep = next;
@@ -827,18 +783,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
         return;
       }
       const cached = getValidCachedVerification();
-      if (options?.showDemoResult || cached) {
-        const result =
-          cached ??
-          verifySigningRoundResponse(
-            activeRequest,
-            buildSimulatedResponse(
-              activeRequest,
-              currentScenario === 'quantum' ? PoolId.QuantumSafe : PoolId.Orchard
-            ),
-            { simulated: true }
-          );
-        showVerificationResult(result);
+      if (cached) {
+        showVerificationResult(cached);
       } else {
         showVerifyScanner();
       }
@@ -856,13 +802,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   doc.getElementById('brandLink')?.addEventListener('click', (e) => {
     e.preventDefault();
     setStep(1);
-  });
-
-  useSampleBtn.addEventListener('click', () => {
-    connectedAccount = loadSampleTestnetAccount();
-    activeRequest = null;
-    clearVerificationCache();
-    setStep(2);
   });
 
   switchAccountBtn.addEventListener('click', switchAccount);
@@ -907,34 +846,12 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     setStep(2);
   });
 
-  simulateVerifyBtn.addEventListener('click', () => {
-    if (!activeRequest) return;
-    const pool = currentScenario === 'quantum' ? PoolId.QuantumSafe : PoolId.Orchard;
-    const simResp = buildSimulatedResponse(activeRequest, pool);
-    showVerificationResult(verifySigningRoundResponse(activeRequest, simResp, { simulated: true }));
-  });
-
   tryAnotherBtn.addEventListener('click', () => {
     clearVerificationCache();
     setStep(2);
   });
 
-  // Always start at Step 1 (zero silent sample auto-load).
-  // Only `?demo=verified` explicitly opts into the simulated result preview.
-  const params = new URLSearchParams(search);
-  if (params.get('demo') === 'verified') {
-    connectedAccount = loadSampleTestnetAccount();
-    activeAmountDisplay = formatZatoshisAsZec(zecStringToZatoshis(amountInput.value));
-    activeRequest = buildDemoSigningRequest({
-      account: connectedAccount,
-      scenario: 'shielded',
-      amountZec: activeAmountDisplay,
-      memo: memoInput.value,
-    });
-    setStep(3, { showDemoResult: true });
-  } else {
-    setStep(1);
-  }
+  setStep(1);
 
   return {
     getStep: () => currentStep,

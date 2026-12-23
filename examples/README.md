@@ -24,11 +24,11 @@ pnpm build:wasm  # Rebuild the Rust WASM bundle (requires wasm32-unknown-unknown
 ## Walkthrough
 
 1. **Connect Vizor Vault**
-   - In Vizor Vault, open **Connect Vizor Wallet → Show QR** and hold the QR up to the webcam (or click **Use sample Testnet account**).
+   - In Vizor Vault, open **Connect Vizor Wallet → Show QR** and hold the QR up to the webcam.
    - The demo decodes the `vv-account` QR (plain shielded or ZIP-333 Quantum-Safe) and verifies the account commitment and Quantum-Safe PQ key binding signature locally.
 2. **Generate Request QR**
    - Pick a scenario: **Shielded Send** (synthetic NU7 Ironwood PCZT with editable amount/memo), **Quantum-Safe** (synthetic NU8 Bonsai v7 PCZT), **Verify Address** (external Orchard index-0 Unified Address QR for Vault’s **Check address** scanner), or **Wrong Network** (opposite-network request for a clean refusal).
    - Both sends use the scanned account’s network (Mainnet or Testnet). Scan the animated QR on Vizor Vault, review and approve, then click **Scan signed response →**.
 3. **Verify Signed Response**
-   - Hold Vizor Vault’s signed `vv-round-response` QR up to the webcam (or click **Simulate signed response** for an explicitly labeled non-cryptographic preview).
+   - Hold Vizor Vault’s signed `vv-round-response` QR up to the webcam.
    - With the offline WASM verifier active, the demo reassembles the QR and verifies request binding (`round_digest`, `operation_id`), account commitment, network match, and RedPallas / Bonsai cryptographic signatures offline.
