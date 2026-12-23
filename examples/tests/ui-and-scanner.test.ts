@@ -14,7 +14,7 @@ import {
   encodeSigningRoundResponseProtobuf,
   hexToBytes,
 } from '../src/protocol/protocol';
-import { buildSimulatedResponse } from '../src/protocol/sample';
+import { buildSimulatedResponse, SAMPLE_TESTNET_ACCOUNT_FRAME_HEX } from '../src/protocol/sample';
 import { CameraDevice, QrScannerCallbacks, WebcamQrScanner } from '../src/qr/scanner';
 import { decodeQr, loadQrDecoder } from '../src/qr/decoder';
 import { initWasmEngine } from '../src/wasm/engine';
@@ -169,7 +169,6 @@ function createFakeCompanionDocument() {
   connectProg.hidden = true;
   const connectErr = reg('p', 'connectError');
   connectErr.hidden = true;
-  reg('button', 'useSampleBtn');
 
   // Step 2
   reg('span', 'connectedAccountMeta');
@@ -229,7 +228,6 @@ function createFakeCompanionDocument() {
   verifyProg.hidden = true;
   const verifyErr = reg('p', 'verifyScanError');
   verifyErr.hidden = true;
-  reg('button', 'simulateVerifyBtn');
   reg('div', 'resultEmblem');
   reg('svg', 'resultIcon');
   reg('h1', 'resultTitle');
@@ -280,54 +278,35 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     await initWasmEngine();
   });
 
-  it('displays explicit simulated/binding-only status instead of "Signature verified" unless cryptoVerified === true', () => {
-    // 1. Simulate button with WASM ready -> "Simulated response — not cryptographically verified"
-    const dom1 = createFakeCompanionDocument();
+  it('requires a scanned account and an available request engine', () => {
     const { createScanner } = createNoopScannerFactory();
-    const app1 = mountCompanionApp({
-      doc: dom1.doc,
-      wasmReadyOverride: () => true,
-      renderQr: () => {},
-      createScanner,
-    });
-    dom1.byId.get('useSampleBtn')!.click();
-    expect(app1.getStep()).toBe(2);
-    dom1.byId.get('scanResponseBtn')!.click();
-    expect(app1.getStep()).toBe(3);
-
-    dom1.byId.get('simulateVerifyBtn')!.click();
-    expect(dom1.byId.get('resultTitle')!.textContent).toBe(
-      'Simulated response — not cryptographically verified'
-    );
-    expect(dom1.byId.get('resultSubtitle')!.textContent).not.toContain(
-      'Cryptographic proof matched'
-    );
-    expect(dom1.byId.get('resultEmblem')!.classList.contains('is-unverified')).toBe(true);
-    app1.destroy();
-
-    // 2. ?demo=verified preview -> also explicitly labeled simulated, never verified
-    const domDemo = createFakeCompanionDocument();
-    const appDemo = mountCompanionApp({
-      doc: domDemo.doc,
-      search: '?demo=verified',
-      wasmReadyOverride: () => true,
-      renderQr: () => {},
-      createScanner,
-    });
-    expect(domDemo.byId.get('resultTitle')!.textContent).toBe(
-      'Simulated response — not cryptographically verified'
-    );
-    appDemo.destroy();
-
-    // 3. WASM unavailable (binding-only fallback) with forged response QR -> "Binding matched — cryptographic verifier unavailable"
-    const domFallback = createFakeCompanionDocument();
-    const appFallback = mountCompanionApp({
-      doc: domFallback.doc,
+    const app = mountCompanionApp({
+      doc: createFakeCompanionDocument().doc,
       wasmReadyOverride: () => false,
       renderQr: () => {},
       createScanner,
     });
-    domFallback.byId.get('useSampleBtn')!.click();
+    expect(app.getStep()).toBe(1);
+    expect(app.getConnectedAccount()).toBeNull();
+    expect(app.canEnterStep(3)).toBe(false);
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
+    expect(app.getActiveRequest()).toBeNull();
+    expect(app.canEnterStep(3)).toBe(false);
+    app.destroy();
+  });
+
+  it('keeps binding-only verification distinct from signature verification', () => {
+    const { createScanner } = createNoopScannerFactory();
+    let ready = true;
+    const domFallback = createFakeCompanionDocument();
+    const appFallback = mountCompanionApp({
+      doc: domFallback.doc,
+      wasmReadyOverride: () => ready,
+      renderQr: () => {},
+      createScanner,
+    });
+    appFallback.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
+    ready = false;
     const req = appFallback.getActiveRequest()!;
     expect(req).not.toBeNull();
     domFallback.byId.get('scanResponseBtn')!.click();
@@ -449,7 +428,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       renderQr: () => {},
       createScanner,
     });
-    dom.byId.get('useSampleBtn')!.click();
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
     expect(app.getActiveRequest()).not.toBeNull();
     expect(app.canEnterStep(3)).toBe(true);
 
@@ -486,7 +465,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     const { doc, byId, pillBtns } = createFakeCompanionDocument();
     const app = mountCompanionApp({
       doc,
-      wasmReadyOverride: () => false,
+      wasmReadyOverride: () => true,
       renderQr: () => {},
       createScanner: createNoopScannerFactory().createScanner,
     });
@@ -494,7 +473,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     const editor = byId.get('inlineEditor')!;
     const density = byId.get('qrControls')!;
     const scan = byId.get('scanResponseBtn')!;
-    byId.get('useSampleBtn')!.click();
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
     for (const scenario of ['quantum', 'verify-addr']) {
       edit.click();
       expect(editor.classList.contains('is-open')).toBe(true);
@@ -526,9 +505,17 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       renderQr: () => {},
       createScanner,
     });
-    dom.byId.get('useSampleBtn')!.click();
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
     dom.byId.get('scanResponseBtn')!.click();
-    dom.byId.get('simulateVerifyBtn')!.click();
+    const response = buildSimulatedResponse(app.getActiveRequest()!, PoolId.Orchard);
+    const frames = new QrFrameEncoder(
+      MessageKind.RoundResponse,
+      encodeSigningRoundResponseProtobuf(response),
+      600
+    );
+    for (let seq = 1; seq <= frames.fragmentCount; seq++) {
+      app.verifyCallbacks.onFrame(frames.frameWithSequence(seq));
+    }
     expect(app.getLastVerification()).not.toBeNull();
     expect(dom.byId.get('verifyResultSubstage')!.hidden).toBe(false);
 
@@ -592,7 +579,8 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(html).toContain('Open Vizor Vault on your phone');
     expect(html).toContain('Tap Connect Vizor Wallet → Show QR');
     expect(html).toContain('Hold the QR in front of your camera');
-    expect(html).toContain('Testing without a second device?');
+    expect(html).not.toContain('Testing without a second device?');
+    expect(html).not.toMatch(/useSampleBtn|simulateVerifyBtn|connect-fallback/);
     expect(html).toContain('On your phone, tap the QR to show it full screen.');
     expect(html).toContain('If it looks blurry, move your phone back a little.');
     expect(html).toContain('Keep the whole QR in view');
@@ -610,7 +598,6 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'connectCameraSelect',
       'connectProgress',
       'connectError',
-      'useSampleBtn',
       'connectedAccountBar',
       'connectedAccountMeta',
       'switchAccountBtn',
@@ -642,7 +629,6 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'verifyCameraSelect',
       'verifyProgress',
       'verifyScanError',
-      'simulateVerifyBtn',
       'resultEmblem',
       'resultIcon',
       'resultTitle',
@@ -697,8 +683,8 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(guide).toContain(
       'If it looks blurry, move your phone back a little. Signatures verify locally in your browser.'
     );
-    expect(guide).toContain('Testing without a second device?');
-    expect(guide).toContain('id="simulateVerifyBtn"');
+    expect(guide).not.toContain('Testing without a second device?');
+    expect(guide).not.toContain('id="simulateVerifyBtn"');
     expect(media).toContain('class="viewfinder connect-viewfinder"');
     expect(media).toContain('Keep the whole QR in view');
     expect(media).toMatch(
@@ -1113,7 +1099,6 @@ describe('WebcamQrScanner generation isolation & browser camera lifecycle (B11-R
     const dom = createFakeCompanionDocument();
     const app = mountCompanionApp({
       doc: dom.doc,
-      search: '',
       wasmReadyOverride: () => true,
       wasmInitPromise: Promise.resolve(),
       renderQr: () => {},
@@ -1146,7 +1131,7 @@ describe('WebcamQrScanner generation isolation & browser camera lifecycle (B11-R
 
     // 3. Entering Step 3 response scanning without touching the dropdown MUST request
     //    the acquired 'cam-env' camera used to connect, NOT devices[0] ('cam-front').
-    dom.byId.get('useSampleBtn')!.click();
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
     expect(app.getStep()).toBe(2);
     expect(initialEnvMock.track.stopCalls).toBe(1);
 

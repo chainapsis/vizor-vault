@@ -322,7 +322,7 @@ export interface AccountExport {
   derivedTransparentAddress?: string;
   /** Optional known Orchard Unified Address (provided for bundled sample account). */
   sampleUnifiedAddress?: string;
-  /** True when loaded via the "Use sample Testnet account" fallback. */
+  /** Marks synthetic accounts used by test fixtures. */
   isSample?: boolean;
   /** Exact canonical `Account` Protobuf bytes for passing to the Phase 2 WASM engine. */
   rawProtobuf?: Uint8Array;
