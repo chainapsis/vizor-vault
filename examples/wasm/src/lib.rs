@@ -371,6 +371,8 @@ pub fn build_orchard_request(
     let pczt_bytes = pczt::roles::redactor::Redactor::new(with_deriv)
         .redact_ironwood_with(|mut bundle| {
             bundle.clear_bsk();
+            // Wallet-side proving data is not used to review or sign the request.
+            bundle.redact_actions(|mut action| action.clear_spend_witness());
             bundle.compact_resolvable_fields();
         })
         .finish()
@@ -1175,6 +1177,16 @@ mod tests {
         let ask = SpendAuthorizingKey::from(&sk);
 
         let pczt = pczt::Pczt::parse(&pczt_bytes).unwrap();
+        // The QR itself must already be witness-free, including the dummy spend.
+        assert_eq!(round_req.children()[0].request().pczt(), pczt_bytes);
+        let stripped = pczt::roles::redactor::Redactor::new(pczt.clone())
+            .redact_ironwood_with(|mut bundle| {
+                bundle.redact_actions(|mut action| action.clear_spend_witness());
+            })
+            .finish()
+            .serialize()
+            .unwrap();
+        assert_eq!(stripped, pczt_bytes);
         let unsigned_indices: Vec<usize> = pczt
             .ironwood()
             .actions()
