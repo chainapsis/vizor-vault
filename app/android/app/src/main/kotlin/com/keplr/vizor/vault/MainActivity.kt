@@ -762,6 +762,23 @@ open class MainActivity : FlutterActivity() {
                 if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleAvatar(call, result)) return@setMethodCallHandler
                 if (walletSettings.handle(call, result)) return@setMethodCallHandler
+                if (call.method == "openPrivacyPolicy") {
+                    if (call.arguments != null) {
+                        result.error("invalid_argument", "Privacy policy takes no arguments.", null)
+                        return@setMethodCallHandler
+                    }
+                    val url = android.net.Uri.parse("https://vizor.cash/privacy-policy")
+                    val opened = try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                        true
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                    result.success(opened)
+                    return@setMethodCallHandler
+                }
                 if (call.method == "appVersion") {
                     if (call.arguments != null) result.error("invalid_argument", "App version takes no arguments.", null)
                     else {

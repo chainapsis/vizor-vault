@@ -352,6 +352,11 @@ extension NativeBridge {
       ) { status, value in
         result(Self.experimentalResponse(status, value))
       }
+    case "openPrivacyPolicy":
+      guard call.arguments == nil, let url = URL(string: "https://vizor.cash/privacy-policy") else {
+        result(Self.flutterError(code: "invalid_argument", message: "Privacy policy takes no arguments.")); return
+      }
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
     case "appVersion":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return

@@ -236,6 +236,56 @@ void main() {
         .setMockMethodCallHandler(channel, null),
   );
 
+  for (final viewport in captureViewports.take(2)) {
+    testWidgets(
+      'Privacy Policy opens only on tap below removal ${viewport.name}',
+      (tester) async {
+        var attempts = 0;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              if (call.method != 'openPrivacyPolicy') {
+                return _settingsNativeReply(call);
+              }
+              expect(call.arguments, isNull);
+              return ++attempts > 1;
+            });
+        final boundary = await _mount(tester, viewport);
+        await _show(tester, 'Privacy Policy');
+        final button = vaultControl(VaultSemanticIds.settingsPrivacyPolicy);
+        expect(attempts, 0);
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        expect(
+          tester.getRect(button).top,
+          greaterThan(
+            tester
+                .getRect(vaultControl(VaultSemanticIds.retirementEntry))
+                .bottom,
+          ),
+        );
+        if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'settings-privacy',
+            viewport: viewport,
+            primaryControls: const [VaultSemanticIds.settingsPrivacyPolicy],
+            evidence: const {'publicFixture': true},
+          );
+        }
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('vizor.cash/privacy-policy'),
+          findsOneWidget,
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(attempts, 2);
+        expect(find.textContaining('vizor.cash/privacy-policy'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('PIN shuffle saves directly for all vaults', (tester) async {
     const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
     final messenger =
