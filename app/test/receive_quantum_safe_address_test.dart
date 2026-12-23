@@ -282,6 +282,54 @@ void main() {
     });
   }
 
+  testWidgets(
+    'only the selected address opens full screen and keeps its lease',
+    (tester) async {
+      final h = await _open(tester);
+      final display = h.controller.accountDisplay!;
+      final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
+      for (final frame in [
+        display.frames.single,
+        display.quantumSafe!.frames.single,
+      ]) {
+        await tester.tap(qr);
+        await tester.pumpAndSettle();
+        expect(
+          vaultControl(VaultSemanticIds.qrCloseFullscreen),
+          findsOneWidget,
+        );
+        final painted = tester.widget<CustomPaint>(
+          find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+          ),
+        );
+        expect((painted.painter! as QrMatrixPainter).frame, same(frame));
+        await tester.tap(qr);
+        await tester.pumpAndSettle();
+        expect(vaultControl(VaultSemanticIds.qrCloseFullscreen), findsNothing);
+        if (!h.controller.receiveQuantumSafe) {
+          final center = tester.getCenter(qr);
+          await tester.tap(
+            vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+          );
+          // A tap on the departing plate must never open the old address.
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.tapAt(center);
+          await tester.pump();
+          expect(
+            vaultControl(VaultSemanticIds.qrCloseFullscreen),
+            findsNothing,
+          );
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(h.presentation.begins, hasLength(1));
+      expect(h.presentation.ends, isEmpty);
+      expect(h.controller.accountDisplay, same(display));
+    },
+  );
+
   testWidgets('a swipe follows the finger and ticks once at the half', (
     tester,
   ) async {

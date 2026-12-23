@@ -470,7 +470,17 @@ void main() {
             expect(partRect.left, greaterThanOrEqualTo(nextRect.right + 12));
             expect(partRect.right, lessThan(beforeSlot.right));
           } else {
-            expect(pause.center.dx, closeTo(viewport.size.width / 2, 0.01));
+            final expand = find.byKey(const ValueKey('qr-expand'));
+            final center = expand.evaluate().isEmpty
+                ? pause.center.dx
+                : (tester
+                              .getCenter(
+                                find.byKey(const ValueKey('qr-frame-previous')),
+                              )
+                              .dx +
+                          tester.getCenter(expand).dx) /
+                      2;
+            expect(center, closeTo(viewport.size.width / 2, 0.01));
           }
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
@@ -495,6 +505,95 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await rig.dispose();
   });
+
+  for (final viewport in <CaptureViewport>[
+    (
+      name: 'small',
+      size: const Size(320, 568),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ),
+    (
+      name: 'large',
+      size: const Size(430, 932),
+      textScale: 2.0,
+      brightness: Brightness.dark,
+    ),
+  ]) {
+    testWidgets(
+      'full-screen account QR keeps its lease and clock on ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 2,
+        );
+        final boundary = GlobalKey();
+        await rig.reveal();
+        await tester.pumpWidget(
+          RepaintBoundary(key: boundary, child: _host(rig)),
+        );
+        await _pump(tester);
+        final player = tester.state(find.byType(QrFramePlayer));
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        final original = tester.getRect(plate);
+        final first = vaultControl(VaultSemanticIds.qrAccountFrame(1));
+        final qrNode = tester.getSemantics(first);
+        if (Theme.of(tester.element(first)).platform ==
+            TargetPlatform.android) {
+          expect(qrNode.hint, isEmpty);
+          expect(qrNode.hintOverrides?.onTapHint, ScreenCopy.enlargeQr);
+        } else {
+          expect(qrNode.hint, ScreenCopy.enlargeQr);
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'inline-account',
+          viewport: viewport,
+          primaryControls: const [ScreenCopy.enlargeQr],
+          devicePixelRatio: 2,
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(plate);
+        await _pump(tester);
+        final close = vaultControl(VaultSemanticIds.qrCloseFullscreen);
+        expect(close.hitTestable(), findsOneWidget);
+        expect(tester.getSize(first), Size.square(viewport.size.width - 24));
+        expect(tester.getCenter(first), viewport.size.center(Offset.zero));
+        expect(find.text(ScreenCopy.accountQr).hitTestable(), findsNothing);
+        expect(find.text(ScreenCopy.done).hitTestable(), findsNothing);
+        expect(
+          vaultSemanticsControl(VaultSemanticIds.accountExportHide),
+          findsNothing,
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'fullscreen-account',
+          viewport: viewport,
+          primaryControls: const [ScreenCopy.closeFullscreenQr],
+          devicePixelRatio: 2,
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        final second = vaultControl(VaultSemanticIds.qrAccountFrame(2));
+        expect(second, findsOneWidget);
+        await tester.tap(second);
+        await _pump(tester);
+        expect(tester.getRect(plate), original);
+        await tester.tap(plate);
+        await _pump(tester);
+        await tester.tap(close);
+        await _pump(tester);
+        expect(close, findsNothing);
+        expect(tester.state(find.byType(QrFramePlayer)), same(player));
+        expect(rig.presentation.begins, hasLength(1));
+        expect(rig.presentation.ends, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'Connect keeps the selected QR option when the active pane moves',
@@ -1440,15 +1539,24 @@ void main() {
       await tester.pumpWidget(_host(rig));
       await rig.reveal();
       await _pump(tester);
+      await tester.tap(find.byKey(const ValueKey('qr-plate-square')));
+      await _pump(tester);
+      final close = vaultControl(VaultSemanticIds.qrCloseFullscreen);
+      expect(close, findsOneWidget);
       final id = rig.account.reveals.single;
       final display = rig.app.accountDisplay!;
       final entry = Completer<VaultEntryResult>();
       rig.vault.onEntry = () => entry.future;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await _pump(tester);
+      expect(close, findsNothing);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       rig.walletSelections.retire(1);
       expect(rig.app.accountDisplayId, isNull);
       expect(display.isClosed, isTrue);
       await _pump(tester);
+      expect(close, findsNothing);
+      expect(find.byType(ExpandableQrPlate, skipOffstage: false), findsNothing);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await tester.runAsync(() async {

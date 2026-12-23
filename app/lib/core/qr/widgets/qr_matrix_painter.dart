@@ -5,9 +5,13 @@ class QrMatrixPainter extends CustomPainter {
   QrMatrixPainter(
     this.frame, {
     this.quietZoneOutside = 0,
+    this.pixelRatio,
     this.background = Colors.white,
   });
   final QrFrame frame;
+
+  /// Snap full-screen edges to physical pixels, including the quiet zone.
+  final double? pixelRatio;
 
   /// The plate colour under the modules and quiet zone.
   final Color background;
@@ -31,6 +35,15 @@ class QrMatrixPainter extends CustomPainter {
           .ceilToDouble();
       step = (side - 2 * inset) / frame.size;
     }
+    final ratio = pixelRatio;
+    if (ratio != null) {
+      final pixels = (side * ratio).round();
+      final margin = (4 * pixels / (frame.size + 8)).ceil();
+      inset = margin / ratio;
+      step = (pixels - 2 * margin) / (frame.size * ratio);
+    }
+    double edge(int module) =>
+        ((inset + module * step) * ratio!).round() / ratio;
     final paint = Paint()
       ..color = Colors.black
       ..isAntiAlias = false;
@@ -45,6 +58,13 @@ class QrMatrixPainter extends CustomPainter {
         do {
           x++;
         } while (x < frame.size && frame.isDark(x, y));
+        if (ratio != null) {
+          canvas.drawRect(
+            Rect.fromLTRB(edge(start), edge(y), edge(x), edge(y + 1)),
+            paint,
+          );
+          continue;
+        }
         // Adjacent modules share one horizontal run. Keep no derived matrix or
         // display-list cache beyond the frame's existing mutable owner.
         final left = quietZoneOutside > 0
@@ -63,6 +83,7 @@ class QrMatrixPainter extends CustomPainter {
   @override
   bool shouldRepaint(QrMatrixPainter oldDelegate) =>
       oldDelegate.frame != frame ||
+      oldDelegate.pixelRatio != pixelRatio ||
       oldDelegate.quietZoneOutside != quietZoneOutside ||
       oldDelegate.background != background;
 }

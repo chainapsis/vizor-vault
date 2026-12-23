@@ -14,6 +14,7 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart'
@@ -333,6 +334,35 @@ void main() {
         }
 
         final plate = find.byKey(const ValueKey('qr-plate-square'));
+        if (verifyMotion) {
+          final state = tester.state(player);
+          await tester.tap(plate);
+          await _pumpSharedRoute(tester);
+          final closeQr = vaultControl(VaultSemanticIds.qrCloseFullscreen);
+          expect(closeQr.hitTestable(), findsOneWidget);
+          final matrix = find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+          );
+          final expanded = tester.getRect(matrix);
+          expect(expanded.width, size.width - 24);
+          expect(
+            find.text(ScreenCopy.signedResponseQr).hitTestable(),
+            findsNothing,
+          );
+          expect(await binding.handlePopRoute(), isTrue);
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(tester.getRect(matrix).width, lessThan(expanded.width));
+          expect(closeQr, findsOneWidget);
+          await tester.pump(const Duration(milliseconds: 120));
+          expect(closeQr, findsNothing);
+          expect(tester.state(player), same(state));
+          expect(
+            channelCalls.where((call) => call.method == 'endQrPresentation'),
+            isEmpty,
+          );
+        }
         final responseBounds = tester.getRect(plate);
         if (verifyMotion) await captureExit('before', null);
         final hide = Completer<void>();

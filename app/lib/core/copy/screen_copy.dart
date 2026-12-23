@@ -13,6 +13,7 @@ typedef VaultUpdateCopy = ({
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  static const showFullscreen = 'Show full screen';
   static const scanNotWorking = 'Scan not working?';
   // Approved Figma-first display copy; existing semantic action IDs stay stable.
   static const offlineSignerForVizorWallet =
@@ -408,6 +409,8 @@ abstract final class ScreenCopy {
       '$context. $message';
 
   // QR presentation and scanning.
+  static const enlargeQr = 'Show QR full screen';
+  static const closeFullscreenQr = 'Close full-screen QR';
   static const preparingQr = 'Preparing QR…';
   static String qrFrameSemantics(String label, int index, int count) =>
       '$label frame $index of $count. Scan with Vizor Wallet.';

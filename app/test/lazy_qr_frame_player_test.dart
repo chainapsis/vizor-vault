@@ -4,12 +4,14 @@ import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/core/qr/qr_frame_source.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -1220,15 +1222,237 @@ void main() {
     expect(late.isDark(1, 0), isFalse);
   });
 
+  for (final viewport in <CaptureViewport>[
+    ...captureViewports.take(2),
+    (
+      name: 'compact',
+      size: const Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
+    (
+      name: 'landscape',
+      size: const Size(844, 390),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
+    (
+      name: 'tablet',
+      size: const Size(768, 1024),
+      textScale: 1,
+      brightness: Brightness.dark,
+    ),
+  ]) {
+    testWidgets('public full-screen QR ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      final boundary = GlobalKey();
+      final signature = viewport.brightness == Brightness.dark;
+      final title = signature
+          ? ScreenCopy.signedResponseQr
+          : ScreenCopy.accountQr;
+      final source = _FakeSource(2);
+      final frame = QrFrame.fromNativeBytes(
+        85,
+        File('test/support/public_qr_fixture.bin').readAsBytesSync(),
+      );
+      addTearDown(frame.close);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: Scaffold(
+              body: SafeArea(
+                child: Align(
+                  alignment: const Alignment(0, -0.45),
+                  child: signature
+                      ? LazyQrFramePlayer(
+                          source: source,
+                          label: ScreenCopy.signedResponseQr,
+                          maxSide: 272,
+                          platePadding: 16,
+                          onUnavailable: (_) => fail('unavailable'),
+                        )
+                      : QrFramePlayer(
+                          frames: [frame],
+                          label: ScreenCopy.accountQr,
+                          isClosed: () => frame.isClosed,
+                          maxSide: 272,
+                          quietZoneInPlate: true,
+                          platePadding: 16,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (signature) {
+        source.calls.single.completer.complete(frame);
+        await tester.pump();
+      }
+      Future<void> capture(String phase) async {
+        if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isEmpty) {
+          return;
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'public-qr-$phase',
+          viewport: viewport,
+          primaryControls: [title],
+          evidence: const {'fixture': 'Frozen public matrix for layout only'},
+        );
+      }
+
+      final original = tester.getRect(_plate);
+      await tester.tap(_plate);
+      await tester.pump();
+      expect(tester.getRect(_plate), original);
+      await tester.pump(const Duration(milliseconds: 130));
+      final opening = tester.getRect(_plate);
+      final landscape = viewport.size.width > viewport.size.height;
+      if (!landscape) {
+        expect(
+          opening.width,
+          inExclusiveRange(original.width, viewport.size.width - 24),
+        );
+      }
+      expect(_paintedFrame(tester), same(frame));
+      await capture('opening');
+      await tester.pump(const Duration(milliseconds: 130));
+      final expanded = tester.getRect(_plate);
+      if (!landscape) {
+        expect(expanded.width, viewport.size.width - 24);
+        expect(expanded.center, viewport.size.center(Offset.zero));
+      } else {
+        expect(expanded.width, greaterThanOrEqualTo(original.width));
+      }
+      final close = vaultControl(VaultSemanticIds.qrCloseFullscreen)
+          .hitTestable();
+      for (final control in [
+        close,
+        if (signature) ...[_playPause.hitTestable(), _next.hitTestable()],
+      ]) {
+        final box = tester.getRect(control);
+        expect(box.overlaps(expanded), isFalse);
+        expect(box.shortestSide, greaterThanOrEqualTo(48));
+      }
+      expect(find.text(title).hitTestable(), findsNothing);
+      expect(_next.hitTestable(), signature ? findsOneWidget : findsNothing);
+      await capture('fullscreen');
+      await tester.tap(vaultControl(VaultSemanticIds.qrCloseFullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getRect(_plate), opening);
+      expect(_paintedFrame(tester), same(frame));
+      await capture('closing');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getRect(_plate), original);
+      expect(find.text(title), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('tap during expansion reverses from the current live matrix', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(320, 568);
+    addTearDown(tester.view.reset);
+    final source = _FakeSource(1);
+    await _showFirst(tester, source);
+    final original = tester.getRect(_plate);
+    await tester.tap(_plate);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    final midpoint = tester.getRect(_plate);
+    expect(midpoint.width, greaterThan(original.width));
+    await tester.tap(_plate);
+    await tester.pump();
+    expect(tester.getRect(_plate), midpoint);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      tester.getSize(_plate).width,
+      inExclusiveRange(original.width, midpoint.width),
+    );
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.getRect(_plate), original);
+    expect(source.calls, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'full-screen playback keeps prefetch, dwell, pause and manual order',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final source = _FakeSource(2, repairFrameCount: 1);
+      await tester.pumpWidget(
+        _host(
+          source,
+          onUnavailable: (_) => fail('unavailable'),
+          frameInterval: const Duration(milliseconds: 167),
+          helpOpen: false,
+        ),
+      );
+      final first = _frame(0), second = _frame(1);
+      source.calls.single.completer.complete(first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(_plate);
+      await tester.pump();
+      source.calls.last.completer.complete(second);
+      await tester.pump(const Duration(milliseconds: 66));
+      expect(_paintedFrame(tester), same(first));
+      expect(tester.getSize(_plate).width, inExclusiveRange(224, 366));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(_paintedFrame(tester), same(second));
+      expect(first.isClosed, isTrue);
+      await tester.tap(_playPause.hitTestable());
+      await tester.pump();
+      await tester.tap(_plate);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(_paintedFrame(tester), same(second));
+      expect(source.calls.map((c) => c.position), [0, 1]);
+      await tester.tap(_plate);
+      await tester.pump();
+      await tester.tap(_next.hitTestable());
+      source.calls.last.completer.complete(_frame(2));
+      await tester.pump();
+      expect(source.calls.map((c) => c.position), [0, 1, 0]);
+      await tester.tap(_playPause.hitTestable());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(source.calls.map((c) => c.position), [0, 1, 0, 1]);
+      expect(source.maximumActiveLoads, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('background and TickerMode hide, close, and reacquire', (
     tester,
   ) async {
     final source = _FakeSource(2);
     await _showFirst(tester, source);
+    await tester.tap(_plate);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final close = find.bySemanticsIdentifier(
+      VaultSemanticIds.qrCloseFullscreen,
+    );
+    expect(close, findsOneWidget);
     final first = _paintedFrame(tester);
 
     binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
+    expect(close, findsNothing);
     expect(_plate, findsNothing);
     expect(first.isDark(0, 0), isFalse);
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -1266,6 +1490,13 @@ void main() {
     );
     source.calls.single.completer.complete(_frame(0));
     await tester.pump();
+    await tester.tap(_plate);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final close = find.bySemanticsIdentifier(
+      VaultSemanticIds.qrCloseFullscreen,
+    );
+    expect(close, findsOneWidget);
     final current = _paintedFrame(tester);
 
     unawaited(
@@ -1273,8 +1504,10 @@ void main() {
         MaterialPageRoute(builder: (_) => const Scaffold()),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(close, findsNothing);
     expect(_plate, findsNothing);
+    await tester.pumpAndSettle();
     expect(current.isDark(0, 0), isFalse);
     navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
@@ -1292,10 +1525,18 @@ void main() {
     final source = _FakeSource(1);
     var unavailable = 0;
     await _showFirst(tester, source, onUnavailable: (_) => unavailable++);
+    await tester.tap(_plate);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final close = find.bySemanticsIdentifier(
+      VaultSemanticIds.qrCloseFullscreen,
+    );
+    expect(close, findsOneWidget);
     final current = _paintedFrame(tester);
     source.isClosed = true;
     await tester.pumpWidget(_host(source, onUnavailable: (_) => unavailable++));
     await tester.pump();
+    expect(close, findsNothing);
     expect(_plate, findsNothing);
     expect(current.isDark(0, 0), isFalse);
     expect(unavailable, 1);
