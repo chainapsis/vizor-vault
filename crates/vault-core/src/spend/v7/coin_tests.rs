@@ -115,6 +115,55 @@ fn every_bonsai_field_and_order_bind_the_independent_review() {
     }
 }
 #[test]
+fn shielding_signs_the_same_effects_with_both_dummy_paths_or_neither() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let (w, c, p, l) = fixture_on(network);
+        let original = w.build(&w.shield().unwrap()).unwrap().pczt;
+        let parsed = V3Pczt::parse_on_device(
+            &original,
+            crate::consensus_parameters::network_parameters(network).network_type(),
+        )
+        .unwrap();
+        let bundle = parsed.ironwood_bundle().unwrap().unwrap();
+        let mut compact = original.clone();
+        for (i, action) in bundle.actions().iter().enumerate() {
+            let path = action.spend().witness().as_ref().unwrap();
+            let mut encoded = vec![1];
+            encoded.extend(postcard::to_allocvec(&path.position()).unwrap());
+            for node in path.auth_path() {
+                encoded.extend(node.to_bytes());
+            }
+            let at = compact
+                .windows(encoded.len())
+                .position(|b| b == encoded)
+                .unwrap();
+            compact.splice(at..at + encoded.len(), [0]);
+            if i == 0 {
+                assert!(prepare_request(&c, p, round(&c, &[&compact]), l).is_err());
+            }
+        }
+        assert!((2050..=2058).contains(&(original.len() - compact.len())));
+        let sign = |bytes: &[u8]| {
+            let request = round(&c, &[bytes]);
+            let checked = prepare_request(&c, p, request.clone(), l).unwrap();
+            let member = c
+                .validate_member(p, request.children()[0].request(), SpendScope::Single)
+                .unwrap();
+            let approval = checked
+                .review()
+                .approved_payment_member(checked.review().binding(), 0)
+                .unwrap();
+            let signatures = bonsai::sign_coin_member(member, approval, w.seed()).unwrap();
+            (checked.review().binding(), signatures)
+        };
+        let (full_binding, full_signatures) = sign(&original);
+        let (compact_binding, compact_signatures) = sign(&compact);
+        assert_ne!(full_binding, compact_binding);
+        assert_eq!(full_signatures, compact_signatures);
+    }
+}
+
+#[test]
 fn ironwood_binding_only_with_a_bundle() {
     let (w, c, p, l) = fixture();
     let mut hashes = vec![];

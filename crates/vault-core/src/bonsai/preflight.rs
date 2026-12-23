@@ -269,7 +269,7 @@ fn parse_coin_member(
         false => None,
         true if transparent_inputs > 0 => return Err(PqError::Unsupported),
         true if outputs + ACTIONS > MAX_OUTPUTS => return Err(PqError::ResourceLimit),
-        true => Some(r.ironwood()?),
+        true => Some(r.ironwood(bytes.len())?),
     };
     if !r.bytes.is_empty() {
         return Err(PqError::Malformed);
@@ -444,11 +444,25 @@ impl<'a> Reader<'a> {
 
     /// Reads a bundle that the wallet built and whose dummy spends it signed, which
     /// removes their keys. It has no proof yet.
-    fn ironwood(&mut self) -> Result<[SealedNote<'a>; ACTIONS], PqError> {
+    fn ironwood(&mut self, member_bytes: usize) -> Result<[SealedNote<'a>; ACTIONS], PqError> {
         if self.varint()? != ACTIONS as u64 {
             return Err(PqError::ResourceLimit);
         }
-        let notes = [self.ironwood_action()?, self.ironwood_action()?];
+        // The wallet proves with the originals. Both dummy witnesses may
+        // be omitted from the signing copy, but never just one. Reserve
+        // the omitted paths and maximum-width u32 positions so the same
+        // 8 KiB budget still bounds the full coin member.
+        let (first, present) = self.ironwood_action(None)?;
+        let (second, _) = self.ironwood_action(Some(present))?;
+        let omitted = if present {
+            0
+        } else {
+            ACTIONS * (WITNESS_BYTES + 5)
+        };
+        if member_bytes > vault_protocol::signing_limits::MAX_PQ_PCZT_BYTES - omitted {
+            return Err(PqError::ResourceLimit);
+        }
+        let notes = [first, second];
         if self.byte()? != IRONWOOD_FLAGS {
             return Err(PqError::Unsupported);
         }
@@ -463,7 +477,10 @@ impl<'a> Reader<'a> {
         Ok(notes)
     }
 
-    fn ironwood_action(&mut self) -> Result<SealedNote<'a>, PqError> {
+    fn ironwood_action(
+        &mut self,
+        expected_witness: Option<bool>,
+    ) -> Result<(SealedNote<'a>, bool), PqError> {
         self.array::<32>()?; // cv_net
 
         // Shielding review verifies the parsed dummy identity and signature.
@@ -476,9 +493,14 @@ impl<'a> Reader<'a> {
         self.required_array::<32>()?; // rho
         self.required_array::<32>()?; // rseed
         self.required_array::<ORCHARD_VIEWING_KEY_BYTES>()?; // fvk
-        self.required()?;
-        self.varint()?; // witness position
-        self.take(WITNESS_BYTES)?;
+        let present = self.option()?;
+        if expected_witness.is_some_and(|expected| expected != present) {
+            return Err(PqError::Unsupported);
+        }
+        if present {
+            self.varint()?; // witness position
+            self.take(WITNESS_BYTES)?;
+        }
         self.required_array::<32>()?; // alpha
         self.absent_option()?; // zip32_derivation
         self.absent_option()?; // dummy_sk, which upstream tells signers to refuse
@@ -505,12 +527,15 @@ impl<'a> Reader<'a> {
         self.absent_collection()?; // proprietary
 
         self.required_array::<32>()?; // rcv
-        Ok(SealedNote {
-            nullifier,
-            cmx,
-            ephemeral_key,
-            enc_ciphertext,
-        })
+        Ok((
+            SealedNote {
+                nullifier,
+                cmx,
+                ephemeral_key,
+                enc_ciphertext,
+            },
+            present,
+        ))
     }
 
     fn optional_array<const N: usize>(&mut self) -> Result<(), PqError> {
@@ -761,7 +786,8 @@ mod tests {
         );
         let bytes = bytes_of(&fields);
         let mut reader = Reader { bytes: &bytes };
-        let note = reader.ironwood_action().unwrap();
+        let (note, present) = reader.ironwood_action(None).unwrap();
+        assert!(present);
         assert_eq!(note.nullifier, &[3; 32]);
         assert_eq!(note.cmx, &[3; 32]);
         assert_eq!(note.enc_ciphertext, &[5; 580]);
@@ -1081,6 +1107,24 @@ mod tests {
             ("proof", vec![0]),
             ("binding key", [vec![1], vec![3; 32]].concat()),
         ]);
+        // Removing both paths must not expand the budget for other fields.
+        let short_first = bytes_of(&with(ironwood_action(), "witness", &[0]));
+        let short_second = bytes_of(&with(fields.clone(), "witness", &[0]));
+        let compact = [&[2][..], &short_first, &short_second].concat();
+        let full = [&[2][..], &first, &bytes_of(&fields)].concat();
+        for (bytes, limit) in [(&full, 8192), (&compact, 6134)] {
+            assert!(Reader { bytes }.ironwood(limit).is_ok());
+            assert_eq!(
+                Reader { bytes }.ironwood(limit + 1),
+                Err(PqError::ResourceLimit)
+            );
+        }
+        let mixed = [&[2][..], &short_first, &bytes_of(&fields)].concat();
+        assert_eq!(
+            Reader { bytes: &mixed }.ironwood(mixed.len()),
+            Err(PqError::Unsupported)
+        );
+
         let whole = testnet(&[&head[..], &bytes_of(&fields)].concat());
         for note in pczt(&whole).unwrap().ironwood.unwrap() {
             assert_eq!((note.nullifier, note.cmx), (&[3; 32], &[3; 32]));
