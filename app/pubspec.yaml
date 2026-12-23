@@ -42,6 +42,7 @@ flutter:
     - assets/brand/vizor_wallet_helmet.webp
     - assets/brand/vizor_shield.webp
     - assets/marks/vault-lock.webp
+    - assets/marks/privacy-policy.png
     - assets/icons/pin-delete-ios-light.png
     - assets/icons/pin-delete-ios-dark.png
     - assets/fonts/licenses/OFL-Geist.txt
