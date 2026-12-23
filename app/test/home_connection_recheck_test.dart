@@ -45,7 +45,12 @@ class _RecheckService extends ConnectionFake {
 }
 
 void main() {
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    await loadCaptureFonts();
+    if (iosCaptureFontPath.isEmpty) {
+      await loadIosCaptureFonts(useSdkTestFont: true);
+    }
+  });
   setUp(() {
     ConnectionSignalPanel.debugDisableMotion = true;
     addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
@@ -56,6 +61,12 @@ void main() {
       testWidgets(
         'location alone allows continuation ios=$ios resume=$resume',
         (tester) async {
+          final viewport = captureViewports.firstWhere(
+            (v) =>
+                v.textScale == (resume ? 2 : 1) &&
+                v.brightness == (ios ? Brightness.light : Brightness.dark),
+          );
+          configureCaptureViewport(tester, viewport, safeArea: true);
           debugDefaultTargetPlatformOverride = ios
               ? TargetPlatform.iOS
               : TargetPlatform.android;
@@ -104,12 +115,17 @@ void main() {
           });
           await rig.app.refreshInventory();
           await connections.refresh();
+          final boundary = GlobalKey();
           await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: ProductShell(
-                controller: rig.app,
-                connectionState: connections,
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: ProductShell(
+                  controller: rig.app,
+                  connectionState: connections,
+                ),
               ),
             ),
           );
@@ -174,10 +190,27 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsNothing);
           expect(
-            find.text(
-              'You can continue. We recommend turning off Location Services.',
-            ),
+            find.text('Ready to scan. Consider turning off location.'),
             findsOneWidget,
+          );
+          final toast = tester.getRect(
+            find.byKey(const ValueKey('vault-toast-card')),
+          );
+          final settings = vaultControl(VaultSemanticIds.settingsEntry);
+          final gear = tester.getRect(settings);
+          expect(
+            toast.contains(Offset(viewport.size.width / 2, gear.center.dy)),
+            isTrue,
+          );
+          expect(toast.top, greaterThanOrEqualTo(47));
+          expect(toast.right, lessThan(gear.left));
+          expect(settings.hitTestable(), findsOneWidget);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'location-only',
+            viewport: viewport,
+            primaryControls: const ['Scan request'],
           );
           expect(rig.app.homeConnectionBlocked, isFalse);
           expect(rig.app.ignoredOfflineRisk, isFalse);

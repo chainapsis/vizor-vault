@@ -208,45 +208,46 @@ extension _HomeLayout on _HomeContentState {
           Positioned(
             top: gearTop,
             right: -4,
-            child: _GearButton(onPressed: widget.onSettings),
+            child: VaultToastAnchor(
+              edge: VaultToastEdge.topRight,
+              child: _GearButton(onPressed: widget.onSettings),
+            ),
           ),
         ],
       ),
     );
 
     // Below the settings button, so it can use the full width.
-    return VaultToastAnchor(
-      child: Column(
-        children: [
-          header,
-          Visibility(
-            visible: widget.isTestnet,
-            maintainState: true,
-            maintainAnimation: true,
-            maintainSize: true,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Center(
-                child: Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Swap(
-                      duration: VaultMotion.quick,
-                      rise: 4,
-                      child: widget.isTestnet
-                          ? const TestnetBadge()
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ),
+    return Column(
+      children: [
+        header,
+        Visibility(
+          visible: widget.isTestnet,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Swap(
+                    duration: VaultMotion.quick,
+                    rise: 4,
+                    child: widget.isTestnet
+                        ? const TestnetBadge()
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

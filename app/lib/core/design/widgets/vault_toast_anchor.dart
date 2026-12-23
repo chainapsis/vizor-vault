@@ -1,6 +1,6 @@
 part of 'vault_toast.dart';
 
-enum VaultToastEdge { header, dock }
+enum VaultToastEdge { header, dock, topRight }
 
 /// Measures navigation and action bounds without changing their layout.
 class VaultToastAnchor extends StatefulWidget {
