@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn round_member_rejects_invalid_sapling_note_facts() {
+    fn round_member_rejects_a_sapling_note_of_another_account() {
         let fixture = build_nonzero_sapling_spend().unwrap();
         let identity = identity();
         let signing = signing_context(&identity);
@@ -360,9 +360,7 @@ mod tests {
                     vault_core::spend::SpendScope::Single
                 )
                 .err(),
-            Some(SpendError::InvalidCommitment(
-                "invalid Sapling note facts".to_owned()
-            ))
+            Some(SpendError::AccountMismatch)
         );
     }
 }

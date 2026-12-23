@@ -8,6 +8,7 @@ use orchard::{
     Note,
     keys::Scope,
     note::ExtractedNoteCommitment,
+    pczt::VerifyError,
     value::{NoteValue, Sign},
 };
 use pczt::{
@@ -30,8 +31,8 @@ use zcash_protocol::{
 
 use crate::transparent_inputs::{
     ReviewedTransparentInput, ReviewedTransparentOutput, TransparentAccountContext,
-    TransparentOutputClassification, classify_transparent_outputs, validate_transparent_inputs,
-    verify_transparent_input_signature,
+    TransparentInputError, TransparentOutputClassification, classify_transparent_outputs,
+    validate_transparent_inputs, verify_transparent_input_signature,
 };
 use crate::verified_facts::{
     VerifiedShieldedInputFact, VerifiedShieldedOutputFact, VerifiedSpendFacts,
@@ -717,6 +718,63 @@ pub(crate) fn validate_spend_with_transparent_context(
         Some(transparent),
         false,
     )
+    .map_err(|error| match error {
+        // Checks stop at the first problem, and to this account the owner's change
+        // looks like an external payment without its address.
+        SpendError::MissingData(_)
+        | SpendError::InvalidCommitment(_)
+        | SpendError::TransparentInput(_)
+            if spends_foreign_note(request.pczt(), &account.orchard_fvk) =>
+        {
+            SpendError::AccountMismatch
+        }
+        error => error,
+    })
+}
+
+/// Whether a version 5 or 6 transaction spends an Orchard or Ironwood note of another
+/// account. This only explains a refusal: the pool analysis verifies every spend.
+fn spends_foreign_note(bytes: &[u8], fvk: &orchard::keys::FullViewingKey) -> bool {
+    let Ok(mut pczt) = Pczt::parse(bytes) else {
+        return false;
+    };
+    let one_time_inputs = crate::one_time_spend::input_hints(&pczt).unwrap_or_default();
+    if pczt.resolve_fields().is_err() {
+        return false;
+    }
+    let foreign = |spend: &orchard::pczt::Spend, hint: Option<crate::one_time_spend::InputHint>| {
+        let (Some(value), Some(recipient)) = (spend.value(), spend.recipient()) else {
+            return false;
+        };
+        value.inner() != 0
+            && match hint.map(|hint| hint.derive(fvk)) {
+                None => fvk.scope_for_address(recipient).is_none(),
+                Some(Ok(derived)) => *recipient != derived.address_at(0u64, Scope::External),
+                Some(Err(_)) => false,
+            }
+    };
+    let mut found = false;
+    Verifier::new(pczt)
+        .with_orchard::<String, _>(|bundle| {
+            found = bundle
+                .actions()
+                .iter()
+                .any(|action| foreign(action.spend(), None));
+            Ok(())
+        })
+        .and_then(|verifier| {
+            verifier.with_ironwood::<String, _>(|bundle| {
+                found |= bundle.actions().iter().enumerate().any(|(index, action)| {
+                    foreign(
+                        action.spend(),
+                        one_time_inputs.get(index).copied().flatten(),
+                    )
+                });
+                Ok(())
+            })
+        })
+        .is_ok()
+        && found
 }
 
 fn validate_spend_request_with_transparent<R: SpendRequestView>(
@@ -790,8 +848,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
                 &pczt,
                 context,
                 policy.max_required_signatures,
-            )
-            .map_err(|error| SpendError::TransparentInput(error.to_string()))?
+            )?
         }
         None => Vec::new(),
     };
@@ -1357,6 +1414,13 @@ fn analyze_pool(
     let mut required_input_dependencies = Vec::new();
     let mut verified_output_dependencies = Vec::new();
 
+    // The verifier's own error carries only text, so a typed refusal is kept here.
+    let mut refusal = None;
+    let mut refuse = |error: SpendError| {
+        let text = custom(error.to_string());
+        refusal = Some(error);
+        text
+    };
     let verify =
         |bundle: &orchard::pczt::Bundle| -> Result<_, pczt::roles::verifier::OrchardError<String>> {
             action_count = bundle.actions().len();
@@ -1427,25 +1491,26 @@ fn analyze_pool(
                     .map_err(|_| custom("one-time input derivation"))?;
                 let input_fvk = derived.as_ref().unwrap_or(fvk);
                 if !is_preauthorized_dummy {
-                    if (hint.is_some() && action.spend().fvk().is_none())
-                        || action
-                            .spend()
-                            .fvk()
-                            .as_ref()
-                            .is_some_and(|embedded| embedded != input_fvk)
-                    {
-                        return Err(custom("input full viewing key mismatch"));
+                    match action.spend().fvk() {
+                        Some(embedded) if embedded != input_fvk => {
+                            return Err(refuse(SpendError::AccountMismatch));
+                        }
+                        None if hint.is_some() => {
+                            return Err(refuse(SpendError::MissingData(MissingData::NoteData)));
+                        }
+                        _ => {}
                     }
                     let recipient = action
                         .spend()
                         .recipient()
-                        .ok_or_else(|| custom("missing input recipient"))?;
-                    if hint.is_some() {
-                        if recipient != input_fvk.address_at(0u64, orchard::keys::Scope::External) {
-                            return Err(custom("one-time input recipient mismatch"));
-                        }
-                    } else if fvk.scope_for_address(&recipient).is_none() {
-                        return Err(custom("standard input recipient mismatch"));
+                        .ok_or_else(|| refuse(SpendError::MissingData(MissingData::NoteData)))?;
+                    let owned = if hint.is_some() {
+                        recipient == input_fvk.address_at(0u64, orchard::keys::Scope::External)
+                    } else {
+                        fvk.scope_for_address(&recipient).is_some()
+                    };
+                    if !owned {
+                        return Err(refuse(SpendError::AccountMismatch));
                     }
                 }
                 if is_preauthorized_dummy {
@@ -1468,9 +1533,13 @@ fn analyze_pool(
                         authorization: InputAuthorization::PreauthorizedDummy,
                         address_source: AddressSource::Standard,
                     });
-                } else if action.spend().verify_nullifier(Some(input_fvk)).is_ok()
-                    && action.spend().verify_rk(Some(input_fvk)).is_ok()
+                } else if let Err(error) = action
+                    .spend()
+                    .verify_nullifier(Some(input_fvk))
+                    .and_then(|()| action.spend().verify_rk(Some(input_fvk)))
                 {
+                    return Err(refuse(unowned_spend(&error)));
+                } else {
                     if action.spend().spend_auth_sig().is_some() {
                         return Err(custom(format!(
                             "action {index}: owned spend already signed"
@@ -1518,8 +1587,6 @@ fn analyze_pool(
                         authorization: InputAuthorization::Required,
                         address_source: hint.map_or(AddressSource::Standard, |hint| hint.source()),
                     });
-                } else {
-                    return Err(custom(format!("action {index}: foreign spend")));
                 }
 
                 // Governance metadata is outside the sighash. Reserve the
@@ -1674,7 +1741,7 @@ fn analyze_pool(
                     ),
                     None => {
                         let address = action.output().user_address().as_ref().ok_or_else(|| {
-                            custom(format!("action {index}: missing user address"))
+                            refuse(SpendError::MissingData(MissingData::RecipientAddress))
                         })?;
                         crate::verify_user_address(policy.network, address, recipient)
                             .map_err(|e| custom(format!("action {index}: {e}")))?;
@@ -1684,7 +1751,7 @@ fn analyze_pool(
                 let memo = memos
                     .get(index)
                     .and_then(|memo| *memo)
-                    .ok_or_else(|| custom(format!("action {index}: missing memo plaintext")))?;
+                    .ok_or_else(|| refuse(SpendError::MissingData(MissingData::Memo)))?;
                 let memo_kind = match classify_memo(memo)
                     .map_err(|e| custom(format!("action {index}: {e}")))?
                 {
@@ -1731,7 +1798,7 @@ fn analyze_pool(
         ReviewPool::Ironwood => verifier.with_ironwood::<String, _>(verify),
         _ => unreachable!(),
     }
-    .map_err(|e| SpendError::InvalidCommitment(format!("{e:?}")))?
+    .map_err(|e| refusal.unwrap_or_else(|| SpendError::InvalidCommitment(format!("{e:?}"))))?
     .finish();
 
     if has_delegation_action {
@@ -1777,8 +1844,8 @@ fn analyze_transparent_outputs(
         .map(|context| {
             classify_transparent_outputs(network, pczt, context, PROVISIONAL_MAX_REVIEW_ITEMS)
         })
-        .transpose()
-        .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+        .transpose()?;
+    let mut missing_address = false;
     Verifier::new(pczt.clone())
         .with_transparent::<String, _>(|bundle| {
             if context.is_none() && !bundle.inputs().is_empty() {
@@ -1819,6 +1886,7 @@ fn analyze_transparent_outputs(
                     .as_ref()
                     .or(derived_address.as_ref())
                     .ok_or_else(|| {
+                        missing_address = true;
                         pczt::roles::verifier::TransparentError::Custom(format!(
                             "output {index}: missing user address"
                         ))
@@ -1883,7 +1951,13 @@ fn analyze_transparent_outputs(
             }
             Ok(())
         })
-        .map_err(|e| SpendError::InvalidAddress(format!("{e:?}")))?;
+        .map_err(|e| {
+            if missing_address {
+                SpendError::MissingData(MissingData::RecipientAddress)
+            } else {
+                SpendError::InvalidAddress(format!("{e:?}"))
+            }
+        })?;
     Ok(TransparentOutputAnalysis {
         review: result,
         facts,
@@ -2121,6 +2195,24 @@ fn write_review(
     Ok(())
 }
 
+/// What a request leaves out that Vault needs to review and sign it.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum MissingData {
+    /// The address the user entered for a payment to someone else.
+    #[error("a recipient address")]
+    RecipientAddress,
+    /// The readable memo of a shielded output. A PCZT that was not reduced to its
+    /// signer view carries only the encrypted memo.
+    #[error("a readable memo")]
+    Memo,
+    /// The key path of a transparent input. Exactly one is required.
+    #[error("the key path of a transparent input")]
+    KeyPath,
+    /// A field that describes a spent note.
+    #[error("spent note data")]
+    NoteData,
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SpendError {
     #[error("transparent input or ownership validation failed: {0}")]
@@ -2167,8 +2259,11 @@ pub enum SpendError {
     ExpiryOutOfRange,
     #[error("network mismatch")]
     NetworkMismatch,
+    /// The request is for another account, or uses its funds or keys.
     #[error("account mismatch")]
     AccountMismatch,
+    #[error("the request leaves out {0}")]
+    MissingData(MissingData),
     #[error("request digest mismatch")]
     RequestDigestMismatch,
     #[error("transaction remains modifiable")]
@@ -2213,6 +2308,38 @@ impl SpendError {
                 | SpendError::ResourceReviewBytes
                 | SpendError::ResourceAddress
         )
+    }
+}
+
+impl From<TransparentInputError> for SpendError {
+    fn from(error: TransparentInputError) -> Self {
+        match error {
+            TransparentInputError::DerivationCount(_) => Self::MissingData(MissingData::KeyPath),
+            TransparentInputError::AccountMismatch
+            | TransparentInputError::InvalidDerivation(_)
+            | TransparentInputError::PubkeyMismatch(_)
+            | TransparentInputError::ScriptMismatch(_)
+            | TransparentInputError::InvalidOutputDerivation(_)
+            | TransparentInputError::OutputPubkeyMismatch(_)
+            | TransparentInputError::OutputScriptMismatch(_) => Self::AccountMismatch,
+            TransparentInputError::SeedMismatch => Self::SeedMismatch,
+            TransparentInputError::ReviewBinding => Self::ReviewBinding,
+            error => Self::TransparentInput(error.to_string()),
+        }
+    }
+}
+
+/// Why a spend is not one this account can sign: the request leaves out part of the
+/// note, or the note is not this account's.
+fn unowned_spend(error: &VerifyError) -> SpendError {
+    match error {
+        VerifyError::MissingFullViewingKey
+        | VerifyError::MissingRandomSeed
+        | VerifyError::MissingRecipient
+        | VerifyError::MissingRho
+        | VerifyError::MissingSpendAuthRandomizer
+        | VerifyError::MissingValue => SpendError::MissingData(MissingData::NoteData),
+        _ => SpendError::AccountMismatch,
     }
 }
 
@@ -2429,7 +2556,7 @@ mod tests {
             .finish();
         assert!(matches!(
             analyze_transparent_outputs(network, &stripped, context),
-            Err(SpendError::InvalidAddress(_))
+            Err(SpendError::MissingData(MissingData::RecipientAddress))
         ));
     }
 
@@ -2864,7 +2991,7 @@ mod tests {
                 &foreign,
                 SpendScope::Single,
             ),
-            Err(SpendError::InvalidCommitment(_))
+            Err(SpendError::AccountMismatch)
         ));
 
         let (request, account) = fixture_request("v6-both-input-pools");

@@ -282,7 +282,12 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
             let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap();
             match prepare_request(&context, policy, round, limits) {
                 Ok(_) => accepted.push((context.account_export().network, "round")),
-                Err(error) => assert_eq!(error, SigningRoundPrepareError::Validation),
+                Err(error) => assert_eq!(
+                    error,
+                    SigningRoundPrepareError::InvalidTransaction(SpendError::UnsupportedShape(
+                        "delegation-shaped payment"
+                    ))
+                ),
             }
             match context.validate_member(policy, &request, SpendScope::Single) {
                 Ok(_) => accepted.push((context.account_export().network, name)),
@@ -943,7 +948,11 @@ fn one_to_one_ironwood_action_is_reserved_even_with_an_empty_memo() {
 #[test]
 fn tx1_profiles_bind_balance_hotkey_and_memo_and_cannot_become_payments() {
     use serde_json::json;
-    use vault_core::{NetworkId, governance::GovernanceValidationError, spend::SpendError};
+    use vault_core::{
+        NetworkId,
+        governance::GovernanceValidationError,
+        spend::{MissingData, SpendError},
+    };
     for (network, height) in [
         (NetworkId::Mainnet, 3_685_001),
         (NetworkId::Testnet, 4_726_001),
@@ -1023,9 +1032,7 @@ fn tx1_profiles_bind_balance_hotkey_and_memo_and_cannot_become_payments() {
                 .err()
                 .unwrap();
             if output == 1 {
-                assert!(
-                    matches!(rejection, SpendError::InvalidCommitment(reason) if reason.contains("missing memo plaintext"))
-                );
+                assert_eq!(rejection, SpendError::MissingData(MissingData::Memo));
             } else {
                 assert_eq!(
                     rejection,

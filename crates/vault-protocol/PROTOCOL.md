@@ -89,3 +89,14 @@ Vault enforces pool-flow policy before review and signing (`crates/vault-core/sr
 | External Sapling recipient | `SpendError::ExternalSaplingRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
 | Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
 | New Sapling funding | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
+
+### Refused payments
+
+A refusal separates another account's request from a request the wallet has to prepare again:
+
+| Condition | Core error | Round error | Native status |
+| --- | --- | --- | --- |
+| Is for another account, or uses its funds or keys | `SpendError::AccountMismatch` | `SigningRoundPrepareError::Binding` | `BindingMismatch` (`3`) |
+| Leaves out a recipient address, readable memo, transparent key path or spent note data | `SpendError::MissingData` | `SigningRoundPrepareError::InvalidTransaction` | `UnsupportedRequest` (`22`) |
+| Commitment or transparent input checks fail | `SpendError::InvalidCommitment`, `SpendError::TransparentInput` | `SigningRoundPrepareError::InvalidTransaction` | `UnsupportedRequest` (`22`) |
+| Breaks another transaction rule | Any other `SpendError` without its own status | `SigningRoundPrepareError::InvalidTransaction` | `InvalidInput` (`1`) |

@@ -15,8 +15,8 @@ use vault_core::{
     signing_account::SigningAccountContext,
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{
-        InputAuthorization, ReviewPool, SpendError, SpendMemoKind, SpendPolicy, SpendScope,
-        ValidatedSpend,
+        InputAuthorization, MissingData, ReviewPool, SpendError, SpendMemoKind, SpendPolicy,
+        SpendScope, ValidatedSpend,
     },
 };
 use vault_protocol::{
@@ -1127,7 +1127,11 @@ fn genuinely_foreign_positive_input_cannot_qualify_for_selected_account_exceptio
             Ok(())
         })
         .unwrap();
-    assert_commitment_reason(&original, "invalid Sapling note facts");
+    assert_eq!(
+        validate(&original).err().unwrap(),
+        SpendError::AccountMismatch
+    );
+    assert_native_prepare_refusal(&original, SigningRoundPrepareError::Binding);
 }
 
 #[test]
@@ -1158,7 +1162,12 @@ fn assert_commitment_reason(pczt: &Pczt, expected_reason: &str) {
 
 fn assert_refused_before_native_approval(pczt: Pczt, expected_reason: &str) {
     assert_commitment_reason(&pczt, expected_reason);
-    assert_native_prepare_refusal(&pczt, SigningRoundPrepareError::Binding);
+    assert_native_prepare_refusal(
+        &pczt,
+        SigningRoundPrepareError::InvalidTransaction(SpendError::InvalidCommitment(
+            expected_reason.to_owned(),
+        )),
+    );
 }
 
 fn assert_native_prepare_refusal(pczt: &Pczt, expected: SigningRoundPrepareError) {
@@ -1390,11 +1399,7 @@ fn assert_pool_commitments_and_inputs(original: &Pczt, ironwood: bool) {
 }
 
 fn assert_padding_refusal(pczt: &Pczt) {
-    assert_eq!(
-        validate(pczt).err().unwrap(),
-        SpendError::InvalidCommitment("incomplete Sapling padding review".to_owned())
-    );
-    assert_native_prepare_refusal(pczt, SigningRoundPrepareError::Binding);
+    assert_refused_before_native_approval(pczt.clone(), "incomplete Sapling padding review");
 }
 
 #[test]
@@ -1496,9 +1501,11 @@ fn nonzero_owned_output_with_valid_commitments_requires_ordinary_memo_review() {
         json!({"Encrypted": vec![0x42u8; 580]});
     let nonzero = parse(w);
     assert_pool_commitments_and_inputs(&nonzero, false);
-    assert_refused_before_native_approval(
-        nonzero,
-        &custom_reason(format!("action {index}: missing memo plaintext")),
+    let missing = || SpendError::MissingData(MissingData::Memo);
+    assert_eq!(validate(&nonzero).err().unwrap(), missing());
+    assert_native_prepare_refusal(
+        &nonzero,
+        SigningRoundPrepareError::InvalidTransaction(missing()),
     );
 }
 

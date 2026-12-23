@@ -289,8 +289,13 @@ impl SigningRoundReview {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundPrepareError {
+    /// The request is for another account, or uses its funds or keys.
     Binding,
+    /// A transaction in the request is incomplete or invalid.
+    InvalidTransaction(crate::spend::SpendError),
     MixedPurpose,
+    /// A voting delegation is invalid, or a member cannot be told apart as a payment
+    /// or a delegation.
     Validation,
     UnsupportedConsensusBranch,
     ConsensusBranchExpiry,
@@ -660,17 +665,14 @@ pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepar
             SigningRoundPrepareError::MultipleExternalRecipients
         }
         MemberError::Spend(
-            SpendError::AccountMismatch
-            | SpendError::SeedMismatch
-            | SpendError::ReviewBinding
-            | SpendError::InvalidCommitment(_)
-            | SpendError::TransparentInput(_),
+            SpendError::AccountMismatch | SpendError::SeedMismatch | SpendError::ReviewBinding,
         )
         | MemberError::Voting(crate::governance::GovernanceValidationError::Account) => {
             SigningRoundPrepareError::Binding
         }
         error if error.is_resource() => SigningRoundPrepareError::ResourceLimit,
-        _ => SigningRoundPrepareError::Validation,
+        MemberError::Spend(error) => SigningRoundPrepareError::InvalidTransaction(error),
+        MemberError::Voting(_) => SigningRoundPrepareError::Validation,
     }
 }
 
