@@ -84,18 +84,6 @@ final class IOSPrivacyCoverAppearance {
   }
 
   private static func installMark(in cover: UIView) {
-    let stack = UIStackView()
-    stack.axis = .vertical
-    stack.alignment = .center
-    stack.spacing = 24
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    cover.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
-      stack.heightAnchor.constraint(lessThanOrEqualTo: cover.safeAreaLayoutGuide.heightAnchor),
-      stack.widthAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.widthAnchor, constant: -48),
-    ])
     // This bundled public mark contains no captured or private content.
     if let frameworks = Bundle.main.privateFrameworksURL,
          let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
@@ -105,8 +93,10 @@ final class IOSPrivacyCoverAppearance {
         markView.layer.cornerRadius = 20; markView.clipsToBounds = true
         markView.translatesAutoresizingMaskIntoConstraints = false
         markView.isAccessibilityElement = false
-        stack.addArrangedSubview(markView)
+        cover.addSubview(markView)
         NSLayoutConstraint.activate([
+          markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
           markView.widthAnchor.constraint(equalToConstant: 88),
           markView.heightAnchor.constraint(equalToConstant: 88),
         ])
@@ -208,9 +198,8 @@ final class IOSScanPreviewHost: UIView {
 
   // Decoration never owns installation, opacity or release of the cover.
   static func setCaptureNotice(in window: UIWindow, detected: Bool) {
-    guard let cover = window.viewWithTag(privacyCoverTag), cover.superview === window,
-          let stack = cover.subviews.first as? UIStackView else { return }
-    let notice = stack.arrangedSubviews.compactMap { $0 as? UILabel }.first
+    guard let cover = window.viewWithTag(privacyCoverTag), cover.superview === window else { return }
+    let notice = cover.subviews.compactMap { $0 as? UILabel }.first
     cover.accessibilityElementsHidden = !detected
     cover.accessibilityViewIsModal = detected
     guard detected else {
@@ -228,8 +217,14 @@ final class IOSScanPreviewHost: UIView {
     label.textAlignment = .center
     label.numberOfLines = 0
     label.isAccessibilityElement = true
-    stack.addArrangedSubview(label)
-    label.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    label.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(label)
+    NSLayoutConstraint.activate([
+      label.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+      label.widthAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.widthAnchor, constant: -48),
+      label.topAnchor.constraint(equalTo: cover.centerYAnchor, constant: 64),
+      label.bottomAnchor.constraint(lessThanOrEqualTo: cover.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+    ])
     UIAccessibility.post(notification: .screenChanged, argument: label)
   }
 

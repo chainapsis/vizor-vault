@@ -244,24 +244,27 @@ final class ScreenshotShieldTests: XCTestCase {
     scene.testNativeBridge = bridge
     scene.reconcileCapture(.unknown)
     guard let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag),
-          let stack = cover.subviews.first as? UIStackView else { return XCTFail("Missing cover") }
+          let mark = cover.subviews.first as? UIImageView else { return XCTFail("Missing cover") }
     XCTAssertTrue(cover.accessibilityElementsHidden)
-    XCTAssertFalse(stack.arrangedSubviews.contains { $0 is UILabel })
+    XCTAssertFalse(cover.subviews.contains { $0 is UILabel })
     scene.reconcileCapture(.detected)
     scene.reconcileCapture(.detected)
     window.layoutIfNeeded()
-    let labels = stack.arrangedSubviews.compactMap { $0 as? UILabel }
+    let labels = cover.subviews.compactMap { $0 as? UILabel }
     XCTAssertEqual(labels.count, 1)
     XCTAssertTrue(labels.first?.isAccessibilityElement == true)
     XCTAssertTrue(labels.first?.text?.contains("Stop recording or mirroring") == true)
     XCTAssertTrue(cover.accessibilityViewIsModal)
     XCTAssertFalse(cover.accessibilityElementsHidden)
-    XCTAssertTrue(cover.bounds.contains(stack.frame))
+    guard let label = labels.first else { return XCTFail("Missing capture notice") }
+    XCTAssertTrue(cover.bounds.contains(label.frame))
+    XCTAssertGreaterThan(label.frame.minY, mark.frame.maxY)
+    XCTAssertGreaterThan(label.frame.height, 0)
     XCTAssertTrue(cover.isOpaque)
     XCTAssertEqual(cover.alpha, 1)
     scene.reconcileCapture(.unknown)
     XCTAssertTrue(cover.accessibilityElementsHidden)
-    XCTAssertFalse(stack.arrangedSubviews.contains { $0 is UILabel })
+    XCTAssertEqual(cover.subviews, [mark])
     XCTAssertTrue(window.subviews.last === cover)
     XCTAssertTrue(bridge.requiresPrivacyCover)
   }
