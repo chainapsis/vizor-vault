@@ -7,6 +7,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Real-Rust Android credential review cases driven through public Flutter controls. */
@@ -27,6 +30,7 @@ internal class CredentialReviewHarness(
         setStep("review-$phase")
         when (phase) {
             "unlock-right" -> unlockRight(location)
+            "unlock-shade" -> unlockUnderShade()
             "unlock-wrong" -> unlockWrong(location)
             "setup-rewind" -> setupRewind(location)
             "signing" -> signing(location)
@@ -64,6 +68,50 @@ internal class CredentialReviewHarness(
             finishActivity(a)
             JSONObject().put("fromLastPinDigitToHomeMs", elapsed)
                 .put("fromLastPinDigitToHomeSeconds", seconds(elapsed))
+        }
+    }
+
+    private fun unlockUnderShade() {
+        record("unlock-under-notification-shade") {
+            val a = actor.startActivitySync(
+                Intent(context, E2EMainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("vaultE2ERootNamespace", namespace)
+                    .putExtra("vaultPreseededSigningProfile", "independent"),
+            ) as E2EMainActivity
+            await(30_000, "unlock prompt") { a.hasWindowFocus() && ui.isVisible() && ui.isPin() }
+            val reading = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            val executor = MainActivity::class.java.getDeclaredField("probeExecutor")
+                .apply { isAccessible = true }.get(a) as ExecutorService
+            fun shade(action: String) {
+                val pipe = actor.uiAutomation.executeShellCommand("cmd statusbar $action")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe).use { it.readBytes() }
+            }
+            // Hold only the post-PIN read. The system shade drives the real window callbacks.
+            a.beforeInventoryRead = {
+                reading.countDown()
+                check(proceed.await(20, TimeUnit.SECONDS))
+            }
+            try {
+                ui.enterPin() // Public preseeded wallet fixture.
+                check(reading.await(15, TimeUnit.SECONDS)) { "Missing post-PIN inspection" }
+                shade("expand-notifications")
+                await(5_000, "shade takes focus") { !a.hasWindowFocus() }
+                a.beforeInventoryRead = null
+                proceed.countDown()
+                // The single probe worker posts its result before this main-thread barrier.
+                executor.submit {}.get(10, TimeUnit.SECONDS)
+                actor.runOnMainSync { check(!a.hasWindowFocus()) }
+            } finally {
+                a.beforeInventoryRead = null
+                proceed.countDown()
+                shade("collapse")
+            }
+            await(5_000, "focus return") { a.hasWindowFocus() }
+            awaitHome()
+            finishActivity(a)
+            JSONObject().put("homeAfterOneReturn", true)
         }
     }
 

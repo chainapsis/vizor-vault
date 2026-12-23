@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -20,6 +22,10 @@ import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.d
 
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
+import 'support/setup_test_steps.dart';
+
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/account_name_fakes.dart';
@@ -30,6 +36,89 @@ Future<void> _paint(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Save keeps setup inert while the new Home name loads', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final native = CredentialOperationActor();
+    final name = Completer<AccountDisplayName?>();
+    late AppController app;
+    final credentials = CredentialRouteController(
+      native,
+      contextFor: (flow) => app.credentialContext(flow),
+    );
+    final vault = MemoryVaultService();
+    final recovery = RecordingRecoveryService()
+      ..onLaunch = () async {
+        vault
+          ..state = VaultState.locked
+          ..profile = RecoveryProfile.androidStrongBox.wireId;
+        return RecoveryOutcome.completed;
+      };
+    vault.onEntry = () async {
+      // The native open session completes without presenting another PIN form.
+      final id = '2'.padLeft(64, '0');
+      await credentials.run(
+        id,
+        CredentialFlow.unlock,
+        () async => CredentialDone(
+          id,
+          const CredentialResult(
+            CredentialOutcome.completed,
+            '0100000000000000',
+            false,
+            null,
+          ),
+        ),
+      );
+      return VaultEntryOpened(await vault.inventory());
+    };
+    final signer = VaultController(CustodyObservationNative());
+    app = AppController(
+      signer,
+      vaultService: vault,
+      recoveryService: recovery,
+      credentialOperations: credentials,
+      passphraseService: PassphraseFake(sessions: vault.sessions),
+      accountDisplayNameStore: EditorStore()..onLoad = () => name.future,
+      networkService: RemovalNetworkService(),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      if (!name.isCompleted) name.complete(null);
+      credentials.dispose();
+      app.dispose();
+      signer.dispose();
+      await vault.sessions.close();
+      await native.dispose();
+    });
+    await app.refreshInventory();
+    await app.begin();
+    app.continueSetupIntroduction();
+    await app.inspectProtection();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        builder: (_, child) =>
+            CredentialRoutePresenter(credentials: credentials, child: child!),
+        home: ProductShell(controller: app),
+      ),
+    );
+    final save = launchRecoveryThroughLock(app, RecoveryMode.create);
+    for (var frame = 0; frame < 8; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(WalletEntryPublicScreen), findsNothing);
+    }
+    expect(app.setupCompletionSerial, 1);
+    expect(app.preparingWalletEntry, isTrue);
+    expect(app.recoveryPresentationCovered, isTrue);
+    name.complete(null);
+    await tester.pumpAndSettle();
+    await save;
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(app.recoveryPresentationCovered, isFalse);
+  });
+
   for (final outcome in ['ready', 'cancelToPin', 'failure']) {
     testWidgets('biometric $outcome keeps a logo until its real successor', (
       tester,
@@ -98,6 +187,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await native.dispose();
       });
+      app.onNativePrivacyCover(const PrivacyCover(1, 1, PrivacyState.locked));
       final inventory = app.refreshInventory();
       await _paint(tester);
       await tester.pumpWidget(
@@ -158,6 +248,10 @@ void main() {
         expect(find.byType(WalletEntryPublicScreen), findsNothing);
         expect(find.byType(CredentialRouteForm), findsNothing);
         expect(find.byType(HomeContent), findsOneWidget);
+        expect(
+          find.image(const AssetImage('assets/marks/vault-lock.webp')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       }
       expect(native.comparisons, outcome == 'cancelToPin' ? 1 : 0);
@@ -167,6 +261,7 @@ void main() {
   for (final method in CredentialMethod.values) {
     for (final outcome in [
       'ready',
+      'publicLock',
       'failure',
       'expired',
       'metadataExpired',
@@ -235,14 +330,38 @@ void main() {
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           await native.dispose();
         });
+        final privacy = PrivacyCoverController(
+          native,
+          clearInput: credentials.clearForPrivacy,
+        );
+        addTearDown(privacy.dispose);
+        privacy.addListener(() => app.onNativePrivacyCover(privacy.current!));
+        final publicLock = outcome == 'publicLock';
+        final initial = publicLock
+            ? const PrivacyCover(3, 2, PrivacyState.open)
+            : const PrivacyCover(1, 1, PrivacyState.locked);
+        native.covers.add(initial);
+        await privacy.acknowledgeFrame(initial);
+        native.readyCalls.clear();
+        if (publicLock) {
+          native.covers.add(const PrivacyCover.settledLock(5, 3));
+          native.onSubmit = (operation, _) async {
+            native.covers.add(const PrivacyCover(5, 3, PrivacyState.open));
+            return CredentialDone(operation, native.terminal);
+          };
+        }
         final inventory = app.refreshInventory();
         await _paint(tester);
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(Brightness.light),
-            builder: (_, child) => CredentialRoutePresenter(
-              credentials: credentials,
-              child: child!,
+            builder: (_, child) => AppPrivacyHost(
+              privacy: privacy,
+              lockFailure: false,
+              child: CredentialRoutePresenter(
+                credentials: credentials,
+                child: child!,
+              ),
             ),
             home: ProductShell(controller: app),
           ),
@@ -285,6 +404,10 @@ void main() {
           if (!prompt.isCompleted) prompt.complete(reply);
         }
         await submitting;
+        if (publicLock) {
+          expect(privacy.current, const PrivacyCover(5, 3, PrivacyState.open));
+          expect(privacy.covered, isFalse);
+        }
         if (outcome == 'afterPromptCancel') {
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsOneWidget);
@@ -380,6 +503,10 @@ void main() {
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsNothing);
           expect(find.byType(HomeContent), findsOneWidget);
+          expect(
+            find.image(const AssetImage('assets/marks/vault-lock.webp')),
+            findsNothing,
+          );
           expect(find.byType(StorageScreen), findsNothing);
           expect(tester.takeException(), isNull);
         }

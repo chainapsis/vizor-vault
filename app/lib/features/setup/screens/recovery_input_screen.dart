@@ -374,19 +374,21 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   void _privacyChanged() {
     if (!_current) return;
-    if (_privacy?.covered == true && _started) {
-      if ((_selectionEpochAtAdmission != null &&
-              _privacy?.current?.selectionEpoch !=
-                  _selectionEpochAtAdmission) ||
-          const {
-            PrivacyState.lockUnconfirmed,
-            PrivacyState.unavailable,
-          }.contains(_privacy?.current?.state)) {
-        _retire();
-        unawaited(widget.flow.cancel());
-      } else {
-        _conceal();
-      }
+    final current = _privacy?.current;
+    final retired =
+        _selectionEpochAtAdmission != null &&
+        current != null &&
+        current.selectionEpoch != _selectionEpochAtAdmission;
+    if (_started &&
+        (retired ||
+            const {
+              PrivacyState.lockUnconfirmed,
+              PrivacyState.unavailable,
+            }.contains(current?.state))) {
+      _retire();
+      unawaited(widget.flow.cancel());
+    } else if (_started && _privacy?.covered == true) {
+      _conceal();
     } else if (!_started && _privacy?.covered == false) {
       _started = true;
       unawaited(_begin());

@@ -114,32 +114,53 @@ class ProductShell extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final epoch = controller.walletPresentationEpoch;
-      return VaultIdentityScope(
-        name: controller.homeWalletName,
-        shortId: controller.walletDisplayIdentity?.shortId,
-        child: VaultToastHost(
-          key: ValueKey(epoch),
-          enabled:
-              controller.hasLockedVault &&
-              controller.hasViewingContext &&
-              (controller.stage == AppStage.shell ||
-                  controller.stage == AppStage.retirement ||
-                  (controller.stage == AppStage.accountReveal &&
-                      controller.accountDisplay == null)),
-          nativeCovered: controller.nativePresentationCovered,
-          contextToken: (controller.section, controller.stage),
-          child: VaultToastPresenter(
-            controller: controller,
-            child: _WalletRouteBoundary(
-              allowApplicationBack:
-                  controller.stage == AppStage.welcome &&
-                  !controller.hasWalletAdditionRoute,
-              child: _ProductShellPage(
-                controller: controller,
-                cameraBuilder: cameraBuilder,
-                connectionState: connectionState,
-                wordClient: wordClient,
-                applicationSettingsService: applicationSettingsService,
+      final destination = switch (controller.stage) {
+        AppStage.welcome
+            when !controller.hasWalletAdditionRoute &&
+                controller.recoveryMessage == null &&
+                controller.retirementMessage == null =>
+          AppStage.welcome,
+        AppStage.shell
+            when !controller.launchRequiredUnlock &&
+                controller.section == AppSection.home &&
+                controller.hasViewingContext =>
+          AppStage.shell,
+        _ => null,
+      };
+      return _LaunchHandoff(
+        key: ObjectKey(controller),
+        waiting:
+            controller.stage == AppStage.loading ||
+            controller.preparingWalletEntry,
+        destination: destination,
+        builder: (fromLaunch) => VaultIdentityScope(
+          name: controller.homeWalletName,
+          shortId: controller.walletDisplayIdentity?.shortId,
+          child: VaultToastHost(
+            key: ValueKey(epoch),
+            enabled:
+                controller.hasLockedVault &&
+                controller.hasViewingContext &&
+                (controller.stage == AppStage.shell ||
+                    controller.stage == AppStage.retirement ||
+                    (controller.stage == AppStage.accountReveal &&
+                        controller.accountDisplay == null)),
+            nativeCovered: controller.nativePresentationCovered,
+            contextToken: (controller.section, controller.stage),
+            child: VaultToastPresenter(
+              controller: controller,
+              child: _WalletRouteBoundary(
+                allowApplicationBack:
+                    controller.stage == AppStage.welcome &&
+                    !controller.hasWalletAdditionRoute,
+                child: _ProductShellPage(
+                  fromLaunch: fromLaunch,
+                  controller: controller,
+                  cameraBuilder: cameraBuilder,
+                  connectionState: connectionState,
+                  wordClient: wordClient,
+                  applicationSettingsService: applicationSettingsService,
+                ),
               ),
             ),
           ),
@@ -147,6 +168,74 @@ class ProductShell extends StatelessWidget {
       );
     },
   );
+}
+
+// Keep the one-shot handoff above the wallet epoch, which can change when
+// the first inventory read opens a vault. Only public artwork fades away.
+class _LaunchHandoff extends StatefulWidget {
+  const _LaunchHandoff({
+    super.key,
+    required this.waiting,
+    required this.destination,
+    required this.builder,
+  });
+
+  final bool waiting;
+  final AppStage? destination;
+  final Widget Function(bool fromLaunch) builder;
+
+  @override
+  State<_LaunchHandoff> createState() => _LaunchHandoffState();
+}
+
+class _LaunchHandoffState extends State<_LaunchHandoff> {
+  late bool _pending;
+  bool _finished = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pending =
+        widget.waiting && defaultTargetPlatform == TargetPlatform.android;
+  }
+
+  AppStage? _destination;
+
+  @override
+  void didUpdateWidget(_LaunchHandoff oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_pending && !widget.waiting) {
+      _pending = false;
+      _destination = widget.destination;
+    } else if (widget.waiting || widget.destination != _destination) {
+      _destination = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entering = _destination != null;
+    final reduced = VaultMotion.reduced(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.builder(entering),
+        if (entering && !_finished)
+          IgnorePointer(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: reduced ? 0.0 : 1.0, end: 0.0),
+              duration: VaultMotion.page,
+              curve: Curves.easeInOut,
+              onEnd: () => setState(() => _finished = true),
+              child: Builder(builder: WalletEntryPublicScreen.waitingArtwork),
+              builder: (context, opacity, child) => reduced || opacity == 0
+                  ? const SizedBox.shrink()
+                  : Opacity(opacity: opacity, child: child),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _WalletRouteBoundary extends StatefulWidget {
@@ -184,12 +273,14 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
 class _ProductShellPage extends StatefulWidget {
   const _ProductShellPage({
     required this.controller,
+    required this.fromLaunch,
     this.cameraBuilder,
     this.connectionState,
     this.wordClient,
     this.applicationSettingsService = const PlatformApplicationSettingsClient(),
   });
 
+  final bool fromLaunch;
   final AppController controller;
   final CameraBuilder? cameraBuilder;
   final ConnectionStateController? connectionState;
@@ -648,6 +739,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
           identity: _pageIdentity,
           fadePage:
+              !widget.fromLaunch &&
               controller.stage != AppStage.checklist &&
               controller.stage != AppStage.protection &&
               !controller.showingAdditionIntroduction &&

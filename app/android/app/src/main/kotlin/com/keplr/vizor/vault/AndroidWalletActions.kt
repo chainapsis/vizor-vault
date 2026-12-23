@@ -595,28 +595,51 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         "Vault inspection did not complete.", failure?.diagnostic?.wire())
                 }
             } else {
-                val refreshedTicket = activity.rustAdmission.ticket()
-                val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()
-                probeExecutor.execute {
-                    val refreshed = activity.inspectNativeInventory()
-                    val refreshedEntry = if (refreshed.state == VaultInventoryState.LOCKED) {
-                        inspectVaultNativeEntry().first
-                    } else null
-                    activity.runOnUiThread {
-                        val unlock = (result as? CredentialOperationAdmission)?.nativeOwner
-                        if (unlock == null) {
-                            result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                            return@runOnUiThread
-                        }
-                        if (inspectionInterrupted(requestEpoch, result, unlock) {
-                                activity.rustAdmission.isCurrent(refreshedTicket) && refreshedStorageTicket != null &&
-                                    AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket) }) return@runOnUiThread
-                        if (refreshed.state != VaultInventoryState.LOCKED ||
-                            refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
+                val unlock = (result as? CredentialOperationAdmission)?.nativeOwner
+                if (unlock == null) result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                else inspectAfterUnlock(requestEpoch, result, unlock, activity.sessionSelection.state())
+            }
+        }
+    }
+
+    private fun inspectAfterUnlock(
+        requestEpoch: Long,
+        result: MethodChannel.Result,
+        unlock: NativeCredentialOperation,
+        selection: SessionTransitionResult,
+    ) {
+        val resume = unlock.unlockResume
+        val ticket = activity.rustAdmission.ticket()
+        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
+        probeExecutor.execute {
+            val inventory = activity.inspectNativeInventory()
+            val entry = if (inventory.state == VaultInventoryState.LOCKED) inspectVaultNativeEntry().first else null
+            activity.runOnUiThread {
+                unlock.finishUnlockInspection { active ->
+                    if (!active || requestEpoch != vaultInspectEpoch) {
+                        result.success(VaultInspectContract.cancelled())
+                        return@finishUnlockInspection
+                    }
+                    if (inspectionInterrupted(requestEpoch, result, unlock)) return@finishUnlockInspection
+                    val current = activity.sessionSelection.state()
+                    val validRead = activity.rustAdmission.isCurrent(ticket) && storageTicket != null &&
+                        AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)
+                    when {
+                        selection.status != 0 || current.status != 0 || current.faulted ->
+                            result.error("vault_storage", "Vault inspection did not complete.", null)
+                        current.walletEpoch != selection.walletEpoch || current.generation != selection.generation ||
+                            current.revision != selection.revision ->
+                            result.success(VaultInspectContract.cancelled())
+                        // Returning to the foreground may invalidate both observation tickets.
+                        // Only a new resume can trigger another read of this same unlocked session.
+                        !validRead && unlock.unlockResume != resume ->
+                            inspectAfterUnlock(requestEpoch, result, unlock, selection)
+                        !validRead -> result.success(VaultInspectContract.cancelled())
+                        entry != VaultInspectContract.NativeEntry.OPENED ->
                             result.error("vault_unavailable", "Vault inspection did not complete.", null)
-                        } else {
+                        else -> {
                             appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                            result.success(VaultInspectContract.opened(refreshed))
+                            result.success(VaultInspectContract.opened(inventory))
                         }
                     }
                 }

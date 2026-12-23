@@ -77,7 +77,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
                   : Scaffold(
                       backgroundColor: colors.canvas,
                       resizeToAvoidBottomInset: false,
-                      body: _waitingTile(context),
+                      body: waitingArtwork(context),
                     ),
             ),
           ),
@@ -123,7 +123,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
     );
   }
 
-  Widget _waitingTile(BuildContext context) {
+  static Widget waitingArtwork(BuildContext context) {
     const tileSize = 88.0;
     // Keep the opaque scaffold window-wide. A retiring keyboard must not
     // change which pane holds the tile while the cover is visible.

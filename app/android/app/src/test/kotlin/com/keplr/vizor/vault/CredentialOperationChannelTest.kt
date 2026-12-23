@@ -82,7 +82,7 @@ class CredentialOperationChannelTest {
             publishSessionState = { channel.sessionState(state) },
             sessionDeliveryFailed = { snapshotFailures++ },
             secretInput = { _, _, reply -> reply(mapOf("version" to 1, "id" to operation, "status" to "input")) })
-        channel.privacyCover(AppPrivacyTuple(1, 1, AppPrivacyState.LOCKED))
+        channel.privacyCover(AppPrivacyTuple(1, 1, AppPrivacyState.LOCKED), held = true)
         assertEquals(listOf("sessionState", "privacyCover"), messenger.events.map { codec.decodeMethodCall(ByteBuffer.wrap(it)).method })
         assertEquals(0, messenger.sessionCallbacks)
         messenger.receive(packet("privacyAttach", mapOf("version" to 1)))
@@ -93,7 +93,7 @@ class CredentialOperationChannelTest {
         assertEquals("sessionState", codec.decodeMethodCall(ByteBuffer.wrap(messenger.events.last())).method)
         assertEquals(2, messenger.replies.size)
         messenger.missingSessionReply = true
-        channel.privacyCover(AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED))
+        channel.privacyCover(AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED), held = true)
         assertEquals(1, snapshotFailures)
         assertEquals(1, endpoint.failed)
     }
@@ -109,7 +109,7 @@ class CredentialOperationChannelTest {
             override fun transportFailed() {
                 assertTrue(token.all { it == 0.toByte() })
                 faults++
-                channel.privacyCover(AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED))
+                channel.privacyCover(AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED), held = true)
             }
         }
         channel = CredentialOperationChannel(messenger, endpoint,
@@ -286,7 +286,7 @@ class CredentialOperationChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint()
         val channel = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {})
         val tuple = AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED)
-        channel.privacyCover(tuple)
+        channel.privacyCover(tuple, held = true)
         channel.operationRevoked(operation, "background")
         val cover = codec.decodeMethodCall(ByteBuffer.wrap(messenger.events[0]))
         assertEquals("privacyCover", cover.method); assertEquals(tuple.fields(), cover.arguments)
@@ -294,7 +294,11 @@ class CredentialOperationChannelTest {
         assertEquals("operationRevoked", revoked.method)
         assertEquals(mapOf("version" to 1, "operation" to operation, "reason" to "background"), revoked.arguments)
         assertTrue(messenger.engineBorrowed.all { buffer -> (0 until buffer.position()).all { buffer.get(it) == 0.toByte() } })
-        channel.close(); channel.privacyCover(tuple)
-        assertEquals(2, messenger.events.size)
+        channel.privacyCover(tuple, held = false)
+        val settled = codec.decodeMethodCall(ByteBuffer.wrap(messenger.events[2]))
+        assertEquals("privacyLockSettled", settled.method)
+        assertEquals(tuple.fields(), settled.arguments)
+        channel.close(); channel.privacyCover(tuple, held = true)
+        assertEquals(3, messenger.events.size)
     }
 }

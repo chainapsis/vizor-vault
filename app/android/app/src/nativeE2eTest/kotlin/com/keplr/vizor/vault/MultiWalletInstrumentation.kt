@@ -65,7 +65,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "actual-keystore-custody", "actual-keystore-storage-install", "actual-keystore-wrong-pin", "temporary-cleanup", "privacy-lock-epoch", "credential-review"))
         if (requestedCase == "credential-review") {
             reviewPhase = arguments?.getString("phase").also {
-                check(it in setOf("unlock-right", "unlock-wrong", "setup-rewind", "signing",
+                check(it in setOf("unlock-right", "unlock-shade", "unlock-wrong", "setup-rewind", "signing",
                     "kinds-twice", "delete-biometrics", "delete-no-log", "lifecycle-cancel",
                     "destroy-ack", "settings-after"))
             }

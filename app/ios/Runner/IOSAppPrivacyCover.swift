@@ -24,7 +24,7 @@ final class IOSAppPrivacyCover {
   private let report: Report
   private let install: () -> Void
   private let release: (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void
-  private let send: ([String: Any]) -> Void
+  private let send: (String, [String: Any]) -> Void
   // Issued engine/window binding only; no native tuple or policy state copy.
   // nil is never bound; zero retires this OS binding until explicit attach.
   private var context: UInt64?
@@ -35,7 +35,7 @@ final class IOSAppPrivacyCover {
        report: @escaping Report = { vault_privacy_transition($0, $1, $2, $3, $4, $5) },
        install: @escaping () -> Void,
        release: @escaping (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void,
-       send: @escaping ([String: Any]) -> Void) {
+       send: @escaping (String, [String: Any]) -> Void) {
     self.safe = safe; self.facts = facts; self.report = report
     self.install = install; self.release = release; self.send = send
   }
@@ -82,7 +82,10 @@ final class IOSAppPrivacyCover {
   private func effects(_ result: VaultPrivacyCoverResult, alreadyInstalled: Bool = false) {
     guard result.status == 0, result.owner == context else { return }
     if result.flags & VAULT_PRIVACY_FLAG_INSTALL != 0, !alreadyInstalled { install() }
-    if result.flags & VAULT_PRIVACY_FLAG_PUBLISH != 0, let current = snapshot(), current.owner == result.owner { send(wire(current)) }
+    if result.flags & VAULT_PRIVACY_FLAG_PUBLISH != 0, let current = snapshot(), current.owner == result.owner {
+      let settledLock = current.flags & VAULT_PRIVACY_FLAG_HELD == 0 && current.state == VAULT_PRIVACY_STATE_LOCKED
+      send(settledLock ? "privacyLockSettled" : "privacyCover", wire(current))
+    }
   }
   private func freshFacts(safety: Bool) -> UInt32 {
     let raw = facts()

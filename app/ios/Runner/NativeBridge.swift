@@ -201,7 +201,7 @@ final class NativeBridge {
             self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval
         }, completion: completion)
     },
-    send: { [weak self] fields in self?.credentialChannel?.invoke("privacyCover", fields: fields) { _ in } })
+    send: { [weak self] method, fields in self?.credentialChannel?.invoke(method, fields: fields) { _ in } })
   #if DEBUG
   var testRustCredentialRelay: IOSRustCredentialRelay { rustCredentialRelay }
   var testRustSettingsRelay: IOSRustSettingsRelay { rustSettingsRelay }
