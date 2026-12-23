@@ -22,6 +22,10 @@ import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.d
 
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
+import 'support/setup_test_steps.dart';
+
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/account_name_fakes.dart';
@@ -32,6 +36,89 @@ Future<void> _paint(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Save keeps setup inert while the new Home name loads', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final native = CredentialOperationActor();
+    final name = Completer<AccountDisplayName?>();
+    late AppController app;
+    final credentials = CredentialRouteController(
+      native,
+      contextFor: (flow) => app.credentialContext(flow),
+    );
+    final vault = MemoryVaultService();
+    final recovery = RecordingRecoveryService()
+      ..onLaunch = () async {
+        vault
+          ..state = VaultState.locked
+          ..profile = RecoveryProfile.androidStrongBox.wireId;
+        return RecoveryOutcome.completed;
+      };
+    vault.onEntry = () async {
+      // The native open session completes without presenting another PIN form.
+      final id = '2'.padLeft(64, '0');
+      await credentials.run(
+        id,
+        CredentialFlow.unlock,
+        () async => CredentialDone(
+          id,
+          const CredentialResult(
+            CredentialOutcome.completed,
+            '0100000000000000',
+            false,
+            null,
+          ),
+        ),
+      );
+      return VaultEntryOpened(await vault.inventory());
+    };
+    final signer = VaultController(CustodyObservationNative());
+    app = AppController(
+      signer,
+      vaultService: vault,
+      recoveryService: recovery,
+      credentialOperations: credentials,
+      passphraseService: PassphraseFake(sessions: vault.sessions),
+      accountDisplayNameStore: EditorStore()..onLoad = () => name.future,
+      networkService: RemovalNetworkService(),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      if (!name.isCompleted) name.complete(null);
+      credentials.dispose();
+      app.dispose();
+      signer.dispose();
+      await vault.sessions.close();
+      await native.dispose();
+    });
+    await app.refreshInventory();
+    await app.begin();
+    app.continueSetupIntroduction();
+    await app.inspectProtection();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        builder: (_, child) =>
+            CredentialRoutePresenter(credentials: credentials, child: child!),
+        home: ProductShell(controller: app),
+      ),
+    );
+    final save = launchRecoveryThroughLock(app, RecoveryMode.create);
+    for (var frame = 0; frame < 8; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(WalletEntryPublicScreen), findsNothing);
+    }
+    expect(app.setupCompletionSerial, 1);
+    expect(app.preparingWalletEntry, isTrue);
+    expect(app.recoveryPresentationCovered, isTrue);
+    name.complete(null);
+    await tester.pumpAndSettle();
+    await save;
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(app.recoveryPresentationCovered, isFalse);
+  });
+
   for (final outcome in ['ready', 'cancelToPin', 'failure']) {
     testWidgets('biometric $outcome keeps a logo until its real successor', (
       tester,

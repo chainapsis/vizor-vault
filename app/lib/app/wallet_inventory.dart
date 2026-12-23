@@ -24,6 +24,7 @@ final class _WalletInventory {
   bool get hasPending => _pending != null;
   bool get inFlight => _flight != null;
   bool get preparingEntry => _flight?.presentationDeadline != null;
+  bool get preparingSavedVault => preparingEntry && _flight!.savedVault;
   bool get foregroundPending => _foregroundPending;
   bool get foregroundDeferred => _foregroundDeferred;
 
@@ -427,6 +428,9 @@ final class _WalletInventory {
           settledInventory?.state == VaultState.locked &&
           settledInventory?.profile == _app._expectedCreatedProfile!.wireId) {
         _app._expectedCreatedProfile = null;
+        // Keep the inert setup frame while the verified vault loads its name.
+        // Only this read can reuse it. Later unlocks have their own presentation.
+        _flight?.savedVault = true;
         ++_app._setupCompletionSerial;
         _app._homeIntroductionPending = _app._setupCompletedFirstWallet;
         _app.connectionIntroductionPending = true;
@@ -550,6 +554,7 @@ final class _InventoryFlight {
   _InventoryFlight(this.request);
   final _InventoryRequest request;
   bool coverReleased = false;
+  bool savedVault = false;
 
   // Only the original public observation may consume first focus, once.
   _InventoryReason get retryReason => switch (request.reason) {

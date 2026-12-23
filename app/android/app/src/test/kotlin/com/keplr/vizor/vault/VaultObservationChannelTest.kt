@@ -14,7 +14,7 @@ class VaultObservationChannelTest {
         fun empty() = pending.isEmpty()
     }
 
-    private class Fixture : MethodChannel.Result {
+    private class Fixture(val privacy: (PrivacyInventory) -> Unit = {}) : MethodChannel.Result {
         val admission = AndroidRustAdmission()
         val storage = AndroidVaultStorageGate()
         val worker = Queue()
@@ -38,7 +38,7 @@ class VaultObservationChannelTest {
             inventory = { events += "inspect"; AndroidVaultInventory(state) },
             capacity = { events += "inspect"; check(!fail); false },
             capabilities = { events += "probe"; check(!fail); mapOf("status" to "sample") },
-            observePrivacy = { events += "privacy:$it" },
+            observePrivacy = { privacy(it); events += "privacy:$it" },
             inventoryReply = { events += "encode"; it.wire() },
             acknowledge = { if (it == "sample") mapOf("status" to "acknowledged") else null },
         )
@@ -85,6 +85,29 @@ class VaultObservationChannelTest {
         f.worker.step()
         f.ui.step()
         assertEquals(listOf("error", "active", "inspect", "privacy:EMPTY", "encode", "success"), f.events)
+    }
+
+    @Test fun completedSetupThenInventoryAndEntryKeepThePublicFrame() {
+        val driver = TestPrivacyDriver(AppPrivacyState.EMPTY)
+        val frames = mutableListOf<AppPrivacyTuple>()
+        var installs = 0
+        val gate = AppPrivacyCoverGate(driver, { false }, { installs++ }, {}, frames::add)
+        gate.attach()
+        val initial = frames.single()
+        gate.ready(initial, { true }, { true }, { true }, { false })
+        val before = installs
+        val f = Fixture { gate.observeInventory(it) }
+        f.state = VaultInventoryState.LOCKED
+        gate.testOperationSettlement(AppPrivacyState.OPEN, true)
+        f.dispatch("vaultInventory")
+        f.worker.step()
+        f.ui.step()
+        assertEquals(listOf("inspect", "privacy:OCCUPIED", "encode", "success"), f.events)
+        gate.testOperationSettlement(AppPrivacyState.OPEN, true)
+        assertEquals(initial.copy(state = AppPrivacyState.OPEN), gate.current)
+        assertFalse(gate.held)
+        assertEquals(before, installs)
+        assertEquals(listOf(initial), frames)
     }
 
     @Test fun privacyIsObservedBeforeEncodingAndDeliveryForEveryInventoryState() {

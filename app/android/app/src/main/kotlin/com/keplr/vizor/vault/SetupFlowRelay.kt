@@ -577,6 +577,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (host.setupScope === scope) host.setupScope = null
         if (host.setupFlow === this) host.setupFlow = null
         val terminal = terminalResult(map)
+        // Report the successful setup before Flutter's next inventory read.
+        // Rust still requires a safe window and preserves any outstanding cover.
+        if (terminal.isSuccess) host.appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
         host.appPrivacyCover.reconsiderSafety()
         host.idlePreferences.endSecret(this)
         host.wordBorrowSettled()

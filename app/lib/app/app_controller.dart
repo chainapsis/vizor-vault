@@ -468,6 +468,7 @@ class AppController extends ChangeNotifier {
   // This is presentation only: admission, cleanup and inventory are unchanged.
   bool get recoveryPresentationCovered =>
       _addition.covering ||
+      _inventoryReads.preparingSavedVault ||
       (recoveryBusy && setupFlow.publicFrame == null) ||
       (_expectedCreatedProfile != null &&
           const {AppStage.checklist, AppStage.protection}.contains(stage));
