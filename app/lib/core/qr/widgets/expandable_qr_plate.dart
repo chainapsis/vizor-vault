@@ -129,26 +129,36 @@ class _ExpandableQrPlateState extends State<ExpandableQrPlate>
         ),
       );
 
-  Widget _action({required bool expanded, required Widget child}) => Semantics(
-    identifier: widget.identifier,
-    container: true,
-    label: ScreenCopy.qrFrameSemantics(
-      widget.label,
-      widget.index + 1,
-      widget.count,
-    ),
-    hint: expanded ? ScreenCopy.closeFullscreenQr : ScreenCopy.enlargeQr,
-    image: true,
-    button: true,
-    onTap: expanded ? _close : _open,
-    child: ExcludeSemantics(
-      child: Pressable(
-        scale: 1,
-        onPressed: expanded ? _close : _open,
-        child: child,
+  Widget _action({required bool expanded, required Widget child}) {
+    final action = expanded
+        ? ScreenCopy.closeFullscreenQr
+        : ScreenCopy.enlargeQr;
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    return Semantics(
+      identifier: widget.identifier,
+      container: true,
+      label: ScreenCopy.qrFrameSemantics(
+        widget.label,
+        widget.index + 1,
+        widget.count,
       ),
-    ),
-  );
+      // Android appends ordinary hints to the frame description. Keep the
+      // frame label stable and expose the action through TalkBack's tap hint.
+      hint: android ? null : action,
+      onTapHint: android ? action : null,
+      enabled: true,
+      image: true,
+      button: true,
+      onTap: expanded ? _close : _open,
+      child: ExcludeSemantics(
+        child: Pressable(
+          scale: 1,
+          onPressed: expanded ? _close : _open,
+          child: child,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => OverlayPortal.overlayChildLayoutBuilder(

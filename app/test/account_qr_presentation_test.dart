@@ -539,7 +539,14 @@ void main() {
         final plate = find.byKey(const ValueKey('qr-plate-square'));
         final original = tester.getRect(plate);
         final first = vaultControl(VaultSemanticIds.qrAccountFrame(1));
-        expect(tester.getSemantics(first).hint, ScreenCopy.enlargeQr);
+        final qrNode = tester.getSemantics(first);
+        if (Theme.of(tester.element(first)).platform ==
+            TargetPlatform.android) {
+          expect(qrNode.hint, isEmpty);
+          expect(qrNode.hintOverrides?.onTapHint, ScreenCopy.enlargeQr);
+        } else {
+          expect(qrNode.hint, ScreenCopy.enlargeQr);
+        }
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
