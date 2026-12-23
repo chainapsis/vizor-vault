@@ -641,7 +641,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           const SizedBox(height: VaultSpace.lg),
           const BadgeNote(
             icon: VaultIcons.timer,
-            text: 'Locks and returns to your main account 15 seconds after leaving the app or opening system controls.',
+            text: 'Leaving the app or opening system controls locks this account and returns you to your main account. Auto-lock applies, capped at 15 seconds.',
           ),
           if (warning) ...[
             const SizedBox(height: 12),

@@ -144,6 +144,11 @@ internal object AndroidVaultBiometrics {
         BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.LOCKED_OUT
         else -> Outcome.STORAGE
     }
+    private fun credentialPromptFailure(errorCode: Int): Outcome = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.LOCKED_OUT
+        else -> removalPromptFailure(errorCode)
+    }
     internal fun removalPromptFailure(errorCode: Int): Outcome = when (errorCode) {
         BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
         BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
@@ -276,24 +281,28 @@ internal object AndroidVaultBiometrics {
         binding: WalletCredentialBinding,
         reason: String,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? = authenticate(activity, binding, reason, true, completed)
+    ): CancellationSignal? = authenticate(activity, binding, reason,
+        retireInvalidated = true, classifyFailure = ::promptFailure, completed = completed)
     /** Removal must retain an invalidated binding until its credential fallback succeeds. */
     fun authenticateForRemoval(
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault", false, completed)
+    ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault",
+        retireInvalidated = false, classifyFailure = ::removalPromptFailure, completed = completed)
     /** Rust decides whether an INVALIDATED result retires through its explicit work action. */
     internal fun authenticateCredential(
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? = authenticate(activity, binding, "Confirm the second step", false, completed)
+    ): CancellationSignal? = authenticate(activity, binding, "Confirm the second step",
+        retireInvalidated = false, classifyFailure = ::credentialPromptFailure, completed = completed)
     private fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,
         reason: String,
         retireInvalidated: Boolean,
+        classifyFailure: (Int) -> Outcome,
         completed: (Outcome) -> Unit,
     ): CancellationSignal? {
         val walletId = binding.walletId.copyOf()
@@ -318,8 +327,7 @@ internal object AndroidVaultBiometrics {
             walletId.fill(0)
             completed(providerFailure(failure)); return null
         }
-        return promptWithPolicy(activity, cipher, reason, null,
-            if (retireInvalidated) ::promptFailure else ::removalPromptFailure) { result, authenticated ->
+        return promptWithPolicy(activity, cipher, reason, null, classifyFailure) { result, authenticated ->
             if (result != Outcome.SUCCESS || authenticated == null) {
                 record.close()
                 walletId.fill(0)

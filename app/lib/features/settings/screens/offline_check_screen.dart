@@ -58,10 +58,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
     final checks = _projection;
     final blocking = data?.homeBlockingCauses.isNotEmpty ?? false;
     final noPath = _noPath;
-    final complete =
-        checks.manual.isEmpty &&
-        checks.observed.isNotEmpty &&
-        checks.observed.every(deviceCheckIsSafe);
+    final complete = checks.allChecksSafe;
     final heading = blocking
         ? 'This phone is not offline'
         : noPath

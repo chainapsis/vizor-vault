@@ -123,6 +123,10 @@ final class DeviceCheckProjection {
   final _manual = <DeviceCheckId>[];
   List<ObservedDeviceCheck> get observed => List.unmodifiable(_observed);
   List<DeviceCheckId> get manual => List.unmodifiable(_manual);
+  bool get allChecksSafe =>
+      _manual.isEmpty &&
+      _observed.isNotEmpty &&
+      _observed.every(deviceCheckIsSafe);
   bool get pending =>
       _observed.any((fact) => fact.value == DeviceCheckValue.pending);
 }

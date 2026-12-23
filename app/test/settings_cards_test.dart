@@ -1178,6 +1178,47 @@ void main() {
     );
   }
 
+  for (final (airplane, summary, heading) in [
+    (ConnectionSetting.unknown, 'Check manually', 'Check this phone'),
+    (ConnectionSetting.on, 'Offline', 'Connection settings checked'),
+    (ConnectionSetting.off, 'Online', 'This phone is not offline'),
+  ]) {
+    testWidgets('Android offline summary matches airplane mode $airplane', (
+      tester,
+    ) async {
+      final service = ConnectionFake()
+        ..support = ConnectionSupport.observed
+        ..result = ConnectionObservation(
+          support: ConnectionSupport.observed,
+          airplaneMode: airplane,
+          wifi: ConnectionSetting.off,
+          bluetooth: ConnectionSetting.off,
+          locationServices: ConnectionSetting.off,
+          usbDebugging: UsbDebuggingSetting.unknown,
+        );
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      await _mount(
+        tester,
+        captureViewports[1],
+        connections: connections,
+        platform: TargetPlatform.android,
+      );
+      final row = vaultControl(VaultSemanticIds.settingsProtection);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: row, matching: find.text(summary)),
+        findsOneWidget,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text(heading), findsOneWidget);
+    });
+  }
+
   for (final partial in [false, true]) {
     testWidgets(
       'manual Settings and Offline preserve the designed family: partial=$partial',

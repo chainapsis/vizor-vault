@@ -47,12 +47,12 @@ pub(super) struct AutoLockDecision {
 #[derive(Default)]
 pub(super) struct AutoLock {
     presence: Presence,
-    // Independent of the persisted base-wallet setting. Preserve the first
+    // Cap the configured delay for hidden accounts. Preserve the first
     // focus loss across duplicate callbacks and escalation to background.
     hidden_deadline: Option<u64>,
     /// Start of the current external inactivity period when no internal OS
     /// prompt owned it, so a hidden context published mid-inactivity inherits
-    /// the original 15-second deadline.
+    /// the original deadline.
     external_inactive_since: Option<u64>,
     /// Auto-lock asked for a Lock and has admitted nothing since.
     requested: bool,
@@ -86,20 +86,24 @@ impl AutoLock {
             && (event == AutoLockEvent::Background || (event == AutoLockEvent::Inactive && !prompt))
         {
             let since = self.external_inactive_since.unwrap_or(now_ms);
-            self.hidden_deadline
-                .get_or_insert(since.saturating_add(15_000));
+            self.arm_hidden(since);
         }
     }
 
-    /// Arms the 15-second hidden deadline when a hidden context becomes
+    fn arm_hidden(&mut self, since_ms: u64) {
+        let delay_ms = self.delay_seconds.min(15) * 1_000;
+        self.hidden_deadline
+            .get_or_insert(since_ms.saturating_add(delay_ms));
+    }
+
+    /// Arms the capped hidden deadline when a hidden context becomes
     /// pending or active while the app is already in external inactivity.
     pub(super) fn arm_hidden_if_inactive(&mut self) {
         if !self.requested
             && self.presence == Presence::Inactive
             && let Some(since_ms) = self.external_inactive_since
         {
-            self.hidden_deadline
-                .get_or_insert(since_ms.saturating_add(15_000));
+            self.arm_hidden(since_ms);
         }
     }
 
