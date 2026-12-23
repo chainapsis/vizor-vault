@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12's 288dp icon canvas keeps the cover's 88dp tile unscaled. -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:width="288dp" android:height="288dp">
-        <shape android:shape="rectangle">
-            <solid android:color="@android:color/transparent" />
-        </shape>
+<!-- Android 12+ scales the rasterized foreground. Keep both layers relative to
+     the 288-unit viewport so the 88-unit tile and 20-unit corners scale together. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"
+    android:paddingMode="stack">
+    <item android:gravity="fill">
+        <vector android:width="288dp" android:height="288dp"
+            android:viewportWidth="288" android:viewportHeight="288">
+            <path android:fillColor="@color/vault_launcher_background"
+                android:pathData="M120,100 H168 A20,20 0,0 1,188,120 V168 A20,20 0,0 1,168,188 H120 A20,20 0,0 1,100,168 V120 A20,20 0,0 1,120,100 Z" />
+        </vector>
     </item>
-    <item android:width="88dp" android:height="88dp"
-        android:gravity="center" android:drawable="@drawable/vault_launch_tile" />
+    <!-- Same 72/108 crop as vault_launch_tile: 132 units with 78/288 inset per side. -->
+    <item android:gravity="fill">
+        <inset android:inset="27.08334%">
+            <bitmap android:src="@drawable/vault_launcher_mark" android:gravity="fill" />
+        </inset>
+    </item>
 </layer-list>
