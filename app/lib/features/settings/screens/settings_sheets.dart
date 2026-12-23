@@ -52,6 +52,43 @@ extension _SettingsSheets on _SettingsScreenState {
     }
   }
 
+  Future<void> _showPrivacyPolicy() => _present<void>(() async {
+    await showVaultSheet<void>(
+      context,
+      builder: (sheetContext, close) => VaultSheetContents(
+        title: 'Privacy Policy',
+        onClose: close,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Scan with another device to read the privacy policy.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            // Static QR for https://vizor.cash/privacy-policy, including the quiet zone.
+            Image.asset(
+              'assets/marks/privacy-policy.png',
+              width: 222,
+              height: 222,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+              semanticLabel: 'Privacy policy QR code',
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'vizor.cash/privacy-policy',
+              style: sheetContext.type.footnote.copyWith(
+                color: sheetContext.colors.inkSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  });
+
   Future<void> _showTheme() => _present<void>(() async {
     await showVaultSheet<void>(
       context,

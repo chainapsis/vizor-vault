@@ -9,7 +9,6 @@ import '../../../core/wallet/wallet_selection_controller.dart';
 import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
 import '../native/auto_lock_client.dart';
-import '../native/privacy_policy.dart';
 import '../state/auto_lock_controller.dart';
 import '../state/experimental_setting_controller.dart';
 
@@ -97,13 +96,6 @@ typedef _ProfileSummary = ({
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _themeFocus = FocusNode();
-  bool _privacyUnavailable = false;
-
-  Future<void> _showPrivacyPolicy() async {
-    final opened = await openPrivacyPolicy();
-    if (mounted) setState(() => _privacyUnavailable = !opened);
-  }
-
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   Object? _networkFailureContext;
@@ -941,10 +933,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
-            if (_privacyUnavailable)
-              const _PreferenceNotice(
-                text: 'Could not open the privacy policy. Visit vizor.cash/privacy-policy in a browser.',
-              ),
           ]),
         ),
       );

@@ -238,7 +238,7 @@ void main() {
 
   for (final viewport in captureViewports.take(2)) {
     testWidgets(
-      'Privacy Policy opens only on tap below removal ${viewport.name}',
+      'Privacy Policy shows an offline QR below removal ${viewport.name}',
       (tester) async {
         var attempts = 0;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -246,8 +246,8 @@ void main() {
               if (call.method != 'openPrivacyPolicy') {
                 return _settingsNativeReply(call);
               }
-              expect(call.arguments, isNull);
-              return ++attempts > 1;
+              attempts++;
+              return false;
             });
         final boundary = await _mount(tester, viewport);
         await _show(tester, 'Privacy Policy');
@@ -262,26 +262,28 @@ void main() {
                 .bottom,
           ),
         );
+        const qr = AssetImage('assets/marks/privacy-policy.png');
+        expect(find.image(qr), findsNothing);
+        await tester.runAsync(() => precacheImage(qr, tester.element(button)));
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.image(qr), findsOneWidget);
+        expect(find.text('vizor.cash/privacy-policy'), findsOneWidget);
+        expect(attempts, 0);
         if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
-            scenario: 'settings-privacy',
+            scenario: 'settings-privacy-qr',
             viewport: viewport,
-            primaryControls: const [VaultSemanticIds.settingsPrivacyPolicy],
+            primaryControls: const [VaultSemanticIds.actionClose],
             evidence: const {'publicFixture': true},
           );
         }
-        await tester.tap(button);
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pumpAndSettle();
-        expect(
-          find.textContaining('vizor.cash/privacy-policy'),
-          findsOneWidget,
-        );
-        await tester.tap(button);
-        await tester.pumpAndSettle();
-        expect(attempts, 2);
-        expect(find.textContaining('vizor.cash/privacy-policy'), findsNothing);
+        expect(find.image(qr), findsNothing);
+        expect(attempts, 0);
       },
     );
   }
