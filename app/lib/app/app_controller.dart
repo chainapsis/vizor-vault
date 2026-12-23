@@ -193,7 +193,7 @@ class AppController extends ChangeNotifier {
       camera: unifiedCameraService,
     )..addListener(_forwardUnifiedChange);
     if (initialStage == AppStage.loading) {
-      _inventoryReads.queueColdEntry();
+      _inventoryReads.queueInitialEntry();
     }
     displayOwner = WalletDisplayOwner(
       observeContext: _displayInputs,
@@ -364,6 +364,10 @@ class AppController extends ChangeNotifier {
     // Privacy readiness stays on its exact tuple. Session/context and Lock
     // outcomes come exclusively from the preceding Rust sessionState event.
     notifyListeners();
+  }
+
+  void onAndroidPrivacyReleased() {
+    if (isActive) _inventoryReads.onAndroidPrivacyReleased();
   }
 
   void onNativeSessionState(SessionState state) => _onNativeSessionState(state);

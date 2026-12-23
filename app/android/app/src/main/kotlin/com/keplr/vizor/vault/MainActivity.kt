@@ -199,8 +199,6 @@ open class MainActivity : FlutterActivity() {
         override val credentialFlutterEngine: FlutterEngine? get() = activity.credentialFlutterEngine
         override val credentialOperations: CredentialOperationRegistry? get() = activity.credentialOperations
         override val credentialOperationChannel: CredentialOperationChannel? get() = activity.credentialOperationChannel
-        override val launchDrawHold: LaunchDrawHold? get() = activity.launchDrawHold
-        override var launchInventoryObserved: Boolean by activity::launchInventoryObserved
         override val appPrivacyCover: AppPrivacyCover get() = activity.appPrivacyCover
         override val walletSettings: WalletSettingsChannel get() = activity.walletSettings
         override fun coverReviewDisplay() =
@@ -528,10 +526,9 @@ open class MainActivity : FlutterActivity() {
         window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         AppAppearance.applyWindowBackground(this)
         super.onCreate(savedInstanceState)
+        // The first draw can be required for window focus. Draw the secure plate
+        // immediately; inventory and plate release both require a focused window.
         appPrivacyCover.ensureProtected()
-        launchDrawHold = LaunchDrawHold(window.decorView) {
-            launchInventoryObserved && !appPrivacyCover.held || custodyFault
-        }
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
@@ -579,8 +576,6 @@ open class MainActivity : FlutterActivity() {
     private var credentialFlutterEngine: FlutterEngine? = null
     private var credentialOperations: CredentialOperationRegistry? = null
     private var credentialOperationChannel: CredentialOperationChannel? = null
-    private var launchDrawHold: LaunchDrawHold? = null
-    private var launchInventoryObserved = false
     private val windowActivity = WindowActivity()
     private val nativeWindowFocused get() = windowActivity.focused
     private var transientWordCover = false
@@ -606,7 +601,6 @@ open class MainActivity : FlutterActivity() {
                 }
                 wordDisplay?.takeIf { it.borrowed }?.interrupt()
             }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
-            { launchDrawHold?.close() },
             driver = privacyTransitionDriver,
             faulted = { custodyFault },
             coverReleased = {
@@ -909,7 +903,6 @@ open class MainActivity : FlutterActivity() {
             idlePreferences.beginSecret(parent)
     }
     override fun onPause() {
-        launchDrawHold?.close()
         windowActivity.pause(::deactivateWindow)
         super.onPause()
     }
@@ -958,8 +951,6 @@ open class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         appAppearanceChannel?.dispose()
         appAppearanceChannel = null
-        launchDrawHold?.close()
-        launchDrawHold = null
         keyboardFrame?.dispose()
         keyboardFrame = null
         credentialOperationChannel?.close()

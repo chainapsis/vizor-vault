@@ -32,7 +32,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val setupBeginPending: Boolean
     protected abstract val credentialOperations: CredentialOperationRegistry?
     protected abstract val credentialOperationChannel: CredentialOperationChannel?
-    protected abstract val launchDrawHold: LaunchDrawHold?
     protected abstract val appPrivacyCover: AppPrivacyCover
     protected abstract fun coverReviewDisplay(): Unit
     private var sessionDeliveryFailed = false
@@ -113,7 +112,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         if (scope != null) finishScope(scope, verified, delivery) else delivery()
     }
     fun showWalletLockFailureGuidance() {
-        launchDrawHold?.close()
         appPrivacyCover.safeReturn()
         if (credentialOperationChannel != null) publishSessionState()
     }

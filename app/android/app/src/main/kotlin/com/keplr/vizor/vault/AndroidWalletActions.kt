@@ -19,7 +19,6 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     protected abstract var recoveryFault: Boolean
     protected abstract var retiredPasscodeChangeId: String?
     protected abstract val credentialFlutterEngine: FlutterEngine?
-    protected abstract var launchInventoryObserved: Boolean
     protected abstract val walletSettings: WalletSettingsChannel
     protected abstract fun randomPrivateId(): String
     protected abstract fun screenIsInteractive(): Boolean
@@ -503,14 +502,12 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 if (inspectionInterrupted(requestEpoch, result) { activity.rustAdmission.isCurrent(ticket) &&
                         storageTicket != null && AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) }) return@runOnUiThread
                 if (inventory.state != VaultInventoryState.LOCKED) {
-                    launchInventoryObserved = true
                     appPrivacyCover.observeInventory(if (inventory.state == VaultInventoryState.EMPTY)
                         PrivacyInventory.EMPTY else PrivacyInventory.UNAVAILABLE)
                     result.success(VaultInspectContract.observed(inventory))
                     return@runOnUiThread
                 }
                 val nativeEntry = checkNotNull(readiness)
-                launchInventoryObserved = true
                 when (nativeEntry.first) {
                     VaultInspectContract.NativeEntry.OPENED -> {
                         appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)

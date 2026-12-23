@@ -71,6 +71,110 @@ final class _Rig {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  group('Android first window focus', _firstFocusTests);
+  group('after entry', _settledInventoryTests);
+}
+
+void _firstFocusTests() {
+  late _Rig rig;
+
+  setUp(() {
+    rig = _Rig();
+    rig.vault.onInventory = () async {
+      rig.vault.onInventory = null;
+      throw const NativeFailure('vault_inactive');
+    };
+  });
+
+  tearDown(() => rig.dispose());
+
+  Future<void> resume() async {
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settle();
+    expect(rig.vault.inspections, 1);
+    expect(rig.app.stage, AppStage.loading);
+  }
+
+  test(
+    'inactive public observation waits for release and reaches Welcome',
+    () async {
+      rig.vault
+        ..state = VaultState.empty
+        ..profile = null;
+      await resume();
+      rig.app.onAndroidPrivacyReleased();
+      rig.app.onAndroidPrivacyReleased();
+      await _settle();
+      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.vault.inspections, 2);
+      expect(rig.vault.authenticatedInspections, 0);
+    },
+  );
+
+  test('release racing the refusal admits one normal locked entry', () async {
+    final reply = Completer<VaultInventory>();
+    rig.vault.onInventory = () => reply.future;
+    await resume();
+    rig.app.onAndroidPrivacyReleased();
+    expect(rig.vault.inspections, 1);
+    rig.vault.onInventory = null;
+    reply.completeError(const NativeFailure('vault_inactive'));
+    await _settle();
+    rig.app.onAndroidPrivacyReleased();
+    await _settle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.vault.inspections, 2);
+    expect(rig.vault.authenticatedInspections, 1);
+  });
+
+  for (final code in ['vault_busy', 'vault_inactive']) {
+    test('repeated releases cannot loop on $code', () async {
+      rig.vault.onInventory = () async => throw NativeFailure(code);
+      await resume();
+      for (var i = 0; i < 3; i++) {
+        rig.app.onAndroidPrivacyReleased();
+        await _settle();
+      }
+      expect(rig.vault.inspections, code == 'vault_busy' ? 1 : 2);
+      expect(rig.vault.authenticatedInspections, 0);
+    });
+  }
+
+  test('release cannot replay an inactive authenticated inspection', () async {
+    rig.vault.onInventory = null;
+    rig.vault.onInspect = () async =>
+        throw const NativeFailure('vault_inactive');
+    await resume();
+    rig.app.onAndroidPrivacyReleased();
+    await _settle();
+    expect(rig.vault.inspections, 1);
+    expect(rig.vault.authenticatedInspections, 1);
+  });
+
+  test('pause leaves the next observation to real foreground', () async {
+    await resume();
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.app.onAndroidPrivacyReleased();
+    await _settle();
+    expect(rig.vault.inspections, 1);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settle();
+    expect(rig.vault.inspections, 2);
+    expect(rig.vault.authenticatedInspections, 1);
+  });
+
+  test('unconfirmed lock blocks a late release', () async {
+    await resume();
+    rig.walletSelections.locking(failed: true);
+    await _settle();
+    rig.app.onAndroidPrivacyReleased();
+    await _settle();
+    expect(rig.vault.inspections, 1);
+    expect(rig.vault.authenticatedInspections, 0);
+  });
+}
+
+void _settledInventoryTests() {
   late _Rig rig;
 
   setUp(() async {

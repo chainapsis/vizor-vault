@@ -27,6 +27,23 @@ final class _WalletInventory {
   bool get foregroundPending => _foregroundPending;
   bool get foregroundDeferred => _foregroundDeferred;
 
+  void queueInitialEntry() {
+    _pending = (reason: _InventoryReason.initialEntry, authenticate: false);
+  }
+
+  // Flutter can resume before Android grants window focus. The exact native
+  // privacy release can arrive on either side of the inactive inventory reply.
+  void onAndroidPrivacyReleased() {
+    final flight = _flight;
+    if (flight != null &&
+        flight.request.reason == _InventoryReason.initialEntry) {
+      flight.coverReleased = true;
+    } else if (_pending?.reason == _InventoryReason.awaitingFocus) {
+      queueColdEntry();
+      unawaited(drain());
+    }
+  }
+
   void queueColdEntry() {
     _pending = (reason: _InventoryReason.coldEntry, authenticate: false);
   }
@@ -52,12 +69,13 @@ final class _WalletInventory {
   }
 
   void pause() {
+    if (_pending?.reason == _InventoryReason.awaitingFocus) queueColdEntry();
     if (!authenticating) {
       final flight = _flight;
       if (flight != null) {
         // Retain only the public observation trigger. An admitted protected
         // read is never replayed after a lifecycle interruption.
-        _pending ??= (reason: flight.request.reason, authenticate: false);
+        _pending ??= (reason: flight.retryReason, authenticate: false);
       }
       _app.sessionProjection.invalidateObservation();
       _app.sessionProjection.finishObservationBusy();
@@ -206,8 +224,21 @@ final class _WalletInventory {
       flight.presented();
       if (retained && !_app._disposed) _notify();
     }
-    if (outcome == _InventoryReadOutcome.deferred) {
-      _pending ??= (reason: request.reason, authenticate: false);
+    if (outcome == _InventoryReadOutcome.inactive &&
+        request.reason == _InventoryReason.initialEntry &&
+        _pending == null) {
+      if (flight.coverReleased) {
+        queueColdEntry();
+        await drain();
+      } else {
+        _pending = (
+          reason: _InventoryReason.awaitingFocus,
+          authenticate: false,
+        );
+      }
+    } else if (outcome == _InventoryReadOutcome.deferred ||
+        outcome == _InventoryReadOutcome.inactive) {
+      _pending ??= (reason: flight.retryReason, authenticate: false);
     } else if (_pending != null) {
       // Another real trigger arrived while this observation was in flight.
       await drain();
@@ -344,6 +375,9 @@ final class _WalletInventory {
       // Observation or proven non-admission only; never replay a protected
       // action here. A real foreground/owner-settled event drains this request.
       _notify();
+      if (!entryRequested && settledFailure.code == 'vault_inactive') {
+        return _InventoryReadOutcome.inactive;
+      }
       return _InventoryReadOutcome.deferred;
     }
     if (route != _app._state.stamp) {
@@ -499,9 +533,11 @@ final class _WalletInventory {
   void dispose() => _flight?.presented();
 }
 
-enum _InventoryReadOutcome { completed, deferred, stale }
+enum _InventoryReadOutcome { completed, deferred, inactive, stale }
 
 enum _InventoryReason {
+  initialEntry,
+  awaitingFocus,
   coldEntry,
   protectedReadReturn,
   foreground,
@@ -513,6 +549,15 @@ typedef _InventoryRequest = ({_InventoryReason reason, bool authenticate});
 final class _InventoryFlight {
   _InventoryFlight(this.request);
   final _InventoryRequest request;
+  bool coverReleased = false;
+
+  // Only the original public observation may consume first focus, once.
+  _InventoryReason get retryReason => switch (request.reason) {
+    _InventoryReason.initialEntry ||
+    _InventoryReason.awaitingFocus => _InventoryReason.coldEntry,
+    final reason => reason,
+  };
+
   final presentation = Completer<void>();
   Timer? presentationDeadline;
 
