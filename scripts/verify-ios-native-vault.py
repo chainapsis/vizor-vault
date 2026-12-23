@@ -27,7 +27,7 @@ MINIMUM_SUITE_PASSES = {
     "ConnectionPathMonitorTests": 14,
     "HomePresentationEffectsTests": 3,
     "LifecycleDriverTests": 4,
-    "MultiWalletTests": 48,
+    "MultiWalletTests": 49,
     "NativeWorkTests": 4,
     "PassphraseTests": 3,
     "PresentationPreferencesTests": 11,

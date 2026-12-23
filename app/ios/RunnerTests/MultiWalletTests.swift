@@ -1099,6 +1099,16 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  /// With state saving on, iOS relaunches into the last app snapshot, which the
+  /// screenshot shield leaves blank, instead of the launch screen.
+  func testRelaunchUsesTheLaunchScreenInsteadOfASavedSnapshot() {
+    onMain {
+      let app = UIApplication.shared
+      XCTAssertEqual(app.delegate?.application?(app,
+        shouldSaveSecureApplicationState: NSKeyedArchiver(requiringSecureCoding: true)), false)
+    }
+  }
+
   /// The launch screen hands over to the privacy cover. A different size or
   /// place would make the mark jump or dim while one fades over the other.
   func testLaunchStoryboardShowsTheCoverMark() {
