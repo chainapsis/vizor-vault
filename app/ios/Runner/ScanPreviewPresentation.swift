@@ -84,6 +84,18 @@ final class IOSPrivacyCoverAppearance {
   }
 
   private static func installMark(in cover: UIView) {
+    let stack = UIStackView()
+    stack.axis = .vertical
+    stack.alignment = .center
+    stack.spacing = 24
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+      stack.heightAnchor.constraint(lessThanOrEqualTo: cover.safeAreaLayoutGuide.heightAnchor),
+      stack.widthAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.widthAnchor, constant: -48),
+    ])
     // This bundled public mark contains no captured or private content.
     if let frameworks = Bundle.main.privateFrameworksURL,
          let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
@@ -93,10 +105,8 @@ final class IOSPrivacyCoverAppearance {
         markView.layer.cornerRadius = 20; markView.clipsToBounds = true
         markView.translatesAutoresizingMaskIntoConstraints = false
         markView.isAccessibilityElement = false
-        cover.addSubview(markView)
+        stack.addArrangedSubview(markView)
         NSLayoutConstraint.activate([
-          markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
           markView.widthAnchor.constraint(equalToConstant: 88),
           markView.heightAnchor.constraint(equalToConstant: 88),
         ])
@@ -194,6 +204,33 @@ final class IOSScanPreviewHost: UIView {
   static func installPrivacyCover(in window: UIWindow) {
     privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
     NotificationCenter.default.post(name: privacyCoverInstalled, object: window)
+  }
+
+  // Decoration never owns installation, opacity or release of the cover.
+  static func setCaptureNotice(in window: UIWindow, detected: Bool) {
+    guard let cover = window.viewWithTag(privacyCoverTag), cover.superview === window,
+          let stack = cover.subviews.first as? UIStackView else { return }
+    let notice = stack.arrangedSubviews.compactMap { $0 as? UILabel }.first
+    cover.accessibilityElementsHidden = !detected
+    cover.accessibilityViewIsModal = detected
+    guard detected else {
+      notice?.removeFromSuperview()
+      return
+    }
+    guard notice == nil else { return }
+    let label = UILabel()
+    label.text = "Screen recording or mirroring detected. Stop recording or mirroring to continue."
+    label.textColor = IOSRecoveryStyle.body
+    label.font = .preferredFont(forTextStyle: .body)
+    label.adjustsFontForContentSizeCategory = true
+    label.adjustsFontSizeToFitWidth = true
+    label.minimumScaleFactor = 0.5
+    label.textAlignment = .center
+    label.numberOfLines = 0
+    label.isAccessibilityElement = true
+    stack.addArrangedSubview(label)
+    label.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    UIAccessibility.post(notification: .screenChanged, argument: label)
   }
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
