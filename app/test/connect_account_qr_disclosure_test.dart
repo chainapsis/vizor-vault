@@ -13,6 +13,9 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart' show ProductShell;
+
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
@@ -31,6 +34,42 @@ void main() {
     await verifyNativeSignerNetwork();
     messenger.setMockMethodCallHandler(channel, null);
   });
+  testWidgets(
+    'only the public Connect guide survives a transient interruption',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await rig.dispose();
+      });
+      final app = rig.app;
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      app.openAccountReveal();
+      await tester.pumpAndSettle();
+      final show = vaultControl(VaultSemanticIds.accountExportApprove);
+      expect(show.hitTestable(), findsOneWidget);
+      app.onLifecycle(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 500));
+      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.accountReveal);
+      expect(show.hitTestable(), findsOneWidget);
+      expect(rig.account.reveals, isEmpty);
+      app.onLifecycle(AppLifecycleState.inactive);
+      app.onLifecycle(AppLifecycleState.hidden);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
+      expect(show, findsNothing);
+    },
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       for (final (size, scale, profile) in [

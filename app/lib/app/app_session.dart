@@ -182,7 +182,7 @@ extension _SessionEvents on AppController {
     }
   }
 
-  void _setActive(bool active) {
+  void _setActive(bool active, {bool inactive = false}) {
     if (_disposed) return;
     _active = active;
     if (!active) {
@@ -191,7 +191,9 @@ extension _SessionEvents on AppController {
       _inventoryReads.pause();
       // A native full-screen intent also hides the Flutter host view. Native
       // scene/Activity callbacks own cancellation before irreversible commit.
-      if (stage == AppStage.accountReveal && !accountBusy) {
+      if (stage == AppStage.accountReveal &&
+          !accountBusy &&
+          !(inactive && _accountReveal.isPublicGuide)) {
         unawaited(closeAccountReveal());
       }
     } else {
@@ -307,7 +309,10 @@ extension _SessionEvents on AppController {
       displayOwner.discardIdentity();
       _inventoryReads.requestOnResume();
     }
-    setActive(state == AppLifecycleState.resumed);
+    _setActive(
+      state == AppLifecycleState.resumed,
+      inactive: state == AppLifecycleState.inactive,
+    );
     if (state == AppLifecycleState.resumed && _preservesPreparationSettings) {
       _preparationSettingsVisit!.returned = true;
       _finishPreparationSettingsVisit();
