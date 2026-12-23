@@ -90,8 +90,10 @@ impl AccountPqKeys {
         self
     }
 
-    /// Before admitting keys, verify low-S ECDSA over binding_digest with
-    /// the trusted account's transparent external child 0/0.
+    /// The signature as received. It is not verified here: before using a key,
+    /// call `SigningAccountContext::verified_quantum_safe_key` in `vault-core`.
+    /// It is low-S ECDSA over binding_digest by the account's transparent
+    /// external child 0/0.
     pub fn binding_signature(&self) -> Option<&[u8; 64]> {
         self.binding_signature
             .as_deref()

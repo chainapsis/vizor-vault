@@ -357,6 +357,8 @@ pub struct AccountExport {
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
     /// Fields 23 and 24 carry the public keys and their unverified signature.
+    /// `vault_core::signing_account::SigningAccountContext::verified_quantum_safe_key`
+    /// checks them.
     pub pq_keys: Option<pq_keys::AccountPqKeys>,
 }
 

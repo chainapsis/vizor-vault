@@ -247,6 +247,90 @@ fn exported_binding_verifies_only_for_the_selected_account_and_ordered_keys() {
     }
 }
 
+#[test]
+fn verified_quantum_safe_key_accepts_only_the_key_this_account_signed() {
+    use secp256k1::{Message, ecdsa};
+    use transparent::keys::{AccountPrivKey, NonHardenedChildIndex};
+    use vault_core::{Error, signing_account::SigningAccountContext};
+    use vault_protocol::pq_keys::AccountPqKeys;
+
+    // Negating S gives the equivalent signature that verification must refuse.
+    fn high_s(signature: &[u8; 64]) -> [u8; 64] {
+        let mut high = *signature;
+        let s = secp256k1::SecretKey::from_secret_bytes(high[32..].try_into().unwrap()).unwrap();
+        high[32..].copy_from_slice(&s.negate().to_secret_bytes());
+        high
+    }
+
+    for network in NETWORKS {
+        let (wallet, account) = selected(network);
+        let export =
+            vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
+        let check = |keys: Option<AccountPqKeys>| {
+            let mut export = export.clone();
+            export.pq_keys = keys;
+            SigningAccountContext::from_account_export(&export)
+                .unwrap()
+                .verified_quantum_safe_key()
+        };
+        let refused = |keys| matches!(check(Some(keys)), Err(Error::InvalidQuantumSafeKey));
+
+        let keys = account_keys(wallet.seed(), &account).unwrap();
+        let key = keys.public_keys()[0];
+        let signature = *keys.binding_signature().unwrap();
+        let signed = |keys: Vec<_>, signature| {
+            AccountPqKeys::new(keys)
+                .unwrap()
+                .with_binding_signature(signature)
+        };
+
+        assert!(matches!(check(None), Ok(None)));
+        assert!(matches!(check(Some(keys)), Ok(Some(checked)) if checked == key));
+
+        assert!(refused(AccountPqKeys::new(vec![key]).unwrap()));
+        assert!(refused(signed(vec![key], [0; 64])));
+        assert!(refused(signed(vec![key], [0xff; 64])));
+        let mut changed = signature;
+        changed[63] ^= 1;
+        assert!(refused(signed(vec![key], changed)));
+        let high = high_s(&signature);
+        let mut normalized = ecdsa::Signature::from_compact(&high).unwrap();
+        normalized.normalize_s();
+        assert!(normalized.serialize_compact() == signature && high != signature);
+        assert!(refused(signed(vec![key], high)));
+
+        // Another key of the same account under the signature for key zero.
+        let pair = wallet.public_keys(0, 2).unwrap();
+        assert!(refused(signed(vec![pair[1]], signature)));
+        // More keys than Vault exports, with this account's signature over the list.
+        let signer = AccountPrivKey::from_seed(
+            &vault_core::consensus_parameters::network_parameters(network),
+            wallet.seed(),
+            zip32::AccountId::ZERO,
+        )
+        .unwrap()
+        .derive_external_secret_key(NonHardenedChildIndex::ZERO)
+        .unwrap();
+        let sign = |keys: &[_]| {
+            let digest = AccountPqKeys::new(keys.to_vec())
+                .unwrap()
+                .binding_digest(&account.commitment)
+                .unwrap();
+            ecdsa::sign(Message::from_digest(digest), &signer).serialize_compact()
+        };
+        assert!(sign(&[key]) == signature);
+        let pair_signature = sign(&pair);
+        assert!(refused(signed(pair, pair_signature)));
+
+        // A key that another account signed correctly for itself.
+        let (other, other_account) = selected_with(network, "other");
+        let foreign = account_keys(other.seed(), &other_account).unwrap();
+        let foreign_key = foreign.public_keys()[0];
+        assert!(refused(foreign));
+        assert!(refused(signed(vec![foreign_key], signature)));
+    }
+}
+
 fn approval(
     wallet: &vault_test_host::pq_wallet::PqWallet,
     network: NetworkId,

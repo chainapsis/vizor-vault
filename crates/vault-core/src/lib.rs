@@ -434,6 +434,8 @@ pub enum Error {
     AccountCommitmentMismatch,
     #[error("invalid account context: {0}")]
     InvalidAccountContext(String),
+    #[error("the account did not sign this Quantum-Safe key")]
+    InvalidQuantumSafeKey,
     #[error("seed does not match the paired account")]
     SeedDoesNotMatchAccount,
     #[error("protocol error: {0}")]
