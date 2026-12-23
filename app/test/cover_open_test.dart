@@ -7,7 +7,6 @@ import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
-import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
@@ -84,34 +83,6 @@ void main() {
       )
       .opacity
       .value;
-
-  testWidgets(
-    'only a decoded waiting mark reports its canvas at acknowledgement',
-    (tester) async {
-      await tester.runAsync(WalletEntryPublicScreen.prepareMark);
-      await mount(tester);
-      native.onReady = (_) async => const PrivacyUnsafe();
-      native.covers.add(const PrivacyCover(1, 1, PrivacyState.locked));
-      await tester.pumpAndSettle();
-      expect(native.waitingMarkCanvases, [0xfff7f7f7]);
-      for (final failure in [true, false]) {
-        native.covers.add(const PrivacyCover(2, 1, PrivacyState.locked));
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: AppPrivacyHost(
-              privacy: privacy,
-              lockFailure: failure,
-              preparingExplicitLock: !failure,
-              child: const SizedBox(),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(native.waitingMarkCanvases.last, isNull);
-      }
-    },
-  );
 
   testWidgets('the cover stays until its mark can be painted', (tester) async {
     final mark = Completer<void>();

@@ -106,22 +106,12 @@ final class IOSPrivacyCoverAppearance {
     }
   }
 
-  private func matchesWaitingMark(_ cover: UIView, canvas: UInt32?) -> Bool {
-    guard let canvas, cover.subviews.count == 1,
-          let mark = cover.subviews.first as? UIImageView, mark.image != nil,
-          !mark.isHidden, mark.alpha == 1 else { return false }
-    let ground = IOSVaultFoundation.color(light: canvas, dark: canvas)
-    let traits = cover.traitCollection
-    return cover.backgroundColor?.resolvedColor(with: traits) == ground.resolvedColor(with: traits)
-  }
-
   func removeIfSafe(
     in window: UIWindow,
     tag: Int,
     foregroundActive: Bool,
     captureSafe: Bool,
     cleanupRequiresCover: Bool,
-    waitingMarkCanvas: UInt32? = nil,
     stillSafe: @escaping () -> Bool = { true },
     completion: @escaping (Bool) -> Void = { _ in }
   ) {
@@ -137,15 +127,11 @@ final class IOSPrivacyCoverAppearance {
       cancelRemoval(in: window)
       completion(true); return
     }
-    if reduceMotionEnabled() || matchesWaitingMark(cover, canvas: waitingMarkCanvas) {
+    if reduceMotionEnabled() {
       cancelRemoval(in: window)
-      // Cancellation can synchronously deliver an older completion and
-      // install a successor, even reusing this view. Recheck permission last.
-      guard stillSafe(), cover.superview === window, window.viewWithTag(tag) === cover else {
-        if cover.superview === window { restoreOpaque(cover, in: window) }
-        completion(false); return
+      if cover.superview === window, window.viewWithTag(tag) === cover {
+        cover.removeFromSuperview()
       }
-      cover.removeFromSuperview()
       completion(window.viewWithTag(tag) == nil); return
     }
 
@@ -267,13 +253,12 @@ final class IOSScanPreviewHost: UIView {
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
                                        cleanupRequiresCover: Bool,
-                                       waitingMarkCanvas: UInt32? = nil,
                                        stillSafe: @escaping () -> Bool = { true },
                                        completion: @escaping (Bool) -> Void = { _ in }) {
     privacyCoverAppearance.removeIfSafe(in: window, tag: privacyCoverTag,
       foregroundActive: window.windowScene?.activationState == .foregroundActive,
       captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover,
-      waitingMarkCanvas: waitingMarkCanvas, stillSafe: stillSafe, completion: completion)
+      stillSafe: stillSafe, completion: completion)
   }
 
 }

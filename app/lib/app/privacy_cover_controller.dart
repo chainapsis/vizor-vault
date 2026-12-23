@@ -84,10 +84,7 @@ final class PrivacyCoverController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> acknowledgeFrame(
-    PrivacyCover painted, {
-    int? waitingMarkCanvas,
-  }) async {
+  Future<void> acknowledgeFrame(PrivacyCover painted) async {
     if (_disposed ||
         _cleanupUncertain ||
         !_foreground ||
@@ -97,10 +94,7 @@ final class PrivacyCoverController extends ChangeNotifier {
     }
     final generation = _generation;
     try {
-      final reply = await client.ready(
-        painted,
-        waitingMarkCanvas: waitingMarkCanvas,
-      );
+      final reply = await client.ready(painted);
       if (_disposed ||
           !_foreground ||
           generation != _generation ||

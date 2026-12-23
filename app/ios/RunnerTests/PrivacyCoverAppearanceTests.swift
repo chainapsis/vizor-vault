@@ -227,56 +227,6 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     }
   }
 
-  func testMatchingWaitingMarkDetachesImmediatelyOnlyWhileStillSafe() throws {
-    try onMain {
-      for allowed in [true, false] {
-        let rig = Rig(), window = window()
-        window.overrideUserInterfaceStyle = .light
-        rig.appearance.install(in: window, tag: tag)
-        let original = try XCTUnwrap(window.viewWithTag(tag))
-        var checks = 0, replies: [Bool] = []
-        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
-          captureSafe: true, cleanupRequiresCover: false,
-          waitingMarkCanvas: IOSVaultFoundation.Light.canvas, stillSafe: {
-            checks += 1
-            if checks == 2 && !allowed {
-              rig.appearance.install(in: window, tag: self.tag)
-              return false
-            }
-            return true
-          }) { replies.append($0) }
-        XCTAssertEqual(checks, 2)
-        XCTAssertEqual(replies, [allowed])
-        XCTAssertTrue(rig.animators.isEmpty)
-        if allowed {
-          XCTAssertNil(window.viewWithTag(tag))
-        } else {
-          XCTAssertTrue(window.viewWithTag(tag) === original)
-          XCTAssertEqual(original.alpha, 1)
-        }
-      }
-    }
-  }
-
-  func testDifferentGroundMissingMarkAndCaptureNoticeKeepFade() throws {
-    try onMain {
-      for mismatch in ["ground", "missing", "notice"] {
-        let rig = Rig(), window = window()
-        window.overrideUserInterfaceStyle = .dark
-        rig.appearance.install(in: window, tag: tag)
-        let cover = try XCTUnwrap(window.viewWithTag(tag))
-        if mismatch == "missing" { cover.subviews.first?.removeFromSuperview() }
-        if mismatch == "notice" { IOSScanPreviewHost.setCaptureNotice(in: window, detected: true) }
-        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
-          captureSafe: true, cleanupRequiresCover: false,
-          waitingMarkCanvas: mismatch == "ground" ? IOSVaultFoundation.Light.canvas : IOSVaultFoundation.Dark.canvas)
-        XCTAssertEqual(rig.durations, [0.14], mismatch)
-        try XCTUnwrap(rig.animators.first).complete()
-        XCTAssertNil(window.viewWithTag(tag))
-      }
-    }
-  }
-
   func testSafeRemovalFadesFor140MillisecondsAndOnlyCurrentCompletionRemoves() throws {
     try onMain {
       let rig = Rig()

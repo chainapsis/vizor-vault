@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
@@ -34,33 +33,6 @@ void main() {
     client = null;
     messenger.setMockMessageHandler(credentialChannelName, null);
   });
-  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
-    test('only iOS gets waiting artwork metadata on $platform', () async {
-      debugDefaultTargetPlatformOverride = platform;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      const tuple = PrivacyCover(2, 1, PrivacyState.locked);
-      final api = create();
-      for (final canvas in [null, 0xff1b1f1f]) {
-        messenger.setMockMessageHandler(credentialChannelName, (packet) async {
-          final call = codec.decodeMethodCall(packet!);
-          expect(call.method, 'privacyReady');
-          expect(call.arguments, {
-            ...tuple.fields,
-            if (platform == TargetPlatform.iOS && canvas != null)
-              'waitingMarkCanvas': canvas,
-          });
-          return codec.encodeSuccessEnvelope({
-            'version': 1,
-            'status': 'released',
-          });
-        });
-        expect(
-          await api.ready(tuple, waitingMarkCanvas: canvas),
-          isA<PrivacyReleased>(),
-        );
-      }
-    });
-  }
   test('PIN and one-use token seal synchronously; encoded allocation clears on terminal reply', () async {
     final native = Completer<ByteData?>();
     ByteData? sent;

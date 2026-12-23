@@ -62,9 +62,6 @@ class AppPrivacyHost extends StatefulWidget {
 class _AppPrivacyHostState extends State<AppPrivacyHost>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int? _queuedGeneration;
-  // Read after endOfFrame. The image can still be missing after a timeout,
-  // or a PIN or failure page can replace it within the same cover generation.
-  int? _waitingMarkCanvas;
   bool _wasPreparingLock = false;
   Object? _lockEntryIdentity;
   late final _lockEntry = AnimationController(
@@ -101,7 +98,6 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.privacy,
     builder: (context, _) {
-      _waitingMarkCanvas = null;
       final privacy = widget.privacy;
       final tuple = privacy.current;
       final failure =
@@ -142,10 +138,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
               identical(widget.privacy, privacy) &&
               privacy.current == tuple &&
               privacy.frameGeneration == generation) {
-            await privacy.acknowledgeFrame(
-              tuple,
-              waitingMarkCanvas: _waitingMarkCanvas,
-            );
+            await privacy.acknowledgeFrame(tuple);
           }
         });
       }
@@ -183,7 +176,6 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
               retrying: widget.retrying,
               retryFailed: widget.retryFailed,
               onRetry: widget.onRetry,
-              onWaitingMark: (canvas) => _waitingMarkCanvas = canvas,
             ),
         ],
       );

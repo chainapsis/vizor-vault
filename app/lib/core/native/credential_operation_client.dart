@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'credential_operation_contract.dart';
@@ -24,10 +22,7 @@ abstract interface class CredentialOperationClient {
   Stream<PrivacyCover> get privacyCovers;
   Stream<OperationRevoked> get revocations;
   Future<void> attach();
-  Future<PrivacyReadyResult> ready(
-    PrivacyCover cover, {
-    int? waitingMarkCanvas,
-  });
+  Future<PrivacyReadyResult> ready(PrivacyCover cover);
   Future<CredentialStep> submit(
     String operation,
     CredentialToken token,
@@ -77,17 +72,9 @@ final class PlatformCredentialOperationClient
   }
 
   @override
-  Future<PrivacyReadyResult> ready(
-    PrivacyCover cover, {
-    int? waitingMarkCanvas,
-  }) async {
+  Future<PrivacyReadyResult> ready(PrivacyCover cover) async {
     final value = PrivacyReadyResult.parse(
-      await _call('privacyReady', {
-        ...cover.fields,
-        if (defaultTargetPlatform == TargetPlatform.iOS &&
-            waitingMarkCanvas != null)
-          'waitingMarkCanvas': waitingMarkCanvas,
-      }),
+      await _call('privacyReady', cover.fields),
     );
     if (value == null) {
       throw const CredentialFailure(CredentialFailureCode.transport);
