@@ -18,6 +18,7 @@ import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
 
 import 'support/account_avatar_fakes.dart';
@@ -35,6 +36,7 @@ void main() {
   late int network, epoch;
   late List<MethodCall> calls;
   MemoryVaultService? displayVault;
+  var baseName = 'Daily spending';
   Future<Object?> Function(MethodCall)? reply;
   setUpAll(() async {
     await loadCaptureFonts();
@@ -46,6 +48,7 @@ void main() {
     calls = [];
     reply = null;
     displayVault = null;
+    baseName = 'Daily spending';
     WalletSelectionController.observe('0100000000000000');
     mockCredentialMethods(binding.defaultBinaryMessenger, native, (call) async {
       calls.add(call);
@@ -60,9 +63,9 @@ void main() {
             displayVault!.sessions.current?.context.kind ==
             WalletContextKind.passphrase;
         return DisplayProjectionFixture(
-          shortId: 'ABCD EF01',
-          avatar: 2,
-          name: hidden ? 'Valiant Pioneer' : 'Daily spending',
+          shortId: hidden ? '89A7 59DE' : 'E628 55DC',
+          avatar: hidden ? 3 : 6,
+          name: hidden ? 'Valiant Pioneer' : baseName,
         ).wire;
       }
       if (call.method == 'networkSwitch') {
@@ -85,6 +88,7 @@ void main() {
   Future<AppController> makeApp({
     RequestCamera? camera,
     EditorStore? names,
+    MemoryAvatarStore? avatars,
   }) async {
     final signer = VaultController(CustodyObservationNative());
     final selectedVault = MemoryVaultService(
@@ -102,7 +106,8 @@ void main() {
           names ??
           (EditorStore()
             ..stored = AccountDisplayName.fromLocalInput('Daily spending')),
-      accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.profile06,
+      accountAvatarStore:
+          avatars ?? (MemoryAvatarStore()..stored = AccountAvatar.profile06),
       requestCameraService: camera,
     );
     addTearDown(() {
@@ -326,14 +331,18 @@ void main() {
       await tester.pumpAndSettle();
       final lock = find.byKey(const ValueKey('home-lock-artwork'));
       final before = tester.getRect(lock);
+      expect(find.text('E628 55DC'), findsOneWidget);
       await finish(tester, app.switchNetwork(true));
       expect(find.byType(TestnetBadge), findsOneWidget);
+      expect(find.text('E628 55DC'), findsOneWidget);
       expect(tester.getRect(lock), before);
       await finish(tester, app.openPassphraseWallet());
       expect(app.hasPassphraseWallet, isTrue);
       expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       expect(find.byType(TestnetBadge), findsOneWidget);
       expect(find.text('Hidden vault'), findsNothing);
+      expect(find.text('89A7 59DE'), findsOneWidget);
+      expect(find.text('E628 55DC'), findsNothing);
       expect(tester.getRect(lock), before);
       for (final scroll in tester.stateList<ScrollableState>(
         find.byType(Scrollable),
@@ -350,4 +359,69 @@ void main() {
       );
     },
   );
+
+  for (final custom in [false, true]) {
+    testWidgets(
+      '${custom ? 'saved' : 'automatic'} vault name and avatar survive network switches',
+      (tester) async {
+        // Native reports a saved base name, or a derived one when none is saved.
+        baseName = custom ? 'Daily spending' : 'Moonlit Envoy';
+        final app = await makeApp(
+          names: EditorStore()
+            ..stored = custom
+                ? AccountDisplayName.fromLocalInput(baseName)
+                : null,
+          avatars: MemoryAvatarStore()
+            ..stored = custom ? AccountAvatar.profile09 : null,
+        );
+        await mount(tester, app, TargetPlatform.android);
+        final baseAvatar = custom
+            ? AccountAvatar.profile09
+            : AccountAvatar.profile06;
+
+        Future<void> expectPersona(
+          String name,
+          String id,
+          AccountAvatar avatar,
+        ) async {
+          for (final section in [AppSection.home, AppSection.settings]) {
+            app.selectSection(section);
+            await tester.pumpAndSettle();
+            expect(find.text(name), findsOneWidget);
+            expect(find.text(id), findsOneWidget);
+            expect(
+              tester
+                  .widgetList<AccountAvatarImage>(
+                    find.byType(AccountAvatarImage),
+                  )
+                  .map((image) => image.avatar)
+                  .toSet(),
+              {avatar},
+            );
+          }
+        }
+
+        Future<void> expectBaseThenHidden() async {
+          await expectPersona(baseName, 'E628 55DC', baseAvatar);
+          await finish(tester, app.openPassphraseWallet());
+          await expectPersona(
+            'Valiant Pioneer',
+            '89A7 59DE',
+            AccountAvatar.profile03,
+          );
+          // A hidden vault closes before the network can change.
+          await finish(tester, app.closePassphraseWallet());
+          await expectPersona(baseName, 'E628 55DC', baseAvatar);
+        }
+
+        await expectBaseThenHidden();
+        await finish(tester, app.switchNetwork(true));
+        expect(kSignerNetwork, 'testnet');
+        await expectBaseThenHidden();
+        await finish(tester, app.switchNetwork(false));
+        expect(kSignerNetwork, 'mainnet');
+        await expectBaseThenHidden();
+      },
+    );
+  }
 }
