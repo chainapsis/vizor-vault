@@ -157,11 +157,11 @@ export function buildLiveQuantumRequest(params: {
   const rawProtobuf = params.account.rawProtobuf;
   if (!rawProtobuf) throw new Error('Account is missing raw canonical Protobuf');
   if (!params.account.pqKeys) {
-    throw new Error('Account QR does not carry ZIP-333 Quantum-Safe PQ keys');
+    throw new Error('Account QR does not carry ZIP-333 post-quantum keys');
   }
   if (!hasVerifiedPqKeys(params.account)) {
     throw new Error(
-      'Account Quantum-Safe PQ keys are missing a verified transparent binding signature'
+      'Account post-quantum keys are missing a verified transparent binding signature'
     );
   }
 
@@ -202,7 +202,7 @@ export function verifyLiveRoundResponse(
     signatureDigestHex: parsed.signatureDigestHex,
     reviewHashHex: bytesToHex(response.aggregateReviewHash),
     signatureCount: parsed.signatureCount,
-    pools: [parsed.pool === 'quantum' ? 'Quantum-Safe' : 'Ironwood / Orchard'],
+    pools: [parsed.pool === 'quantum' ? 'Post-quantum' : 'Ironwood / Orchard'],
     network: parsed.network as NetworkId,
     accountShortId: parsed.accountShortId,
   };

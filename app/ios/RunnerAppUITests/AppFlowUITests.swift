@@ -1701,7 +1701,7 @@ final class AppFlowUITests: XCTestCase {
     prepareCanonicalSigningRoundWallet()
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from Quantum-Safe funds")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from post-quantum funds")
     reveal("Your recipient and amount are public.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
@@ -2327,7 +2327,7 @@ final class AppFlowUITests: XCTestCase {
       expectedText: "Connect Vizor Wallet"
     )
     let action = element(identifier: "vault.account_export.shielded_only")
-    XCTAssertEqual(action.label, "Shielded only. You can add Quantum-Safe keys later.")
+    XCTAssertEqual(action.label, "Shielded only. You can add post-quantum keys later.")
     XCTAssertTrue(action.isEnabled && waitForStableAction(identifier: action.identifier))
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     tap(identifier: action.identifier)

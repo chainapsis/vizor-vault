@@ -345,7 +345,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     const acctEnc = new QrFrameEncoder(MessageKind.Account, hexToBytes(vector.account), 1536, 1);
     appReal.connectCallbacks.onFrame(acctEnc.frameWithSequence(1));
     expect(appReal.getStep()).toBe(2);
-    expect(domReal.byId.get('connectedAccountMeta')!.innerHTML).toContain('Quantum-Safe');
+    expect(domReal.byId.get('connectedAccountMeta')!.innerHTML).toContain('Post-quantum');
 
     // Note fixture was built for 0.25 ZEC with empty memo under quantum scenario:
     appReal.selectScenario('quantum');
@@ -394,7 +394,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(app.getStep()).toBe(1);
     expect(dom.byId.get('quantumGuide')!.hidden).toBe(false);
     scan(shielded);
-    expect(dom.byId.get('connectError')!.textContent).toContain('Shielded + Quantum-Safe');
+    expect(dom.byId.get('connectError')!.textContent).toContain('Shielded + post-quantum');
     const other = JSON.parse(
       readFileSync(new URL('./fixtures/mainnet-ironwood.json', import.meta.url), 'utf8')
     );
@@ -458,7 +458,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(app.getStep()).toBe(1);
     expect(app.getConnectedAccount()).toBeNull();
     expect(dom.byId.get('connectError')!.hidden).toBe(false);
-    expect(dom.byId.get('connectError')!.textContent).toMatch(/PQ key binding/);
+    expect(dom.byId.get('connectError')!.textContent).toMatch(/post-quantum key binding/);
 
     // Defense-in-depth: an in-memory account with bindingVerified: false or null is blocked from Quantum-Safe.
     app.setConnectedAccountForTest({
@@ -468,7 +468,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(dom.byId.get('connectedAccountMeta')!.innerHTML).toContain('PQ unverified');
     app.selectScenario('quantum');
     expect(dom.byId.get('stageGuardCard')!.hidden).toBe(false);
-    expect(dom.byId.get('guardTitle')!.textContent).toBe('Unverified Quantum-Safe key');
+    expect(dom.byId.get('guardTitle')!.textContent).toBe('Unverified post-quantum key');
     expect(app.getActiveRequest()).toBeNull();
     expect(app.canEnterStep(3)).toBe(false);
     app.destroy();

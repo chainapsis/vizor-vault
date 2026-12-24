@@ -1993,7 +1993,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
-                fixture.case == "pq16" -> "Send from Quantum-Safe funds"
+                fixture.case == "pq16" -> "Send from post-quantum funds"
                 voting -> "Sign vote"
                 fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(
@@ -9375,7 +9375,7 @@ class RecoveryInstrumentation : Instrumentation() {
             lines.map { it.substringBefore(", ") }
         }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add Quantum-Safe keys later.")
+            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add post-quantum keys later.")
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex.fromLiteral("Show QR")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

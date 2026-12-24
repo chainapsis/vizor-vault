@@ -152,7 +152,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
         amountZec: '0.50',
         memo: 'No PQ keys',
       })
-    ).toThrow(/Quantum-Safe PQ keys/);
+    ).toThrow(/post-quantum keys/);
 
     // Unverified in-memory pqKeys (bindingVerified: false or null) must be rejected before WASM.
     const quantumFixture = JSON.parse(

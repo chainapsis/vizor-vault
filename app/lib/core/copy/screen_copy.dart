@@ -27,23 +27,23 @@ abstract final class ScreenCopy {
   static String quantumSafeReceiveWallet(String wallet) =>
       '$wallet · transparent';
   static const shieldedAddressKind = 'Shielded';
-  static const quantumSafeAddressKind = 'Quantum-Safe';
-  static const quantumSafeKeys = 'Shielded + Quantum-Safe keys';
-  static const quantumSafePublic = 'Quantum-Safe payments are public on chain.';
+  static const quantumSafeAddressKind = 'Post-quantum';
+  static const quantumSafeKeys = 'Shielded + post-quantum keys';
+  static const quantumSafePublic = 'Post-quantum payments are public on chain.';
   static const showQr = 'Show QR';
   static const shieldedOnly = 'Shielded only';
-  static const addKeysLater = 'You can add Quantum-Safe keys later.';
+  static const addKeysLater = 'You can add post-quantum keys later.';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
   static const carriesShielded = 'Shielded';
-  static const carriesQuantumSafeKeys = 'Quantum-Safe keys';
+  static const carriesQuantumSafeKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address signing';
-  static const quantumSafeAddress = 'Quantum-Safe address';
-  static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
+  static const quantumSafeAddress = 'Post-quantum address';
+  static const moveToQuantumSafeFunds = 'Move to post-quantum funds';
   static const withdrawFromQuantumSafeFunds =
-      'Withdraw from Quantum-Safe funds';
-  static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
+      'Withdraw from post-quantum funds';
+  static const sendFromQuantumSafeFunds = 'Send from post-quantum funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
   static const sendFromMixedFunds = 'Send from mixed funds';
   static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
@@ -51,11 +51,11 @@ abstract final class ScreenCopy {
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const quantumSafeOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own Quantum-Safe addresses use your keys when you sign.';
+      'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
   static const quantumSafeAddressNotOwnedTitle =
-      "Quantum-Safe address doesn't match";
+      "Post-quantum address doesn't match";
   static const quantumSafeFundsMoveInNote =
-      'Quantum-Safe funds are public. Moving them out costs a higher fee.';
+      'Post-quantum funds are public. Moving them out costs a higher fee.';
   static const quantumSafeFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
   static const quantumSafeFundsMoveOutNote =

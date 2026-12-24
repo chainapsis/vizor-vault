@@ -151,7 +151,7 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
       rawPqSig: badSig,
     });
     expect(() => decodeAccountExportProtobuf(forgedSigBytes)).toThrow(
-      /Invalid Quantum-Safe PQ key binding signature/
+      /Invalid post-quantum key binding signature/
     );
 
     // 2. Transplanted PQ public key signed under another key list must throw.
@@ -167,7 +167,7 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
       rawPqSig: validSig,
     });
     expect(() => decodeAccountExportProtobuf(transplantedBytes)).toThrow(
-      /Invalid Quantum-Safe PQ key binding signature/
+      /Invalid post-quantum key binding signature/
     );
 
     // 3. Missing signature field 24 when PQ keys field 23 is present must throw.
