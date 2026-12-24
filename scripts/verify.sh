@@ -196,7 +196,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   run_check ios.pairing-verifier swift scripts/verify-ios-pairing-qr.swift "$task_test_result"
 fi
 if [[ "$lane" == signing-ui || "$lane" == all ]]; then
-  run_check signing-ui.eight-case python3 scripts/verify-signing-ui-gate.py run-all \
+  run_check signing-ui.eight-case python3 scripts/verify-signing-ui-gate.py run-all --parallel \
     --config "$VAULT_SIGNING_UI_CONFIG" \
     --output "$VAULT_SIGNING_UI_RECEIPTS"
 fi
