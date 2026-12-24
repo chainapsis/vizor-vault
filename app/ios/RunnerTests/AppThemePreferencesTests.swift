@@ -26,15 +26,45 @@ final class AppThemePreferencesTests: XCTestCase {
     XCTAssertEqual(try store.readAppTheme(), .dark)
   }
 
-  func testRegistrationUsesOnlyTheSnapshotUntilTheChannelRead() throws {
+  func testFirstWindowUsesTheStoredThemeBeforeTheChannelRead() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
     try store.writeAppTheme(.dark)
-    let preference = AppThemePreferences { store }
+    var reads = 0
+    let preference = AppThemePreferences {
+      XCTAssertFalse(Thread.isMainThread)
+      reads += 1
+      return store
+    }
     let window = UIWindow()
     preference.register(window)
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+    preference.register(UIWindow())
+    XCTAssertEqual(reads, 1, "Only the launch window reads storage")
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("appAppearanceRead", arguments: ["version": 1])?.first, 0)
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+  }
+
+  func testSlowLaunchReadStartsInSystemAndTheChannelReadStillApplies() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    try store.writeAppTheme(.dark)
+    let release = DispatchSemaphore(value: 0)
+    var reads = 0
+    let preference = AppThemePreferences {
+      reads += 1
+      if reads == 1 { XCTAssertEqual(release.wait(timeout: .now() + 5), .success) }
+      return store
+    }
+    let window = UIWindow()
+    preference.register(window)
+    // The read is still blocked here, so registration gave up on its budget.
     XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+    release.signal()
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
     XCTAssertEqual(messenger.call("appAppearanceRead", arguments: ["version": 1])?.first, 0)
@@ -78,6 +108,7 @@ final class AppThemePreferencesTests: XCTestCase {
     try store.writeAppTheme(.dark)
     let release = DispatchSemaphore(value: 0)
     let started = expectation(description: "storage started")
+    started.assertForOverFulfill = false
     let preference = AppThemePreferences {
       XCTAssertFalse(Thread.isMainThread)
       started.fulfill()
@@ -96,6 +127,8 @@ final class AppThemePreferencesTests: XCTestCase {
     wait(for: [started], timeout: 2)
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1500)) {
       XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+      // One for the abandoned launch read, one for the channel read.
+      release.signal()
       release.signal()
     }
     wait(for: [reply], timeout: 4)
@@ -107,12 +140,12 @@ final class AppThemePreferencesTests: XCTestCase {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
-    try store.writeAppTheme(.dark)
     let preference = AppThemePreferences { store }
     let window = UIWindow()
     let disconnected = UIWindow()
     preference.register(window)
     preference.register(disconnected)
+    try store.writeAppTheme(.dark)
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
     let stale = expectation(description: "superseded reply")

@@ -29,6 +29,16 @@ import UIKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  /// Vault restores no UI state. Saving it would make iOS relaunch into the last
+  /// app snapshot, which the screenshot shield leaves blank, instead of the
+  /// launch screen.
+  override func application(
+    _ application: UIApplication,
+    shouldSaveSecureApplicationState coder: NSCoder
+  ) -> Bool {
+    false
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     #if DEBUG
     if Self.isUnitTestHost { return }
