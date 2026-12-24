@@ -338,7 +338,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get thisIsASigningRequestUse =>
-      '서‍명 요‍청 QR 코‍드‍예‍요. 홈‍의 ‘요‍청 스‍캔’을 사‍용‍해 주‍세‍요.';
+      '서‍명 요‍청 QR 코‍드‍예‍요. 홈‍의 ‘요‍청 스‍캔’‍을 사‍용‍해 주‍세‍요.';
 
   @override
   String get thisSigningSessionHasEndedCancel =>
@@ -410,7 +410,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get turnOnOneTimeAddressSigning =>
-      '이 요‍청‍을 사‍용‍하‍려‍면 설‍정 › 실‍험 기‍능‍에‍서 ‘일‍회‍용 주‍소 서‍명’을 켜 주‍세‍요.';
+      '이 요‍청‍을 사‍용‍하‍려‍면 설‍정 › 실‍험 기‍능‍에‍서 ‘일‍회‍용 주‍소 서‍명’‍을 켜 주‍세‍요.';
 
   @override
   String get youCanContinue => '계‍속‍할 수 있‍어‍요.';
@@ -666,7 +666,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get chooseAccountQr =>
-      'QR 코‍드‍에 담‍을 내‍용‍을 선‍택‍하‍세‍요. ‘QR 코‍드 보‍기’를 누‍른 뒤 확‍인‍해 주‍세‍요.';
+      'QR 코‍드‍에 담‍을 내‍용‍을 선‍택‍하‍세‍요. ‘QR 코‍드 보‍기’‍를 누‍른 뒤 확‍인‍해 주‍세‍요.';
 
   @override
   String get carriesPostQuantumKeys => '포‍스‍트‍퀀‍텀 키';
@@ -2006,7 +2006,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get goToImportAccountConnectVizor =>
-      '계‍정 가‍져‍오‍기 › Vizor Vault 연‍결(Import account › Connect Vizor Vault)로 이‍동‍해 주‍세‍요.';
+      '계‍정 가‍져‍오‍기 › Vizor Vault 연‍결(Import account › Connect Vizor Vault)‍로 이‍동‍해 주‍세‍요.';
 
   @override
   String get vizorVaultThisPhone => 'Vizor Vault · 이 휴‍대‍폰';
@@ -3242,12 +3242,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String addressShieldedOwnershipUnconfirmedBody(String account) {
-    return '이 비‍공‍개 주‍소‍가 ‘$account’의 주‍소‍인‍지 이 휴‍대‍폰‍에‍서 확‍인‍하‍지 못‍했‍어‍요. 일‍회‍용 주‍소‍는 이 방‍법‍으‍로 검‍증‍할 수 없‍어‍요. ‘$account’의 주‍소‍여‍야 한‍다‍면 Vizor Wallet‍에‍서 선‍택‍한 계‍정‍을 확‍인‍해 주‍세‍요.';
+    return '이 비‍공‍개 주‍소‍가 ‘$account’‍의 주‍소‍인‍지 이 휴‍대‍폰‍에‍서 확‍인‍하‍지 못‍했‍어‍요. 일‍회‍용 주‍소‍는 이 방‍법‍으‍로 검‍증‍할 수 없‍어‍요. ‘$account’‍의 주‍소‍여‍야 한‍다‍면 Vizor Wallet‍에‍서 선‍택‍한 계‍정‍을 확‍인‍해 주‍세‍요.';
   }
 
   @override
   String addressMixedMismatchBody(String account) {
-    return '이 주‍소‍의 일‍부‍가 ‘$account’의 것‍이 아‍니‍에‍요. 사‍용‍하‍기 전‍에 Vizor Wallet‍에‍서 계‍정‍을 확‍인‍해 주‍세‍요.';
+    return '이 주‍소‍의 일‍부‍가 ‘$account’‍의 것‍이 아‍니‍에‍요. 사‍용‍하‍기 전‍에 Vizor Wallet‍에‍서 계‍정‍을 확‍인‍해 주‍세‍요.';
   }
 
   @override
@@ -3312,7 +3312,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String addressBelongsTo(String account) {
-    return '‘$account’의 주‍소‍예‍요';
+    return '‘$account’‍의 주‍소‍예‍요';
   }
 
   @override

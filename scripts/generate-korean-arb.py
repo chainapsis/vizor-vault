@@ -29,8 +29,9 @@ def word(char):
 def joined(left, right):
     if word(left) and word(right):
         return hangul(left) or hangul(right)
+    # A particle follows a closing quote or bracket without a space: ‘보기’를.
     # A placeholder and the syllables written against it: {count}개, 총{count}.
-    return (left == "}" and hangul(right)) or (hangul(left) and right == "{")
+    return (left in "’”)}" and hangul(right)) or (hangul(left) and right == "{")
 
 
 def argument_ranges(text):

@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 import shutil
 import tempfile
 import unittest
@@ -71,6 +72,14 @@ class LocalizationCheckTest(unittest.TestCase):
     def test_a_hedged_korean_particle(self):
         self.message(KO, "removesVault", "‘{name}’을(를) 삭제해요.")
         self.reports("ko: removesVault uses forbidden")
+
+    def test_a_particle_stays_with_the_quote_or_bracket_before_it(self):
+        keep_words = runpy.run_path(str(ROOT / "scripts/generate-korean-arb.py"))["keep_words"]
+        for text in ("‘보기’를 누른", "“보기”를 누른", "Vault)로 이동", "‘{account}’의 주소"):
+            shipped = keep_words(text)
+            self.assertEqual(shipped.replace("\u200d", ""), text)
+            self.assertRegex(shipped, "[’”)]\u200d[가-힣]")
+        self.assertNotIn("\u200d", keep_words("’ 를"))
 
     def test_a_stale_korean_build(self):
         self.message(KO, "slideToSign", "밀어서 서명하기")
