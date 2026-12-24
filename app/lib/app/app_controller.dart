@@ -1,8 +1,10 @@
 import '../features/setup/model/setup_lock_options.dart';
 import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/native/app_language_client.dart';
 import '../features/settings/state/vault_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
+import '../features/settings/state/app_language_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_form_state.dart';
@@ -99,6 +101,7 @@ class AppController extends ChangeNotifier {
     SignerNetworkClient? networkService,
     AutoLockClient? autoLockService,
     AppAppearanceClient? appearanceService,
+    AppLanguageClient? languageService,
     ExperimentalSettingClient? oneTimeAddressVerificationService,
     RecoveryClient? recoveryService,
     PassphraseClient? passphraseService,
@@ -128,6 +131,9 @@ class AppController extends ChangeNotifier {
            ),
        appearance = AppAppearanceController(
          appearanceService ?? PlatformAppAppearanceClient(),
+       ),
+       language = AppLanguageController(
+         languageService ?? PlatformAppLanguageClient(),
        ),
        autoLock = AutoLockController(
          autoLockService ?? PlatformAutoLockClient(),
@@ -203,7 +209,7 @@ class AppController extends ChangeNotifier {
       avatarStore: accountAvatarStore,
       requestSummary: () => unawaited(_refreshWalletSummary()),
     )..addListener(_forwardDisplayChange);
-    _bindListeners(appearanceService, sessionStates);
+    _bindListeners(appearanceService, languageService, sessionStates);
   }
 
   void _connectionObservationChanged() => _handleConnectionObservationChanged();
@@ -217,6 +223,7 @@ class AppController extends ChangeNotifier {
   final vaultKeyboard = VaultKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
+  final AppLanguageController language;
   final ExperimentalSettingController oneTimeAddressVerification;
   late final WalletSessionProjectionOwner sessionProjection;
   late final WalletDisplayOwner displayOwner;

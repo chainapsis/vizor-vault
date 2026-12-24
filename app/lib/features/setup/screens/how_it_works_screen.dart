@@ -14,6 +14,7 @@ import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../wallet/native/account_avatar_client.dart';
 import '../../wallet/screens/account_avatar_picker.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class HowItWorksScreen extends StatelessWidget {
   const HowItWorksScreen({
@@ -46,24 +47,24 @@ class HowItWorksScreen extends StatelessWidget {
       ),
     ],
     content: another
-        ? const [
+        ? [
             _AddedVaultsArtwork(),
             SizedBox(height: 40),
-            _HowHeading(text: 'Add more vaults'),
+            _HowHeading(text: l10n.addMoreVaults),
             SizedBox(height: 44),
             _Feature(
               leading: VaultAppIcon(size: LogoSize.lm),
-              title: 'Connect up to 5 vaults',
-              body: 'Each vault can connect to a Vizor Wallet of its own.',
+              title: l10n.connectUpTo5Vaults,
+              body: l10n.eachVaultCanConnectToA,
             ),
             SizedBox(height: 28),
             _Feature(
               leading: SymbolTile(icon: VaultIcons.pin, size: LogoSize.lm),
-              title: 'A unique PIN or password',
-              body: "Enter a vault’s PIN or password to open that vault.",
+              title: l10n.aUniquePinOrPassword,
+              body: l10n.enterAVaultsPinOrPassword,
             ),
           ]
-        : const [
+        : [
             ExcludeSemantics(
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -75,24 +76,24 @@ class HowItWorksScreen extends StatelessWidget {
               ),
             ),
             SizedBox(height: 40),
-            _HowHeading(text: 'Two phones,\none wallet'),
+            _HowHeading(text: l10n.twoPhonesOneWallet),
             SizedBox(height: 44),
             _Feature(
               leading: WalletAppIcon(size: LogoSize.lm),
               title: ScreenCopy.vizorShowsAndSends,
-              body: 'On your 2nd phone, Vizor Wallet sees your balance and sends transactions.',
+              body: l10n.onYour2ndPhoneVizorWallet,
             ),
             SizedBox(height: 28),
             _Feature(
               leading: VaultAppIcon(size: LogoSize.lm),
               title: ScreenCopy.thisPhoneHoldsKeys,
-              body: "On this phone, Vizor Vault keeps your secret passphrase and signs. Vizor Wallet can't spend without it.",
+              body: l10n.onThisPhoneVizorVaultKeeps,
             ),
             SizedBox(height: 28),
             _Feature(
               leading: SymbolTile(icon: VaultIcons.scan, size: LogoSize.lm),
               title: ScreenCopy.linkedByQrOnly,
-              body: 'This phone stays offline. Nothing passes between the two except QR codes.',
+              body: l10n.thisPhoneStaysOfflineNothingPasses,
             ),
           ],
   );

@@ -26,7 +26,7 @@ class RecoveryGuide extends StatelessWidget {
   Widget build(BuildContext context) {
     final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
     final steps = exposure
-        ? const [
+        ? [
             (ScreenCopy.freshWalletStep, ScreenCopy.freshWalletStepDetail),
             (
               ScreenCopy.connectFreshAccountStep,
@@ -38,7 +38,7 @@ class RecoveryGuide extends StatelessWidget {
               ScreenCopy.retireOldSignerStepDetail,
             ),
           ]
-        : const [
+        : [
             (
               ScreenCopy.keepRecoveryBackupStep,
               ScreenCopy.keepRecoveryBackupStepDetail,
@@ -72,7 +72,7 @@ class RecoveryGuide extends StatelessWidget {
         content: [
           if (controller.guideProblem?.kind ==
               VaultProblemKind.cleanupUncertain)
-            const Note.caution(ScreenCopy.reopenBeforeProtectedAction),
+            Note.caution(ScreenCopy.reopenBeforeProtectedAction),
           GroupCard(
             children: [
               for (final (index, step) in steps.indexed)
@@ -85,7 +85,7 @@ class RecoveryGuide extends StatelessWidget {
             ],
           ),
           const SizedBox(height: VaultSpace.md),
-          const BadgeNote(
+          BadgeNote(
             icon: VaultIcons.lock,
             text: ScreenCopy.keepRecoveryWordsOffline,
           ),

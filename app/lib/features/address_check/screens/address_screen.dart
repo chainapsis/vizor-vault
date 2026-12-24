@@ -43,9 +43,7 @@ class AddressScreen extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       if (controller.covered) {
-        return const Scaffold(
-          body: Center(child: Text(ScreenCopy.addressHidden)),
-        );
+        return Scaffold(body: Center(child: Text(ScreenCopy.addressHidden)));
       }
       final result = controller.verification;
       if (controller.phase == AddressPhase.closing &&

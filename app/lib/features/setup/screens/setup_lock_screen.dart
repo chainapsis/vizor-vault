@@ -21,6 +21,8 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../model/setup_lock_options.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../../core/copy/biometric_policy_copy.dart';
 
 class SetupLockScreen extends StatelessWidget {
   const SetupLockScreen({
@@ -68,7 +70,7 @@ class SetupLockScreen extends StatelessWidget {
     identifier: VaultSemanticIds.screenSetupLock,
     child: StepScaffold(
       progress: SetupStage.lock.at(SetupLockProgress.unlockMethod),
-      title: 'How do you want to unlock Vizor Vault?',
+      title: l10n.howDoYouWantToUnlock,
       titleMaxWidth: _contentWidth,
       showBack: onBack != null,
       onBack: onBack,
@@ -82,8 +84,8 @@ class SetupLockScreen extends StatelessWidget {
               children: [
                 _MethodChoice(
                   identifier: VaultSemanticIds.setupLockMethodPin,
-                  title: '6-digit PIN',
-                  detail: 'Fast to enter · 1 PIN per vault',
+                  title: l10n.sixDigitPin,
+                  detail: l10n.fastToEnter1PinPer,
                   icon: VaultIcons.pin,
                   selected: method == SetupCredentialMethod.pin,
                   onPressed: onMethodChanged == null
@@ -93,8 +95,8 @@ class SetupLockScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 _MethodChoice(
                   identifier: VaultSemanticIds.setupLockMethodPassword,
-                  title: 'Password',
-                  detail: 'Letters, numbers and symbols.',
+                  title: l10n.password,
+                  detail: l10n.lettersNumbersAndSymbols,
                   icon: VaultIcons.password,
                   selected: method == SetupCredentialMethod.password,
                   onPressed: onMethodChanged == null
@@ -110,7 +112,7 @@ class SetupLockScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             const SizedBox(height: 28),
-                            const SectionLabel('Extra security'),
+                            SectionLabel(l10n.extraSecurity),
                             _SecurityChoices(
                               shuffle: showShuffle ? shuffle : null,
                               shuffleError: shuffleError,
@@ -299,16 +301,15 @@ class _SecurityChoices extends StatelessWidget {
     final available = availability == SetupBiometricAvailability.available;
     final android = Theme.of(context).platform == TargetPlatform.android;
     final detail = switch (availability) {
-      SetupBiometricAvailability.available =>
-        'An extra check after your PIN or password.',
+      SetupBiometricAvailability.available => l10n.anExtraCheckAfterYourPin,
       SetupBiometricAvailability.notEnrolled =>
         android
-            ? 'Set up a strong fingerprint or face on this phone first.'
-            : "$name isn't set up on this device.",
+            ? l10n.setUpAStrongFingerprintOr
+            : l10n.biometricNotSetUp(biometricLabel(name)),
       SetupBiometricAvailability.lockedOut =>
         name == 'Biometrics'
-            ? 'Biometrics are temporarily locked.'
-            : '$name is temporarily locked.',
+            ? l10n.biometricsAreTemporarilyLocked
+            : l10n.biometricLocked(biometricLabel(name)),
       SetupBiometricAvailability.unavailable => ShellCopy.biometricUnavailable(
         name,
         android: android,
@@ -334,8 +335,8 @@ class _SecurityChoices extends StatelessWidget {
                 _choice(
                   context,
                   VaultSemanticIds.setupLockBiometricsSwitch,
-                  name,
-                  'Use $name after the PIN or password',
+                  biometricLabel(name),
+                  l10n.useBiometricAfterCredential(biometricLabel(name)),
                   detail,
                   value,
                   available ? onChanged : null,
@@ -352,9 +353,7 @@ class _SecurityChoices extends StatelessWidget {
                 if (shuffleError == PinShuffleCopy.readError)
                   VaultTextLink(
                     onPressed: onShuffleRetry,
-                    child: const Text(
-                      'Couldn’t load the PIN keypad setting. Try again',
-                    ),
+                    child: Text(l10n.couldntLoadThePinKeypadSettingTryAgain),
                   )
                 else
                   _choice(
@@ -373,7 +372,7 @@ class _SecurityChoices extends StatelessWidget {
         if (biometric && !available) ...[
           const SizedBox(height: 12),
           Text(
-            'You can turn this on later in Settings › Unlock method.',
+            l10n.youCanTurnThisOnLater,
             style: context.type.footnote.copyWith(color: c.inkSecondary),
           ),
         ],

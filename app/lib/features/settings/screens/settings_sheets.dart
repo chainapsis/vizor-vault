@@ -56,15 +56,12 @@ extension _SettingsSheets on _SettingsScreenState {
     await showVaultSheet<void>(
       context,
       builder: (sheetContext, close) => VaultSheetContents(
-        title: 'Privacy Policy',
+        title: l10n.privacyPolicy,
         onClose: close,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Scan with another device to read the privacy policy.',
-              textAlign: TextAlign.center,
-            ),
+            Text(l10n.scanWithAnotherDeviceToRead, textAlign: TextAlign.center),
             const SizedBox(height: 20),
             // Static QR for https://vizor.cash/privacy-policy, including the quiet zone.
             Image.asset(
@@ -73,7 +70,7 @@ extension _SettingsSheets on _SettingsScreenState {
               height: 222,
               fit: BoxFit.contain,
               filterQuality: FilterQuality.none,
-              semanticLabel: 'Privacy policy QR code',
+              semanticLabel: l10n.privacyPolicyQrCode,
             ),
             const SizedBox(height: 16),
             Text(
@@ -93,7 +90,7 @@ extension _SettingsSheets on _SettingsScreenState {
     await showVaultSheet<void>(
       context,
       builder: (sheetContext, close) => VaultSheetContents(
-        title: 'Theme',
+        title: l10n.theme,
         onClose: close,
         child: _ThemeChoices(
           preference: controller.appearance,
@@ -104,6 +101,11 @@ extension _SettingsSheets on _SettingsScreenState {
       ),
     );
     if (mounted) _themeFocus.requestFocus();
+  });
+
+  Future<void> _showLanguage() => _present<void>(() async {
+    await showLanguagePicker(context, controller.language);
+    if (mounted) _languageFocus.requestFocus();
   });
 
   _ProfileSummary _currentProfile() {
@@ -155,19 +157,19 @@ extension _SettingsSheets on _SettingsScreenState {
   });
 
   Future<void> _showUnavailable() => _showBoundSheet<void>(
-    title: 'Not available in this vault',
+    title: l10n.notAvailableInThisVault,
     content: (sheetContext) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          "This option can't be used in the current vault.",
+          l10n.thisOptionCantBeUsedIn,
           style: context.type.callout.copyWith(
             color: context.colors.inkSecondary,
           ),
         ),
         const SizedBox(height: 16),
         VaultButton(
-          label: 'Done',
+          label: l10n.done,
           onPressed: () => Navigator.of(sheetContext).pop(),
         ),
       ],
@@ -177,26 +179,27 @@ extension _SettingsSheets on _SettingsScreenState {
   Future<void> _confirmReturn() async {
     final token = controller.walletDisplayContextToken;
     final name = controller.returnVaultName;
-    final baseName = name == null || name.isEmpty ? 'Vault' : name;
     final confirmed = await _showBoundSheet<bool>(
-      title: 'Return to $baseName?',
+      title: name == null || name.isEmpty
+          ? l10n.returnToBaseVault
+          : l10n.returnToVault(name),
       content: (sheetContext) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'This passphrase account will lock. You can unlock it again anytime.',
+            l10n.thisPassphraseAccountWillLockYou,
             style: sheetContext.type.callout.copyWith(
               color: sheetContext.colors.inkSecondary,
             ),
           ),
           const SizedBox(height: 16),
           VaultButton(
-            label: 'Return',
+            label: l10n.returnAction,
             onPressed: () => Navigator.of(sheetContext).pop(true),
           ),
           const SizedBox(height: 8),
           VaultButton.secondary(
-            label: 'Cancel',
+            label: l10n.cancel,
             onPressed: () => Navigator.of(sheetContext).pop(false),
           ),
         ],

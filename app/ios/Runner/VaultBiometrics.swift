@@ -375,7 +375,7 @@ final class IOSVaultBiometrics {
     watch.start(context, current: current)
     defer { watch.finish() }
     context.localizedFallbackTitle = ""
-    context.localizedReason = "Confirm this Vizor Vault action"
+    context.localizedReason = IOSNativeCopy.biometricReason
     context.touchIDAuthenticationAllowableReuseDuration = 0
     var policyError: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
@@ -460,7 +460,7 @@ final class IOSVaultBiometrics {
     watch.start(context, current: current)
     defer { watch.finish() }
     context.localizedFallbackTitle = ""
-    context.localizedReason = "Confirm this Vizor Vault action"
+    context.localizedReason = IOSNativeCopy.biometricReason
     context.touchIDAuthenticationAllowableReuseDuration = 0
     var policyError: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
@@ -525,7 +525,7 @@ final class IOSVaultBiometrics {
     watch.start(context, current: current)
     defer { watch.finish() }
     context.localizedFallbackTitle = ""
-    context.localizedReason = "Turn off biometric confirmation for this vault"
+    context.localizedReason = IOSNativeCopy.biometricDisableReason
     context.touchIDAuthenticationAllowableReuseDuration = 0
     var policyError: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
@@ -568,7 +568,7 @@ final class IOSVaultBiometrics {
     }
     context.evaluatePolicy(
       .deviceOwnerAuthenticationWithBiometrics,
-      localizedReason: "Turn on biometric confirmation for this vault"
+      localizedReason: IOSNativeCopy.biometricEnableReason
     ) { success, error in
       watch.finish()
       guard current() else { completion(.failure(.cancelled)); return }
@@ -647,7 +647,7 @@ final class IOSVaultBiometrics {
       watcher.start(context, current: current)
       context.evaluatePolicy(
         .deviceOwnerAuthenticationWithBiometrics,
-        localizedReason: "Enable \(Self.displayName()) for this wallet"
+        localizedReason: IOSNativeCopy.biometricEnableNamed(Self.displayName())
       ) { ok, err in
         watcher.finish()
         succeeded = ok

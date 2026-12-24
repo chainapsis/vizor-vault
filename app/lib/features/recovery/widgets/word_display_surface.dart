@@ -12,6 +12,7 @@ import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/native/word_display_contract.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Keeps the public frame fixed while its read-only card changes content.
 class WordDisplaySurface extends StatelessWidget {
@@ -34,11 +35,11 @@ class WordDisplaySurface extends StatelessWidget {
         MediaQuery.sizeOf(context).height < 700;
     final protection = BadgeNote(
       icon: VaultIcons.shield,
-      text: 'Vizor Vault can never show these words again after setup.',
+      text: l10n.vizorVaultCanNeverShowThese,
     );
     return StepScaffold(
       progress: SetupStage.backup.at(.08),
-      title: 'Your recovery words',
+      title: l10n.yourRecoveryWords,
       titleMaxWidth: 520,
       headingGap: VaultSpace.sm,
       showBack: onClose != null,
@@ -73,7 +74,7 @@ class WordDisplaySurface extends StatelessWidget {
             identifier: reveal
                 ? VaultSemanticIds.setupBackupRevealWords
                 : 'vault.wordDisplay.continue',
-            label: reveal ? 'Show words' : 'I wrote them down',
+            label: reveal ? l10n.showWords : l10n.iWroteThemDown,
             onPressed: onPrimary,
           ),
         ),
@@ -113,7 +114,7 @@ class RecoveryWordCard extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: 'Accessibility reads word positions only, never the words.',
+      label: l10n.accessibilityReadsWordPositionsOnlyNever,
       child: DecoratedBox(
         key: const ValueKey('setup-backup-card'),
         decoration: ShapeDecoration(
@@ -131,7 +132,7 @@ class RecoveryWordCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 5),
                 child: ExcludeSemantics(
                   child: Text(
-                    'Write all 24 words on paper, in order.',
+                    l10n.writeAll24WordsOnPaper,
                     style: context.type.footnote.copyWith(
                       fontWeight: FontWeight.w600,
                       color: onCard.withValues(alpha: .6),
@@ -178,7 +179,9 @@ class RecoveryWordCard extends StatelessWidget {
                                         ),
                                         label: words == null
                                             ? null
-                                            : 'Word ${row * columns + column + 1}',
+                                            : l10n.wordNumber(
+                                                row * columns + column + 1,
+                                              ),
                                         identifier: words == null
                                             ? null
                                             : 'vault.wordDisplay.position.${row * columns + column + 1}',

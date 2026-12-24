@@ -221,7 +221,7 @@ class _AccountScreenState extends State<AccountScreen> {
                       SizedBox(height: roomy ? 12 : 6),
                       Semantics(
                         liveRegion: true,
-                        child: const BadgeNote(
+                        child: BadgeNote(
                           mark: WarnMark(),
                           text: ScreenCopy.accountQrAccessCaution,
                         ),

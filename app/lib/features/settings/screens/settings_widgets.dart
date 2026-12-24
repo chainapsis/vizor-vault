@@ -138,7 +138,7 @@ class _ProfileCard extends StatelessWidget {
       semanticLabel: [
         name,
         if (shortId case final id?)
-          'Vault ID ${id.replaceAll(' ', '').split('').join(' ')}',
+          l10n.vaultIdSpoken(id.replaceAll(' ', '').split('').join(' ')),
         detail,
         if (avatar case final picture?) picture.label,
       ].join('. '),
@@ -211,6 +211,7 @@ class _Row extends StatelessWidget {
     required this.title,
     this.identifier,
     this.icon,
+    this.glyph,
     this.value,
     this.keepTitleOnOneLine = false,
     this.iconColor,
@@ -233,6 +234,9 @@ class _Row extends StatelessWidget {
   final bool keepFocusWhenDisabled;
   final String? identifier;
   final IconData? icon;
+
+  /// Vizor's own artwork, where the symbol font has no match.
+  final VaultGlyph? glyph;
   final String? value;
   static const valueMaxWidth = 132.0;
   final bool keepTitleOnOneLine;
@@ -290,7 +294,10 @@ class _Row extends StatelessWidget {
       identifier: controlIdentifier,
       focusNode: focusNode,
       keepFocusWhenDisabled: keepFocusWhenDisabled,
-      semanticLabel: value == null ? title : '$title, $value',
+      semanticLabel: switch (value) {
+        null => title,
+        final value => l10n.labelValue(title, value),
+      },
       scale: 1,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(
@@ -303,17 +310,19 @@ class _Row extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         child: LayoutBuilder(
           builder: (context, outer) {
-            final leading = icon == null
+            final leading = icon == null && glyph == null
                 ? null
                 : SizedBox(
                     width: 26,
-                    child: Icon(icon, size: 24, color: iconColor ?? c.ink),
+                    child: glyph == null
+                        ? Icon(icon, size: 24, color: iconColor ?? c.ink)
+                        : VaultIcon(glyph!, color: iconColor ?? c.ink),
                   );
             final trailing = chevron
                 ? Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary)
                 : null;
             var longest = 0.0;
-            for (final word in title.split(RegExp(r'\s+'))) {
+            for (final word in layoutWords(title)) {
               final painter = TextPainter(
                 text: TextSpan(
                   text: word,
@@ -388,13 +397,11 @@ class _Row extends StatelessWidget {
                       )
                     : valueMaxWidth;
                 final valueWidth = naturalValue.clamp(0.0, valueBudget);
-                final longestValueWord = text
-                    .split(RegExp(r'\s+'))
+                final longestValueWord = layoutWords(text)
                     .map((word) => widthOf(word, valueStyle))
                     .fold(0.0, (a, b) => a > b ? a : b);
                 final titleWidth = box.maxWidth - valueWidth - 12;
-                final largestWord = title
-                    .split(RegExp(r'\s+'))
+                final largestWord = layoutWords(title)
                     .map((word) => widthOf(word, titleStyle))
                     .fold(0.0, (a, b) => a > b ? a : b);
                 final stacked =
@@ -551,10 +558,7 @@ class _BoolRow extends StatelessWidget {
                 final style = context.type.callout;
                 final scaler = MediaQuery.textScalerOf(context);
                 var widestWord = 0.0;
-                for (final word in [
-                  title,
-                  ?detail,
-                ].join(' ').split(RegExp(r'\s+'))) {
+                for (final word in layoutWords([title, ?detail].join(' '))) {
                   final painter = TextPainter(
                     text: TextSpan(text: word, style: style),
                     textScaler: scaler,

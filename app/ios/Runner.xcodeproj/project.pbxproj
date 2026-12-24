@@ -43,6 +43,8 @@
 		7DB10B030000000100000002 /* RustCredentialDeleteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10B030000000200000002 /* RustCredentialDeleteTests.swift */; };
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
+		D2C0A1100000000100000003 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000003 /* InfoPlist.xcstrings */; };
+		D2C0A1100000000100000004 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000004 /* AppLanguage.swift */; };
 		D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000002 /* Localizable.xcstrings */; };
 		7D5345414C00000100000091 /* ProtectedActionDeadline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* ProtectedActionDeadline.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
@@ -226,6 +228,8 @@
 		7DB10B030000000200000002 /* RustCredentialDeleteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustCredentialDeleteTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
+		D2C0A1100000000200000003 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		D2C0A1100000000200000004 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7D5345414C00000200000091 /* ProtectedActionDeadline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedActionDeadline.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
@@ -486,6 +490,8 @@
 			children = (
 				C02120000000000200000001 /* ConnectionPathMonitor.swift */,
 				D2C0A1100000000200000002 /* Localizable.xcstrings */,
+				D2C0A1100000000200000003 /* InfoPlist.xcstrings */,
+				D2C0A1100000000200000004 /* AppLanguage.swift */,
 				D2C0A1100000000200000001 /* NativeCopy.swift */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
@@ -692,6 +698,8 @@
 			knownRegions = (
 				en,
 				Base,
+				ko,
+				"zh-Hans",
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
@@ -757,6 +765,7 @@
 			files = (
 				F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */,
 				D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */,
+				D2C0A1100000000100000003 /* InfoPlist.xcstrings in Resources */,
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
@@ -875,6 +884,7 @@
 			files = (
 				C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */,
 				D2C0A1100000000100000001 /* NativeCopy.swift in Sources */,
+				D2C0A1100000000100000004 /* AppLanguage.swift in Sources */,
 				EE84085E9841E380F04CEAB9 /* KeyboardToolbarHandler.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,

@@ -64,7 +64,7 @@ class _ThemeChoicesState extends State<_ThemeChoices> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Applies to this app on this device.',
+          l10n.appliesToThisAppOnThis,
           style: context.type.callout.copyWith(
             color: context.colors.inkSecondary,
           ),
@@ -85,7 +85,7 @@ class _ThemeChoicesState extends State<_ThemeChoices> {
                       keepFocusWhenDisabled: true,
                       title: mode.label,
                       value: widget.preference.selection == mode
-                          ? 'Selected'
+                          ? l10n.selected
                           : null,
                       identifier: 'vault.settings.theme.${mode.name}',
                       chevron: false,
@@ -103,8 +103,8 @@ class _ThemeChoicesState extends State<_ThemeChoices> {
           const SizedBox(height: VaultSheetTokens.titleGap),
           _PreferenceNotice(
             text: widget.preference.failure == AppAppearanceFailure.read
-                ? 'This setting could not be checked. Try again.'
-                : 'Couldn’t confirm the change. Check the setting again.',
+                ? l10n.thisSettingCouldNotBeChecked
+                : l10n.couldntConfirmTheChangeCheckThe,
           ),
           VaultButton(
             label: ShellCopy.checkSettingAgain,

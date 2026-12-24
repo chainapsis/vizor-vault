@@ -28,6 +28,7 @@ import '../native/passphrase_account_contract.dart';
 import '../state/passphrase_account_route_controller.dart';
 import '../widgets/vault_keyboard.dart';
 import '../widgets/vault_keyboard_presence.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class PassphraseAccountScreen extends StatefulWidget {
   const PassphraseAccountScreen({
@@ -524,7 +525,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             child: wrapField(
               VaultSecretTextField(
                 key: ValueKey((inputs.revision, 'primary')),
-                label: 'Passphrase',
+                label: l10n.passphrase,
                 identifier: 'vault.passphraseAccount.primary',
                 showPasswordSuggestions: false,
                 showKeyboardDismissAction: !useVaultKeyboard,
@@ -540,7 +541,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           )
         else
           VaultRetiredSecretField(
-            label: 'Passphrase',
+            label: l10n.passphrase,
             obscuredLength: _submittedLength,
           ),
         const SizedBox(height: 10),
@@ -550,7 +551,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             child: wrapField(
               VaultSecretTextField(
                 key: ValueKey((inputs.revision, 'confirmation')),
-                label: 'Confirm passphrase',
+                label: l10n.confirmPassphrase,
                 identifier: 'vault.passphraseAccount.confirmation',
                 showPasswordSuggestions: false,
                 showKeyboardDismissAction: !useVaultKeyboard,
@@ -564,7 +565,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           )
         else
           VaultRetiredSecretField(
-            label: 'Confirm passphrase',
+            label: l10n.confirmPassphrase,
             obscuredLength: _submittedConfirmationLength,
           ),
       ],
@@ -609,15 +610,15 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   }) {
     final checking = controller.phase == PassphraseAccountPhase.checking;
     final message = tooLong
-        ? 'This passphrase is too long. Enter a shorter one.'
+        ? l10n.thisPassphraseIsTooLongEnter
         : switch (controller.feedback) {
             PassphraseAccountFeedback.none => null,
             PassphraseAccountFeedback.mismatch =>
-              'The entries do not match. Enter the passphrase again.',
+              l10n.theEntriesDoNotMatchEnter,
             PassphraseAccountFeedback.invalid =>
-              'This passphrase cannot be used. Enter it again.',
+              l10n.thisPassphraseCannotBeUsedEnter,
             PassphraseAccountFeedback.limit =>
-              'This passphrase is too long. Enter a shorter one.',
+              l10n.thisPassphraseIsTooLongEnter,
           };
     return Semantics(
       identifier: 'vault.screen.passphrase_account',
@@ -630,7 +631,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         backFenced: checking,
         content: [
           Text(
-            'Not saved on this phone. Spaces and letter case matter—a typo opens a different empty account.',
+            l10n.notSavedOnThisPhoneSpaces,
             style: context.type.body.copyWith(
               color: context.colors.inkSecondary,
             ),
@@ -639,16 +640,13 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
           const SizedBox(height: 28),
           ...fields,
           const SizedBox(height: VaultSpace.lg),
-          const BadgeNote(
+          BadgeNote(
             icon: VaultIcons.timer,
-            text: 'Leaving the app or opening system controls locks this account and returns you to your main account. Auto-lock applies, capped at 15 seconds.',
+            text: l10n.leavingTheAppOrOpeningSystem,
           ),
           if (warning) ...[
             const SizedBox(height: 12),
-            Text(
-              'The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.',
-              style: context.type.callout,
-            ),
+            Text(l10n.thePassphraseHasASpaceAt, style: context.type.callout),
           ],
           VaultBodyReveal(
             identity: message ?? false,
@@ -673,7 +671,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
         actions: [
           VaultButton(
             identifier: 'vault.passphraseAccount.submit',
-            label: checking ? 'Unlocking…' : 'Unlock',
+            label: checking ? l10n.unlocking : l10n.unlock,
             onPressed: submit,
           ),
         ],

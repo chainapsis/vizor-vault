@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class VaultPinDots extends StatelessWidget {
   const VaultPinDots({super.key, required this.length, this.error = false})
@@ -16,7 +17,7 @@ class VaultPinDots extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '$length of 6 digits entered',
+    label: l10n.digitsEntered(length),
     excludeSemantics: true,
     child: Row(
       mainAxisSize: MainAxisSize.min,
@@ -206,7 +207,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
           child: Semantics(
             container: shuffled,
             explicitChildNodes: shuffled,
-            label: shuffled ? 'PIN keypad, digits shuffled.' : null,
+            label: shuffled ? l10n.pinKeypadDigitsShuffled : null,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -224,7 +225,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
                 ],
                 if (_unavailable)
                   Text(
-                    'Keypad shuffle is unavailable. Using the standard layout.',
+                    l10n.keypadShuffleIsUnavailableUsingThe,
                     style: context.type.footnote,
                   ),
                 const SizedBox(height: 32),
@@ -258,7 +259,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
     if (value == null || (value == -1 && !canDelete)) {
       return SizedBox.square(dimension: side);
     }
-    final label = value == -1 ? 'Delete' : '$value';
+    final label = value == -1 ? l10n.delete : '$value';
     final action = value == -1 ? onDelete : () => onDigit(value);
     final isDelete = value == -1;
     final iosDelete =

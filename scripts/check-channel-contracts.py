@@ -36,6 +36,7 @@ FORWARDERS = {
     "address_check_client.dart": "_call _close",
     "unified_scan_client.dart": "_invoke _expectStatus",
     "app_appearance_client.dart": "_invoke",
+    "app_language_client.dart": "_invoke",
     "auto_lock_client.dart": "_invoke",
     "recovery_client.dart": "_invoke _observe",
     "signing_round_client.dart": "_invoke _close",
@@ -121,6 +122,7 @@ DYNAMIC = {
     "presentation_preferences_client.dart": ["method", "method"],
     "experimental_setting_client.dart": ["method"],
     "app_appearance_client.dart": ["method"],
+    "app_language_client.dart": ["method"],
     "auto_lock_client.dart": ["method"],
     "vault_keyboard_preference.dart": ["value == null ? 'vaultKeyboardRead' : 'vaultKeyboardWrite'"],
     "pin_shuffle_controller.dart": ["method ?? (value == null ? 'pinShuffleRead' : 'pinShuffleWrite')"],
@@ -293,7 +295,7 @@ def dispatch_bodies(text, owner, selector=None, allow_try=False):
 
 def dispatcher_scopes(text):
     # Only named dispatch functions and registered method closures count.
-    starts = re.compile(r"\b(?:fun|func)\s+(?:handle(?:NetworkChannelCall|ExperimentalSettingCall|RoundCall|AddressCloseCall|ScanPresentationCall|UnifiedCall|WalletAction|Selection|Avatar|Permission|Purpose|SetupFlow|Scan|MethodCall)?|onMethodCall|read|route|vaultKeyboard|pinShuffle|keyboardPreference)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|\.setMethodCallHandler\s*\{")
+    starts = re.compile(r"\b(?:fun|func)\s+(?:handle(?:NetworkChannelCall|ExperimentalSettingCall|RoundCall|AddressCloseCall|ScanPresentationCall|UnifiedCall|WalletAction|Selection|Avatar|Permission|Purpose|SetupFlow|Scan|MethodCall)?|onMethodCall|read|route|vaultKeyboard|pinShuffle|keyboardPreference|appLanguage|languagePreference)\s*\((?:[^{};]|=\s*\{[^{}]*\})*?\)\s*[^{};\n]*\{|\.setMethodCallHandler\s*\{")
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
     for start in starts.finditer(text):
         depth = 1
@@ -395,7 +397,7 @@ SPECIAL = {
     "camera": ("camera_permission_client.dart", "AndroidCameraSession.kt", "QRCameraRegistration.swift"),
     "qr-camera": ("qr_camera.dart", "QrCameraView.kt", "QRCameraView.swift"),
     "home_presentation": ("home_presentation_client.dart haptics.dart", "HomePresentationEffects.kt", "HomePresentationEffects.swift"),
-    "app_appearance": ("app_appearance_client.dart pin_shuffle_controller.dart vault_keyboard_preference.dart",
+    "app_appearance": ("app_appearance_client.dart app_language_client.dart pin_shuffle_controller.dart vault_keyboard_preference.dart",
                        "AppAppearanceChannel.kt", "AppThemePreferences.swift"),
     "keyboard_toolbar": ("keyboard_toolbar.dart secret_text_field.dart", "KeyboardFrame.kt", "KeyboardToolbarHandler.swift"),
 }

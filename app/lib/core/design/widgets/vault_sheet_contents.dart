@@ -7,7 +7,7 @@ class VaultSheetContents extends StatefulWidget {
     required this.title,
     required this.child,
     required this.onClose,
-    this.closeLabel = ScreenCopy.close,
+    this._closeLabel,
     this.closeIdentifier = VaultSemanticIds.actionClose,
     this.closeKey,
     this.constrainBody = false,
@@ -18,7 +18,9 @@ class VaultSheetContents extends StatefulWidget {
   final String title;
   final Widget child;
   final VoidCallback? onClose;
-  final String closeLabel;
+
+  final String? _closeLabel;
+  String get closeLabel => _closeLabel ?? ScreenCopy.close;
   final String closeIdentifier;
   final Key? closeKey;
 

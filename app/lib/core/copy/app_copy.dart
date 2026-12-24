@@ -1,11 +1,12 @@
 import 'app_messages.dart';
 import 'biometric_policy_copy.dart';
 import '../native/biometric_policy_change.dart';
+import '../l10n/vault_l10n.dart';
 
 abstract final class AppCopy {
   static String? optional(AppMessage? value) =>
       value == null ? null : message(value);
-  static const walletUnavailable = 'Vault unavailable';
+  static String get walletUnavailable => l10n.walletUnavailable;
 
   static String message(AppMessage message) => switch (message) {
     AppMessage.biometricPolicyChangedFaceId => biometricPolicyChangeText(
@@ -24,72 +25,62 @@ abstract final class AppCopy {
       BiometricPolicyChange.biometrics,
     ),
     AppMessage.nativeCapabilityInspectionUnavailable =>
-      'Native capability inspection is unavailable.',
+      l10n.nativeCapabilityInspectionIsUnavailable,
 
-    AppMessage.accountDisplayExpired =>
-      'This address timed out. Close and open My address again.',
-    AppMessage.accountDisplayChoiceExpired =>
-      'Account QR expired. Choose a QR again.',
-    AppMessage.setupCompleted =>
-      'Vault setup completed. Keep your secret passphrase safe.',
-    AppMessage.appSettingsUnavailable =>
-      "Couldn't open app settings. Open this app's settings manually.",
-    AppMessage.setupUnverified => 'Vault setup could not be confirmed. Keep your secret passphrase and check this vault before continuing.',
-    AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
-    AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
-    AppMessage.passphraseExpired =>
-      'Opening timed out. Enter your passphrase again to start over.',
-    AppMessage.closeHiddenVaultFirst =>
-      "This option can't be used in the current vault.",
+    AppMessage.accountDisplayExpired => l10n.thisAddressTimedOutCloseAnd,
+    AppMessage.accountDisplayChoiceExpired => l10n.accountQrExpiredChooseAQr,
+    AppMessage.setupCompleted => l10n.vaultSetupCompletedKeepYourSecret,
+    AppMessage.appSettingsUnavailable => l10n.couldntOpenAppSettingsOpenThis,
+    AppMessage.setupUnverified => l10n.vaultSetupCouldNotBeConfirmed,
+    AppMessage.establishedWalletMissing => l10n.theVaultOnThisPhoneIs,
+    AppMessage.establishedProfileChanged =>
+      l10n.thisPhonesWalletProtectionHasChanged,
+    AppMessage.passphraseExpired => l10n.openingTimedOutEnterYourPassphrase,
+    AppMessage.closeHiddenVaultFirst => l10n.thisOptionCantBeUsedIn,
     AppMessage.passphraseUnavailable =>
-      'Opening with a passphrase is unavailable on this phone.',
-    AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
-    AppMessage.walletChangeBusy =>
-      'The wallet could not be changed. Try again.',
-    AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
-    AppMessage.vaultCredentialChangeFailed =>
-      'Couldn’t change the vault PIN or password. Try again.',
+      l10n.openingWithAPassphraseIsUnavailable,
+    AppMessage.walletChangeFailed => l10n.theWalletCouldNotBeChanged,
+    AppMessage.walletChangeBusy => l10n.theWalletCouldNotBeChangedTryAgain,
+    AppMessage.vaultCredentialChanged => l10n.vaultUnlockCredentialChanged,
+    AppMessage.vaultCredentialChangeFailed => l10n.couldntChangeTheVaultPinOr,
     AppMessage.vaultSigningPolicyChangeFailed =>
-      'Couldn’t change signing confirmation. Try again.',
-    AppMessage.securityChangeExpired => 'This change timed out. Try again.',
-    AppMessage.securityChangeCapture =>
-      'Turn off screen recording or mirroring and try again.',
+      l10n.couldntChangeSigningConfirmationTryAgain,
+    AppMessage.securityChangeExpired => l10n.thisChangeTimedOutTryAgain,
+    AppMessage.securityChangeCapture => l10n.turnOffScreenRecordingOrMirroring,
     AppMessage.securityChangeScreenshot =>
-      'A screenshot interrupted this change. Try again in private.',
-    AppMessage.securityChangeInvalid => 'Check your input and try again.',
+      l10n.aScreenshotInterruptedThisChangeTry,
+    AppMessage.securityChangeInvalid => l10n.checkYourInputAndTryAgain,
     AppMessage.vaultBiometricsChangeFailed =>
-      "Couldn't change biometrics. Try again.",
-    AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",
-    AppMessage.vaultTouchIdChangeFailed =>
-      "Couldn't change Touch ID. Try again.",
-    AppMessage.setupExpired =>
-      'Setup time ran out. Start again in a private space.',
-    AppMessage.setupCleanupUncertain => 'This setup step could not be closed safely. Close and reopen the app before trying again.',
-    AppMessage.setupIncomplete =>
-      'Vault setup did not finish. Check this vault before trying again.',
-    AppMessage.setupInterrupted =>
-      'Vault setup did not finish. Start again when you’re ready.',
-    AppMessage.recoveryInterrupted => 'Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
-    AppMessage.recoveryScreenCaptureActive => 'Your secret passphrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
-    AppMessage.recoveryScreenshotTaken => 'Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.',
-    AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
-    AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
-    AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
-    AppMessage.accountDisplayFailed =>
-      'The account QR could not be displayed. Try showing it again.',
-    AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
-    AppMessage.accountRevealActive =>
-      'The account could not be revealed. Try again while this app is active.',
-    AppMessage.removalCancelled =>
-      'Removal cancelled. This vault is still on this phone.',
-    AppMessage.removalUnconfirmed => 'Vault removal could not be confirmed. Check this vault before trying again.',
-    AppMessage.removalCleanupUncertain => 'This removal step could not be closed safely. Keep your secret passphrase and close and reopen the app before continuing.',
-    AppMessage.walletRemoved =>
-      'Vault removed from this phone. Any other copies are unchanged.',
-    AppMessage.notUnlocked => 'Not unlocked. You can try again.',
-    AppMessage.unifiedScanCleanup => 'Vizor Vault could not finish closing this scan. Close and reopen the app.',
-    AppMessage.sharedRequestCleanup => 'Vizor Vault could not finish closing this step. Close and reopen the app.',
-    AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check Vizor Wallet before continuing.',
-    AppMessage.addressCleanup => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
+      l10n.couldntChangeBiometricsTryAgain,
+    AppMessage.vaultFaceIdChangeFailed => l10n.couldntChangeFaceIdTryAgain,
+    AppMessage.vaultTouchIdChangeFailed => l10n.couldntChangeTouchIdTryAgain,
+    AppMessage.setupExpired => l10n.setupTimeRanOutStartAgain,
+    AppMessage.setupCleanupUncertain => l10n.thisSetupStepCouldNotBe,
+    AppMessage.setupIncomplete => l10n.vaultSetupDidNotFinishCheck,
+    AppMessage.setupInterrupted => l10n.vaultSetupDidNotFinishStart,
+    AppMessage.recoveryInterrupted => l10n.vaultSetupStoppedWhenVizorVault,
+    AppMessage.recoveryScreenCaptureActive =>
+      l10n.yourSecretPassphraseWasHiddenBecause,
+    AppMessage.recoveryScreenshotTaken =>
+      l10n.setupStoppedBecauseAScreenshotWas,
+    AppMessage.recoveryScreenshotDiscarded =>
+      l10n.setupStoppedBecauseAScreenshotWasTakenNothingWas,
+    AppMessage.recoveryScreenshotExposure =>
+      l10n.aScreenshotMayContainYourSecret,
+    AppMessage.custodyCleanupUncertain => l10n.thisStepCouldNotBeClosed,
+    AppMessage.accountDisplayFailed => l10n.theAccountQrCouldNotBe,
+    AppMessage.accountRevealStorage => l10n.accountDetailsCouldNotBeShown,
+    AppMessage.accountRevealActive => l10n.theAccountCouldNotBeRevealed,
+    AppMessage.removalCancelled => l10n.removalCancelledThisVaultIsStill,
+    AppMessage.removalUnconfirmed => l10n.vaultRemovalCouldNotBeConfirmed,
+    AppMessage.removalCleanupUncertain => l10n.thisRemovalStepCouldNotBe,
+    AppMessage.walletRemoved => l10n.vaultRemovedFromThisPhoneAny,
+    AppMessage.notUnlocked => l10n.notUnlockedYouCanTryAgain,
+    AppMessage.unifiedScanCleanup => l10n.vizorVaultCouldNotFinishClosing,
+    AppMessage.sharedRequestCleanup =>
+      l10n.vizorVaultCouldNotFinishClosingThisStepClose,
+    AppMessage.remainingRequestsCancelled =>
+      l10n.theRemainingRequestsWereCancelledWhen,
+    AppMessage.addressCleanup => l10n.privateAddressCleanupCouldNotBe,
   };
 }

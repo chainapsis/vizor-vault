@@ -1,0 +1,21 @@
+[
+  {"preferred": ["en-US"], "language": "en"},
+  {"preferred": ["ko-KR", "en-US"], "language": "ko"},
+  {"preferred": ["zh-Hans-CN"], "language": "zh-Hans"},
+  {"preferred": ["zh-Hans-HK"], "language": "zh-Hans"},
+  {"preferred": ["zh-CN"], "language": "zh-Hans"},
+  {"preferred": ["zh-SG"], "language": "zh-Hans"},
+  {"preferred": ["zh"], "language": "zh-Hans"},
+  {"preferred": ["zh-Hant-TW"], "language": "en"},
+  {"preferred": ["zh-Hant"], "language": "en"},
+  {"preferred": ["zh-TW"], "language": "en"},
+  {"preferred": ["zh-HK"], "language": "en"},
+  {"preferred": ["zh-MO"], "language": "en"},
+  {"preferred": ["zh-Hant-TW", "ko-KR"], "language": "ko"},
+  {"preferred": ["zh-Hant-HK", "zh-Hans-CN"], "language": "zh-Hans"},
+  {"preferred": ["ja-JP", "ko-KR"], "language": "ko"},
+  {"preferred": ["ja-JP", "zh-Hans-CN", "ko-KR"], "language": "zh-Hans"},
+  {"preferred": ["fr-FR"], "language": "en"},
+  {"preferred": ["fr-FR", "de-DE"], "language": "en"},
+  {"preferred": [], "language": "en"}
+]

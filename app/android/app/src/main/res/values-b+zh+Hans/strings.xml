@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_biometric_title">Vizor Vault 身份验证</string>
+    <string name="native_biometric_second_step">请完成第二步验证</string>
+    <string name="native_biometric_turn_on">为此保险库开启生物识别</string>
+    <string name="native_biometric_turn_off">为此保险库关闭生物识别</string>
+    <string name="native_biometric_cancel">取消</string>
+</resources>

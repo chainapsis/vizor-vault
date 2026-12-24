@@ -608,7 +608,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'receive-shielded-switch',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
         );
         await tester.tap(
           vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
@@ -620,7 +620,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'receive-quantum-safe',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
         );
       });
     }

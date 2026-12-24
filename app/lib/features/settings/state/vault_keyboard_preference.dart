@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../native/app_appearance_client.dart';
 import 'app_appearance_controller.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Public installation preference. An unreadable value is distinct from off.
 final class VaultKeyboardPreference extends ChangeNotifier {
@@ -19,8 +20,8 @@ final class VaultKeyboardPreference extends ChangeNotifier {
   bool saveFailed = false;
   bool _disposed = false;
 
-  static const title = 'Vault keyboard';
-  static const detail = 'Passwords, passphrases, and recovery phrases';
+  static String get title => l10n.vaultKeyboard;
+  static String get detail => l10n.passwordsPassphrasesAndRecoveryPhrases;
 
   void prepareForPrompt() {
     // The first prompt shares the startup read, even if it already failed.

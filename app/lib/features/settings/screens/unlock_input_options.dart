@@ -10,7 +10,7 @@ class _UnlockInputOptions extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => _Section(
-      label: 'On this device',
+      label: l10n.onThisDevice,
       children: [
         ListenableBuilder(
           listenable: controller.pinShuffle,
@@ -31,15 +31,15 @@ class _UnlockInputOptions extends StatelessWidget {
     final unknown = confirmed == null && !reading;
     final String detail;
     if (reading) {
-      detail = 'Checking setting…';
+      detail = l10n.checkingSetting;
     } else if (unknown) {
-      detail = 'Couldn’t confirm. Shuffling for now.';
+      detail = l10n.couldntConfirmShufflingForNow;
     } else if (failed) {
       detail = value
-          ? 'Couldn’t turn off PIN shuffle.'
-          : 'Couldn’t turn on PIN shuffle.';
+          ? l10n.couldntTurnOffPinShuffle
+          : l10n.couldntTurnOnPinShuffle;
     } else {
-      detail = 'Shuffle digits for each PIN entry in all vaults.';
+      detail = l10n.shuffleDigitsForEachPinEntry;
     }
     final colors = context.colors;
     final style = context.type.callout;
@@ -108,7 +108,7 @@ class _UnlockInputOptions extends StatelessWidget {
               padding: const EdgeInsetsDirectional.only(start: indent),
               child: Pressable(
                 scale: 1,
-                semanticLabel: 'Check again',
+                semanticLabel: l10n.checkAgain,
                 onPressed: !active || busy
                     ? null
                     : () => unawaited(pin.checkAgain()),
@@ -119,7 +119,7 @@ class _UnlockInputOptions extends StatelessWidget {
                     widthFactor: 1,
                     heightFactor: 1,
                     child: Text(
-                      'Check again',
+                      l10n.checkAgain,
                       style: style.copyWith(
                         color: pressed ? colors.inkSecondary : colors.ink,
                         fontWeight: FontWeight.w600,

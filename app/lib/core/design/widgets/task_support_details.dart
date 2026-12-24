@@ -7,7 +7,7 @@ Future<T?> showVaultDetailsSheet<T>(
   required Widget child,
   Listenable? dismissalListenable,
   bool Function()? canDismiss,
-  String closeLabel = ScreenCopy.close,
+  String? closeLabel,
   String closeIdentifier = VaultSemanticIds.actionClose,
   Key? closeKey,
   T? closeResult,

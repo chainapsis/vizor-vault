@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
 import 'credential_heading.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../../core/l10n/layout_words.dart';
 
 double _textWidth(BuildContext context, String text, TextStyle style) {
   var effective = DefaultTextStyle.of(context).style.merge(style);
@@ -60,7 +62,7 @@ class CredentialSigningHeading extends StatelessWidget {
     return height(instruction, context.type.titleSmall) +
         10 +
         (scrolling
-            ? height('To sign', title) +
+            ? height(l10n.toSign, title) +
                   height(amountDisplay, title, double.infinity) +
                   10
             : height(headline, title));
@@ -99,7 +101,7 @@ class CredentialSigningHeading extends StatelessWidget {
             children: [
               ExcludeSemantics(
                 child: Text(
-                  'To sign',
+                  l10n.toSign,
                   textAlign: TextAlign.center,
                   style: style,
                 ),
@@ -123,9 +125,8 @@ class CredentialTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = context.type.title.copyWith(color: context.colors.ink);
     final words = text.split(' ');
-    if (!words.any(
-      (word) => _textWidth(context, word, style) > availableWidth,
-    )) {
+    if (!layoutWords(text)
+        .any((word) => _textWidth(context, word, style) > availableWidth)) {
       return Semantics(
         header: true,
         child: Text(text, textAlign: TextAlign.center, style: style),

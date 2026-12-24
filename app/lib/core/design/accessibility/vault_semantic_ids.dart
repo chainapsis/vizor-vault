@@ -62,6 +62,7 @@ abstract final class VaultSemanticIds {
   static const setupBackupSave = 'vault.setup.backup.save';
   static const setupCommitBusy = 'vault.setup.commit.busy';
 
+  static const setupLanguage = 'vault.setup.language';
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';
   static const setupHowContinue = 'vault.setup.how_continue';
@@ -104,6 +105,7 @@ abstract final class VaultSemanticIds {
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNameSave = 'vault.settings.name.save';
   static const settingsTheme = 'vault.settings.theme';
+  static const settingsLanguage = 'vault.settings.language';
   static const settingsVaultKeyboard = 'vault.settings.vault_keyboard';
   static const vaultKeyboard = 'vault.credential.keyboard';
   static const settingsAutoLock = 'vault.settings.auto_lock';

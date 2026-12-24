@@ -2771,7 +2771,7 @@ void main() {
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
           expect(
-            find.textContaining(ScreenCopy.crossPoolAmounts),
+            find.textContaining('Amounts moving between pools'),
             findsOneWidget,
           );
           expect(find.text(heading), findsOneWidget);
@@ -2883,7 +2883,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'pool-refusal-$code',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.close],
+          primaryControls: [ScreenCopy.close],
         );
       });
     }
@@ -3102,7 +3102,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-$scenario',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.slideToSign],
+              primaryControls: [ScreenCopy.slideToSign],
             );
             if (!transactions) {
               final change = find.widgetWithText(DetailRow, 'Change');
@@ -3129,7 +3129,7 @@ void main() {
                 boundaryKey: boundary,
                 scenario: 'sapling-$scenario-totals',
                 viewport: viewport,
-                primaryControls: const [ScreenCopy.slideToSign],
+                primaryControls: [ScreenCopy.slideToSign],
               );
             }
             for (final (index, output) in destinations.indexed) {
@@ -3236,7 +3236,7 @@ void main() {
               formatZat(spend.externalDebitZat),
             );
             expect(
-              find.textContaining(ScreenCopy.publicRecipients(1)),
+              find.textContaining('The recipient’s address and amount'),
               output.pool == SpendPool.transparent
                   ? findsOneWidget
                   : findsNothing,
@@ -3280,7 +3280,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-$scenario',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.slideToSign],
+              primaryControls: [ScreenCopy.slideToSign],
             );
             final details = vaultControl(
               VaultSemanticIds.reviewTransactionDetails,
@@ -3359,7 +3359,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-move-$scenario',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.slideToSign],
+              primaryControls: [ScreenCopy.slideToSign],
             );
             final details = vaultControl(
               VaultSemanticIds.reviewTransactionDetails,
@@ -3544,7 +3544,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-response-qr-$scenario',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.done],
+              primaryControls: [ScreenCopy.done],
             );
           }
           await checkResponseLayout();
@@ -3556,7 +3556,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-response-$scenario',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.done],
+              primaryControls: [ScreenCopy.done],
               evidence: {
                 'currentReviewFixture': fixture,
                 'syntheticPresentationOnly': true,
@@ -3615,7 +3615,7 @@ void main() {
               : null,
         );
         await _reachReview(tester, value, walletName: 'Vault 1');
-        const title = ScreenCopy.reviewPayment;
+        final title = ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
         final titleParagraph = tester.renderObject<RenderParagraph>(
           find.descendant(
@@ -3827,7 +3827,7 @@ void main() {
             scenario: 'pool-net-$direction',
             viewport: viewport,
             devicePixelRatio: 3,
-            primaryControls: const [ScreenCopy.close],
+            primaryControls: [ScreenCopy.close],
             evidence: {
               'actualTransactionDetailsSheet': true,
               'presentationOnly': true,
@@ -4358,7 +4358,7 @@ void main() {
       expect(tester.widget<AmountHero>(find.byType(AmountHero)).amount, amount);
       expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
       expect(
-        find.textContaining(ScreenCopy.transparentAmounts),
+        find.textContaining('Transparent addresses and amounts'),
         findsOneWidget,
       );
       expect(
@@ -4440,7 +4440,7 @@ void main() {
           expect(round.allMembersShielding, isTrue);
           expect(find.text(ScreenCopy.youShield), findsOneWidget);
           expect(
-            find.textContaining(ScreenCopy.transparentAmounts),
+            find.textContaining('Transparent addresses and amounts'),
             findsOneWidget,
           );
           expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
@@ -4921,7 +4921,7 @@ void main() {
       tester.widget<AmountHero>(find.byType(AmountHero)).amount,
       formatReviewZecAmount(amount),
     );
-    expect(find.textContaining(ScreenCopy.crossPoolAmounts), findsOneWidget);
+    expect(find.textContaining('Amounts moving between pools'), findsOneWidget);
     expect(round.network, SpendNetwork.mainnet);
     final approvalLabel = 'Slide to move 0.0001 ZEC';
     expect(tester.widget<AmountHero>(find.byType(AmountHero)).unit, 'ZEC');
@@ -5964,7 +5964,7 @@ void main() {
           find.byKey(const ValueKey('shared-request-scroll')),
         );
         expect(responseScroll.padding, const EdgeInsets.fromLTRB(24, 8, 24, 8));
-        const instruction = ScreenCopy.responseInstruction;
+        final instruction = ScreenCopy.responseInstruction;
         expect(
           find.byWidgetPredicate(
             (widget) => widget is BalancedText && widget.data == instruction,
@@ -5992,7 +5992,7 @@ void main() {
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
           expect(plate.top, greaterThanOrEqualTo(scroll.top - 0.01));
         }
-        const exitLabel = ScreenCopy.done;
+        final exitLabel = ScreenCopy.done;
         expect(find.text(exitLabel).hitTestable(), findsOneWidget);
         expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
         expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
@@ -6758,7 +6758,7 @@ void main() {
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
       final back = vaultControl(VaultSemanticIds.actionBack);
       final footer = find.text('Back to review');
-      final warning = find.textContaining(ScreenCopy.publicRecipients(1));
+      final warning = find.textContaining('The recipient’s address and amount');
       final expiry = find.text('Expires at block');
       for (final target in [
         back,
@@ -7335,7 +7335,7 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'unsupported-address',
         viewport: viewport,
-        primaryControls: const [ScreenCopy.close],
+        primaryControls: [ScreenCopy.close],
         evidence: {
           'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSigningRoundClient',
           'nativeAuthenticationExecuted': false,

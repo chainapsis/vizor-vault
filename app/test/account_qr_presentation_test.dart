@@ -240,7 +240,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'account-qr-pull-boundary',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
           evidence: const {
             'publicAccountVector': true,
             'gesture': 'downward pull held',
@@ -552,7 +552,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'inline-account',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.enlargeQr],
+          primaryControls: [ScreenCopy.enlargeQr],
           devicePixelRatio: 2,
         );
         await tester.pump(const Duration(milliseconds: 350));
@@ -573,7 +573,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'fullscreen-account',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.closeFullscreenQr],
+          primaryControls: [ScreenCopy.closeFullscreenQr],
           devicePixelRatio: 2,
         );
         await tester.pump(const Duration(milliseconds: 150));
@@ -1264,7 +1264,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'sapling-account-qr',
         viewport: viewport,
-        primaryControls: const [ScreenCopy.done],
+        primaryControls: [ScreenCopy.done],
         evidence: const {
           'publicSaplingAccountVector': true,
           'densityFrames': [2, 4, 8],
@@ -1278,7 +1278,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'sapling-account-warning',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
         );
       }
       await tester.runAsync(rig.app.closeAccountReveal);

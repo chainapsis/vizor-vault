@@ -85,7 +85,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.trailing,
     this.cancelEnabled = true,
     this.bottomNavigationBar,
-    this.title = ScreenCopy.scanRequest,
+    this._title,
     this.permissionRequired = false,
     this.permissionPending = false,
     this.requestViewfinder = false,
@@ -94,11 +94,13 @@ class SharedScanPresentation extends StatelessWidget {
     this.cameraDenied = false,
     this.permissionSupport,
     this.permissionFooter,
-    this.cancelLabel = ScreenCopy.cancelScan,
+    this._cancelLabel,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
   });
   final Widget camera;
-  final String message, title;
+  final String message;
+  final String? _title;
+  String get title => _title ?? ScreenCopy.scanRequest;
   final Future<void> Function() onCancel;
   final String? contextLabel;
   final double? progress;
@@ -115,7 +117,9 @@ class SharedScanPresentation extends StatelessWidget {
   final ScanCompletionVisual? completionVisual;
   final Widget? trailing, bottomNavigationBar;
   final Widget? permissionSupport, permissionFooter;
-  final String cancelLabel, cancelIdentifier;
+  final String cancelIdentifier;
+  final String? _cancelLabel;
+  String get cancelLabel => _cancelLabel ?? ScreenCopy.cancelScan;
 
   @override
   Widget build(BuildContext context) => VaultTaskFrame(

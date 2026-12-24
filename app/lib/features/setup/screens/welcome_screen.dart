@@ -21,6 +21,9 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../settings/state/app_language_controller.dart';
+import '../widgets/welcome_language_button.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({
@@ -32,6 +35,7 @@ class WelcomeScreen extends StatelessWidget {
     this.onReviewExposure,
     this.resetDelayed = false,
     this.resetPending = false,
+    this.language,
     super.key,
   });
 
@@ -42,8 +46,39 @@ class WelcomeScreen extends StatelessWidget {
   final bool resetDelayed;
   final bool resetPending;
 
+  /// Offered, never asked: each first screen works without touching it.
+  final AppLanguageController? language;
+
   @override
   Widget build(BuildContext context) {
+    final page = _page(context);
+    final language = this.language;
+    if (language == null) return page;
+    return Stack(
+      children: [
+        Positioned.fill(child: page),
+        SafeArea(
+          child: Align(
+            alignment: AlignmentDirectional.topEnd,
+            heightFactor: 1,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              // Welcome is dark in both appearances; a notice is not.
+              child: notice == null
+                  ? Theme(
+                      data: buildAppTheme(Brightness.dark)
+                          .copyWith(platform: Theme.of(context).platform),
+                      child: WelcomeLanguageButton(controller: language),
+                    )
+                  : WelcomeLanguageButton(controller: language),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _page(BuildContext context) {
     if (notice case final message?) {
       final result = Semantics(
         identifier: VaultSemanticIds.screenWelcome,
@@ -51,7 +86,7 @@ class WelcomeScreen extends StatelessWidget {
         liveRegion: true,
         child: ResultScaffold(
           hero: const ResultBadge(tone: ResultTone.warn),
-          title: 'Setup needs attention',
+          title: l10n.setupNeedsAttention,
           detail: message,
           showBack: onBack != null,
           onBack: onBack,
@@ -66,13 +101,13 @@ class WelcomeScreen extends StatelessWidget {
           actions: [
             VaultButton(
               key: const ValueKey('welcome-create'),
-              label: 'Set up new vault',
+              label: l10n.setUpNewVault,
               identifier: VaultSemanticIds.setupCreate,
               onPressed: onCreate,
             ),
             VaultButton.secondary(
               key: const ValueKey('welcome-restore'),
-              label: 'Restore from secret passphrase',
+              label: l10n.restoreFromSecretPassphrase,
               identifier: VaultSemanticIds.setupRestore,
               onPressed: onRestore,
             ),
@@ -224,7 +259,7 @@ class WelcomeScreen extends StatelessWidget {
                                                 key: const ValueKey(
                                                   'welcome-create',
                                                 ),
-                                                label: 'Set up new vault',
+                                                label: l10n.setUpNewVault,
                                                 glow: true,
                                                 identifier: VaultSemanticIds
                                                     .setupCreate,
@@ -237,7 +272,8 @@ class WelcomeScreen extends StatelessWidget {
                                                 key: const ValueKey(
                                                   'welcome-restore',
                                                 ),
-                                                label: 'Restore from secret passphrase',
+                                                label: l10n
+                                                    .restoreFromSecretPassphrase,
                                                 identifier: VaultSemanticIds
                                                     .setupRestore,
                                                 onPressed: resetDelayed
@@ -331,7 +367,7 @@ class WelcomeScreen extends StatelessWidget {
               if (resetDelayed) const _ResetGuidance(),
               VaultButton(
                 key: const ValueKey('welcome-create'),
-                label: 'Set up new vault',
+                label: l10n.setUpNewVault,
                 glow: true,
                 identifier: VaultSemanticIds.setupCreate,
                 onPressed: resetDelayed ? null : onCreate,
@@ -339,7 +375,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
               VaultButton.secondary(
                 key: const ValueKey('welcome-restore'),
-                label: 'Restore from secret passphrase',
+                label: l10n.restoreFromSecretPassphrase,
                 identifier: VaultSemanticIds.setupRestore,
                 onPressed: resetDelayed ? null : onRestore,
                 busy: resetPending,
@@ -365,7 +401,7 @@ class _ResetGuidance extends StatelessWidget {
     child: Semantics(
       liveRegion: true,
       child: Text(
-        'Setup is still closing. If this stays, close and reopen the app.',
+        l10n.setupIsStillClosingIfThis,
         textAlign: TextAlign.center,
         style: context.type.body.copyWith(color: context.colors.inkSecondary),
       ),

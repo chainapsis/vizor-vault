@@ -60,12 +60,12 @@ class _OfflineCheckState extends State<_OfflineCheck> {
     final noPath = _noPath;
     final complete = checks.allChecksSafe;
     final heading = blocking
-        ? 'This phone is not offline'
+        ? l10n.thisPhoneIsNotOffline
         : noPath
-        ? 'Not connected'
+        ? l10n.notConnected
         : complete
-        ? 'Connection settings checked'
-        : 'Check this phone';
+        ? l10n.connectionSettingsChecked
+        : l10n.checkThisPhone;
     final sections = DeviceCheckGroups(
       checks: checks,
       groupGap: 16,
@@ -114,7 +114,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
           ),
           const SizedBox(height: 10),
           BalancedText(
-            'Check the items below on this phone.',
+            l10n.checkTheItemsBelowOnThis,
             textAlign: TextAlign.center,
             style: context.type.body.copyWith(
               color: context.colors.inkSecondary,
@@ -123,7 +123,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
         ],
       ),
       content: sections,
-      actions: [VaultButton(label: 'Done', onPressed: done)],
+      actions: [VaultButton(label: l10n.done, onPressed: done)],
     );
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,

@@ -20,6 +20,7 @@ import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
 import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
 import '../../design/theme/tokens.dart';
+import '../../l10n/vault_l10n.dart';
 
 part 'expandable_qr_plate.dart';
 part 'qr_help_playback.dart';

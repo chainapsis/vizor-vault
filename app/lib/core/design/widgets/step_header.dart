@@ -103,13 +103,15 @@ class BackChevron extends StatelessWidget {
     super.key,
     this.onPressed,
     this.identifier = VaultSemanticIds.actionBack,
-    this.semanticLabel = ShellCopy.back,
+    this._semanticLabel,
     this.enabled = true,
   });
 
   final VoidCallback? onPressed;
   final String identifier;
-  final String semanticLabel;
+
+  final String? _semanticLabel;
+  String get semanticLabel => _semanticLabel ?? ShellCopy.back;
   final bool enabled;
 
   @override
@@ -144,13 +146,15 @@ class CloseButtonRound extends StatelessWidget {
     super.key,
     this.identifier,
     this.onPressed,
-    this.semanticLabel = ScreenCopy.close,
+    this._semanticLabel,
     this.enabled = true,
   });
 
   final String? identifier;
   final VoidCallback? onPressed;
-  final String semanticLabel;
+
+  final String? _semanticLabel;
+  String get semanticLabel => _semanticLabel ?? ScreenCopy.close;
   final bool enabled;
 
   @override

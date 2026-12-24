@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
+import '../../l10n/vault_l10n.dart';
 
 /// Where the person is in a multi-step flow: one segment per step, with the
 /// current segment filling as they move through it.
@@ -28,12 +29,15 @@ class StepPosition {
 
 /// The shared progress positions for vault creation and restoration.
 enum SetupStage {
-  prepare('Prepare'),
-  lock('Lock'),
-  backup('Back up');
+  prepare,
+  lock,
+  backup;
 
-  const SetupStage(this.label);
-  final String label;
+  String get label => switch (this) {
+    prepare => l10n.prepare,
+    lock => l10n.lock,
+    backup => l10n.backUp,
+  };
 
   StepPosition at(double fraction) => StepPosition(
     index: index,
@@ -119,9 +123,14 @@ class _StepProgressState extends State<StepProgress> {
     final from = _from ??= history?.progress ?? 0;
     return Semantics(
       container: true,
-      label:
-          'Step ${widget.position.index + 1} of $count'
-          '${widget.position.label == null ? '' : ': ${widget.position.label}'}',
+      label: switch (widget.position.label) {
+        null => l10n.stepOf(widget.position.index + 1, count),
+        final label => l10n.stepOfNamed(
+          widget.position.index + 1,
+          count,
+          label,
+        ),
+      },
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: from, end: target),
         duration: VaultMotion.reduced(context)

@@ -1,19 +1,30 @@
 import '../../../core/native/native_client.dart';
 import '../../../core/wallet/wallet_selection_controller.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 enum SecurityEventKind {
-  created(1, 'Vault created'),
-  restored(2, 'Vault restored'),
-  signed(3, 'Signed request'),
-  network(4, 'Network detected'),
-  ignored(5, 'Online warning ignored'),
-  settings(6, 'Security settings changed'),
-  phraseViewed(7, 'Recovery phrase viewed'),
-  failedUnlock(8, 'Wrong PIN or password entered');
+  created(1),
+  restored(2),
+  signed(3),
+  network(4),
+  ignored(5),
+  settings(6),
+  phraseViewed(7),
+  failedUnlock(8);
 
-  const SecurityEventKind(this.tag, this.label);
+  const SecurityEventKind(this.tag);
   final int tag;
-  final String label;
+
+  String get label => switch (this) {
+    created => l10n.vaultCreated,
+    restored => l10n.vaultRestored,
+    signed => l10n.signedRequest,
+    network => l10n.networkDetected,
+    ignored => l10n.onlineWarningIgnored,
+    settings => l10n.securitySettingsChanged,
+    phraseViewed => l10n.recoveryPhraseViewed,
+    failedUnlock => l10n.wrongPinOrPasswordEntered,
+  };
   bool get warning =>
       this == network || this == ignored || this == failedUnlock;
 

@@ -10,6 +10,8 @@ import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../native/connection_state_client.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../../core/l10n/layout_words.dart';
 
 class AndroidConnectionFacts extends StatelessWidget {
   const AndroidConnectionFacts({
@@ -82,13 +84,13 @@ class AndroidConnectionFacts extends StatelessWidget {
             naturalValue,
             textSize(value(fact.$2), valueStyle).width,
           );
-          for (final word in value(fact.$2).split(' ')) {
+          for (final word in layoutWords(value(fact.$2))) {
             longestValue = math.max(
               longestValue,
               textSize(word, valueStyle).width,
             );
           }
-          for (final word in fact.$1.split(' ')) {
+          for (final word in layoutWords(fact.$1)) {
             longestLabel = math.max(longestLabel, textSize(word, style).width);
           }
         }
@@ -228,15 +230,14 @@ class AndroidConnectionFacts extends StatelessWidget {
                     return Semantics(
                       key: ValueKey(id),
                       identifier: id,
-                      label: '${fact.$1}, ${value(fact.$2)}',
+                      label: l10n.labelValue(fact.$1, value(fact.$2)),
                       excludeSemantics: true,
                       child: content(),
                     );
                   }
                   return Pressable(
                     identifier: id,
-                    semanticLabel:
-                        '${fact.$1}, ${value(fact.$2)}, opens settings',
+                    semanticLabel: l10n.opensSettings(fact.$1, value(fact.$2)),
                     scale: 1,
                     onPressed: checking ? null : () => onOpenSettings(fact.$4),
                     builder: (context, pressed) => ColoredBox(

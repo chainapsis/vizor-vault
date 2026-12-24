@@ -96,6 +96,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check
   run_check host.subset-material-symbols python3 -I -B scripts/subset-material-symbols.py --check
+  run_check host.test-check-localization python3 -I -B scripts/test-check-localization.py -v
+  run_check host.check-localization python3 -I -B scripts/check-localization.py
   run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py -v
   run_check host.test-crate-boundaries python3 scripts/test-crate-boundaries.py
   run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py -v

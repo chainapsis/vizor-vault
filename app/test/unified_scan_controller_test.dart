@@ -623,7 +623,7 @@ void main() {
           boundaryKey: boundaryKey,
           scenario: 'address-viewfinder',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.cancelScan],
+          primaryControls: [ScreenCopy.cancelScan],
         );
       }
       await tester.tap(close);

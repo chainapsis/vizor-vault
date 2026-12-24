@@ -909,6 +909,8 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testNumberedNativePINNameUsesVault() {
+    AppLanguageChoice.current = .english
+    defer { AppLanguageChoice.current = .system }
     XCTAssertEqual(IOSNativeCopy.walletPINNumberedWalletName(1), "Vault 1")
     XCTAssertEqual(IOSNativeCopy.walletPINNumberedWalletName(5), "Vault 5")
   }

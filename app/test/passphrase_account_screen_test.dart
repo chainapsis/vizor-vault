@@ -397,7 +397,7 @@ void main() {
         showVaultDetailsSheet<void>(
           context,
           title: ShellCopy.screenshotBlockedTitle,
-          child: const Note(ShellCopy.screenshotBlockedBody),
+          child: Note(ShellCopy.screenshotBlockedBody),
         ),
       );
       await tester.pumpAndSettle();

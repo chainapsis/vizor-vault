@@ -709,7 +709,7 @@ void main() {
     },
   );
 
-  for (final recovery in const [
+  for (final recovery in [
     (
       code: 'one_time_address_verification_disabled',
       action: 'Open Vault settings',

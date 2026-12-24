@@ -31,6 +31,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/task_components.dart' show showVaultSheet;
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'connection_remediation.dart';
 part 'home_connection_warning_strip.dart';

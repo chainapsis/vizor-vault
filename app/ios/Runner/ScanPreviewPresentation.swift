@@ -210,8 +210,8 @@ final class IOSScanPreviewHost: UIView {
       return
     }
     guard notice == nil else { return }
-    let titleText = "Screen hidden"
-    let detailText = "Stop screen recording or mirroring to continue."
+    let titleText = IOSNativeCopy.screenHiddenTitle
+    let detailText = IOSNativeCopy.screenHiddenDetail
     let title = UILabel()
     title.text = titleText
     title.font = UIFontMetrics(forTextStyle: .title2).scaledFont(

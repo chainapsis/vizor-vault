@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/layout_words.dart';
+
 /// A short paragraph, set so its lines break well.
 ///
 /// Text that fits on one line is left alone. Text that needs more is tidied
@@ -67,6 +69,7 @@ class BalancedText extends Text {
       semanticsLabel: semanticsLabel ?? data!,
       direction: Directionality.of(context),
       scaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
     );
   }
 }
@@ -82,6 +85,7 @@ class _Balanced extends StatefulWidget {
     required this.semanticsLabel,
     required this.direction,
     required this.scaler,
+    required this.locale,
   });
 
   final String data;
@@ -93,6 +97,9 @@ class _Balanced extends StatefulWidget {
   final String semanticsLabel;
   final TextDirection direction;
   final TextScaler scaler;
+
+  /// Picks Simplified Chinese shapes for shared Han characters.
+  final Locale? locale;
 
   @override
   State<_Balanced> createState() => _BalancedState();
@@ -123,6 +130,7 @@ class _BalancedState extends State<_Balanced> {
       w.direction,
       w.maxLines,
       w.softWrap,
+      w.locale,
       maxWidth,
     );
     final known = _cache.remove(key);
@@ -141,7 +149,8 @@ class _BalancedState extends State<_Balanced> {
         old.scaler != widget.scaler ||
         old.direction != widget.direction ||
         old.maxLines != widget.maxLines ||
-        old.softWrap != widget.softWrap) {
+        old.softWrap != widget.softWrap ||
+        old.locale != widget.locale) {
       _shape = null;
     }
   }
@@ -158,6 +167,7 @@ class _BalancedState extends State<_Balanced> {
       text: TextSpan(text: text, style: widget.style),
       textDirection: widget.direction,
       textScaler: widget.scaler,
+      locale: widget.locale,
     )..layout(maxWidth: maxWidth);
     final metrics = painter.computeLineMetrics();
     var widest = 0.0;
@@ -208,9 +218,7 @@ class _BalancedState extends State<_Balanced> {
     var widestWord = 0.0;
     // Nonbreaking spaces bind a fitting product name (or separating dot).
     // Measure that whole group as one unit when finding the minimum width.
-    for (final word in bound.split(
-      RegExp(r'[^\S\u00a0\u2007\u202f]+', unicode: true),
-    )) {
+    for (final word in layoutWords(bound)) {
       widestWord = math.max(widestWord, _measure(word, double.infinity).width);
     }
     var low = math.max(
@@ -235,7 +243,7 @@ class _BalancedState extends State<_Balanced> {
   /// ways that fit, the most even wins.
   String? _sentenceLines(String text, int lines, double maxWidth) {
     final sentences = text
-        .split(RegExp(r'(?<=[.!?…])\s+'))
+        .split(RegExp(r'(?<=[.!?…])\s+|(?<=[。！？])(?=[^”’）])'))
         .where((s) => s.isNotEmpty)
         .toList();
     if (sentences.length < lines || lines < 2) return null;
@@ -249,7 +257,9 @@ class _BalancedState extends State<_Balanced> {
         var widest = 0.0;
         final out = <String>[];
         for (var i = 0; i < lines; i++) {
-          final line = sentences.sublist(cuts[i], cuts[i + 1]).join(' ');
+          final line = sentences
+              .sublist(cuts[i], cuts[i + 1])
+              .join(text.contains('。') ? '' : ' ');
           final measured = _measure(line, double.infinity).width;
           if (measured > maxWidth) return;
           if (measured > widest) widest = measured;
@@ -295,6 +305,7 @@ class _BalancedState extends State<_Balanced> {
               textAlign: widget.textAlign,
               textDirection: widget.direction,
               textScaler: widget.scaler,
+              locale: widget.locale,
               maxLines: widget.maxLines,
               overflow: widget.overflow,
               softWrap: widget.softWrap,

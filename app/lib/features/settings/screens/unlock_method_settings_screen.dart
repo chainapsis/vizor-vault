@@ -160,7 +160,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final active =
           settings != null && !fenced && controller.canManageWalletSecurity;
       final page = StepScaffold(
-        title: 'Unlock method',
+        title: l10n.unlockMethod,
         backFenced: fenced,
         onBack: () {
           if (!_applying && !controller.busy) {
@@ -169,7 +169,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
         },
         content: [
           _Section(
-            label: 'This vault',
+            label: l10n.thisVault,
             children: [
               _Row(
                 icon: settings == null
@@ -185,8 +185,8 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                     : null,
                 chevron: settings != null,
                 title: switch (settings?.usesPassword) {
-                  true => 'Change password',
-                  false => 'Change PIN',
+                  true => l10n.changePassword,
+                  false => l10n.changePin,
                   null => ShellCopy.changePasscode,
                 },
                 value: settings?.credentialLabel,
@@ -209,19 +209,19 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
             const SizedBox(height: 26),
           ],
           _Section(
-            label: 'Extra security',
+            label: l10n.extraSecurity,
             children: [
               switch (readState) {
                 _UnlockSettingsReadState.loading => _Row(
                   icon: VaultIcons.shield,
-                  title: 'Biometrics',
+                  title: l10n.biometrics,
                   value: ShellCopy.loading,
                   identifier: VaultSemanticIds.settingsBiometrics,
                   chevron: false,
                 ),
                 _UnlockSettingsReadState.failed => _Row(
                   icon: VaultIcons.shield,
-                  title: 'Biometrics',
+                  title: l10n.biometrics,
                   value: ShellCopy.couldnTLoadTapToRetry,
                   identifier: VaultSemanticIds.settingsBiometrics,
                   onPressed: controller.canManageWalletSecurity
@@ -230,7 +230,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                 ),
                 _UnlockSettingsReadState.available => _BoolRow(
                   icon: VaultIcons.shield,
-                  title: settings!.biometricName,
+                  title: biometricLabel(settings!.biometricName),
                   detail: settings.biometricAvailable == false
                       ? ShellCopy.biometricUnavailable(
                           settings.biometricName,
@@ -238,7 +238,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                               Theme.of(context).platform ==
                               TargetPlatform.android,
                         )
-                      : 'An extra check after your PIN or password.',
+                      : l10n.anExtraCheckAfterYourPin,
                   identifier: VaultSemanticIds.settingsBiometrics,
                   value: settings.biometricEnabled,
                   available:

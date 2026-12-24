@@ -11,6 +11,7 @@ import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'connection_ripple_painter.dart';
 part 'current_connection_signal_panel.dart';
@@ -221,7 +222,7 @@ class _ConnectionSignalPanelState extends State<ConnectionSignalPanel>
               start: 6,
               child: Pressable(
                 identifier: VaultSemanticIds.actionClose,
-                semanticLabel: 'Close',
+                semanticLabel: l10n.close,
                 scale: .92,
                 onPressed: close,
                 builder: (context, pressed) => SizedBox.square(

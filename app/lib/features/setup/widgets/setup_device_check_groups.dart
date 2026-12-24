@@ -7,6 +7,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
 import '../../connectivity/widgets/device_check_groups.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// The design's three presentation categories, containing observed facts only.
 /// Classification, confirmation identity and admission remain with their owners.
@@ -42,13 +43,13 @@ class SetupDeviceCheckGroups {
           : facts
                 .map(
                   (fact) => switch (fact.id) {
-                    DeviceCheckId.airplaneMode => 'Airplane mode',
-                    DeviceCheckId.wifi => 'Wi-Fi',
-                    DeviceCheckId.bluetooth => 'Bluetooth',
+                    DeviceCheckId.airplaneMode => l10n.airplaneModeFact(l10nOs),
+                    DeviceCheckId.wifi => l10n.wifi,
+                    DeviceCheckId.bluetooth => l10n.bluetooth,
                     DeviceCheckId.locationServices =>
                       preparing
-                          ? 'Turn off Location Services'
-                          : 'Location Services',
+                          ? l10n.homeTurnOffLocationServices
+                          : l10n.locationServices,
                     _ => deviceCheckLabel(fact.id),
                   },
                 )
@@ -61,24 +62,24 @@ class SetupDeviceCheckGroups {
       String value() {
         if (facts.length == 1) {
           return switch (facts.single.value) {
-            DeviceCheckValue.on => 'On',
-            DeviceCheckValue.off => 'Off',
-            DeviceCheckValue.detected => 'Detected',
-            DeviceCheckValue.notDetected => 'Not detected',
-            DeviceCheckValue.pending => 'Checking…',
+            DeviceCheckValue.on => l10n.onState,
+            DeviceCheckValue.off => l10n.settingOff,
+            DeviceCheckValue.detected => l10n.detected,
+            DeviceCheckValue.notDetected => l10n.notDetected,
+            DeviceCheckValue.pending => l10n.homeCheckingConnection,
           };
         }
         if (unsafe.any((fact) => fact.id == DeviceCheckId.wifi)) {
-          return preparing ? 'Wi-Fi' : 'Active';
+          return preparing ? l10n.wifi : l10n.active;
         }
         if (unsafe.any((fact) => fact.id == DeviceCheckId.airplaneMode)) {
-          return 'Airplane off';
+          return l10n.airplaneOff(l10nOs);
         }
         return unsafe.isEmpty
-            ? 'Off'
+            ? l10n.settingOff
             : preparing
-            ? 'On'
-            : 'Active';
+            ? l10n.onState
+            : l10n.active;
       }
 
       final target = reading || unsafe.isEmpty
@@ -108,7 +109,7 @@ class SetupDeviceCheckGroups {
         rows.add(
           Pressable(
             identifier: 'vault.connection.setting.${target.name}',
-            semanticLabel: '$actualLabel, ${value()}, opens settings',
+            semanticLabel: l10n.opensSettings(actualLabel, value()),
             scale: 1,
             onPressed: () => onOpenSettings!(target),
             builder: (context, pressed) => ColoredBox(
@@ -143,11 +144,11 @@ class SetupDeviceCheckGroups {
 
     category(
       [DeviceCheckId.phonePasscode],
-      preparing ? 'Set a phone passcode' : 'Phone passcode',
+      preparing ? l10n.setAPhonePasscode(l10nOs) : l10n.phonePasscode(l10nOs),
       1,
     );
     if (checks.observed.any((fact) => fact.id == DeviceCheckId.networkPath)) {
-      category([DeviceCheckId.networkPath], 'Network connection', 2);
+      category([DeviceCheckId.networkPath], l10n.networkConnection, 2);
     } else {
       category(
         [
@@ -155,24 +156,24 @@ class SetupDeviceCheckGroups {
           DeviceCheckId.wifi,
           if (!preparing) DeviceCheckId.bluetooth,
         ],
-        preparing ? 'Disconnect from all networks' : 'Network & Bluetooth',
+        preparing ? l10n.disconnectFromAllNetworks : l10n.networkAndBluetooth,
         2,
       );
     }
     category(
       [DeviceCheckId.locationServices, if (preparing) DeviceCheckId.bluetooth],
       preparing
-          ? 'Turn off Location Services & Bluetooth'
-          : 'Location Services',
+          ? l10n.turnOffLocationServicesAndBluetooth
+          : l10n.locationServices,
       3,
     );
 
     final completed = !preparing && checks.manual.every(confirmed);
     return [
       if (rows.isNotEmpty) ...[
-        const Align(
+        Align(
           alignment: AlignmentDirectional.centerStart,
-          child: SectionLabel('Vizor Vault checks'),
+          child: SectionLabel(l10n.vizorVaultChecks),
         ),
         GroupCard(children: rows),
       ],
@@ -180,7 +181,7 @@ class SetupDeviceCheckGroups {
         if (rows.isNotEmpty) const SizedBox(height: 24),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: SectionLabel(completed ? 'You confirmed' : 'You confirm'),
+          child: SectionLabel(completed ? l10n.youConfirmed : l10n.youConfirm),
         ),
         GroupCard(
           children: [
@@ -190,7 +191,7 @@ class SetupDeviceCheckGroups {
                   key: ValueKey(id),
                   identifier: deviceCheckIdentifier(id, setup: true),
                   label: id == DeviceCheckId.airplaneMode
-                      ? 'Turn on Airplane mode'
+                      ? l10n.turnOnAirplaneModeTask(l10nOs)
                       : deviceCheckLabel(id, preparing: true),
                   checked: confirmed(id),
                   onChanged: onToggle == null ? null : (_) => onToggle!(id),
@@ -199,15 +200,17 @@ class SetupDeviceCheckGroups {
                 StatusRow(
                   key: ValueKey(id),
                   label: switch (id) {
-                    DeviceCheckId.phonePasscode => 'Phone passcode is set',
-                    DeviceCheckId.networkPath => 'Network connection checked',
-                    DeviceCheckId.airplaneMode => 'Airplane mode is on',
-                    DeviceCheckId.wifi => 'Wi-Fi is off',
-                    DeviceCheckId.bluetooth => 'Bluetooth is off',
+                    DeviceCheckId.phonePasscode => l10n.phonePasscodeIsSet(
+                      l10nOs,
+                    ),
+                    DeviceCheckId.networkPath => l10n.networkConnectionChecked,
+                    DeviceCheckId.airplaneMode => l10n.airplaneModeIsOn(l10nOs),
+                    DeviceCheckId.wifi => l10n.wiFiIsOff,
+                    DeviceCheckId.bluetooth => l10n.bluetoothIsOff,
                     DeviceCheckId.locationServices =>
-                      'Location Services is off',
-                    DeviceCheckId.systemUpdate => 'System is up to date',
-                    DeviceCheckId.paper => 'Pen and paper are ready',
+                      l10n.locationServicesOffFact,
+                    DeviceCheckId.systemUpdate => l10n.systemIsUpToDate,
+                    DeviceCheckId.paper => l10n.penAndPaperAreReady,
                   },
                   state: confirmed(id) ? CheckState.ok : CheckState.idle,
                 ),

@@ -10,6 +10,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../recovery/widgets/word_display_surface.dart';
 import '../widgets/setup_commit_action.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class SetupBackupIntroductionScreen extends StatelessWidget {
   const SetupBackupIntroductionScreen({
@@ -45,13 +46,13 @@ class SetupBackupExhaustedScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StaticResultScreen.badge(
     progress: SetupStage.backup.at(.08),
-    title: 'Check your paper',
+    title: l10n.checkYourPaper,
     tone: ResultTone.warn,
-    detail: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
+    detail: l10n.threeChoicesWereWrongVizorVault,
     action: _PublicWidth(
       child: VaultButton(
         identifier: VaultSemanticIds.setupBackupShowWordsAgain,
-        label: 'Show my words',
+        label: l10n.showMyWords,
         onPressed: onShowWords,
       ),
     ),
@@ -77,9 +78,9 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
     minimum: VaultTaskMinimum.withContent(context, 22),
     child: ResultScaffold(
       progress: SetupStage.backup.at(1),
-      title: 'Backup confirmed',
+      title: l10n.backupConfirmed,
       hero: const ResultBadge(tone: ResultTone.ok),
-      detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
+      detail: l10n.protectYourVaultOnThisDevice,
       showBack: !saving && onBack != null,
       onBack: saving ? null : onBack,
       handlesSystemBack: false,

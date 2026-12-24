@@ -1,9 +1,9 @@
 part of 'settings_screen.dart';
 
 String _autoLockLabel(AutoLockDelay delay) => switch (delay) {
-  AutoLockDelay.immediately => 'Immediately',
-  AutoLockDelay.thirtySeconds => 'After 30 seconds',
-  AutoLockDelay.oneMinute => 'After 1 minute',
+  AutoLockDelay.immediately => l10n.immediately,
+  AutoLockDelay.thirtySeconds => l10n.after30Seconds,
+  AutoLockDelay.oneMinute => l10n.after1Minute,
 };
 
 class _AutoLockSettings extends StatefulWidget {
@@ -33,16 +33,13 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
           !widget.controller.busy &&
           !preference.busy;
       final page = StepScaffold(
-        title: 'Auto-lock',
+        title: l10n.autoLock,
         backFenced: preference.changing,
         onBack: () {
           if (!preference.changing) Navigator.of(context).pop();
         },
         content: [
-          Text(
-            'Choose when this vault locks after you leave the app.',
-            style: context.type.body,
-          ),
+          Text(l10n.chooseWhenThisVaultLocksAfter, style: context.type.body),
           const SizedBox(height: 20),
           _Section(
             children: [
@@ -54,7 +51,7 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
                     child: _Row(
                       title: _autoLockLabel(delay),
                       identifier: 'vault.settings.auto_lock.${delay.name}',
-                      value: preference.delay == delay ? 'Selected' : null,
+                      value: preference.delay == delay ? l10n.selected : null,
                       chevron: false,
                       onPressed: enabled
                           ? () =>
@@ -67,7 +64,7 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
           ),
           const SizedBox(height: 20),
           Text(
-            'Locking this phone always locks Vizor Vault immediately. Secret input clears as soon as you leave the app.',
+            l10n.lockingThisPhoneAlwaysLocksVizor,
             style: context.type.callout.copyWith(
               color: context.colors.inkSecondary,
             ),
@@ -76,8 +73,8 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
             const SizedBox(height: 20),
             _PreferenceNotice(
               text: failure == AutoLockSettingFailure.read
-                  ? 'Couldn’t read Auto-lock. Check the setting again.'
-                  : 'Couldn’t confirm the change. Check the setting again.',
+                  ? l10n.couldntReadAutoLockCheckThe
+                  : l10n.couldntConfirmTheChangeCheckThe,
             ),
             VaultButton(
               label: ShellCopy.checkSettingAgain,

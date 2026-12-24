@@ -234,6 +234,8 @@ final class ScreenshotShieldTests: XCTestCase {
   }
 
   func testUnsafeCaptureCoversIdleWindowWithoutPrivatePresentation() {
+    AppLanguageChoice.current = .english
+    defer { AppLanguageChoice.current = .system }
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
       testVault: IOSVaultCoordinator(admission: admission), admission: admission, testPresentationSafe: { false })

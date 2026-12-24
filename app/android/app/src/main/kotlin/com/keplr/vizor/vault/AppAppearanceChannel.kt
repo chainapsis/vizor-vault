@@ -70,6 +70,28 @@ internal class AppAppearanceChannel(
         }
     }
 
+    private fun appLanguage(call: MethodCall, result: MethodChannel.Result) {
+        val write = call.method == "appLanguageWrite"
+        val args = call.arguments as? Map<*, *>
+        val choice = AppLanguageChoice.parse(args?.get("language"))
+        if (args == null || args.keys != (if (write) setOf("version", "language") else setOf("version")) ||
+            args["version"] !is Int || args["version"] != 1 || (write && choice == null)) {
+            result.error("invalid_argument", "Invalid language request.", null)
+            return
+        }
+        val context = currentActivity()?.applicationContext ?: return unavailable(result)
+        storage.execute {
+            val observed = try {
+                if (choice != null) AppLanguagePreferences.write(context, choice)
+                else AppLanguagePreferences.read(context)
+            } catch (_: Exception) { null }
+            main.post {
+                if (currentActivity() == null || observed == null) unavailable(result)
+                else result.success(mapOf("version" to 1, "language" to observed.wire))
+            }
+        }
+    }
+
     fun dispose() {
         repaint = null
         channel.setMethodCallHandler(null)
@@ -79,6 +101,10 @@ internal class AppAppearanceChannel(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         if (call.method in setOf("pinShuffleRead", "pinShuffleWrite", "pinShuffleSetupRead", "pinShuffleSetupComplete")) {
             pinShuffle(call, result)
+            return
+        }
+        if (call.method in setOf("appLanguageRead", "appLanguageWrite")) {
+            appLanguage(call, result)
             return
         }
         val bootstrap = call.method == "bootstrapPublicState"
@@ -129,6 +155,11 @@ internal class AppAppearanceChannel(
                     } catch (_: Exception) {
                         // An absent field is unreadable, never a confirmed setting.
                     }
+                }
+                try {
+                    preferences["language"] = AppLanguagePreferences.read(context).wire
+                } catch (_: Exception) {
+                    // Absent for the same reason.
                 }
             }
             val themeCode = when (observed) {

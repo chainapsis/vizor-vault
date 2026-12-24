@@ -5,6 +5,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Summarizes the verified funded pools and payment destinations.
 KindChip? saplingPaymentChip(Iterable<SpendReview> reviews) {
@@ -34,7 +35,7 @@ KindChip? saplingPaymentChip(Iterable<SpendReview> reviews) {
   final to = destinations.map(label).join(' + ');
   final isPublic = destinations.contains(SpendPool.transparent);
   return KindChip(
-    label: '$from ${ScreenCopy.to.toLowerCase()} $to',
+    label: l10n.flowFromTo(from, to),
     icon: isPublic ? VaultIcons.warnFill : VaultIcons.shield,
     tone: isPublic ? ChipTone.warn : ChipTone.neutral,
     labelContent: Builder(

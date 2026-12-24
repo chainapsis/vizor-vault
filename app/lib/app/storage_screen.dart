@@ -47,7 +47,7 @@ class StorageScreen extends StatelessWidget {
       title: explainFull ? ShellCopy.storageFullTitle : problem.title,
       detail: explainFull ? ShellCopy.storageFullBody : problem.description,
       supplement: full && !explainFull
-          ? const Text(
+          ? Text(
               '${ShellCopy.storageFullTitle}. ${ShellCopy.storageFullBody}',
               textAlign: TextAlign.center,
             )

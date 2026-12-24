@@ -88,7 +88,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
 
   Widget _failure(BuildContext context) {
     final result = retryFailed
-        ? const ResultScaffold(
+        ? ResultScaffold(
             handlesSystemBack: false,
             hero: ResultBadge(tone: ResultTone.warn),
             title: ScreenCopy.reopenApp,

@@ -73,7 +73,7 @@ extension _HomeLayout on _HomeContentState {
                       child: _loadError != null
                           ? Center(
                               child: Text(
-                                'The lock could not be drawn.',
+                                l10n.theLockCouldNotBeDrawn,
                                 textAlign: TextAlign.center,
                                 style: t.footnote.copyWith(
                                   color: c.inkSecondary,
@@ -130,14 +130,14 @@ extension _HomeLayout on _HomeContentState {
     final cardWidth = stack ? width : (width - 11) / 2;
     final connect = HomeShortcutCard(
       icon: VaultIcons.qrCode,
-      label: 'Connect Vizor Wallet',
+      label: l10n.connectVizorWallet,
       identifier: VaultSemanticIds.homeConnectWallet,
       width: cardWidth,
       onPressed: widget.onConnect,
     );
     final address = HomeShortcutCard(
       icon: VaultIcons.download,
-      label: 'My address',
+      label: l10n.myAddress,
       identifier: VaultSemanticIds.homeShowMyAddress,
       width: cardWidth,
       onPressed: widget.onAddress,
@@ -263,9 +263,9 @@ extension _HomeLayout on _HomeContentState {
           height: _actionHeight,
           child: Swap(
             child: widget.scanBusy
-                ? const Center(
+                ? Center(
                     key: ValueKey('home-scan-busy'),
-                    child: Text('Preparing scanner…'),
+                    child: Text(l10n.preparingScanner),
                   )
                 : blocked
                 ? Center(
@@ -278,7 +278,7 @@ extension _HomeLayout on _HomeContentState {
                     key: const ValueKey('scan'),
                     width: 243,
                     child: VaultButton(
-                      label: 'Scan request',
+                      label: l10n.scanRequest,
                       identifier: VaultSemanticIds.actionScanRequest,
                       onPressed: widget.onScan == null ? null : _presentKey,
                     ),
@@ -313,7 +313,7 @@ class _GearButton extends StatelessWidget {
     final c = context.colors;
     return Pressable(
       identifier: VaultSemanticIds.settingsEntry,
-      semanticLabel: 'Settings',
+      semanticLabel: l10n.settings,
       scale: 0.92,
       onPressed: onPressed,
       builder: (context, pressed) => VaultCircularButton(
@@ -366,7 +366,7 @@ class _NetworkStrip extends StatelessWidget {
           fontWeight: FontWeight.w600,
         ),
       ),
-      if (!held) const TextSpan(text: ' · ${ScreenCopy.ignored}'),
+      if (!held) TextSpan(text: ' · ${ScreenCopy.ignored}'),
     ],
   );
 

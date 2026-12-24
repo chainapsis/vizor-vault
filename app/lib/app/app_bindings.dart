@@ -38,6 +38,7 @@ extension _ControllerBindings on AppController {
 
   void _bindListeners(
     AppAppearanceClient? appearanceService,
+    AppLanguageClient? languageService,
     SessionStateEventClient? sessionStates,
   ) {
     setupFlow.addListener(_forwardSetupFlowChange);
@@ -51,6 +52,10 @@ extension _ControllerBindings on AppController {
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load(bootstrap: bootstrap));
+    language.addListener(_forwardAppearanceChange);
+    unawaited(
+      language.load(bootstrap: languageService == null ? bootstrap : null),
+    );
     pinShuffle.addListener(_forwardAppearanceChange);
     unawaited(pinShuffle.load(bootstrap: bootstrap));
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
@@ -94,6 +99,8 @@ extension _ControllerBindings on AppController {
     signer.removeListener(_forwardSignerChange);
     appearance.removeListener(_forwardAppearanceChange);
     appearance.dispose();
+    language.removeListener(_forwardAppearanceChange);
+    language.dispose();
     pinShuffle.removeListener(_forwardAppearanceChange);
     pinShuffle.dispose();
     autoLock.removeListener(_forwardAutoLockChange);

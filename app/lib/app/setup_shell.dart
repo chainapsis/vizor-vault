@@ -21,8 +21,8 @@ extension _SetupShell on _ProductShellPageState {
     try {
       final discard = await showVaultDetailsSheet<bool>(
         context,
-        title: restore ? 'Discard what you entered?' : 'Discard this setup?',
-        closeLabel: 'Keep going',
+        title: restore ? l10n.discardWhatYouEntered : l10n.discardThisSetup,
+        closeLabel: l10n.keepGoing,
         child: Builder(
           builder: (promptContext) {
             _setupExitPromptContext = promptContext;
@@ -32,12 +32,12 @@ extension _SetupShell on _ProductShellPageState {
               children: [
                 Text(
                   restore
-                      ? "You'll need to enter your words again. Your written backup is still good."
-                      : "The 24 words you were shown won't open a vault. You'll get new ones next time.",
+                      ? l10n.youllNeedToEnterYourWords
+                      : l10n.the24WordsYouWereShown,
                 ),
                 const SizedBox(height: 24),
                 VaultButton(
-                  label: 'Keep going',
+                  label: l10n.keepGoing,
                   identifier: 'vault.setup.discard.keep',
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
@@ -46,7 +46,7 @@ extension _SetupShell on _ProductShellPageState {
                   identifier: 'vault.setup.discard.confirm',
                   child: VaultTextLink(
                     onPressed: () => Navigator.of(promptContext).pop(true),
-                    child: Text(restore ? 'Discard' : 'Discard setup'),
+                    child: Text(restore ? l10n.discard : l10n.discardSetup),
                   ),
                 ),
               ],
@@ -210,6 +210,7 @@ extension _SetupShell on _ProductShellPageState {
             ignoring: inert,
             child: WelcomeScreen(
               fromLaunch: widget.fromLaunch,
+              language: controller.language,
               onBack: !resetPending && controller.hasWalletAdditionRoute
                   ? () => unawaited(_goBack())
                   : null,

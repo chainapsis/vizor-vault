@@ -12,6 +12,7 @@ import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 String reviewPoolName(SpendPool pool) => switch (pool) {
   SpendPool.transparent => ScreenCopy.transparent,
@@ -120,14 +121,14 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           _sheetRoute = ModalRoute.of<void>(sheetContext);
           _sheetNavigator = Navigator.of(sheetContext);
           return VaultSheetContents(
-            title: 'Pools',
+            title: l10n.pools,
             onClose: close,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final input in [true, false]) ...[
                   Section(
-                    label: input ? 'From' : ScreenCopy.to,
+                    label: input ? l10n.fromLabel : ScreenCopy.to,
                     children: [
                       for (final (index, review) in reviews.indexed)
                         for (final pool in review.poolBalances)
@@ -161,7 +162,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       final label = multiple
           ? transparent
                 ? ScreenCopy.mixed
-                : 'Shielded'
+                : l10n.shieldedAddressKind
           : pools.isEmpty
           ? '—'
           : reviewSourceName(pools.single, funding);
@@ -196,7 +197,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       );
       if (!multiple) return tag;
       return Semantics(
-        label: '$direction pools, $label. Show pool amounts',
+        label: l10n.poolsSemantics(direction, label),
         button: true,
         enabled: true,
         onTap: open,
@@ -222,8 +223,8 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        side(from, 'From', funding: funding),
-        const Icon(
+        side(from, l10n.fromLabel, funding: funding),
+        Icon(
           key: ValueKey('review-pool-direction'),
           VaultIcons.arrowForward,
           size: 20,

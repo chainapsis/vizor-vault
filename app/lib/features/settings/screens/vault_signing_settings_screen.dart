@@ -17,6 +17,8 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart';
 import '../../wallet/native/vault_client.dart';
 import '../../wallet/screens/wallet_entry_public_screen.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../../core/copy/biometric_policy_copy.dart';
 
 class VaultSigningSettingsScreen extends StatefulWidget {
   const VaultSigningSettingsScreen({
@@ -250,7 +252,7 @@ class _VaultSigningSettingsScreenState
           if (!_backFenced) Navigator.of(context).pop();
         },
         backFenced: _backFenced,
-        title: 'Ask before signing',
+        title: l10n.askBeforeSigning,
         animateContent: _revealFirstEntry,
         // One stable region keeps metadata and policy updates from starting
         // new reveals. Returning from Unlock method keeps it fully visible.
@@ -259,7 +261,7 @@ class _VaultSigningSettingsScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Vizor Vault asks for this every time it signs.',
+                l10n.vizorVaultAsksForThisEvery,
                 textAlign: TextAlign.center,
                 style: context.type.body.copyWith(
                   color: context.colors.inkSecondary,
@@ -270,7 +272,9 @@ class _VaultSigningSettingsScreenState
                 _SigningChoice(
                   identifier: VaultSemanticIds.settingsSigningCredential,
                   title: settings.credentialLabel,
-                  detail: 'Default. Works without ${settings.biometricName}.',
+                  detail: l10n.signingDefaultDetail(
+                    biometricLabel(settings.biometricName),
+                  ),
                   icon: settings.usesPassword
                       ? VaultIcons.password
                       : VaultIcons.pin,
@@ -284,11 +288,15 @@ class _VaultSigningSettingsScreenState
                 const SizedBox(height: 10),
                 _SigningChoice(
                   identifier: VaultSemanticIds.settingsSigningBiometrics,
-                  title:
-                      '${settings.credentialLabel}, then ${settings.biometricName}',
+                  title: credentialStepsLabel(
+                    usesPassword: settings.usesPassword,
+                    biometricName: settings.biometricName,
+                  ),
                   detail: settings.biometricEnabled
-                      ? 'Both checks, every time.'
-                      : '${settings.biometricName} is off for this vault.',
+                      ? l10n.bothChecksEveryTime
+                      : l10n.biometricOffForVault(
+                          biometricLabel(settings.biometricName),
+                        ),
                   icon: VaultIcons.shield,
                   enabled: settings.biometricEnabled,
                   selected:
@@ -305,7 +313,7 @@ class _VaultSigningSettingsScreenState
                   Center(
                     child: Pressable(
                       identifier: VaultSemanticIds.settingsSigningUnlockMethod,
-                      semanticLabel: 'Turn on in Unlock method',
+                      semanticLabel: l10n.turnOnInUnlockMethod,
                       onPressed: active
                           ? () => unawaited(_openUnlockMethod())
                           : null,
@@ -318,7 +326,7 @@ class _VaultSigningSettingsScreenState
                             children: [
                               Flexible(
                                 child: Text(
-                                  'Turn on in Unlock method',
+                                  l10n.turnOnInUnlockMethod,
                                   style: context.type.body.copyWith(
                                     color: context.colors.inkSecondary,
                                     fontWeight: FontWeight.w500,
@@ -341,7 +349,9 @@ class _VaultSigningSettingsScreenState
                 const SizedBox(height: 20),
                 Center(
                   child: Text(
-                    'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
+                    settings.usesPassword
+                        ? l10n.wrongPasswordDelaysOnly
+                        : l10n.wrongPinDelaysOnly,
                     textAlign: TextAlign.center,
                     style: secondary,
                   ),
@@ -349,7 +359,7 @@ class _VaultSigningSettingsScreenState
                 const SizedBox(height: 12),
                 Center(
                   child: Text(
-                    'The same check protects your account QR.',
+                    l10n.theSameCheckProtectsYourAccount,
                     textAlign: TextAlign.center,
                     style: secondary,
                   ),
@@ -374,7 +384,7 @@ class _VaultSigningSettingsScreenState
         actions: [
           VaultButton(
             identifier: VaultSemanticIds.settingsSigningSave,
-            label: 'Save',
+            label: l10n.save,
             onPressed: settings != null && active && _draft != settings.policy
                 ? () => unawaited(_save())
                 : null,

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// The caller supplies busy state after native has accepted the commit.
 class SetupCommitAction extends StatelessWidget {
@@ -10,19 +11,20 @@ class SetupCommitAction extends StatelessWidget {
     super.key,
     required this.busy,
     required this.onPressed,
-  }) : _label = 'Save vault',
+  }) : _saves = true,
        _identifier = VaultSemanticIds.setupBackupSave;
 
   const SetupCommitAction.restore({
     super.key,
     required this.busy,
     required this.onPressed,
-  }) : _label = 'Continue',
+  }) : _saves = false,
        _identifier = 'vault.recovery.input.continue';
 
   final bool busy;
   final VoidCallback? onPressed;
-  final String _label;
+  final bool _saves;
+  String get _label => _saves ? l10n.saveVault : l10n.continueAction;
   final String _identifier;
 
   @override
@@ -41,7 +43,7 @@ class SetupCommitAction extends StatelessWidget {
       enabled: false,
       liveRegion: true,
       label: _label,
-      value: 'Protecting your vault',
+      value: l10n.protectingYourVault,
       excludeSemantics: true,
       child: Container(
         constraints: const BoxConstraints(minHeight: 54),
@@ -57,7 +59,7 @@ class SetupCommitAction extends StatelessWidget {
           children: [
             Flexible(
               child: Text(
-                _label == 'Save vault' ? 'Saving…' : 'Restoring…',
+                _saves ? l10n.saving : l10n.restoring,
                 textAlign: TextAlign.center,
                 style: context.type.headline.copyWith(color: c.onPrimary),
               ),

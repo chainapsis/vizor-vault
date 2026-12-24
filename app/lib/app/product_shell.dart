@@ -86,6 +86,7 @@ import '../core/design/widgets/vault_icon.dart';
 import '../core/design/widgets/vault_toast.dart';
 import 'vault_toast_presenter.dart';
 import '../core/design/theme/tokens.dart';
+import '../core/l10n/vault_l10n.dart';
 
 part 'setup_shell.dart';
 part 'storage_screen.dart';

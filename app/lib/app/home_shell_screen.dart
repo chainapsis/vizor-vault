@@ -358,7 +358,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 12),
-                  const Text(
+                  Text(
                     ShellCopy.createAWalletOrRestoreYourRecoveryWordsToStart,
                   ),
                   const SizedBox(height: 16),

@@ -18,6 +18,7 @@ import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
 import 'review_decision_facts.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
+import '../../../core/l10n/vault_l10n.dart';
 
 /// The product transaction facts still come from the immutable native review.
 class PaymentDetailsScreen extends StatelessWidget {
@@ -87,7 +88,7 @@ class PaymentDetailsScreen extends StatelessWidget {
         sectionGap,
         if (review.poolBalances.isNotEmpty) ...[
           Section(
-            label: 'Pools',
+            label: l10n.pools,
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -117,7 +118,7 @@ class PaymentDetailsScreen extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            exposure ?? 'Stays shielded',
+                            exposure ?? l10n.staysShielded,
                             style: t.callout.copyWith(
                               color: exposure != null ? c.warnInk : c.ok,
                               fontWeight: FontWeight.w600,
@@ -140,7 +141,9 @@ class PaymentDetailsScreen extends StatelessWidget {
               if (pool.inputZat != 0)
                 DetailRow(
                   label: pool.pool == SpendPool.transparent
-                      ? 'Inputs · ${reviewSourceName(pool.pool, coinFunding)}'
+                      ? l10n.inputsFrom(
+                          reviewSourceName(pool.pool, coinFunding),
+                        )
                       : _shieldedNoteLabel(
                           shieldedNotes[pool.pool] ?? 0,
                           pool.pool,
@@ -154,10 +157,10 @@ class PaymentDetailsScreen extends StatelessWidget {
         Section(
           label: ScreenCopy.outputs,
           children: [
-            if (kindLabel == 'Shielding' && move != null)
-              DetailRow(label: 'Shielded value increase', value: amount(move)),
+            if (kindLabel == l10n.shielding && move != null)
+              DetailRow(label: l10n.shieldedValueIncrease, value: amount(move)),
             ...reviewOutputRows(review, move: ownedMove),
-            DetailRow(label: 'Fee', value: amount(review.feeZat)),
+            DetailRow(label: l10n.fee, value: amount(review.feeZat)),
           ],
         ),
         sectionGap,
@@ -168,13 +171,10 @@ class PaymentDetailsScreen extends StatelessWidget {
               : null,
           children: [
             if (review.expiryHeight == 0)
-              const DetailRow(
-                label: ScreenCopy.expiry,
-                value: ScreenCopy.noExpiry,
-              )
+              DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry)
             else
               DetailRow(
-                label: 'Expires at block',
+                label: l10n.expiresAtBlock,
                 value: formatBlockHeight(review.expiryHeight),
               ),
             ...reviewScheduleRows(review),
@@ -182,7 +182,7 @@ class PaymentDetailsScreen extends StatelessWidget {
         ),
       ],
       actions: [
-        VaultButton.secondary(label: 'Back to review', onPressed: onBack),
+        VaultButton.secondary(label: l10n.backToReview, onPressed: onBack),
       ],
     );
     return VaultTaskFrame(
@@ -195,11 +195,11 @@ class PaymentDetailsScreen extends StatelessWidget {
 }
 
 String _shieldedNoteLabel(int count, SpendPool pool) =>
-    '$count ${count == 1 ? 'note' : 'notes'} · ${_poolName(pool)}';
+    l10n.noteCount(count, _poolName(pool));
 
 String _poolName(SpendPool pool) => switch (pool) {
   SpendPool.transparent => ScreenCopy.transparent,
-  SpendPool.sapling => 'Sapling',
+  SpendPool.sapling => l10n.sapling,
   SpendPool.orchard => ScreenCopy.orchard,
   SpendPool.ironwood => ScreenCopy.ironwood,
 };

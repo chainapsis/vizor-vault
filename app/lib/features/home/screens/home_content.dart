@@ -40,6 +40,7 @@ import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
 import '../widgets/padlock_look.dart';
 import '../widgets/padlock_preload.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'home_arrival.dart';
 part 'home_layout.dart';
@@ -110,8 +111,8 @@ class HomeContent extends StatefulWidget {
   final bool firstRun, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
-  static const hintText = 'Slide up\nto unlock Vizor Vault';
-  static const _hintVisualText = 'Slide up\nto unlock Vizor\u00A0Vault';
+  static String get hintText => l10n.slideUpToUnlockVizorVault;
+  static String get _hintVisualText => l10n.slideUpToUnlockUnbroken;
   @override
   State<HomeContent> createState() => _HomeContentState();
 }
@@ -891,7 +892,7 @@ class _HomeContentState extends State<HomeContent>
                 explicitChildNodes: locked,
                 identifier: locked ? VaultSemanticIds.homeUnlock : null,
                 button: locked,
-                label: locked ? 'Unlock Vizor Vault' : null,
+                label: locked ? l10n.unlockVizorVault : null,
                 onTap: locked ? _onAccessibilityUnlock : null,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,

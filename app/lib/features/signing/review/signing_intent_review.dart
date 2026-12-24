@@ -26,6 +26,7 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'signing_intent_rows.dart';
 
@@ -72,7 +73,7 @@ List<Widget> _expiryAndTotalRows({
   VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.reviewTotalDebit,
     child: DetailRow(
-      label: 'Total leaving',
+      label: l10n.totalLeaving,
       value: network.amount(debitZat),
       emphasis: true,
     ),
@@ -266,7 +267,7 @@ class SigningIntentReview extends StatelessWidget {
             children: [
               if (showMoves)
                 DetailRow(
-                  label: 'Moves',
+                  label: l10n.moves,
                   mergeSemantics: false,
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -278,7 +279,7 @@ class SigningIntentReview extends StatelessWidget {
                 ),
               ReviewFactWithWarning(
                 fact: DetailRow(
-                  label: 'Stays in',
+                  label: l10n.staysIn,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   valueContent: VaultIdentityValue(
                     inheritNameStyle: true,
@@ -290,13 +291,13 @@ class SigningIntentReview extends StatelessWidget {
                     : null,
               ),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
-                const DetailRow(
+                DetailRow(
                   label: ScreenCopy.networkLabel,
                   value: ScreenCopy.zcashTestnet,
                 ),
               ...reviewMoveMemoRows(spends),
               ReviewFactWithWarning(
-                fact: DetailRow(label: 'Tx fee', value: network.amount(fee)),
+                fact: DetailRow(label: l10n.txFee, value: network.amount(fee)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
               ..._expiryAndTotalRows(
@@ -310,7 +311,7 @@ class SigningIntentReview extends StatelessWidget {
           // vault's; an external post-quantum recipient is not checked.
           if (recipients.any((recipient) => recipient.claimedOwn)) ...[
             sectionGap,
-            const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
+            Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
           ],
         ],
         details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),
@@ -380,12 +381,12 @@ class SigningIntentReview extends StatelessWidget {
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
-                const DetailRow(
+                DetailRow(
                   label: ScreenCopy.networkLabel,
                   value: ScreenCopy.zcashTestnet,
                 ),
               ReviewFactWithWarning(
-                fact: DetailRow(label: 'Tx fee', value: network.amount(fee)),
+                fact: DetailRow(label: l10n.txFee, value: network.amount(fee)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
               ReviewFactWithWarning(
@@ -408,7 +409,7 @@ class SigningIntentReview extends StatelessWidget {
           // vault's; an external post-quantum recipient is not checked.
           if (recipients.any((recipient) => recipient.claimedOwn)) ...[
             sectionGap,
-            const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
+            Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
           ],
         ],
         details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),
@@ -484,13 +485,13 @@ class SigningIntentReview extends StatelessWidget {
         Section(
           children: [
             if ((round?.network ?? review!.network) == SpendNetwork.testnet)
-              const DetailRow(
+              DetailRow(
                 label: ScreenCopy.networkLabel,
                 value: ScreenCopy.zcashTestnet,
               ),
             ReviewFactWithWarning(
               fact: DetailRow(
-                label: spends.length > 1 ? 'Total fees' : 'Tx fee',
+                label: spends.length > 1 ? l10n.totalFees : l10n.txFee,
                 value: network.amount(fee),
               ),
               warning: feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -518,7 +519,7 @@ class SigningIntentReview extends StatelessWidget {
         // vault's; an external post-quantum recipient is not checked.
         if (recipients.any((recipient) => recipient.claimedOwn)) ...[
           sectionGap,
-          const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
+          Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
         ],
       ],
       details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),

@@ -470,7 +470,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'address-$name',
               viewport: viewport,
-              primaryControls: const [ScreenCopy.done],
+              primaryControls: [ScreenCopy.done],
             );
           }
           final fullAddress = _fullAddress(
@@ -618,7 +618,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'sapling-address-confirmed',
         viewport: viewport,
-        primaryControls: const [ScreenCopy.done],
+        primaryControls: [ScreenCopy.done],
         evidence: const {
           'fixture': 'independent-native-reviews/sapling-consolidation.json',
         },
