@@ -571,6 +571,8 @@ class AppController extends ChangeNotifier {
   }
 
   bool get canOpenRecoveryGuide => _guide.canOpenRecoveryGuide;
+  AppStage get supportReturnStage =>
+      stage == AppStage.retirement ? _retirement._origin : _guideOrigin;
   bool get guideFromStorage => _guide.guideFromStorage;
   VaultProblem get storageProblem => sessionProjection.storageProblem;
 
