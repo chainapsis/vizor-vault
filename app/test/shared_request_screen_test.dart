@@ -2303,12 +2303,12 @@ void main() {
   for (final (name, title, warning) in [
     (
       'send_and_shield',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.sendFromPostQuantumFunds,
       'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
       'mixed_recipients',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.sendFromPostQuantumFunds,
       'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
@@ -2318,13 +2318,13 @@ void main() {
     ),
     (
       'batch_send',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.sendFromPostQuantumFunds,
       'Transparent addresses and amounts for this vault and 4 recipients are public.',
     ),
     (
       'batch_shielding',
-      ScreenCopy.withdrawFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsShieldNote,
+      ScreenCopy.withdrawFromPostQuantumFunds,
+      ScreenCopy.postQuantumFundsShieldNote,
     ),
     (
       'mixed',
@@ -2333,32 +2333,32 @@ void main() {
     ),
     (
       'send',
-      ScreenCopy.sendFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsPaymentNote,
+      ScreenCopy.sendFromPostQuantumFunds,
+      ScreenCopy.postQuantumFundsPaymentNote,
     ),
     (
       'move_in',
-      ScreenCopy.moveToQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsMoveInNote,
+      ScreenCopy.moveToPostQuantumFunds,
+      ScreenCopy.postQuantumFundsMoveInNote,
     ),
     (
       'move_out',
-      ScreenCopy.withdrawFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsMoveOutNote,
+      ScreenCopy.withdrawFromPostQuantumFunds,
+      ScreenCopy.postQuantumFundsMoveOutNote,
     ),
     (
       'shielding',
-      ScreenCopy.withdrawFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsShieldNote,
+      ScreenCopy.withdrawFromPostQuantumFunds,
+      ScreenCopy.postQuantumFundsShieldNote,
     ),
     (
       'linked_tex',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.sendFromPostQuantumFunds,
       ScreenCopy.texPaymentNote,
     ),
     (
       'external_ironwood',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.sendFromPostQuantumFunds,
       ScreenCopy.shieldedRecipientPublicSourceDetail,
     ),
   ]) {
@@ -2419,7 +2419,7 @@ void main() {
           if (name == 'batch_send') {
             expect(row.subtitle, contains('2 recipients'));
           }
-          // Public rows include both classic and Quantum-Safe recipients.
+          // Public rows include both classic and post-quantum recipients.
           // The second mixed_recipients transaction is fully shielded.
           expect(
             (row.trailingBelow as PoolBadge).label,
@@ -2430,7 +2430,7 @@ void main() {
         }
       }
       if (name == 'move_out') {
-        expect(find.text(ScreenCopy.quantumSafeAddressKind), findsOneWidget);
+        expect(find.text(ScreenCopy.postQuantumAddressKind), findsOneWidget);
       }
       expect(
         find
@@ -2468,7 +2468,7 @@ void main() {
                 find.descendant(of: flow, matching: find.byType(PoolBadge)),
               )
               .map((badge) => badge.label),
-          [ScreenCopy.quantumSafeAddressKind, ScreenCopy.transparent],
+          [ScreenCopy.postQuantumAddressKind, ScreenCopy.transparent],
         );
         await captureDesignSurface(
           tester,
@@ -2496,7 +2496,7 @@ void main() {
         final flow = find.byType(ReviewPoolFlow);
         final label = name == 'mixed'
             ? 'Mixed'
-            : ScreenCopy.quantumSafeAddressKind;
+            : ScreenCopy.postQuantumAddressKind;
         expect(
           find.descendant(of: flow, matching: find.text(label)),
           name == 'mixed' ? findsNWidgets(2) : findsOneWidget,
@@ -2510,7 +2510,7 @@ void main() {
         final input = find.byWidgetPredicate(
           (widget) =>
               widget is ReviewInputAddressBadge &&
-              widget.kind == ReviewInputAddressKind.quantumSafe,
+              widget.kind == ReviewInputAddressKind.postQuantum,
         );
         expect(input, findsWidgets);
         if (round.members.length == 1) {

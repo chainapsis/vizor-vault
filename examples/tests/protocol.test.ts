@@ -123,11 +123,11 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
     expect(account.derivedTransparentAddress).toBe(tAddr);
   });
 
-  it('verifies valid Quantum-Safe PQ binding and rejects forged, transplanted, unsigned, or transparent-less PQ accounts (G-EX-PQBIND)', () => {
-    const quantumFixture = JSON.parse(
+  it('verifies valid post-quantum key binding and rejects forged, transplanted, unsigned, or transparent-less PQ accounts (G-EX-PQBIND)', () => {
+    const postQuantumFixture = JSON.parse(
       readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
     );
-    const validAccountBytes = hexToBytes(quantumFixture.account);
+    const validAccountBytes = hexToBytes(postQuantumFixture.account);
     const validAccount = decodeAccountExportProtobuf(validAccountBytes);
     expect(validAccount.pqKeys?.bindingVerified).toBe(true);
     expect(hasVerifiedPqKeys(validAccount)).toBe(true);
@@ -770,7 +770,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
 
     for (const [scenario, pool] of [
       ['shielded', PoolId.Orchard],
-      ['quantum', PoolId.QuantumSafe],
+      ['postQuantum', PoolId.QuantumSafe],
     ] as const) {
       const req = buildDemoSigningRequest({
         account,
@@ -783,7 +783,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
 
       const frameEnc = new QrFrameEncoder(MessageKind.RoundResponse, respBody, 600);
       const frameDec = new QrFrameReassembler([MessageKind.RoundResponse], {
-        pendingBonsai: scenario === 'quantum',
+        pendingBonsai: scenario === 'postQuantum',
       });
       let decodedBytes: Uint8Array | undefined;
       for (let seq = 1; seq <= frameEnc.fragmentCount; seq++) {
@@ -793,7 +793,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
       expect(decodedBytes).toBeDefined();
 
       const decodedResp = decodeSigningRoundResponseProtobuf(decodedBytes!, {
-        pendingBonsai: scenario === 'quantum',
+        pendingBonsai: scenario === 'postQuantum',
       });
       const fallbackVerdict = verifySigningRoundResponse(req, decodedResp);
       expect(fallbackVerdict.ok).toBe(true);

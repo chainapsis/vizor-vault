@@ -2743,7 +2743,7 @@ void main() {
           'nativeStatus': 33,
         },
       },
-      SharedRequestController.quantumStorageNotOwnedMessage,
+      SharedRequestController.postQuantumNotOwnedMessage,
     ),
   ]) {
     test('credential finish $code keeps the approval outcome', () async {

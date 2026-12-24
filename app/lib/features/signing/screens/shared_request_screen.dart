@@ -801,16 +801,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       CoinFunding.transparent =>
                         ScreenCopy.sendFromTransparentFunds,
                       CoinFunding.quantumSafe =>
-                        ScreenCopy.sendFromQuantumSafeFunds,
+                        ScreenCopy.sendFromPostQuantumFunds,
                     },
-                    PaymentAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
+                    PaymentAction.moveIn => ScreenCopy.moveToPostQuantumFunds,
                     PaymentAction.shielding
                         when payment.coinFunding == CoinFunding.transparent =>
                       ScreenCopy.reviewShielding,
                     PaymentAction.moveOut || PaymentAction.shielding =>
                       payment.coinFunding == CoinFunding.mixed
                           ? ScreenCopy.withdrawFromMixedFunds
-                          : ScreenCopy.withdrawFromQuantumSafeFunds,
+                          : ScreenCopy.withdrawFromPostQuantumFunds,
                     PaymentAction.move => ScreenCopy.reviewInternalMove,
                   }
                 : collection != null

@@ -23,25 +23,25 @@ String reviewPoolName(SpendPool pool) => switch (pool) {
 String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
     pool == SpendPool.transparent
     ? switch (funding) {
-        CoinFunding.quantumSafe => ScreenCopy.quantumSafeAddressKind,
+        CoinFunding.quantumSafe => ScreenCopy.postQuantumAddressKind,
         CoinFunding.mixed => ScreenCopy.mixed,
         CoinFunding.transparent || null => ScreenCopy.transparent,
       }
     : reviewPoolName(pool);
 
 CoinFunding? reviewTransparentOutputFunding(Iterable<SpendOutput> outputs) {
-  var quantumSafe = false;
+  var postQuantum = false;
   var transparent = false;
   for (final output in outputs) {
     if (output.pool != SpendPool.transparent) continue;
     if (output.receiverKind == SpendReceiverKind.quantumSafe ||
         output.addressKind == SpendAddressKind.quantumSafe) {
-      quantumSafe = true;
+      postQuantum = true;
     } else {
       transparent = true;
     }
   }
-  return switch ((quantumSafe, transparent)) {
+  return switch ((postQuantum, transparent)) {
     (true, true) => CoinFunding.mixed,
     (true, false) => CoinFunding.quantumSafe,
     (false, true) => CoinFunding.transparent,

@@ -58,7 +58,7 @@ String controllerMessageText(
   ControllerMessageCode.requestMixedPurpose =>
     ScreenCopy.requestVerificationFailed,
   ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
-  ControllerMessageCode.quantumStorageNotOwned =>
+  ControllerMessageCode.postQuantumNotOwned =>
     'Nothing was signed. Create a new request in Vizor Wallet.',
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.unsupportedRequest =>

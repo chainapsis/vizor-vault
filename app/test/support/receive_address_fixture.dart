@@ -4,12 +4,12 @@ import 'current_account_display_fixture.dart';
 
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 
-/// Public synthetic Quantum-Safe half of a My address display.
-String quantumSafeAddressFixture([String symbol = 'p']) =>
+/// Public synthetic post-quantum half of a My address display.
+String postQuantumAddressFixture([String symbol = 'p']) =>
     '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${symbol * 88}';
 
-Map<String, Object> quantumSafeHalfFixture([String symbol = 'p']) => {
-  'address': quantumSafeAddressFixture(symbol),
+Map<String, Object> postQuantumHalfFixture([String symbol = 'p']) => {
+  'address': postQuantumAddressFixture(symbol),
   'frameSize': 21,
 };
 

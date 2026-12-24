@@ -122,7 +122,7 @@ abstract final class VaultSemanticIds {
   static const screenReceiveAddress = 'vault.screen.receive_address';
   static const receiveAddressRotate = 'vault.receive_address.rotate';
   static const receiveAddressShielded = 'vault.receive.address.kind.shielded';
-  static const receiveAddressQuantumSafe =
+  static const receiveAddressPostQuantum =
       'vault.receive.address.kind.quantum_safe';
   static const receiveAddressQr = 'vault.receive_address.qr';
   static const receiveAddressValue = 'vault.receive_address.value';
@@ -143,7 +143,7 @@ abstract final class VaultSemanticIds {
   static const actionContinue = 'vault.action.continue';
 
   static const accountExportApprove = 'vault.account_export.approve';
-  static const accountExportQuantumSafe = 'vault.account_export.quantum_safe';
+  static const accountExportPostQuantum = 'vault.account_export.quantum_safe';
   static const accountExportShieldedOnly = 'vault.account_export.shielded_only';
   static const accountExportHide = 'vault.account_export.hide';
   static const accountExportHowToConnect =

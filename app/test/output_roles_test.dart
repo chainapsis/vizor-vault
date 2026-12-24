@@ -43,7 +43,7 @@ void main() {
     ('no change', () => productSpendRound('max-no-change'), ScreenCopy.change),
     (
       'Post-quantum',
-      () => productSpendRound('quantum-safe'),
+      () => productSpendRound('post-quantum'),
       ScreenCopy.change,
     ),
   ]) {

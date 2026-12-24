@@ -44,7 +44,7 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
         controller.hasAccountContextName;
     Future<void> reveal() async {
       controller.acknowledgeAccount(true);
-      await controller.revealAccount(quantumStorage: _includeKeys);
+      await controller.revealAccount(includePostQuantumKeys: _includeKeys);
     }
 
     final choices = GroupCard(
@@ -52,9 +52,9 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
       dividerIndent: compact ? 48 : 52,
       children: [
         _QrChoice(
-          identifier: VaultSemanticIds.accountExportQuantumSafe,
-          title: ScreenCopy.quantumSafeKeys,
-          detail: ScreenCopy.quantumSafePublic,
+          identifier: VaultSemanticIds.accountExportPostQuantum,
+          title: ScreenCopy.postQuantumKeys,
+          detail: ScreenCopy.postQuantumPublic,
           checked: _includeKeys,
           onPressed: enabled ? () => setState(() => _includeKeys = true) : null,
         ),

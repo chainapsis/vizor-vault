@@ -181,11 +181,11 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       ..['memo_kind'] = 'text';
     outputs[2]['address'] = transparentReview['recipient']['address'];
   }
-  if (scenario.startsWith('quantum-safe')) {
-    // A version 7 payment: Ironwood funds pay another wallet's Quantum-Safe
+  if (scenario.startsWith('post-quantum')) {
+    // A version 7 payment: Ironwood funds pay another wallet's post-quantum
     // address and this vault's own one, which only signing can prove. The
     // -external and -own variants pay only one of them.
-    Map<String, dynamic> quantumSafe(
+    Map<String, dynamic> postQuantum(
       int value,
       int index,
       String role,
@@ -203,17 +203,17 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       'memo_kind': 'none',
     };
     outputs = switch (scenario) {
-      'quantum-safe-external' => [
-        quantumSafe(300000, 0, 'external_payment', 5),
+      'post-quantum-external' => [
+        postQuantum(300000, 0, 'external_payment', 5),
         output(690000, 0, role: 'owned_internal'),
       ],
-      'quantum-safe-own' => [
-        quantumSafe(300000, 0, 'claimed_own_payment', 6),
+      'post-quantum-own' => [
+        postQuantum(300000, 0, 'claimed_own_payment', 6),
         output(690000, 0, role: 'owned_internal'),
       ],
       _ => [
-        quantumSafe(300000, 0, 'external_payment', 5),
-        quantumSafe(200000, 1, 'claimed_own_payment', 6),
+        postQuantum(300000, 0, 'external_payment', 5),
+        postQuantum(200000, 1, 'claimed_own_payment', 6),
         output(490000, 0, role: 'owned_internal'),
       ],
     };
@@ -325,7 +325,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'request_digest': bytes(2),
     'network': 'testnet',
     'account_commitment': bytes(3),
-    'transaction_version': scenario.startsWith('quantum-safe') ? 7 : 6,
+    'transaction_version': scenario.startsWith('post-quantum') ? 7 : 6,
     'consensus_branch_id': 0x37a5165b,
     'expiry_height': 10000050,
     'scope': scenario == 'dependent'

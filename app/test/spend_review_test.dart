@@ -264,21 +264,21 @@ Matcher get _invalidReview => throwsA(
 
 void main() {
   test(
-    'a version 7 payment carries Quantum-Safe outputs with exact receivers',
+    'a version 7 payment carries post-quantum outputs with exact receivers',
     () {
-      final review = spendReviewFixture('quantum-safe');
+      final review = spendReviewFixture('post-quantum');
       expect(review.transactionVersion, 7);
-      final quantumSafe = review.outputs
+      final postQuantum = review.outputs
           .where(
             (output) => output.receiverKind == SpendReceiverKind.quantumSafe,
           )
           .toList();
-      expect(quantumSafe.map((output) => output.role), [
+      expect(postQuantum.map((output) => output.role), [
         SpendOutputRole.externalPayment,
         SpendOutputRole.claimedOwnPayment,
       ]);
       expect(
-        quantumSafe.every(
+        postQuantum.every(
           (output) =>
               output.pool == SpendPool.transparent &&
               output.addressKind == SpendAddressKind.quantumSafe &&
@@ -289,7 +289,7 @@ void main() {
       // A claimed own key is unproven at review, so it counts as leaving.
       expect(review.externalDebitZat, 300000 + 200000 + 10000);
 
-      final wrongReceiver = spendReviewFields('quantum-safe');
+      final wrongReceiver = spendReviewFields('post-quantum');
       ((wrongReceiver['outputs'] as List)[0] as Map)['receiver'] =
           List<int>.filled(25, 1);
       expect(

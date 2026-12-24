@@ -37,13 +37,13 @@ enum SpendOutputRole {
   ownedExternalPayment,
   ownedInternal,
 
-  /// A Quantum-Safe output that names this account's receiving key. Native
+  /// A post-quantum output that names this account's receiving key. Native
   /// signing proves the key; the value still counts as leaving.
   claimedOwnPayment,
 }
 
 extension SpendOutputRolePayee on SpendOutputRole {
-  /// A recipient payment: external, or a Quantum-Safe payment claimed as this
+  /// A recipient payment: external, or a post-quantum payment claimed as this
   /// vault's, which only signing proves and which still counts as leaving.
   bool get paysRecipient =>
       this == SpendOutputRole.externalPayment ||
@@ -169,7 +169,7 @@ final class SpendTransparentInput {
   final List<int> sighash;
 }
 
-/// Public review facts for a Quantum-Safe coin. Rust owns origin and digest verification.
+/// Public review facts for a post-quantum coin. Rust owns origin and digest verification.
 final class QuantumSafeInput {
   const QuantumSafeInput._({
     required this.actionIndex,
