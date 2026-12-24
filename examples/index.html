@@ -5,12 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vizor Vault Demo</title>
   <link rel="icon" type="image/svg+xml" href="/vault-logo.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap"
-    rel="stylesheet"
-  />
 </head>
 <body>
   <header class="topbar">
@@ -167,7 +161,7 @@
           <p class="step-instruction" id="stepInstruction"></p>
 
           <button type="button" class="disclosure-btn" id="editDisclosureBtn" aria-controls="inlineEditor" aria-expanded="false">
-            <span>Edit amount / memo</span>
+            <span id="editDisclosureLabel">Edit amount / memo</span>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path
                 d="M3 4.5L6 7.5L9 4.5"
@@ -183,10 +177,11 @@
               <label for="amountInput">Amount (ZEC)</label>
               <input id="amountInput" aria-describedby="requestError" type="text" value="0.25" inputmode="decimal" />
             </div>
-            <div class="editor-field">
+            <div class="editor-field" id="memoField">
               <label for="memoInput">Memo</label>
               <input id="memoInput" type="text" value="Vizor Vault demo" maxlength="120" />
             </div>
+            <p class="editor-note" id="memoNote" hidden>This Quantum-Safe payment can’t carry a memo.</p>
           </div>
 
           <p class="stage-error" id="requestError" role="alert" hidden></p>
@@ -226,7 +221,7 @@
             <svg class="qr-svg" id="requestQr" role="img" aria-label="Vizor Vault Request QR"></svg>
           </div>
 
-          <div class="qr-readout" id="qrReadout">0.25 ZEC · Orchard · Frame 1/5</div>
+          <div class="qr-readout" id="qrReadout">0.25 ZEC · Ironwood · Frame 1/5</div>
 
           <div class="qr-controls" id="qrControls">
             <div class="density-group" aria-label="QR Density">

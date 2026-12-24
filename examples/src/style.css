@@ -13,8 +13,8 @@
   --warn-soft: rgba(154, 91, 19, 0.10);
   --danger: #B42318;
   --danger-soft: rgba(180, 35, 24, 0.09);
-  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
 * {
@@ -938,6 +938,19 @@ body {
 
 .inline-editor.is-open {
   display: grid;
+}
+
+.editor-field[hidden],
+.editor-note[hidden] {
+  display: none;
+}
+
+.editor-note {
+  margin: 0;
+  align-self: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
 }
 
 .request-guide .stage-error {
