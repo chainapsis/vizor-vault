@@ -2490,7 +2490,7 @@ void main() {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
       }
       if (name == 'move_out_send') {
-        expect(find.text('Inputs · Quantum-Safe'), findsOneWidget);
+        expect(find.text('Inputs · Post-quantum'), findsOneWidget);
       }
       if (round.members.length > 1) {
         final flow = find.byType(ReviewPoolFlow);

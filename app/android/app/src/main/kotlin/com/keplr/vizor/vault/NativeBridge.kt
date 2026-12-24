@@ -60,6 +60,7 @@ internal object NativeBridge {
     external fun qrFrameKind(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
+    external fun takeStorageFullNotice(): Int
     external fun storageInstall(area: Int, path: ByteArray): Int
     external fun policySettingLogged(setting: Int, op: Int, value: Int, facts: Int, localDay: Int): ByteArray?
     external fun securityEvent(event: Int, facts: Int, arg: Long, localDay: Int): ByteArray?

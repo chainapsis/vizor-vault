@@ -324,6 +324,107 @@ fn install_public_selected_slot(payload: &[u8]) -> [u8; 16] {
 }
 
 #[test]
+fn vault_persona_survives_network_switches_and_follows_the_extra_word() {
+    let _serial = crate::global_c_abi_test_guard();
+    let payload = payload();
+    install_public_selected_slot(&payload);
+    healthy_lock().unwrap().selection.wallet_epoch = 1;
+    let session = wallet_selection::session().unwrap();
+    // The vault ID, fallback avatar and name, and the account commitment
+    // behind the current selection.
+    let shown = || {
+        let (generation, commitment) = {
+            let owner = healthy_lock().unwrap();
+            let identity = selected_identity(&owner).unwrap();
+            (
+                owner.selection.generation.to_le_bytes(),
+                *identity
+                    .signing_account()
+                    .account_context()
+                    .account_commitment()
+                    .as_bytes(),
+            )
+        };
+        let display = wallet_selection::selected_display_identity(&session, &generation).unwrap();
+        (
+            (
+                String::from_utf8(display[..9].to_vec()).unwrap(),
+                display[9],
+                String::from_utf8(display[10..].to_vec()).unwrap(),
+            ),
+            commitment,
+        )
+    };
+    let hidden = |word: &[u8]| {
+        open_hidden(&payload, word, word);
+        let result = shown();
+        let close = vault_passphrase_context_close_begin();
+        assert_eq!(close.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_close_commit(close.close),
+            VaultNativeStatus::Ok
+        );
+        result
+    };
+    let switch = |target: NetworkId| {
+        let begun = network::begin_with_verified_fixture(target as u32, &[1; 32]);
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        if begun.requires_read != 0 {
+            // SAFETY: The test payload remains readable for this call.
+            assert_eq!(
+                unsafe {
+                    crate::vault_network_switch_prepare(
+                        begun.token.clone(),
+                        payload.as_ptr(),
+                        payload.len(),
+                    )
+                },
+                VaultNativeStatus::Ok
+            );
+        }
+        assert_eq!(
+            crate::vault_network_switch_commit(begun.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::selected_network(), target);
+    };
+
+    // Expected IDs and avatars were computed outside Rust from the public words.
+    let main = shown();
+    // The stored base name wins over a derived one.
+    assert_eq!(main.0, ("E628 55DC".into(), 6, "public fixture".into()));
+    let main_hidden = hidden(b"public extra word");
+    assert_eq!(
+        (main_hidden.0.0.as_str(), main_hidden.0.1),
+        ("89A7 59DE", 3)
+    );
+    assert_ne!(main_hidden.0.2, main.0.2);
+    let other_hidden = hidden(b"another public word");
+    assert_eq!(
+        (other_hidden.0.0.as_str(), other_hidden.0.1),
+        ("CEC5 D642", 12)
+    );
+    // Opening the same hidden vault again reproduces its persona, and closing
+    // it returns to the base vault's.
+    assert_eq!(hidden(b"public extra word"), main_hidden);
+    assert_eq!(shown(), main);
+
+    switch(NetworkId::Testnet);
+    let test = shown();
+    let test_hidden = hidden(b"public extra word");
+    // These really are other accounts under the same personas.
+    assert_ne!(test.1, main.1);
+    assert_ne!(test_hidden.1, main_hidden.1);
+    assert_eq!(test.0, main.0);
+    assert_eq!(test_hidden.0, main_hidden.0);
+
+    switch(NetworkId::Mainnet);
+    assert_eq!(shown(), main);
+    assert_eq!(hidden(b"public extra word"), main_hidden);
+    reset_for_test();
+}
+
+#[test]
 fn passphrase_account_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     let _serial = crate::global_c_abi_test_guard();
     let payload = payload();

@@ -387,9 +387,9 @@ void main() {
             .map((row) => row.label)
             .toList();
         expect(sheetRows, [
-          'Transaction 1 of 2 · Quantum-Safe',
-          'Transaction 2 of 2 · Quantum-Safe',
-          'Transaction 1 of 2 · Quantum-Safe',
+          'Transaction 1 of 2 · Post-quantum',
+          'Transaction 2 of 2 · Post-quantum',
+          'Transaction 1 of 2 · Post-quantum',
           'Transaction 2 of 2 · Ironwood',
         ]);
         semantics.dispose();

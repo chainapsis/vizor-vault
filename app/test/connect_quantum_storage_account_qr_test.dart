@@ -344,10 +344,10 @@ void main() {
     final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
     final quantum = vaultControl(VaultSemanticIds.accountExportQuantumSafe);
     expect(
-      find.text('Quantum-Safe payments are public on chain.'),
+      find.text('Post-quantum payments are public on chain.'),
       findsOneWidget,
     );
-    expect(find.text('You can add Quantum-Safe keys later.'), findsOneWidget);
+    expect(find.text('You can add post-quantum keys later.'), findsOneWidget);
     expect(
       tester.getRect(quantum).bottom,
       lessThanOrEqualTo(tester.getRect(shielded).top),

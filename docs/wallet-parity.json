@@ -40,7 +40,15 @@
       "giftCardBatch",
       "voting",
       "ironwoodMigrationImmediate"
-    ]
+    ],
+    "send_pools": ["ironwood", "orchard", "sapling"],
+    "sapling_move_rows": []
+  },
+  "candidate": {
+    "base": "52f6dc2aea62420f04e03c2dace37d11723e4e09",
+    "checked": "2026-12-24",
+    "send_pools": ["ironwood", "orchard"],
+    "sapling_move_rows": ["ordinary-sapling-own-ironwood"]
   },
   "features": [
     {
@@ -58,7 +66,7 @@
       "rows": ["ordinary-sapling-shielded-ua", "ordinary-sapling-transparent", "ordinary-sapling-tex", "ordinary-sapling-own-ironwood", "ordinary-sapling-own-sapling", "ordinary-sapling-own-transparent"],
       "refused": ["ordinary-sapling-quantum-safe", "ordinary-sapling-own-quantum-safe", "ordinary-sapling-own-orchard"],
       "vault": "works",
-      "notes": "Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route passes Sapling spends to Keystone, and whether the device signs them was not checked. Ledger refuses any Sapling spend or output"
+      "notes": "At the recorded commit; the uncommitted candidate below spends Sapling only to move it to the account's own Ironwood address. Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route passes Sapling spends to Keystone, and whether the device signs them was not checked. Ledger refuses any Sapling spend or output"
     },
     {
       "feature": "Sapling balance to another wallet's Sapling address",
@@ -226,7 +234,7 @@
       "capability": null,
       "rows": [],
       "vault": "works",
-      "notes": "Rescan the account QR if Quantum-Safe keys run out"
+      "notes": "The account QR carries Quantum-Safe key 0 only. Rescanning it adds that key to an account connected without it, never further keys"
     },
     {
       "feature": "Viewing key export",

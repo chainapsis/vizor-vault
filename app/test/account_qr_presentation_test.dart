@@ -808,7 +808,7 @@ void main() {
       );
       final data = node.getSemanticsData();
       expect(data.identifier, VaultSemanticIds.accountExportShieldedOnly);
-      expect(data.label, 'Shielded only. You can add Quantum-Safe keys later.');
+      expect(data.label, 'Shielded only. You can add post-quantum keys later.');
       expect(data.flagsCollection.isInMutuallyExclusiveGroup, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       expect(rig.account.reveals, isEmpty);

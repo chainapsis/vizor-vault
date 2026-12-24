@@ -177,7 +177,7 @@ export function poolLabel(pool: PoolId): string {
     case PoolId.Ironwood:
       return 'Ironwood';
     case PoolId.QuantumSafe:
-      return 'Quantum-Safe';
+      return 'Post-quantum';
   }
 }
 
@@ -510,7 +510,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
 
     if (ufvkDecodeError || !transparentPubKey) {
       throw new Error(
-        'Quantum-Safe PQ key binding requires a valid UFVK with a transparent account key'
+        'Post-quantum key binding requires a valid UFVK with a transparent account key'
       );
     }
 
@@ -523,7 +523,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     const digest = sha256(preimage);
     const bindingVerified = verifyPqBindingSignature(digest, rawPqSig, transparentPubKey);
     if (!bindingVerified) {
-      throw new Error('Invalid Quantum-Safe PQ key binding signature');
+      throw new Error('Invalid post-quantum key binding signature');
     }
 
     pqKeys = {

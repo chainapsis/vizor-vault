@@ -20,6 +20,7 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
   recovery, installation and updates.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
+- [Localization glossary](docs/GLOSSARY.md) for English, Korean and Simplified Chinese terminology.
 - [Wallet feature parity](docs/WALLET_PARITY.md): which Vizor Wallet features
   work for Vault accounts and the planned work for the rest.
 - [Agent instructions](AGENTS.md): rules for agents and reviewers working in

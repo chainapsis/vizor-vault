@@ -1701,7 +1701,7 @@ final class AppFlowUITests: XCTestCase {
     prepareCanonicalSigningRoundWallet()
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from Quantum-Safe funds")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from post-quantum funds")
     reveal("Your recipient and amount are public.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
@@ -1978,19 +1978,79 @@ final class AppFlowUITests: XCTestCase {
       }
     }
 
+    let hiddenVaultID = selectedVaultID()
     let backgroundDrain = DarwinSignal(
       test: self,
-      name: "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete")
+      name: "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete", oneShot: true)
+    returnWithinHiddenGrace(hiddenVaultID: hiddenVaultID, baseVaultID: baseVaultID) {
+      wait(for: [backgroundDrain.expectation], timeout: 10)
+    }
+    expireHiddenAccountInBackground()
+    unlockToBaseVault(name: baseWalletName, vaultID: baseVaultID)
+  }
+
+  private static let hiddenGrace: TimeInterval = 15
+
+  private func leaveApp() -> TimeInterval {
+    let left = ProcessInfo.processInfo.systemUptime
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
       app.state == .runningBackgroundSuspended)
-    wait(for: [backgroundDrain.expectation], timeout: 20)
+    return left
+  }
+
+  /// A return before min(Auto-lock, 15 s) keeps the hidden account selected and
+  /// asks for no PIN. Its private pages have already closed.
+  private func returnWithinHiddenGrace(
+    hiddenVaultID: String, baseVaultID: String, whileAway: () -> Void = {}
+  ) {
+    let left = leaveApp()
+    whileAway()
     app.activate()
-    // The hidden vault closed on background; grace keeps the base one open.
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - left, Self.hiddenGrace,
+      "The runner returned too late to observe the grace period")
+    waitForPassphraseHome(baseVaultID: baseVaultID)
+    XCTAssertEqual(selectedVaultID(), hiddenVaultID, "A short absence must keep the hidden account")
+    XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    XCTAssertFalse(element(identifier: "vault.screen.review").exists)
+  }
+
+  /// The default 30-second Auto-lock is capped at 15 seconds for a hidden
+  /// account. The app reports the lock itself, so no wait is tuned to it.
+  private func expireHiddenAccountInBackground() {
+    let locked = backgroundLockSignal()
+    let left = leaveApp()
+    wait(for: [locked.expectation], timeout: 25)
+    let elapsed = ProcessInfo.processInfo.systemUptime - left
+    XCTAssertGreaterThanOrEqual(elapsed, Self.hiddenGrace, "The hidden account locked early")
+    XCTAssertLessThan(elapsed, 30, "The hidden account used the full Auto-lock delay")
+    app.activate()
+  }
+
+  private func lockHiddenAccountImmediately() {
+    let locked = backgroundLockSignal()
+    let left = leaveApp()
+    wait(for: [locked.expectation], timeout: 10)
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - left, Self.hiddenGrace,
+      "Immediate Auto-lock must not wait for the hidden-account cap")
+    app.activate()
+  }
+
+  private func backgroundLockSignal() -> DarwinSignal {
+    DarwinSignal(test: self,
+      name: "com.keplr.vizor.vault.passphrase-e2e.background-locked", oneShot: true)
+  }
+
+  /// Expiry locks the whole session. Only a PIN opens a vault, and it is the
+  /// base vault because the hidden account was discarded.
+  private func unlockToBaseVault(name: String, vaultID: String) {
+    unlockPublicFixtureWithPIN("123456")
     waitForLockedHome()
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
-    XCTAssertEqual(selectedWalletName(), baseWalletName)
-    XCTAssertEqual(selectedVaultID(), baseVaultID)
+    XCTAssertEqual(selectedWalletName(), name, "Home must show the base vault")
+    XCTAssertEqual(selectedVaultID(), vaultID, "Home must show the base vault")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
@@ -2327,7 +2387,7 @@ final class AppFlowUITests: XCTestCase {
       expectedText: "Connect Vizor Wallet"
     )
     let action = element(identifier: "vault.account_export.shielded_only")
-    XCTAssertEqual(action.label, "Shielded only. You can add Quantum-Safe keys later.")
+    XCTAssertEqual(action.label, "Shielded only. You can add post-quantum keys later.")
     XCTAssertTrue(action.isEnabled && waitForStableAction(identifier: action.identifier))
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     tap(identifier: action.identifier)
@@ -5574,31 +5634,37 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
-    openSettings()
-    tap(identifier: "vault.passphrase.entry")
-    wait(identifier: "vault.screen.passphrase_account")
-    fillFlutterPassphraseAccountFixture()
-    tap(identifier: "vault.passphraseAccount.submit")
-    waitForPassphraseAccountVaultSettings()
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    func openHiddenSettings() {
+      openSettings()
+      tap(identifier: "vault.passphrase.entry")
+      wait(identifier: "vault.screen.passphrase_account")
+      fillFlutterPassphraseAccountFixture()
+      tap(identifier: "vault.passphraseAccount.submit")
+      waitForPassphraseAccountVaultSettings()
+      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    }
+    openHiddenSettings()
     tap(identifier: "vault.action.back")
     waitForPassphraseHome(baseVaultID: baseVaultID)
+    let hiddenVaultID = selectedVaultID()
 
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-hidden")))
     recordDesignScreen("account-metadata-public-hidden")
-    XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
-                  app.state == .runningBackgroundSuspended)
-    app.activate()
-    // A short background closes the hidden vault and its account QR at once.
-    // Auto-lock grace keeps only the base vault, so Home needs no PIN.
-    waitForLockedHome()
-    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
-    XCTAssertEqual(selectedWalletName(), baseWalletName, "Home must show the base vault")
-    XCTAssertEqual(selectedVaultID(), baseVaultID, "Home must show the base vault")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    // A short absence closes the account QR but keeps the hidden account.
+    returnWithinHiddenGrace(hiddenVaultID: hiddenVaultID, baseVaultID: baseVaultID)
+    expireHiddenAccountInBackground()
+    unlockToBaseVault(name: baseWalletName, vaultID: baseVaultID)
+
+    openHiddenSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.immediately")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
+    waitForPassphraseHome(baseVaultID: baseVaultID)
+    lockHiddenAccountImmediately()
+    unlockToBaseVault(name: baseWalletName, vaultID: baseVaultID)
 
     tap(identifier: "vault.home.connect_wallet")
     waitForScreen(identifier: "vault.screen.account_export", expectedText: "Connect Vizor Wallet")

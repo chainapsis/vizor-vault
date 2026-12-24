@@ -1,3 +1,5 @@
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import './style.css';
 import {
   AccountExport,
@@ -158,6 +160,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const editDisclosureBtn = doc.getElementById('editDisclosureBtn') as HTMLButtonElement;
   const inlineEditor = doc.getElementById('inlineEditor') as HTMLDivElement;
   const amountInput = doc.getElementById('amountInput') as HTMLInputElement;
+  const editDisclosureLabel = doc.getElementById('editDisclosureLabel') as HTMLSpanElement;
+  const memoField = doc.getElementById('memoField') as HTMLDivElement;
+  const memoNote = doc.getElementById('memoNote') as HTMLParagraphElement;
   const memoInput = doc.getElementById('memoInput') as HTMLInputElement;
   const requestError = doc.getElementById('requestError') as HTMLParagraphElement | null;
   const densityButtons = Array.from(doc.querySelectorAll<HTMLButtonElement>('.density-btn'));
@@ -315,7 +320,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
               throw new Error('Different account. Scan the QR for your connected account.');
             }
             if (!hasVerifiedPqKeys(account)) {
-              throw new Error('Select Shielded + Quantum-Safe keys in Vault and show the new QR.');
+              throw new Error('Select Shielded + post-quantum keys in Vault and show the new QR.');
             }
           }
           connectedAccount = account;
@@ -407,7 +412,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     const shortId = shortAccountId(connectedAccount.accountCommitment);
     const net = networkLabel(connectedAccount.network);
     const mode = hasVerifiedPqKeys(connectedAccount)
-      ? 'Quantum-Safe'
+      ? 'Post-quantum'
       : connectedAccount.pqKeys
         ? 'Shielded only (PQ unverified)'
         : 'Shielded only';
@@ -423,7 +428,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   function renderVerifyContextBar(): void {
     if (!activeRequest) return;
     const amount = escapeHtml(activeAmountDisplay);
-    const poolText = currentScenario === 'quantum' ? 'Quantum-Safe' : 'Orchard';
+    const poolText = currentScenario === 'quantum' ? 'Post-quantum' : 'Ironwood';
     const digest = shortHex(bytesToHex(activeRequest.roundDigest));
     verifyContextMeta.innerHTML =
       `<span>Verifying: ` +
@@ -518,10 +523,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
     const poolText =
       currentScenario === 'quantum'
-        ? 'Quantum-Safe'
+        ? 'Post-quantum'
         : currentScenario === 'wrong-net'
           ? `${connectedAccount?.network === NetworkId.Mainnet ? 'Testnet' : 'Mainnet'} Mismatch`
-          : 'Orchard';
+          : 'Ironwood';
 
     const frameLabel =
       total === 1
@@ -544,6 +549,12 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       b.classList.toggle('is-active', active);
       b.setAttribute('aria-selected', String(active));
     });
+    // The Quantum-Safe request pays a transparent output, which has no memo.
+    // The typed memo stays in the hidden field for the shielded scenarios.
+    const hasMemo = currentScenario !== 'quantum';
+    memoField.hidden = !hasMemo;
+    memoNote.hidden = hasMemo;
+    editDisclosureLabel.textContent = hasMemo ? 'Edit amount / memo' : 'Edit amount';
     if (currentScenario === 'quantum') {
       amountInput.value = '0.50';
     } else if (currentScenario === 'shielded' || currentScenario === 'wrong-net') {
@@ -568,14 +579,14 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     if (currentScenario === 'quantum' && !hasVerifiedPqKeys(connectedAccount)) {
       if (connectedAccount.pqKeys) {
         showStageGuard(
-          'Unverified Quantum-Safe key',
-          'Scan a new QR from the same account to verify its Quantum-Safe keys.',
+          'Unverified post-quantum key',
+          'Scan a new QR from the same account to verify its post-quantum keys.',
           true
         );
       } else {
         showStageGuard(
-          'Connect Quantum-Safe keys',
-          'Only Shielded keys are connected. Scan a new QR from the same account to add Quantum-Safe keys.',
+          'Connect post-quantum keys',
+          'Only Shielded keys are connected. Scan a new QR from the same account to add post-quantum keys.',
           true
         );
       }
@@ -619,7 +630,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       renderQr(requestQrSvg, addr);
       qrReadout.innerHTML = `${escapeHtml(shortAddress(addr))}<span class="mid">·</span>Unified Address`;
       stepInstruction.innerHTML =
-        'In Vizor Vault, open <strong>My address → Check address</strong>. Scan this QR to confirm the address belongs to your vault.';
+        'In Vizor Vault, open <strong>My address</strong> and tap the scan icon at the top right. Scan this QR to confirm the address belongs to your vault.';
       syncStepperState();
       return;
     }
@@ -642,10 +653,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
     if (currentScenario === 'wrong-net') {
       stepInstruction.innerHTML =
-        'On your phone, tap <strong>Scan</strong> in Vizor Vault and scan the QR. The app should reject this request because the network doesn’t match.';
+        'On your phone, tap <strong>Scan request</strong> in Vizor Vault and scan the QR. The app should reject this request because the network doesn’t match.';
       scanResponseBtn.hidden = true;
     } else {
-      stepInstruction.innerHTML = `On your phone, tap <strong>Scan</strong> in Vizor Vault and scan the request QR. Review <strong>${escapedAmount} ZEC</strong> and slide to sign.`;
+      stepInstruction.innerHTML = `On your phone, tap <strong>Scan request</strong> in Vizor Vault and scan the QR. Review <strong>${escapedAmount} ZEC</strong> and slide to sign.`;
       scanResponseBtn.hidden = false;
     }
 
@@ -656,7 +667,6 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
           const built = buildLiveQuantumRequest({
             account: connectedAccount,
             amountZec: activeAmountDisplay,
-            memo: memoInput.value,
           });
           activeRequest = built.request;
           activePqPubKey = connectedAccount.pqKeys.publicKeys[0];

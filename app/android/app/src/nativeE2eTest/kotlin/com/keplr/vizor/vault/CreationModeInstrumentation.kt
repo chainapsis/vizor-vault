@@ -305,7 +305,7 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Connect Vizor Wallet")
-        awaitFlutter("Shielded only. You can add Quantum-Safe keys later.")
+        awaitFlutter("Shielded only. You can add post-quantum keys later.")
         mainNow {
             owned.pairingContextExport?.fill(0)
             owned.pairingContextExport = null
