@@ -3,7 +3,8 @@
 
 docs/wallet-parity.json holds what cannot be read from this repository: the
 Wallet commit the page was checked against, that commit's signer capability
-table, and the hand-written signer columns and notes. Vault's side comes from
+table and send pools, and the hand-written signer columns and notes. It may also
+describe one uncommitted Wallet candidate, which the page keeps apart. Vault's side comes from
 fixtures/support-matrix/v1.json. The check fails when the page's tables are
 not what this script generates, or when a stated status disagrees with the
 matrix or the recorded Wallet capabilities.
@@ -43,12 +44,16 @@ WALLET_FIXTURE = "test/fixtures/signer_capabilities.json"
 WALLET_TABLE = "rust/src/wallet/signer_capability.rs"
 WALLET_GAPS = "rust/src/wallet/vault/support_matrix.rs"
 WALLET_MATRIX = "rust/vendor/vault-host/fixtures/support-matrix/v1.json"
-WALLET_FILES = (WALLET_FIXTURE, WALLET_TABLE, WALLET_GAPS, WALLET_MATRIX)
+WALLET_SEND = "rust/src/wallet/sync/send.rs"
+WALLET_FILES = (WALLET_FIXTURE, WALLET_TABLE, WALLET_GAPS, WALLET_MATRIX, WALLET_SEND)
+SEND_POOLS = {"sapling", "orchard", "ironwood"}
 # Row fields that change what is signed or shown. Prose such as `shape` may differ.
 ROW_FIELDS = ("mode", "funding", "recipient", "output_pool", "networks", "vault")
 
 DECISIONS = {"not supported", "out of scope", "on hold", "deferred"}
 VAULT = {"works", "partial", "not built"} | DECISIONS
+POLICY_KEYS = ("send_pools", "sapling_move_rows")
+CANDIDATE_KEYS = {"base", "checked", *POLICY_KEYS}
 FEATURE_KEYS = {"feature", "software", "keystone", "ledger", "capability", "rows", "refused", "vault", "notes"}
 
 
@@ -56,6 +61,43 @@ def wallet_builds(row):
     """Whether Wallet builds the row's request as Vault reviews it."""
     gap = row["known_gap"]
     return row["vault"]["processes"] if gap is None else gap["wallet_creates"]
+
+
+def policy_builds(row, policy):
+    """The same under Wallet's Sapling policy, which the matrix does not hold.
+
+    A Wallet whose sends leave Sapling out builds only the Sapling rows that it
+    lists as built by its pool migration. Vault's side does not change.
+    """
+    return wallet_builds(row) and (
+        row.get("funding") != "sapling" or "sapling" in policy["send_pools"]
+        or row["id"] in policy["sapling_move_rows"])
+
+
+def policy_problems(rows, policy, name):
+    pools, moves = policy["send_pools"], policy["sapling_move_rows"]
+    if not pools or pools != sorted(set(pools)) or not set(pools) <= SEND_POOLS:
+        yield f"{name}.send_pools must be a sorted list within {sorted(SEND_POOLS)}"
+    if moves != sorted(set(moves)):
+        yield f"{name}.sapling_move_rows must be sorted and without repeats"
+    for row_id in moves:
+        row = rows.get(row_id)
+        if row is None or row.get("funding") != "sapling" or not wallet_builds(row):
+            yield f"{name}.sapling_move_rows: {row_id} is not a Sapling row that Wallet can build"
+
+
+def candidate_problems(rows, parity):
+    candidate = parity.get("candidate")
+    if candidate is None:
+        return
+    if set(candidate) != CANDIDATE_KEYS or not all(candidate[key] for key in CANDIDATE_KEYS - {"sapling_move_rows"}):
+        yield f"candidate: fields must be exactly {sorted(CANDIDATE_KEYS)}"
+        return
+    if re.fullmatch(r"[0-9a-f]{40}", candidate["base"]) is None:
+        yield "candidate.base must be a full 40-hex commit"
+    yield from policy_problems(rows, candidate, "candidate")
+    if all(candidate[key] == parity["wallet"][key] for key in POLICY_KEYS):
+        yield "candidate: the recorded Wallet commit already has this policy; remove the candidate"
 
 
 def problems(matrix, parity):
@@ -69,6 +111,8 @@ def problems(matrix, parity):
     vault_capabilities = set(wallet["vault_capabilities"])
     if not vault_capabilities <= set(capabilities):
         found.append(f"vault_capabilities not in capabilities: {sorted(vault_capabilities - set(capabilities))}")
+    found += policy_problems(rows, wallet, "wallet")
+    found += candidate_problems(rows, parity)
     used, placed = set(), {}
     for number, feature in enumerate(parity["features"], 1):
         name = f"#{number} {feature.get('feature')}"
@@ -101,7 +145,7 @@ def problems(matrix, parity):
         for row_id in refused:
             if row_id in rows and rows[row_id]["vault"]["processes"]:
                 found.append(f"{name}: Vault processes {row_id}; it is not refused")
-        built = [wallet_builds(row) for row in known]
+        built = [policy_builds(row, wallet) for row in known]
         if status in DECISIONS:
             if not feature.get("notes"):
                 found.append(f"{name}: a {status!r} decision needs a note")
@@ -114,7 +158,7 @@ def problems(matrix, parity):
                 found.append(f"{name}: {capability} is off for Vault in Wallet, so the status is 'not built', not {status!r}")
         elif known and not all(built):
             if status != "partial":
-                missing = [row["id"] for row in known if not wallet_builds(row)]
+                missing = [row["id"] for row in known if not policy_builds(row, wallet)]
                 found.append(f"{name}: Wallet does not build {missing}, so the status is 'partial', not {status!r}")
         elif known and status != "works":
             found.append(f"{name}: every listed row is processed and built, so the status is 'works', not {status!r}")
@@ -182,11 +226,48 @@ def render(matrix, parity):
             result = f"refuses `{vault['refusal']['status']}` ({vault['refusal']['code']})"
         feature = ", ".join(owners.get(row_id, [])) or f"— {unmapped.get(row_id, '')}".rstrip()
         gap = row["known_gap"]["reason"] if row["known_gap"] else ""
+        if wallet_builds(row) and not policy_builds(row, wallet):
+            gap = "Wallet's sends leave Sapling out"
         lines.append(
-            f"| M{order[row_id]} | `{row_id}` | {result} | {'yes' if wallet_builds(row) else 'no'} | "
+            f"| M{order[row_id]} | `{row_id}` | {result} | {'yes' if policy_builds(row, wallet) else 'no'} | "
             f"{cell(feature)} | {cell(gap)} |"
         )
+    if parity.get("candidate"):
+        lines += candidate_lines(rows, order, parity)
     return "\n".join(lines) + "\n"
+
+
+def candidate_lines(rows, order, parity):
+    """The rows an uncommitted Wallet change would build differently."""
+    wallet, candidate = parity["wallet"], parity["candidate"]
+
+    def builds(row, policy):
+        if not policy_builds(row, policy):
+            return "no"
+        if row.get("funding") == "sapling" and "sapling" not in policy["send_pools"]:
+            return "yes, only as the Sapling migration"
+        return "yes"
+
+    lines = [
+        "",
+        "### Uncommitted Wallet candidate",
+        "",
+        f"Everything above describes the recorded Wallet commit `{wallet['commit'][:9]}`. This table describes "
+        f"uncommitted local Wallet changes on top of `{candidate['base']}`, read on {candidate['checked']}. They are "
+        "not a Wallet commit or release.",
+        "",
+        f"The candidate's sends spend {' and '.join(pool.capitalize() for pool in candidate['send_pools'])} only. "
+        "Vault reviews and signs the same requests with either Wallet.",
+        "",
+        f"| # | Row | Vault | `{wallet['commit'][:9]}` builds it | Candidate builds it |",
+        "|---|---|---|---|---|",
+    ]
+    for row_id, row in rows.items():
+        recorded, proposed = builds(row, wallet), builds(row, candidate)
+        if recorded != proposed:
+            lines.append(f"| M{order[row_id]} | `{row_id}` | reviews `{row['vault']['review']}` | "
+                         f"{recorded} | {proposed} |")
+    return lines
 
 
 def load(root):
@@ -248,6 +329,34 @@ def wallet_exceptions(source):
     if re.sub(entry, "", body).strip(" \n,"):
         raise ValueError(f"{WALLET_GAPS}: unreadable PENDING entry")
     return set(closed), set(re.findall(entry, body))
+
+
+def wallet_policy(files):
+    """The pools Wallet's sends spend, and the Sapling rows its migration builds."""
+    body = rust_body(files[WALLET_SEND], r"\bfn ordinary_send_spend_pools\([^)]*\)\s*"
+                     r"->\s*Vec<ShieldedPool>\s*\{(.*?)\n\}", WALLET_SEND)
+    pools = {name.lower() for name in re.findall(r"\bShieldedPool::(\w+)", body)}
+    if not pools or not pools <= SEND_POOLS:
+        raise ValueError(f"{WALLET_SEND}: unreadable ordinary_send_spend_pools")
+    moves = set()
+    # A Wallet that never left Sapling out of its sends has no such list.
+    if "SAPLING_MOVE_ROWS" in re.sub(r"//[^\n]*", "", files[WALLET_GAPS]):
+        moves = set(re.findall(r'"([^"]*)"', rust_body(
+            files[WALLET_GAPS], r"const SAPLING_MOVE_ROWS: \[&str; \d+\] = \[(.*?)\];", WALLET_GAPS)))
+    return {"send_pools": sorted(pools), "sapling_move_rows": sorted(moves)}
+
+
+def policy_differences(matrix, parity, live, pending):
+    """Yield how Wallet's Sapling policy differs from Vault's record of it."""
+    recorded = parity["wallet"]
+    for key in POLICY_KEYS:
+        if live[key] != recorded[key]:
+            yield f"Wallet {key} {live[key]}, Vault's record has {recorded[key]}"
+    for row in matrix["rows"]:
+        builds = policy_builds(row, live)
+        if row["id"] not in pending and builds != policy_builds(row, recorded):
+            yield row_line(parity, row["id"], f"Wallet's Sapling policy {'builds' if builds else 'does not build'} it, "
+                                              f"Vault records that it {'does not' if builds else 'does'}")
 
 
 def closes_a_gap(row):
@@ -363,9 +472,12 @@ def cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh=F
     else:
         rows += row_differences(vault_rows, wallet_rows, closed, pending)
     found += [row_line(parity, row_id, difference) for row_id, difference in rows]
+    policy = wallet_policy(files)
+    found += policy_differences(matrix, parity, policy, pending)
     # The same status rules as the page, against Wallet's table instead of the record.
-    current = {**parity, "wallet": {**parity["wallet"], "capabilities": live,
-                                    "vault_capabilities": sorted(enabled)}}
+    # A candidate is not part of either commit.
+    current = {**parity, "candidate": None, "wallet": {
+        **parity["wallet"], **policy, "capabilities": live, "vault_capabilities": sorted(enabled)}}
     found += problems(matrix, current)
     return [f"{problem} {at}" for problem in found]
 
@@ -406,7 +518,8 @@ class CrossCommit(unittest.TestCase):
         self.imported = {"rows": [self.row("send"), self.row("closed", gap)]}
         self.parity = {
             "wallet": {"repository": "w", "commit": "c" * 40, "checked": "today",
-                       "capabilities": ["send", "link"], "vault_capabilities": ["send"]},
+                       "capabilities": ["send", "link"], "vault_capabilities": ["send"],
+                       "send_pools": ["ironwood", "orchard", "sapling"], "sapling_move_rows": []},
             "features": [
                 WalletParity.feature("Send", "send", ["send", "closed"], "works"),
                 WalletParity.feature("Link", "link", [], "on hold", notes="decision"),
@@ -414,6 +527,7 @@ class CrossCommit(unittest.TestCase):
         }
         self.live, self.enabled, self.table = ["send", "link"], ["send"], "Send,\n    // Link,"
         self.closed, self.pending = ["closed"], ""
+        self.pools, self.moves = ["Sapling", "Orchard", "Ironwood"], None
 
     @staticmethod
     def row(row_id, gap=None):
@@ -425,8 +539,15 @@ class CrossCommit(unittest.TestCase):
             WALLET_FIXTURE: json.dumps({"capabilities": self.live, "allowed": {"vault": self.enabled}}),
             WALLET_TABLE: f"const VAULT: &[SignerCapability] = &[\n    {self.table}\n];",
             WALLET_GAPS: (f"const CLOSED_GAPS: [&str; {len(self.closed)}] = [{ids}];\n"
-                          f"pub(crate) const PENDING: &[(&str, &str)] = &[{self.pending}];"),
+                          f"pub(crate) const PENDING: &[(&str, &str)] = &[{self.pending}];"
+                          + ("" if self.moves is None else
+                             f"\nconst SAPLING_MOVE_ROWS: [&str; {len(self.moves)}] = {json.dumps(self.moves)};")),
             WALLET_MATRIX: json.dumps(self.imported),
+            WALLET_SEND: ("pub(super) fn ordinary_send_spend_pools(\n    reserved: bool,\n) -> Vec<ShieldedPool> {\n"
+                          "    if reserved {\n        vec![ShieldedPool::Ironwood]\n    } else {\n"
+                          "        // Not ShieldedPool::Transparent.\n        vec!["
+                          + ", ".join(f"ShieldedPool::{pool}" for pool in self.pools)
+                          + "]\n    }\n}\n\nfn other() -> ShieldedPool {\n    ShieldedPool::Sapling\n}\n"),
         }
 
     def found(self):
@@ -480,6 +601,51 @@ class CrossCommit(unittest.TestCase):
         self.pending = '("send", "a lane"),'
         self.assertEqual(self.found(), [])
 
+    def add_sapling_rows(self):
+        for matrix in (self.matrix, self.imported):
+            matrix["rows"] += [{**self.row(row_id), "funding": "sapling"} for row_id in ("sapling-pay", "sapling-move")]
+        self.parity["features"].insert(1, WalletParity.feature(
+            "Send Sapling", "send", ["sapling-pay", "sapling-move"], "works"))
+
+    def test_wallet_sends_that_leave_sapling_out_fail_against_a_record_that_spends_it(self):
+        # Capabilities, matrix, CLOSED_GAPS and PENDING all still agree.
+        self.add_sapling_rows()
+        self.assertEqual(self.found(), [])
+        self.pools.remove("Sapling")
+        for refresh in (False, True):
+            found = "\n".join(cross_problems(self.matrix, self.parity, self.files(),
+                                             self.VAULT_SHA, self.WALLET_SHA, refresh))
+            self.assertIn("Wallet send_pools ['ironwood', 'orchard']", found)
+            for row_id in ("sapling-pay", "sapling-move"):
+                self.assertIn(f"row {row_id} (capability send): Wallet's Sapling policy does not build it", found)
+            self.assertNotIn("row send ", found)
+
+    def test_sapling_move_is_the_only_sapling_row_left_when_wallet_lists_it(self):
+        self.add_sapling_rows()
+        self.pools.remove("Sapling")
+        self.moves = ["sapling-move"]
+        found = "\n".join(self.found())
+        self.assertIn("row sapling-pay ", found)
+        self.assertNotIn("row sapling-move ", found)
+        # The record that matches this Wallet names the decision and the move apart.
+        self.parity["wallet"].update(send_pools=["ironwood", "orchard"], sapling_move_rows=["sapling-move"])
+        self.fails("Wallet does not build ['sapling-pay']")
+        self.parity["features"][1:2] = [
+            WalletParity.feature("Pay from Sapling", None, ["sapling-pay"], "not supported", notes="decision"),
+            WalletParity.feature("Sapling migration", "send", ["sapling-move"], "works")]
+        self.assertEqual(self.found(), [])
+        # And it fails again if Wallet stops building the move.
+        self.moves = []
+        self.fails("row sapling-move (capability send)", "does not build it")
+
+    def test_a_candidate_never_stands_in_for_the_wallet_commit(self):
+        self.add_sapling_rows()
+        self.pools.remove("Sapling")
+        self.moves = ["sapling-move"]
+        self.parity["candidate"] = {"base": "d" * 40, "checked": "today", "send_pools": ["ironwood", "orchard"],
+                                    "sapling_move_rows": ["sapling-move"]}
+        self.fails("row sapling-pay (capability send)", "Vault records that it does")
+
     def test_rust_table_must_agree_with_the_shared_fixture(self):
         self.table = "Send,\n    Link,"
         self.fails("capability link", "disagree")
@@ -487,7 +653,9 @@ class CrossCommit(unittest.TestCase):
     def test_unreadable_wallet_source_fails(self):
         files = self.files()
         for path, text in ((WALLET_GAPS, "const CLOSED_GAPS: [&str; 2] = [\"closed\"];"),
-                           (WALLET_GAPS, ""), (WALLET_TABLE, "")):
+                           (WALLET_GAPS, ""), (WALLET_TABLE, ""), (WALLET_SEND, ""),
+                           (WALLET_SEND, files[WALLET_SEND].replace("::Orchard", "::Lelantus")),
+                           (WALLET_GAPS, files[WALLET_GAPS] + "\nconst SAPLING_MOVE_ROWS: &[&str] = &[];")):
             with self.subTest(path=path, text=text), self.assertRaises(ValueError):
                 cross_problems(self.matrix, self.parity, {**files, path: text},
                                self.VAULT_SHA, self.WALLET_SHA)
@@ -572,7 +740,8 @@ class WalletParity(unittest.TestCase):
         self.matrix["rows"][1]["known_gap"] = {"wallet_creates": False, "reason": "not yet"}
         self.parity = {
             "wallet": {"repository": "w", "commit": "a" * 40, "checked": "today",
-                       "capabilities": ["send", "link"], "vault_capabilities": ["send"]},
+                       "capabilities": ["send", "link"], "vault_capabilities": ["send"],
+                       "send_pools": ["ironwood", "orchard", "sapling"], "sapling_move_rows": []},
             "features": [
                 self.feature("Send", "send", ["send"], "works", refused=["refused"]),
                 self.feature("Link", "link", [], "on hold", notes="decision"),
@@ -654,6 +823,40 @@ class WalletParity(unittest.TestCase):
     def test_new_wallet_capability_needs_a_row(self):
         self.parity["wallet"]["capabilities"].append("newThing")
         self.fails("newThing has no feature row")
+
+    def use_sapling_rows(self):
+        self.matrix["rows"][0]["funding"] = "sapling"
+        self.matrix["rows"].append({**self.row("move", True), "funding": "sapling"})
+        self.parity["features"][0]["rows"].append("move")
+        self.parity["candidate"] = {"base": "b" * 40, "checked": "later", "send_pools": ["ironwood", "orchard"],
+                                    "sapling_move_rows": ["move"]}
+
+    def test_candidate_is_rendered_apart_from_the_recorded_commit(self):
+        self.use_sapling_rows()
+        self.write()
+        self.assertEqual(check(self.root, write=True), [])
+        recorded, heading, candidate = (self.root / PAGE).read_text().partition("### Uncommitted Wallet candidate")
+        self.assertTrue(heading)
+        self.assertIn("| M1 | `send` | reviews `payment` | yes | #1 |", recorded)
+        self.assertNotIn("b" * 40, recorded)
+        self.assertIn("not a Wallet commit or release", candidate)
+        self.assertIn("| M1 | `send` | reviews `payment` | yes | no |", candidate)
+        self.assertIn("| M4 | `move` | reviews `payment` | yes | yes, only as the Sapling migration |", candidate)
+        self.assertNotIn("`gap`", candidate)
+
+    def test_candidate_must_be_well_formed_and_still_ahead_of_the_record(self):
+        for change, text in (({"base": "b" * 9}, "candidate.base must be a full 40-hex commit"),
+                             ({"status": "released"}, "fields must be exactly"),
+                             ({"send_pools": ["transparent"]}, "candidate.send_pools"),
+                             ({"sapling_move_rows": ["gap"]}, "gap is not a Sapling row"),
+                             ({"send_pools": ["ironwood", "orchard", "sapling"], "sapling_move_rows": []},
+                              "remove the candidate")):
+            with self.subTest(text=text):
+                self.tearDown()
+                self.setUp()
+                self.use_sapling_rows()
+                self.parity["candidate"].update(change)
+                self.fails(text)
 
     def test_short_commit_fails(self):
         self.parity["wallet"]["commit"] = "a" * 9

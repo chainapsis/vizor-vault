@@ -726,6 +726,63 @@ mod tests {
         );
     }
 
+    // The producer vectors use a public raw seed, not a native Vault backup.
+    // Check each independent approval and its actual member signatures without
+    // making any claim about Wallet scheduling or native key retrieval.
+    #[test]
+    fn private_migration_fixture_rounds_sign_and_verify_independently() {
+        let seed = [0; 32];
+        let identity =
+            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &seed).unwrap();
+        let limits = SigningRoundLimits::for_signing_request().unwrap();
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
+        for (name, count, ends) in [
+            ("direct-canonical", 1, &[1][..]),
+            ("consolidation", 3, &[1, 3]),
+            ("fanout", 15, &[1, 8, 15]),
+            ("multi-stage", 61, &[2, 4, 12, 24, 36, 48, 60, 61]),
+        ] {
+            let mut fixture = load_fixture(name, count, count - 1);
+            let mut members = std::mem::take(&mut fixture.validated).into_iter();
+            let mut start = 0;
+            for &end in ends {
+                let request = partition_request(&fixture, start, end);
+                let request = SigningRoundRequest::decode(&request.encode().unwrap()).unwrap();
+                let native = identity
+                    .prepare_signing_request(policy, request.clone(), limits)
+                    .unwrap();
+                let pure = vault_core::signing_round_verification::prepare_request(
+                    identity.signing_account(),
+                    policy,
+                    request.clone(),
+                    limits,
+                )
+                .unwrap();
+                assert_shared_prepared_equivalent(&native, &pure);
+                let binding = native.review().binding();
+                let _approval = native.approve(binding).unwrap();
+                let items = members
+                    .by_ref()
+                    .take(end - start)
+                    .map(|member| {
+                        let signed = crate::spend::sign_fixture_member(member, &seed).unwrap();
+                        SigningRoundResponseItem::new(signed.signatures)
+                    })
+                    .collect();
+                let response = SigningRoundResponse::new(
+                    &request,
+                    ReviewHash::new(*binding.as_bytes()),
+                    items,
+                )
+                .unwrap();
+                pure.verify_response(&response.encode().unwrap()).unwrap();
+                start = end;
+            }
+            assert_eq!(start, count);
+            assert!(members.next().is_none());
+        }
+    }
+
     #[test]
     fn signing_requests_keep_only_current_graph_and_local_ordinals() {
         let fixture = load_fixture("multi-stage", 61, 60);
