@@ -86,7 +86,7 @@ Vault enforces pool-flow policy before review and signing (`crates/vault-core/sr
 
 | Condition | Core error | Round error | Native status |
 | --- | --- | --- | --- |
-| External Sapling recipient | `SpendError::ExternalSaplingRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
+| External Sapling recipient | `SpendError::SaplingExternalRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
 | Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
 | New Sapling funding | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
 
