@@ -66,13 +66,18 @@ class PlatformPrivacyEventClient {
       if (call.method == 'privacyRevoked') {
         final event = PrivacyRevocation.parse(call.arguments);
         if (event != null) _events.add(event);
-      } else if (call.method == 'screenshotBlocked') {
+      } else if (call.method == 'screenshotBlocked' ||
+          call.method == 'storageFull') {
         final args = call.arguments;
         if (args is Map &&
             args.length == 1 &&
             args['version'] is int &&
             args['version'] == 1) {
-          _screenshotsBlocked.add(null);
+          if (call.method == 'storageFull') {
+            _storageFull.add(null);
+          } else {
+            _screenshotsBlocked.add(null);
+          }
         }
       } else if (call.method == 'connectionPathChanged') {
         _connectionPathChanges.add(call.arguments);
@@ -112,6 +117,9 @@ class PlatformPrivacyEventClient {
   Stream<Object?> get connectionPathChanges => _connectionPathChanges.stream;
 
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
+  final _storageFull = StreamController<void>.broadcast(sync: true);
+  Stream<void> get storageFull => _storageFull.stream;
+
   final _screenshotsBlocked = StreamController<void>.broadcast(sync: true);
 
   /// iOS only: a screenshot was taken while the native screenshot shield was

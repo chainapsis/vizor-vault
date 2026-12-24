@@ -215,14 +215,13 @@ class ResultScaffold extends StatelessWidget {
                       _Assurance.iconSize,
                     ) +
                     footGap;
-          // The words sit in the middle when each half of what is left can
-          // hold what goes in it: the picture above, the foot below.
-          final centred =
+          // Only plain results can be sized from the text alone.
+          final fitsFixedLayout =
               supplement == null &&
               room.maxHeight - footHeight >=
                   _heroTop + _heroLeast + _heroGap + wordsHeight;
 
-          if (centred) {
+          if (fitsFixedLayout) {
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
               child: Column(
@@ -254,22 +253,38 @@ class ResultScaffold extends StatelessWidget {
               ),
             );
           }
-          // No room for that: the same three groups one after another, and
-          // the page scrolls.
+          // Let inline details take their actual height, even while expanding.
+          // Centre the group in spare space and scroll only when it overflows.
+          final beforeFoot = supplement == null
+              ? VaultSpace.xl
+              : assurance == null
+              ? 0.0
+              : VaultSpace.lg;
+          final available = room.maxHeight - _heroTop - footHeight - beforeFoot;
           return EdgeFade.whenScrollable(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
               child: Column(
                 children: [
                   const SizedBox(width: double.infinity, height: _heroTop),
-                  picture,
-                  const SizedBox(height: _heroGap),
-                  words,
-                  const SizedBox(height: VaultSpace.xl),
-                  if (supplement != null) ...[
-                    supplement!,
-                    const SizedBox(height: VaultSpace.lg),
-                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(0, available),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        picture,
+                        const SizedBox(height: _heroGap),
+                        words,
+                        if (supplement != null) ...[
+                          const SizedBox(height: VaultSpace.xl),
+                          supplement!,
+                        ],
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: beforeFoot),
                   foot,
                 ],
               ),
