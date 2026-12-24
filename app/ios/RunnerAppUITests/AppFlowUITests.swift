@@ -7288,9 +7288,11 @@ final class AppFlowUITests: XCTestCase {
         identifierPrefix == "vault.qr.response.frame.",
       "QR frame lookup requires a closed app-owned identifier prefix"
     )
-    let candidates = app.images.matching(
+    // The live QR is also a button. Match its stable identifier across accessibility roles.
+    let frames = app.descendants(matching: .any).matching(
       NSPredicate(format: "identifier BEGINSWITH %@", identifierPrefix)
-    ).allElementsBoundByIndex.filter { candidate in
+    )
+    let candidates = frames.allElementsBoundByIndex.filter { candidate in
       guard candidate.exists else { return false }
       let frame = candidate.frame
       return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
@@ -7299,9 +7301,7 @@ final class AppFlowUITests: XCTestCase {
       candidates.count, 1,
       "QR frame prefix must resolve to at most one visible frame: \(identifierPrefix)"
     )
-    return candidates.first ?? app.images.matching(
-      NSPredicate(format: "identifier BEGINSWITH %@", identifierPrefix)
-    ).firstMatch
+    return candidates.first ?? frames.firstMatch
   }
 
   @discardableResult

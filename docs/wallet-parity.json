@@ -2,8 +2,8 @@
   "schema": "vizor.vault.wallet-parity.v1",
   "wallet": {
     "repository": "chainapsis/vizor-wallet-private",
-    "commit": "38be44451e4ecafee6a4bf88dabef93f89321bf0",
-    "checked": "2026-12-18",
+    "commit": "8125bdcd5ddda11ca095255b928a63b43fa765ba",
+    "checked": "2026-12-23",
     "capabilities": [
       "ordinarySend",
       "transparentShielding",
@@ -35,6 +35,7 @@
       "quantumSafeToOwnTransparent",
       "donation",
       "swapDeposit",
+      "privateSwap",
       "giftCard",
       "giftCardBatch",
       "voting",
@@ -160,8 +161,8 @@
       "software": "works", "keystone": "not supported", "ledger": "not supported",
       "capability": "privateSwap",
       "rows": [],
-      "vault": "out of scope",
-      "notes": "Product decision. It signs with a local seed"
+      "vault": "works",
+      "notes": "Enable One-time address signing in Vault Settings under Experimental to spend funds from one-time addresses"
     },
     {
       "feature": "Gift Card, single",
