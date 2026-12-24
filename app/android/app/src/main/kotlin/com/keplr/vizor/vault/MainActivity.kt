@@ -689,11 +689,20 @@ open class MainActivity : FlutterActivity() {
                 val contextual = admitted.required
                 val contextArguments = incoming.arguments as? Map<*, *>
                 val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
+                // A device notice is independent of the operation status and its cleanup proof.
+                fun publishStorageNotice() {
+                    val nativeFull = NativeBridge.takeStorageFullNotice() == 1
+                    if (StorageFullNotice.take() || nativeFull) {
+                        // A detached messenger must not interrupt the original reply.
+                        runCatching { accountChannel?.invokeMethod("storageFull", mapOf("version" to 1)) }
+                    }
+                }
                 fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = object : MethodChannel.Result {
                     override fun success(value: Any?) {
                         if (credentialFlutterEngine !== flutterEngine) {
                             reply.error("vault_inactive", "The host engine changed.", null); return
                         }
+                        publishStorageNotice()
                         val checked = if (contextual) runCatching { sessionPresentationDriver.check(2,
                             sessionContextMetadata(incoming.method, contextArguments, value)) }.getOrNull() else admitted
                         if (contextual && (checked == null || checked.status == VaultStatusCode.INTERNAL)) sessionDeliveryDidFail()
@@ -707,6 +716,7 @@ open class MainActivity : FlutterActivity() {
                         if (credentialFlutterEngine !== flutterEngine) {
                             reply.error("vault_inactive", "The host engine changed.", null); return
                         }
+                        publishStorageNotice()
                         if (publishSessionState()) reply.error(code, message, details)
                         else reply.error("vault_storage", "Session state is unavailable.", null)
                     }

@@ -1255,7 +1255,8 @@ typedef struct VaultNativeLeaseResult {
  * permissions directly under no-backup storage. apply runs before the first
  * byte of a new temporary and when a directory is first created; verify runs
  * on every read and on the target immediately after rename. Callback result 0
- * is success, 2 is a confirmed protection mismatch, and any other nonzero
+ * is success, 2 is a confirmed protection mismatch, 3 on apply means a
+ * confirmed out-of-space write failure, and any other nonzero
  * answer is an unavailable/unread check (not a confirmed mismatch). Callbacks
  * never re-enter Rust, receive no secret and run on the existing worker, never
  * the main thread. A missing iOS callback or nonzero answer is a storage
@@ -1265,6 +1266,9 @@ typedef struct VaultStorageProtection {
   uint32_t (*apply)(void *context, const char *path, uint32_t directory);
   uint32_t (*verify)(void *context, const char *path, uint32_t directory);
 } VaultStorageProtection;
+/* Consume a device-wide write failure notice (1 pending, 0 otherwise).
+ * This never changes the operation result or authorizes replay. */
+uint32_t vault_take_storage_full_notice(void);
 uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
     const VaultStorageProtection *protection);
 

@@ -460,6 +460,13 @@ extension PresentationPreferencesTests {
 }
 
 final class ProtectionCallbackTests: XCTestCase {
+  func testOnlyExplicitOutOfSpaceWriteErrorsSignalStorageFull() {
+    XCTAssertEqual(iosStorageApplyFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), 3)
+    XCTAssertEqual(iosStorageApplyFailure(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)), 3)
+    XCTAssertEqual(iosStorageApplyFailure(NSError(domain: "other", code: Int(ENOSPC))), 1)
+    XCTAssertEqual(iosStorageApplyFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))), 1)
+  }
+
   private func directory() throws -> URL {
     let value = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: value, withIntermediateDirectories: true,

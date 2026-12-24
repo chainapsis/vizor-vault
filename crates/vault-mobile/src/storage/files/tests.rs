@@ -36,6 +36,53 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn storage_full_notice_preserves_atomic_disposition_and_is_consumed_once() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let directory = f.open();
+    directory.write_atomic(c"value", &[1]).unwrap();
+    assert_eq!(vault_take_storage_full_notice(), 0);
+    for (stage, error, renamed, notice) in [
+        (
+            FaultStage::BeforeWrite,
+            io::Error::other("ENOSPC"),
+            false,
+            0,
+        ),
+        (
+            FaultStage::BeforeRename,
+            io::Error::from_raw_os_error(libc::EIO),
+            false,
+            0,
+        ),
+        (
+            FaultStage::BeforeRename,
+            io::Error::from_raw_os_error(libc::ENOSPC),
+            false,
+            1,
+        ),
+        (
+            FaultStage::BeforeDirectorySync,
+            ErrorKind::StorageFull.into(),
+            true,
+            1,
+        ),
+    ] {
+        arm_fault(stage, move || Err(error));
+        let (_, published) = directory
+            .write_atomic_disposition(c"value", &[2])
+            .unwrap_err();
+        assert_eq!(published, renamed);
+        assert_eq!(vault_take_storage_full_notice(), notice);
+        assert_eq!(vault_take_storage_full_notice(), 0);
+        assert_eq!(
+            directory.read_exact(c"value", 1).unwrap(),
+            Some(vec![if renamed { 2 } else { 1 }])
+        );
+    }
+}
+
+#[test]
 fn atomic_write_read_and_remove_are_exact_and_leave_no_temporary() {
     let f = Fixture::new();
     let directory = f.open();

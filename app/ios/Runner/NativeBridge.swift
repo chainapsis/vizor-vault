@@ -1188,6 +1188,10 @@ final class NativeBridge {
         guard let self, let channel, self.channel === channel else {
           result(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return
         }
+        // Never replace a settlement, custody or cleanup result with this notice.
+        if vault_take_storage_full_notice() == 1 {
+          channel.invokeMethod("storageFull", arguments: ["version": 1])
+        }
         guard self.publishSessionState() else {
           result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
         }
