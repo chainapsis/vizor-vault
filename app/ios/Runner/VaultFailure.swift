@@ -12,7 +12,7 @@ enum IOSVaultFailure: Error, Equatable {
   case screenshotTaken
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
-  case pqTransparentNotOwned, multipleExternalRecipients
+  case pqTransparentNotOwned
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, mixedPurpose, signingFailed
   case backupMismatch, backupExhausted

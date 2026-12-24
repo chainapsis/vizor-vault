@@ -2245,8 +2245,6 @@ pub enum SpendError {
     SaplingNewFunds,
     #[error("Transactions cannot increase the Orchard pool")]
     OrchardInflow,
-    #[error("a Quantum-Safe payment pays more than one external recipient")]
-    MultipleExternalRecipients,
     #[error("duplicate shielded input")]
     DuplicateInput,
     #[error("unsupported transaction version")]

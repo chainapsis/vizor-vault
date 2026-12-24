@@ -153,7 +153,7 @@ extension SharedSpendTests {
 
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
-      for status: UInt32 in [5, 11, 34, 21, 26, 27, 28, 29, 31, 32, 30, 3, 9, 99] {
+      for status: UInt32 in [5, 11, 21, 26, 27, 28, 29, 31, 32, 30, 3, 9, 99] {
         let expected: IOSVaultFailure = [5: .expired, 32: .native, 99: .native, 9: .storage][status] ?? .rustStatus(status)
         let f = IOSSigningRoundFake(self); f.prepareStatus = status
         var completions = 0, observed: IOSVaultFailure?

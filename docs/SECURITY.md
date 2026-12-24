@@ -88,7 +88,7 @@ An external Ironwood payment funded by Quantum-Safe coins must never be signed u
 
 ### External recipients in Quantum-Safe payments
 
-Quantum-Safe payments may pay multiple recipients within the existing output and review limits. Each payment is disclosed separately. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
+A version 7 Quantum-Safe payment may pay multiple external recipients within the existing output and review limits. Each external output is disclosed with its recipient and amount. This is distinct from several independent payments in one signing round: Vault validates and reviews an ordered batch when a request supplies one, while the recorded Wallet's Vault send builds one payment or one linked TEX pair and never independent payment members. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
 
 ### Linked Bonsai payment to TEX
 
