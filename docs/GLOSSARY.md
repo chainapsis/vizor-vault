@@ -1,0 +1,76 @@
+# Vizor Vault glossary
+
+Use this glossary before writing a screen, a native prompt or an accessibility label. Choose the concept by what the person has to find or do. Write the whole message in each language. The terms below are reference forms, never fragments to concatenate.
+
+**Decision, 2026-12-23.** Use **금고** for one local vault in Korean. Keep the product names **Vizor Vault** and **Vizor Wallet** intact. The other Korean and Simplified Chinese terms, including 保险库, are working proposals pending native review. English is the reference for meaning. Some labels below propose clearer wording than the existing UI. No example is approved release copy.
+
+## Products and accounts
+
+| Concept ID | English | 한국어 | 简体中文 | Use and boundaries |
+| --- | --- | --- | --- | --- |
+| `vizor_vault` | Vizor Vault | Vizor Vault | Vizor Vault | The offline signing app. Use the full name when asking someone to open, close or update the app. |
+| `vizor_wallet` | Vizor Wallet | Vizor Wallet | Vizor Wallet | The companion app that prepares and broadcasts transactions. Name the app that should scan each QR code. |
+| `vault_slot` | vault | 금고 | 保险库 | One of up to five local vaults on a phone. Each has its own PIN or password. Avoid 지갑, 보관함 and 钱包 here. |
+| `account` | account | 계정 | 账户 | The account used to receive or sign. Changing accounts and switching vaults are different actions. |
+| `passphrase_account` | passphrase account | 패스프레이즈 계정 | 密码短语账户 | An account opened with an optional BIP39 passphrase. Keep the Settings row and its spoken label neutral in both states. Avoid hidden, active or unlocked indicators. |
+| `quantum_safe_funds` | Quantum-Safe funds | Quantum-Safe 자금 | Quantum-Safe 资金 | Funds at a Quantum-Safe address. Keep the qualifier. A payment address is never a local vault. |
+
+**Wallet overlap.** Wallet also uses 포스트퀀텀 금고 and 后量子金库. When referring to that feature, name the feature or its address explicitly. Reserve bare 금고 in Vizor Vault for a local vault. When directing someone to a specific Wallet control, verify its actual label before quoting it.
+
+## Recovery and authentication
+
+| Concept ID | English | 한국어 | 简体中文 | What the person needs |
+| --- | --- | --- | --- | --- |
+| `secret_passphrase` | secret passphrase | 복구 문구 | 助记词 | The 24 English words recorded during backup. Give the count on first use. Keep the words themselves unchanged in every language. |
+| `recovery_word` | word | 단어 | 单词 | One word at a stated position during backup, verification or recovery. Preserve its position. |
+| `bip39_passphrase` | BIP39 passphrase | BIP39 패스프레이즈 | BIP39 密码短语 | Optional input in addition to the 24 words. A different value opens a different account. Avoid “extra word”, “25th word”, 비밀번호 and 密码. |
+| `vault_pin` | PIN | PIN | PIN 码 | The six digits set for this vault. Say which vault or app when the context could suggest the phone or Wallet. |
+| `password` | password | 비밀번호 | 密码 | The alternative to a vault PIN. Never use it for the optional BIP39 input. |
+| `device_passcode` | phone passcode | 휴대폰 암호 | 手机锁屏密码 | The phone’s screen lock. Match the platform wording when directing someone to OS settings. |
+| `biometrics` | biometrics | 생체 인증 | 生物识别 | Device authentication. Preserve a specific system name such as Face ID when shown by the device. |
+| `auto_lock` | Auto-lock | 자동 잠금 | 自动锁定 | The vault lock setting. Distinguish locking from temporarily covering the screen. |
+| `restore_vault` | restore a vault | 금고 복구 | 恢复保险库 | Restore from a backup. Accessing a passphrase account also requires the original BIP39 passphrase. |
+| `remove_vault` | remove this vault from this phone | 이 휴대폰에서 금고 삭제 | 从这部手机移除此保险库 | Identify the local scope. Avoid “delete account” or language implying that funds are destroyed. |
+
+**Disambiguation test.** If a screen asks for a “passphrase”, check the input. A numbered word grid uses `secret_passphrase`. A field for the optional account input uses `bip39_passphrase`. A local unlock prompt names PIN or password. Apply the same distinction to errors and spoken instructions. Never put a real credential in an example.
+
+## Pairing and signing
+
+| Concept ID | English | 한국어 | 简体中文 | Use and boundaries |
+| --- | --- | --- | --- | --- |
+| `connect_wallet` | Connect Vizor Wallet | Vizor Wallet 연결 | 连接 Vizor Wallet | Pair through QR codes. Avoid implying that the offline phone needs a network connection. |
+| `account_qr` | account QR code | 계정 QR 코드 | 账户二维码 | Shown by Vizor Vault for Vizor Wallet to scan during pairing. Contains viewing information. |
+| `receive_address` | receiving address | 받는 주소 | 收款地址 | Where funds can be received. Keep address text intact. Distinguish an address QR code from an account export. |
+| `check_address` | Check an address | 주소 확인 | 核对地址 | Check whether the address shown by Vizor Wallet belongs to the selected account. |
+| `signing_request` | signing request | 서명 요청 | 签名请求 | Prepared by Vizor Wallet. Scan its QR code with Vizor Vault. |
+| `unlock` | unlock | 잠금 해제 | 解锁 | Gain access to the vault. This alone does not authorize a payment. |
+| `review` | review | 내용 확인 | 核对 | Compare the recipient, amount and fee with the intended payment. Avoid approval language here. |
+| `recipient` | recipient | 받는 사람 | 收款方 | The destination party. Use “address” for the address itself. |
+| `amount` | amount | 금액 | 金额 | Preserve the displayed value, precision and unit. Distinguish the recipient amount from the total. |
+| `fee` | fee | 수수료 | 手续费 | The transaction fee. Keep it distinct from the amount received. |
+| `memo` | memo | 메모 | 备注 | Translate the label only. Preserve the sender’s text. |
+| `approve` | approve | 승인 | 批准 | Give consent to a specific request. Avoid using this for review or authentication. |
+| `sign` | sign | 서명 | 签名 | Sign the reviewed request on Vizor Vault. Avoid 보내기 and 发送. |
+| `slide_to_sign` | Slide to sign | 밀어서 서명 | 滑动签名 | Name both the gesture and its consequence. For assistive input, describe the available action. |
+| `signing_response` | signing response | 서명 응답 | 签名响应 | Shown by Vizor Vault for Vizor Wallet to scan. Never claim the transaction has been sent at this point. |
+| `broadcast` | broadcast transaction | 거래 전파 | 广播交易 | Vizor Wallet submits a transaction to the network. Submission and confirmation are separate events. |
+
+## From a concept to a sentence
+
+Write down the situation, actor, action and consequence first. Keep those facts constant while adapting word order, particles and tone. Use concise labels for controls and complete sentences for instructions.
+
+| Situation | English | 한국어 | 简体中文 |
+| --- | --- | --- | --- |
+| Local creation button | Create a vault | 금고 만들기 | 创建保险库 |
+| Restore from paper | Enter the 24 words of your secret passphrase in order. | 복구 문구의 단어 24개를 순서대로 입력해 주세요. | 请按顺序输入助记词中的 24 个单词。 |
+| Optional account input | A different BIP39 passphrase opens a different account. | BIP39 패스프레이즈를 다르게 입력하면 다른 계정이 열려요. | 输入不同的 BIP39 密码短语会打开不同的账户。 |
+| Review before signing | Check the recipient and amount before you sign. | 서명하기 전에 받는 사람과 금액을 확인해 주세요. | 签名前，请核对收款方和金额。 |
+| Response on the offline phone | Scan this QR code with Vizor Wallet. | Vizor Wallet에서 이 QR 코드를 스캔해 주세요. | 请用 Vizor Wallet 扫描此二维码。 |
+
+## Review and maintenance
+
+1. Identify the concept in the actual flow. Internal identifiers such as `wallet` can refer to a local vault. Keep technical identifiers unchanged.
+2. Update the glossary first. Record the concept ID, language, proposed term, reason and review status. Compare shared terms with Wallet’s `lib/l10n/glossary.yaml` (reference revision `67468fb97`). Record differences explicitly.
+3. Have a native reviewer read the screen without the English source and describe the next action. For recovery and signing, check which secret, device and transaction stage they understood. Check spoken labels separately. Record approval per language and revisit it when the meaning changes.
+
+Reference snapshot at Vault `847d60f21` — [shell labels](../app/lib/core/copy/shell_copy.dart), [screen copy](../app/lib/core/copy/screen_copy.dart), [design guidance](../DESIGN.md), [security rules](SECURITY.md) and [QR transport](QR_TRANSPORT.md). Older wording such as “extra word” remains in this snapshot. Use the specific concept above when drafting new translations.
