@@ -5,24 +5,20 @@ use vault_store::multi_wallet::{
 };
 
 #[test]
-fn display_identity_shows_fingerprint_bytes_in_order_and_keeps_the_avatar() {
-    let commitment = std::array::from_fn(|i| i as u8);
+fn display_identity_uses_only_the_shown_fingerprint_bytes() {
     let mut fingerprint = [0xff; 32];
     fingerprint[..4].copy_from_slice(&[0x0a, 0xb1, 0x02, 0xcd]);
-    let projection = display_identity(&fingerprint, &commitment);
+    let projection = display_identity(&fingerprint);
     // Leading zeros stay, and byte order is not reversed.
     assert_eq!(&projection[..9], b"0AB1 02CD");
-    assert_eq!(projection[9], 15);
-    // Only the first four bytes are shown.
+    assert_eq!(projection[9], 11);
+    // Nothing past the shown bytes affects the ID or the avatar.
     fingerprint[4..].fill(0);
-    assert_eq!(projection, display_identity(&fingerprint, &commitment));
-    // The ID follows the seed and the avatar follows the account.
-    let other_account = display_identity(&fingerprint, &[0; 32]);
-    assert_eq!(&other_account[..9], &projection[..9]);
-    assert_ne!(other_account[9], projection[9]);
-    let other_seed = display_identity(&[0; 32], &commitment);
-    assert_eq!(&other_seed[..9], b"0000 0000");
-    assert_eq!(other_seed[9], projection[9]);
+    assert_eq!(projection, display_identity(&fingerprint));
+    for (first, avatar) in [(0, 1), (14, 15), (15, 1), (254, 15), (255, 1)] {
+        fingerprint[0] = first;
+        assert_eq!(display_identity(&fingerprint)[9], avatar);
+    }
     assert!(
         projection[..9]
             .iter()
@@ -105,7 +101,7 @@ fn selected_wallet_summary_is_bound_to_the_selected_wallet_across_lock() {
     let first_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     let first_display = selected_display_identity(&first, &first_generation).unwrap();
     // The ZIP 32 fingerprint of the public words' seed, computed outside Rust.
-    assert_eq!(&first_display[..9], b"E628 55DC");
+    assert_eq!(&first_display[..10], b"E628 55DC\x06");
     assert_eq!(lock(), VaultNativeStatus::Ok);
     assert!(selected_display_identity(&first, &first_generation).is_err());
     let other = select(b"234567", 3);
