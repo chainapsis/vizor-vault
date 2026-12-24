@@ -151,7 +151,6 @@ export function buildLiveOrchardRequest(params: {
 export function buildLiveQuantumRequest(params: {
   account: AccountExport;
   amountZec: string;
-  memo: string;
 }): BuiltWasmRequest {
   if (!initialized) throw new Error('WASM engine not initialized');
   const rawProtobuf = params.account.rawProtobuf;
@@ -166,7 +165,7 @@ export function buildLiveQuantumRequest(params: {
   }
 
   const amountZat = validateZatoshis(zecStringToZatoshis(params.amountZec));
-  const rawJson = build_quantum_request_json(rawProtobuf, amountZat, params.memo.trim());
+  const rawJson = build_quantum_request_json(rawProtobuf, amountZat, ''); // No memo output.
   const parsed = JSON.parse(rawJson) as RawBuiltJson;
   const request = decodeSigningRoundRequestProtobuf(hexToBytes(parsed.requestProtobufHex));
   return {

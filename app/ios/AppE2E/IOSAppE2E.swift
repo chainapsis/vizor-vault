@@ -1496,7 +1496,7 @@ private enum IOSSigningRoundE2E {
     }
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69")
+        == "985809b6f053bbae561d43a57d57b456fe764bdcd31de1e14a19c2b3c37ee2c9")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
@@ -1587,7 +1587,9 @@ private enum IOSSigningRoundE2E {
       let expected = setupProtectedReads + 4
       precondition(protectedReads == expected
         && authenticationPresented == 0 && authenticationResolved == 0)
-      precondition(passphraseContextStatus == 0 && passphraseContextKind == 1)
+      // Leaving the app ends the signing round, not the hidden account. It stays
+      // selected until min(Auto-lock, 15 s) and then the whole session locks.
+      precondition(passphraseContextStatus == 0 && passphraseContextKind == 2)
     }
     precondition(!ownerPresent && !cleanupFault)
     backgroundDrain = [
@@ -1614,7 +1616,7 @@ private enum IOSSigningRoundE2E {
     precondition(receipt["cleanupFaultAfterDrain"] as? Bool == false)
     if lifecycleCase == .hiddenContext {
       precondition(receipt["passphraseContextStatusAfterDrain"] as? Int == 0)
-      precondition(receipt["passphraseContextKindAfterDrain"] as? Int == 1)
+      precondition(receipt["passphraseContextKindAfterDrain"] as? Int == 2)
     }
     backgroundCompletionVerified = true
     NSLog("VAULT_SIGNING_ROUND_E2E background_drain_verified case=%@", lifecycleCase.rawValue)
@@ -4180,6 +4182,11 @@ enum IOSAppE2E {
       installPresentationObservers()
     }
     if passphraseE2E || IOSSigningRoundE2E.usesHiddenContext {
+      // The hidden-account deadline is min(Auto-lock, 15 s), so an Auto-lock value
+      // left by an earlier run in this container must not decide this one.
+      let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      let policy = IOSVaultNamespace.directory(support, name: "vault-policy-v1")
+      if FileManager.default.fileExists(atPath: policy.path) { try! FileManager.default.removeItem(at: policy) }
       installPassphraseObservers()
     }
     if welcomeFlow { installWelcomeKeyboardActor() }
@@ -4902,6 +4909,37 @@ enum IOSAppE2E {
     ] {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPassphraseE2ENotificationCallback, name as CFString, nil, .deliverImmediately)
+    }
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+        backgroundLockEpoch += 1
+        observeBackgroundLock(
+          epoch: backgroundLockEpoch, deadline: ProcessInfo.processInfo.systemUptime + 40)
+      }
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+        backgroundLockEpoch += 1
+      }
+  }
+
+  private static var backgroundLockEpoch = 0
+
+  /// Tells the UI test when Rust has locked this background session. It only
+  /// reads the context, so it cannot start, delay or replace the product's lock.
+  private static func observeBackgroundLock(epoch: Int, deadline: TimeInterval) {
+    precondition(Thread.isMainThread)
+    guard epoch == backgroundLockEpoch, ProcessInfo.processInfo.systemUptime < deadline else { return }
+    var context = vault_passphrase_context_status()
+    let locked = context.status == VaultStatusCode.viewingUnavailable && context.kind == 0
+    withUnsafeMutableBytes(of: &context) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    if locked {
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.keplr.vizor.vault.passphrase-e2e.background-locked" as CFString),
+        nil, nil, true)
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+      observeBackgroundLock(epoch: epoch, deadline: deadline)
     }
   }
 

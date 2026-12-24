@@ -574,6 +574,19 @@ class AppController extends ChangeNotifier {
   bool get guideFromStorage => _guide.guideFromStorage;
   VaultProblem get storageProblem => sessionProjection.storageProblem;
 
+  // Keep the notice through a visit to recovery steps, but never carry it
+  // into a newer storage observation or use it for admission.
+  int? _storageFullObservation;
+  bool get showStorageFull =>
+      stage == AppStage.storageBlocked &&
+      _storageFullObservation == _completedInventorySerial;
+
+  void presentStorageFull() {
+    if (stage != AppStage.storageBlocked || showStorageFull) return;
+    _storageFullObservation = _completedInventorySerial;
+    notifyListeners();
+  }
+
   bool get busy =>
       walletEntryBusy ||
       _addition.checkingCapacity ||

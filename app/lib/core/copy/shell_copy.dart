@@ -24,6 +24,11 @@ abstract final class ShellCopy {
 
   static const settings = 'Settings';
   static const notice = 'Notice';
+  static const storageFullTitle = 'Device storage is full';
+  static const storageFullBody =
+      'Don’t delete or reinstall the app, or clear its data.\n\n'
+      'Free up space on this device, then reopen Vizor Vault and check '
+      'what was saved before trying again.';
   static const screenshotBlockedTitle = 'Screenshots are blocked';
   static const screenshotBlockedBody =
       'Vizor Vault hides this screen from screenshots.';

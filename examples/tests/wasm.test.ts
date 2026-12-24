@@ -150,7 +150,6 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
       buildLiveQuantumRequest({
         account,
         amountZec: '0.50',
-        memo: 'No PQ keys',
       })
     ).toThrow(/post-quantum keys/);
 
@@ -167,7 +166,6 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
             pqKeys: { ...quantumAccount.pqKeys!, bindingVerified: badState },
           },
           amountZec: '0.50',
-          memo: '',
         })
       ).toThrow(/verified transparent binding signature/);
     }

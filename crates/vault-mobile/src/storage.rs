@@ -15,6 +15,7 @@ mod policy;
 pub(crate) mod security_log;
 pub(crate) mod wallet_files;
 
+pub use files::vault_take_storage_full_notice;
 use files::{Directory, Protection};
 use policy::policy_setting_logged;
 pub use security_log::{

@@ -64,6 +64,37 @@ fn id(byte: u8) -> [u8; 16] {
 }
 
 #[test]
+fn storage_full_preserves_attempts_and_does_not_clear_uncertain_publication() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let original = Fixture::document(&id(1));
+    let updated = Fixture::document(&id(2));
+    let attempts = vec![3; COUNTER_BYTES];
+    f.store("wallets.bin", &original);
+    f.store("attempts.bin", &attempts);
+    crate::storage::with_wallet(|files| {
+        let full = || Err(io::Error::from_raw_os_error(libc::ENOSPC));
+        crate::storage::files::arm_fault(FaultStage::BeforeRename, full);
+        assert!(files.persist_counter(&[4; COUNTER_BYTES]).is_err());
+        assert_eq!(crate::vault_take_storage_full_notice(), 1);
+        assert_eq!(f.read("attempts.bin").unwrap(), attempts);
+        assert_eq!(f.read("wallets.bin").unwrap(), original);
+        assert!(!files.is_uncertain());
+
+        crate::storage::files::arm_fault(FaultStage::BeforeDirectorySync, full);
+        assert!(files.persist_document(&updated).is_err());
+        assert_eq!(crate::vault_take_storage_full_notice(), 1);
+        assert!(files.is_uncertain());
+        assert!(files.persist_document(&original).is_err());
+        assert_eq!(f.read("wallets.bin").unwrap(), updated);
+        assert_eq!(f.read("attempts.bin").unwrap(), attempts);
+        assert_eq!(crate::vault_take_storage_full_notice(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn prepare_finish_and_create_document_keep_the_exact_journal() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();

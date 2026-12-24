@@ -10,6 +10,7 @@ import {
   MessageKind,
   PoolId,
   QrFrameEncoder,
+  bytesToHex,
   decodeAccountExportProtobuf,
   encodeSigningRoundResponseProtobuf,
   hexToBytes,
@@ -197,7 +198,10 @@ function createFakeCompanionDocument() {
   reg('div', 'qrReadout');
   reg('div', 'qrControls');
   reg('button', 'editDisclosureBtn');
+  reg('span', 'editDisclosureLabel');
   reg('div', 'inlineEditor');
+  reg('div', 'memoField');
+  reg('p', 'memoNote').hidden = true;
   const amount = reg('input', 'amountInput');
   amount.value = '0.25';
   const memo = reg('input', 'memoInput');
@@ -551,6 +555,90 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     app.destroy();
   });
 
+  it('offers no memo for Quantum-Safe and keeps the shielded memo across scenario switches', () => {
+    const { doc, byId } = createFakeCompanionDocument();
+    const app = mountCompanionApp({
+      doc,
+      wasmReadyOverride: () => true,
+      renderQr: () => {},
+      createScanner: createNoopScannerFactory().createScanner,
+    });
+    const account = JSON.parse(
+      readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
+    ).account;
+    app.connectCallbacks.onFrame(
+      new QrFrameEncoder(MessageKind.Account, hexToBytes(account), 1536, 1).frameWithSequence(1)
+    );
+    const memo = byId.get('memoInput')!;
+    const setMemo = (value: string) => {
+      memo.value = value;
+      memo.dispatch('input');
+    };
+    const digest = () => bytesToHex(app.getActiveRequest()!.roundDigest);
+    // Shielded PCZTs carry fresh randomness. Their operation ID covers the memo.
+    const operation = () => bytesToHex(app.getActiveRequest()!.operationId);
+    const expectMemoOffered = (offered: boolean) => {
+      expect(byId.get('memoField')!.hidden).toBe(!offered);
+      expect(byId.get('memoNote')!.hidden).toBe(offered);
+      expect(byId.get('editDisclosureLabel')!.textContent).toBe(
+        offered ? 'Edit amount / memo' : 'Edit amount'
+      );
+    };
+
+    const defaultMemo = operation();
+    setMemo('Rent');
+    const rent = operation();
+    expect(rent).not.toBe(defaultMemo);
+
+    app.selectScenario('quantum');
+    expectMemoOffered(false);
+    expect(byId.get('editDisclosureBtn')!.hidden).toBe(false);
+    const quantum = digest();
+    setMemo('Never part of this request');
+    expect(digest()).toBe(quantum);
+    setMemo('Rent');
+
+    for (const scenario of ['wrong-net', 'shielded'] as const) {
+      app.selectScenario(scenario);
+      expectMemoOffered(true);
+      expect(memo.value).toBe('Rent');
+    }
+    expect(operation()).toBe(rent);
+    app.destroy();
+  });
+
+  it('names the real pool and the controls Vault shows', () => {
+    const { doc, byId } = createFakeCompanionDocument();
+    const app = mountCompanionApp({
+      doc,
+      wasmReadyOverride: () => true,
+      renderQr: () => {},
+      createScanner: createNoopScannerFactory().createScanner,
+    });
+    app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
+    const instruction = byId.get('stepInstruction')!;
+    expect(byId.get('qrReadout')!.innerHTML).toContain('Ironwood');
+    expect(instruction.innerHTML).toContain('<strong>Scan request</strong>');
+    app.setStep(3);
+    expect(byId.get('verifyContextMeta')!.innerHTML).toContain('Ironwood');
+    app.setStep(2);
+    app.selectScenario('wrong-net');
+    expect(instruction.innerHTML).toContain('<strong>Scan request</strong>');
+    app.selectScenario('verify-addr');
+    expect(instruction.innerHTML).toContain('<strong>My address</strong>');
+    expect(instruction.innerHTML).toContain('scan icon at the top right');
+    app.destroy();
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(html).not.toContain('Orchard');
+  });
+
+  it('loads no fonts or scripts from another origin', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+    expect(html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);
+    expect(css).not.toMatch(/@import|url\(\s*['"]?(?:https?:)?\/\//);
+  });
+
   it('invalidates cached lastVerification on Step 2 return, scenario switches, and request edits (B11-R20-01)', () => {
     const dom = createFakeCompanionDocument();
     const { createScanner } = createNoopScannerFactory();
@@ -668,8 +756,11 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'qrControls',
       'editDisclosureBtn',
       'inlineEditor',
+      'editDisclosureLabel',
       'amountInput',
+      'memoField',
       'memoInput',
+      'memoNote',
       'requestError',
       'scanResponseBtn',
       'verifyScanSubstage',

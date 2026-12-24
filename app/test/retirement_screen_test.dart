@@ -143,6 +143,23 @@ void main() {
           expect(rect.left, greaterThanOrEqualTo(0));
           expect(rect.right, lessThanOrEqualTo(420));
         }
+        final viewport = tester.getRect(
+          find
+              .ancestor(
+                of: support,
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        );
+        final badge = find.byType(ResultBadge);
+        final group = tester
+            .getRect(badge)
+            .expandToInclude(tester.getRect(support));
+        // Match the plain result's 24 pt top inset and 36 pt footer.
+        final center = (viewport.top + 24 + viewport.bottom - 36) / 2;
+        expect(group.center.dy, closeTo(center, 1));
+        final button = retry ? check : close;
+        final actionRect = tester.getRect(button);
         final phase = find.text(
           ScreenCopy.removalPhase('retirement-final-inventory'),
         );
@@ -150,10 +167,12 @@ void main() {
         await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsOneWidget);
+        expect(tester.getRect(button), actionRect);
         await tester.tap(support);
         await tester.pumpAndSettle();
         expect(phase, findsNothing);
         expect(title, findsOneWidget);
+        expect(tester.getRect(badge).top, closeTo(group.top, 1));
         if (retry) {
           final before = tester.getRect(check);
           await tester.tap(check);

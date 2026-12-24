@@ -34,10 +34,14 @@ enum AppTheme: String, CaseIterable {
 /// Public installation preferences; no wallet, session, log or Rust dependency.
 final class AppThemePreferences {
   static let shared = AppThemePreferences()
+  /// The longest the first window may wait for the stored theme. Cosmetic
+  /// storage must not hold the launch frame, so a slower read starts in System.
+  static let launchReadBudget = DispatchTimeInterval.milliseconds(50)
   private let storage = DispatchQueue(label: "com.keplr.vizor.vault.app-appearance")
   private let makeStore: () -> IOSVaultPresentationStore
   private let windows = NSHashTable<UIWindow>.weakObjects()
-  private var snapshot = AppTheme.system
+  /// Nil until a read or a confirmed selection supplies the theme.
+  private var snapshot: AppTheme?
   private var channel: FlutterMethodChannel?
 
   init(makeStore: @escaping () -> IOSVaultPresentationStore = IOSVaultPresentationStore.forApp) {
@@ -47,7 +51,25 @@ final class AppThemePreferences {
   func register(_ window: UIWindow) {
     precondition(Thread.isMainThread)
     windows.add(window)
-    window.overrideUserInterfaceStyle = snapshot.interfaceStyle
+    if snapshot == nil { snapshot = launchTheme() }
+    window.overrideUserInterfaceStyle = (snapshot ?? .system).interfaceStyle
+  }
+
+  /// Reads the stored theme before the window's first frame. Waiting for
+  /// Flutter to ask would paint the privacy cover in the system palette and
+  /// flip it while it is on screen. Only the palette depends on this read: the
+  /// ticketed channel read still reports the theme to Flutter.
+  private func launchTheme() -> AppTheme? {
+    var stored: AppTheme?
+    let read = DispatchWorkItem(qos: .userInteractive, flags: .enforceQoS) { [makeStore] in
+      stored = try? makeStore().readAppTheme()
+    }
+    storage.async(execute: read)
+    guard read.wait(timeout: .now() + Self.launchReadBudget) == .success else {
+      read.cancel()
+      return nil
+    }
+    return stored
   }
 
   func unregister(_ window: UIWindow) {

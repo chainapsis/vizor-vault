@@ -815,7 +815,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.17")
 }
 
-// Filter the variant's private copy. Android and Xcode share the generated tree.
+// Filter the variant's private copy. Host builds can add other shader targets to the generated tree.
 val sceneFilter = rootProject.file("../../scripts/filter-scene-assets.dart")
 val flutterSdkPath = Properties().apply {
     rootProject.file("local.properties").inputStream().use { load(it) }

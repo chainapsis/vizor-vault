@@ -12,6 +12,7 @@ ARCH = "docs/ARCHITECTURE.md"
 SECURITY = "docs/SECURITY.md"
 PROTOCOL = "crates/vault-protocol/PROTOCOL.md"
 FIXTURES = "fixtures/README.md"
+PARITY = "docs/WALLET_PARITY.md"
 BODY = "crates/vault-protocol/src/protobuf/body.rs"
 PQ = "crates/vault-protocol/src/pq_keys.rs"
 PROTOCOL_LIB = "crates/vault-protocol/src/lib.rs"
@@ -78,6 +79,12 @@ def transport(root):
         for name, value in (("ACCOUNT_QR_PQ_KEYS", "1"), ("MAX_PQ_KEYS", "10")):
             if one(doc, rf"`{name}\s*=\s*(\d+)`", path)[1] != value:
                 raise ValueError(f"{path}: incorrect {name}")
+    # One exported key means that no rescan can supply more of them.
+    parity = read(root, PARITY)
+    require(parity, PARITY, "The account QR carries Quantum-Safe key 0 only. Rescanning it adds that key to an "
+            "account connected without it, never further keys")
+    if re.search(r"keys run out", parity, re.I):
+        raise ValueError(f"{PARITY}: rescanning the account QR cannot replace used Quantum-Safe keys")
     require(read(root, EXPORT), EXPORT, "let end = PqKeyIndex::new(u32::from(ACCOUNT_QR_PQ_KEYS))",
             ".public_keys(PqKeyIndex::ZERO..end)?")
     require(read(root, BODY), BODY, "let entries = r.repeated(4, MAX_PQ_KEYS)?;")

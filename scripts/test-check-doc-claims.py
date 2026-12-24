@@ -19,7 +19,7 @@ class DocClaims(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        for path in (C.ARCH, C.SECURITY, C.PROTOCOL, C.FIXTURES, C.BODY, C.PQ, C.PROTOCOL_LIB, C.FRAME, C.EXPORT,
+        for path in (C.ARCH, C.SECURITY, C.PROTOCOL, C.FIXTURES, C.PARITY, C.BODY, C.PQ, C.PROTOCOL_LIB, C.FRAME, C.EXPORT,
                      C.REVEAL, C.STORE, C.SPEND, C.ANDROID, C.IOS, C.ADMISSION,
                      C.REFUSALS, C.ROUND, C.REVIEW):
             target = self.root / path
@@ -51,6 +51,8 @@ class DocClaims(unittest.TestCase):
         self.drift(C.ARCH, "ACCOUNT_QR_PQ_KEYS = 1", "ACCOUNT_QR_PQ_KEYS = 2")
         self.drift(C.PROTOCOL, "MAX_PQ_KEYS = 10", "MAX_PQ_KEYS = 11")
         self.drift(C.PROTOCOL, "hard frame payload cap is 1536", "hard frame payload cap is 1537")
+        self.drift(C.PARITY, "carries Quantum-Safe key 0 only", "carries Quantum-Safe keys")
+        self.drift(C.PARITY, "never further keys", "never further keys. Rescan if Quantum-Safe keys run out")
         self.drift(C.PQ, "MAX_PQ_KEYS: usize = 10", "MAX_PQ_KEYS: usize = 11")
         self.drift(C.BODY, "r.repeated(4, MAX_PQ_KEYS)", "r.repeated(4, 11)")
         self.drift(C.EXPORT, "u32::from(ACCOUNT_QR_PQ_KEYS)", "10")

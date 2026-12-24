@@ -317,6 +317,14 @@ func iosPolicyProtectionVerify(
   } catch { return 1 }
 }
 
+func iosStorageApplyFailure(_ error: NSError) -> UInt32 {
+  if (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC)) ||
+     (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteOutOfSpaceError) {
+    return 3
+  }
+  return 1
+}
+
 func iosPolicyProtectionApply(
   _ context: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
 ) -> UInt32 {
@@ -330,7 +338,7 @@ func iosPolicyProtectionApply(
     values.isExcludedFromBackup = true
     try target.setResourceValues(values)
     target.removeAllCachedResourceValues()
-  } catch { return 1 }
+  } catch { return iosStorageApplyFailure(error as NSError) }
   return iosPolicyProtectionVerify(context, path, directory)
 }
 

@@ -83,6 +83,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var randomPersonaCapture = false
     private var malformedPasswordExpectedEnabled: Boolean? = null
     private var currentBaseWalletName: String? = null
+    /** A hidden account locks at min(Auto-lock, 15 s) from its first focus loss. */
+    private val hiddenGraceMs = 15_000L
     private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -3511,30 +3513,22 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         var hiddenBackgroundEvidence: JSONObject? = null
         if (hiddenOnly) {
-            val selectedReads = activity.selectedPayloadReads.get()
-            val authentication = activity.testAuth.snapshot().toString()
-            check(uiAutomation.performGlobalAction(
-                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
-            ))
-            await {
-                !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
-                    activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE &&
-                    !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")
+            val baseName = checkNotNull(originalName)
+            stage = "hidden signing context survives a short background"
+            returnWithinHiddenGrace(activity) {
+                await { !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
             }
-            targetContext.startActivity(fixtureIntent().addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-            ))
-            await { activity.hasWindowFocus() }
             awaitSigningRoundHome(expectedOwners = 0)
-            check(activity.selectedPayloadReads.get() == selectedReads)
-            check(activity.testAuth.snapshot().toString() == authentication)
-            check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == originalName)
+            stage = "hidden signing context expires at the 15-second cap"
+            val expiredAfterMs = expireHiddenAccountInBackground(activity)
+            mainNow { check(!activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")) }
+            unlockToBaseVault(activity, baseName)
+            awaitSigningRoundHome(expectedOwners = 0)
             hiddenBackgroundEvidence = JSONObject()
+                .put("shortReturnKeptHidden", true)
+                .put("expiredAfterMs", expiredAfterMs)
                 .put("restoredBase", true)
                 .put("ownerAbsent", true)
-                .put("additionalProtectedReads", 0)
-                .put("additionalSelectedPayloadReads", 0)
-                .put("additionalAuthenticationPresentations", 0)
         }
         val evidence = JSONObject()
                 .put("schema", "vault.android-signing-round-app-e2e.v2")
@@ -6758,25 +6752,29 @@ class RecoveryInstrumentation : Instrumentation() {
             )
             return
         }
-        passphraseAccount.fill(publicPassphrase, mismatch)
+        // Differing entries keep Open disabled. Leave, so the next fill starts empty.
+        passphraseAccount.type(PassphraseAccountUi.PRIMARY, publicPassphrase)
+        passphraseAccount.type(PassphraseAccountUi.CONFIRMATION, mismatch)
         check(passphraseAccount.assertValueFreePurposeNodes() == 2)
         check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
-        check(passphraseAccount.submitEnabled())
-        passphraseAccount.submit()
-        awaitFlutter("The entries do not match. Enter the passphrase again.")
-        passphraseAccount.awaitReady()
         check(!passphraseAccount.submitEnabled())
+        passphraseAccount.back()
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+        passphraseAccount.awaitReady()
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "Flutter hidden vault one protected read without credential prompt"
-        passphraseAccount.fill(publicPassphrase, publicPassphrase)
-        check(flutterNode(publicPassphrase) == null)
-        passphraseAccount.submit()
-        awaitFlutter("Close hidden vault")
-        awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
-        check(flutterNode("Hidden vault opened.") == null)
-        check(!passphraseAccount.isVisible())
+        fun openHidden() {
+            passphraseAccount.fill(publicPassphrase, publicPassphrase)
+            check(flutterNode(publicPassphrase) == null)
+            passphraseAccount.submit()
+            await { !passphraseAccount.isVisible() }
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
+        }
+        openHidden()
         mainNow {
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
@@ -6787,9 +6785,9 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter selected passphrase account QR after hidden open"
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
-        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == "Hidden vault")
+        val hiddenName = homeWalletName()
+        check(hiddenName.isNotBlank() && hiddenName != baseWalletName && hiddenName != "Hidden vault")
         check(flutterNode(baseWalletName) == null)
-        check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         val accountRootReads = E2EVaultKeys.protectedReads.get()
@@ -6814,30 +6812,37 @@ class RecoveryInstrumentation : Instrumentation() {
         val readsBeforeBackground = E2EVaultKeys.protectedReads.get()
         val authenticationBeforeBackground = activity.testAuth.snapshot()
 
-        stage = "Flutter hidden vault closes on actual Home background"
+        stage = "Flutter hidden vault follows min(Auto-lock, 15 s) in the background"
         val autoLockRead = AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK)
         check(autoLockRead.first == VaultStatusCode.OK)
         val autoLockDelay = autoLockRead.second
-        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
-        await {
-            !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
-                activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE
-        }
-        // Hidden-context retirement is immediate; the app lock follows the
-        // configured background deadline. Wait for that actual policy before
-        // asserting a PIN on return.
-        SystemClock.sleep((autoLockDelay + 1) * 1_000L)
-        targetContext.startActivity(fixtureIntent().addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-        ))
-        await { activity.hasWindowFocus() }
-        enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
-        awaitLockedHome()
-        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == baseWalletName)
-        check(flutterNode("Hidden vault") == null)
-        check(flutterNode("Close hidden vault now") == null)
-        check(E2EVaultKeys.protectedReads.get() > readsBeforeBackground)
+        // The cap is only observable when the saved delay is longer.
+        check(autoLockDelay > hiddenGraceMs / 1_000)
+        returnWithinHiddenGrace(activity)
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeBackground)
         check(activity.testAuth.snapshot().toString() == authenticationBeforeBackground.toString())
+        val expiredAfterMs = expireHiddenAccountInBackground(activity)
+        unlockToBaseVault(activity, baseWalletName)
+        check(E2EVaultKeys.protectedReads.get() > readsBeforeBackground)
+        val backgroundProtectedReads = E2EVaultKeys.protectedReads.get() - readsBeforeBackground
+
+        stage = "Flutter hidden vault with immediate Auto-lock"
+        openFlutterSettings()
+        revealFlutter("Passphrase account")
+        clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+        openHidden()
+        clickFlutter(WalletRole("auto_lock"))
+        clickFlutter(WalletRole("auto_lock.immediately"))
+        await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 0) }
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitLockedHome()
+        check(homeWalletName() == hiddenName)
+        val immediateLeft = leaveApp(activity)
+        awaitBackgroundLock(activity, immediateLeft + hiddenGraceMs)
+        returnToApp(activity)
+        unlockToBaseVault(activity, baseWalletName)
 
         report.putString("passphraseWalletEvidence", JSONObject()
             .put("schema", "vault.android-passphrase-wallet.v1")
@@ -6852,11 +6857,91 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("selectedPairingSha256", pairingHash)
             .put("selectedPairingContainsPublicPassphrase", false)
             .put("selectedAccountQr", accountQrEvidence)
-            .put("backgroundProtectedReads", E2EVaultKeys.protectedReads.get() - readsBeforeBackground)
+            .put("backgroundProtectedReads", backgroundProtectedReads)
+            .put("backgroundShortReturnKeptHidden", true)
+            .put("backgroundExpiredAfterMs", expiredAfterMs)
+            .put("backgroundImmediateLock", true)
             .put("backgroundRestoredBase", true)
             .put("backgroundAutoLockDelaySeconds", autoLockDelay)
             .put("physicalAuthenticationClaim", false)
             .toString())
+    }
+
+    private fun homeWalletName(): String =
+        checkNotNull(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription).toString()
+
+    private fun leaveApp(activity: E2EMainActivity): Long {
+        val left = SystemClock.elapsedRealtime()
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy }
+        return left
+    }
+
+    private fun returnToApp(activity: E2EMainActivity) {
+        targetContext.startActivity(fixtureIntent().addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        ))
+        await { activity.hasWindowFocus() }
+    }
+
+    /** A return before min(Auto-lock, 15 s) keeps the hidden account and asks for no PIN. */
+    private fun returnWithinHiddenGrace(activity: E2EMainActivity, whileAway: () -> Unit = {}) {
+        val hiddenName = homeWalletName()
+        val rootReads = E2EVaultKeys.protectedReads.get()
+        val payloadReads = activity.selectedPayloadReads.get()
+        val authentication = activity.testAuth.snapshot().toString()
+        val left = leaveApp(activity)
+        whileAway()
+        mainNow {
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+        }
+        returnToApp(activity)
+        check(SystemClock.elapsedRealtime() - left < hiddenGraceMs) {
+            "The runner returned too late to observe the grace period"
+        }
+        awaitLockedHome()
+        mainNow {
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+        }
+        check(!CredentialUi(this).isVisible() && homeWalletName() == hiddenName)
+        check(E2EVaultKeys.protectedReads.get() == rootReads)
+        check(activity.selectedPayloadReads.get() == payloadReads)
+        check(activity.testAuth.snapshot().toString() == authentication)
+    }
+
+    /** Waits for Rust's own lock instead of sleeping, then checks it used the 15-second cap. */
+    private fun expireHiddenAccountInBackground(activity: E2EMainActivity): Long {
+        val left = leaveApp(activity)
+        mainNow {
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+        }
+        val elapsed = awaitBackgroundLock(activity, left + hiddenGraceMs + 10_000) - left
+        check(elapsed >= hiddenGraceMs) { "The hidden account locked early" }
+        returnToApp(activity)
+        return elapsed
+    }
+
+    private fun awaitBackgroundLock(activity: E2EMainActivity, deadline: Long): Long {
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var locked = false
+            mainNow {
+                locked = !activity.nativeVault.isBusy &&
+                    activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.UNAVAILABLE
+            }
+            if (locked) return SystemClock.elapsedRealtime()
+            Thread.sleep(50)
+        }
+        error("The hidden account stayed open past its background deadline")
+    }
+
+    /** Expiry locks the whole session; the PIN then opens the base vault. */
+    private fun unlockToBaseVault(activity: E2EMainActivity, baseWalletName: String) {
+        enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
+        awaitLockedHome()
+        mainNow {
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE)
+        }
+        check(homeWalletName() == baseWalletName)
     }
 
     private fun capturePassphraseAccountQrFrames(activity: E2EMainActivity): JSONObject {
@@ -6868,23 +6953,20 @@ class RecoveryInstrumentation : Instrumentation() {
         await { current() != null }
         val total = current()?.second ?: error("Missing selected account QR frame count")
         check(total in 1..6)
-        if (total > 1) {
-            clickFlutter(FlutterControlId.QR_PAUSE)
-            repeat(total) {
-                if (current()?.first == 1) return@repeat
-                clickFlutter(FlutterControlId.QR_NEXT_FRAME)
-                Thread.sleep(100)
-            }
-            check(current()?.let { it.first to it.second } == (1 to total))
-        }
-
-        val frames = org.json.JSONArray()
+        // Opening help changes density, so sample the original cycle as it plays.
+        // A frame that advanced during the screenshot is sampled again.
+        val captured = sortedMapOf<Int, JSONObject>()
+        val deadline = SystemClock.elapsedRealtime() + 30_000
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
-            for (index in 1..total) {
-                await { current()?.let { it.first == index && it.second == total } == true }
-                val node = checkNotNull(current()).third
-                check(node.isVisibleToUser)
+            while (captured.size < total) {
+                check(SystemClock.elapsedRealtime() < deadline) { "Account QR cycle did not complete" }
+                val (index, count, node) = current() ?: continue
+                check(count == total)
+                if (index in captured) {
+                    Thread.sleep(25)
+                    continue
+                }
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 check(!bounds.isEmpty)
                 val screen = publicScreenshot(
@@ -6893,7 +6975,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 )
                 try {
                     val decoded = decodeQrCropBytes(screen, bounds)
-                    check(E2ECameraFixturePolicy.isSourceFrame(decoded, 1, index, total))
+                    if (!E2ECameraFixturePolicy.isSourceFrame(decoded, 1, index, total)) continue
                     val crop = Bitmap.createBitmap(
                         screen,
                         bounds.left,
@@ -6913,21 +6995,17 @@ class RecoveryInstrumentation : Instrumentation() {
                         parts.forEachIndexed { part, value -> sendStatus(2, Bundle().apply {
                             putString("passphraseAccountQr${index}Part", "$part/${parts.size}:$value")
                         }) }
-                        frames.put(JSONObject()
+                        captured[index] = JSONObject()
                             .put("ordinal", index)
                             .put("total", total)
                             .put("decoded", decoded.frameJson())
                             .put("pngSha256", sha256(bytes))
-                            .put("sandboxPath", file.absolutePath))
+                            .put("sandboxPath", file.absolutePath)
                     } finally {
                         if (crop !== screen) crop.recycle()
                     }
                 } finally {
                     screen.recycle()
-                }
-                if (index < total) {
-                    clickFlutter(FlutterControlId.QR_NEXT_FRAME)
-                    await { current()?.first == index + 1 }
                 }
             }
         } finally {
@@ -6938,7 +7016,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("framePolicy", "1..6")
             .put("pixelDecode", "ZXing QR detector from screenshot crop")
             .put("physicalCameraClaim", false)
-            .put("frames", frames)
+            .put("frames", org.json.JSONArray(captured.values))
     }
 
     private fun ByteArray.containsSubsequence(needle: ByteArray): Boolean {
