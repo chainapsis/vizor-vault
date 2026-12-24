@@ -251,7 +251,7 @@ void main() {
     semantics.dispose();
   });
 
-  group('ReviewPoolFlow Quantum-Safe output labels', () {
+  group('ReviewPoolFlow post-quantum output labels', () {
     NativeSigningRoundReview decodeCoinRound(Map<String, dynamic> raw) =>
         NativeSigningRoundReview.fromNative(
           raw,
@@ -268,8 +268,8 @@ void main() {
         .map((badge) => badge.label!)
         .toList();
 
-    SpendReview shieldedToQuantumSafeReview(String sourcePool) {
-      final raw = spendReviewFields('quantum-safe-external');
+    SpendReview shieldedToPostQuantumReview(String sourcePool) {
+      final raw = spendReviewFields('post-quantum-external');
       raw['inputs'] = [
         {
           'pool': sourcePool,
@@ -312,7 +312,7 @@ void main() {
     }
 
     testWidgets(
-      'Quantum-Safe to Quantum-Safe shows Quantum-Safe on both pill and Pools sheet',
+      'Post-quantum to post-quantum shows post-quantum on both pill and Pools sheet',
       (tester) async {
         final rawSingle = coinRoundCapture('send');
         final member =
@@ -337,13 +337,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(pillLabels(tester), [
-          ScreenCopy.quantumSafeAddressKind,
-          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.postQuantumAddressKind,
+          ScreenCopy.postQuantumAddressKind,
         ]);
 
-        // In a cross-pool batch where member 1 is Quantum-Safe -> Quantum-Safe
-        // and member 2 is Quantum-Safe -> Ironwood, opening the Pools sheet
-        // displays Quantum-Safe on both From and To for member 1.
+        // In a cross-pool batch where member 1 is post-quantum -> post-quantum
+        // and member 2 is post-quantum -> Ironwood, opening the Pools sheet
+        // displays post-quantum on both From and To for member 1.
         final rawBatch = coinRoundCapture('send_and_shield');
         final batchMember0 =
             (rawBatch['content']['members'] as List).first['review']
@@ -370,7 +370,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(pillLabels(tester), [
-          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.postQuantumAddressKind,
           ScreenCopy.mixed,
         ]);
         await tester.tap(
@@ -397,7 +397,7 @@ void main() {
     );
 
     testWidgets(
-      'Quantum-Safe to mixed Quantum-Safe and classic Transparent or TEX shows Quantum-Safe to Mixed',
+      'post-quantum to mixed post-quantum and classic Transparent or TEX shows post-quantum to Mixed',
       (tester) async {
         for (final capture in ['send', 'linked_tex']) {
           final round = decodeCoinRound(coinRoundCapture(capture));
@@ -417,7 +417,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(pillLabels(tester), [
-            ScreenCopy.quantumSafeAddressKind,
+            ScreenCopy.postQuantumAddressKind,
             ScreenCopy.mixed,
           ], reason: capture);
         }
@@ -425,7 +425,7 @@ void main() {
     );
 
     testWidgets(
-      'Quantum-Safe to classic Transparent still shows Quantum-Safe to Transparent',
+      'post-quantum to classic Transparent still shows post-quantum to Transparent',
       (tester) async {
         final round = decodeCoinRound(coinRoundCapture('move_out'));
         await tester.pumpWidget(
@@ -441,7 +441,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(pillLabels(tester), [
-          ScreenCopy.quantumSafeAddressKind,
+          ScreenCopy.postQuantumAddressKind,
           ScreenCopy.transparent,
         ]);
       },
@@ -452,9 +452,9 @@ void main() {
       ('orchard', ScreenCopy.orchard),
     ]) {
       testWidgets(
-        'Shielded $sourceLabel to Quantum-Safe shows $sourceLabel to Quantum-Safe',
+        'Shielded $sourceLabel to post-quantum shows $sourceLabel to post-quantum',
         (tester) async {
-          final review = shieldedToQuantumSafeReview(sourcePool);
+          final review = shieldedToPostQuantumReview(sourcePool);
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(Brightness.light),
@@ -464,7 +464,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(pillLabels(tester), [
             sourceLabel,
-            ScreenCopy.quantumSafeAddressKind,
+            ScreenCopy.postQuantumAddressKind,
           ]);
         },
       );

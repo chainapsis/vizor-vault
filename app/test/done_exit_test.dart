@@ -37,7 +37,7 @@ import 'support/vault_semantic_finders.dart';
 AccountDisplay _address() => receiveDisplayFixture({
   'ok': true,
   'kind': 'receiveAddress',
-  'quantumSafe': quantumSafeHalfFixture(),
+  'quantumSafe': postQuantumHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
   'frameSize': 21,
@@ -275,7 +275,7 @@ void main() {
       );
       await tester.flingFrom(qr, const Offset(-200, 0), 1000);
       await tester.pumpAndSettle();
-      expect(rig.app.receiveQuantumSafe, isTrue);
+      expect(rig.app.receivePostQuantum, isTrue);
       expect(_shown(), {'my address'});
       // From the edge the same rightward drag leaves instead of paging back.
       await tester.flingFrom(Offset(4, qr.dy), const Offset(200, 0), 1000);

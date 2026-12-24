@@ -2,7 +2,7 @@
  * Phase 2 WASM bridge (`examples/wasm/` -> `src/wasm/pkg/`).
  *
  * Provides live PCZT construction for ANY arbitrary scanned Vault UFVK
- * (Orchard/Ironwood + ZIP-333 Quantum-Safe Bonsai) and real cryptographic
+ * (Orchard/Ironwood + ZIP-333 post-quantum Bonsai) and real cryptographic
  * RedPallas / Bonsai signature verification in browser and Node/Vitest.
  */
 
@@ -148,7 +148,7 @@ export function buildLiveOrchardRequest(params: {
   };
 }
 
-export function buildLiveQuantumRequest(params: {
+export function buildLivePostQuantumRequest(params: {
   account: AccountExport;
   amountZec: string;
 }): BuiltWasmRequest {

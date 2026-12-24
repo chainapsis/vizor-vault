@@ -13,7 +13,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | `vault_slot` | vault | 금고 | 保险库 | One of up to five local vaults on a phone. Each has its own PIN or password. Avoid 지갑, 보관함 and 钱包 here. |
 | `account` | account | 계정 | 账户 | The account used to receive or sign. Changing accounts and switching vaults are different actions. |
 | `passphrase_account` | passphrase account | 패스프레이즈 계정 | 密码短语账户 | An account opened with an optional BIP39 passphrase. Keep the Settings row and its spoken label neutral in both states. Avoid hidden, active or unlocked indicators. |
-| `quantum_safe_funds` | post-quantum funds | 포스트퀀텀 자금 | 后量子资金 | Funds at a post-quantum address. Keep the qualifier. A payment address is never a local vault. |
+| `post_quantum_funds` | post-quantum funds | 포스트퀀텀 자금 | 后量子资金 | Funds at a post-quantum address. Keep the qualifier. A payment address is never a local vault. |
 
 **Wallet overlap.** Wallet also uses 포스트퀀텀 금고 and 后量子金库. When referring to that feature, name the feature or its address explicitly. Reserve bare 금고 in Vizor Vault for a local vault. When directing someone to a specific Wallet control, verify its actual label before quoting it.
 

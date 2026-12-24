@@ -161,8 +161,8 @@ function createFakeCompanionDocument() {
 
   // Step 1
   reg('div', 'accountGuide');
-  reg('div', 'quantumGuide');
-  reg('button', 'cancelQuantum');
+  reg('div', 'postQuantumGuide');
+  reg('button', 'cancelPostQuantum');
   reg('video', 'connectVideo');
   reg('span', 'connectDot');
   reg('span', 'connectStatus');
@@ -177,7 +177,7 @@ function createFakeCompanionDocument() {
   // Step 2
   reg('span', 'connectedAccountMeta');
   reg('button', 'switchAccountBtn');
-  for (const sc of ['shielded', 'quantum', 'verify-addr', 'wrong-net']) {
+  for (const sc of ['shielded', 'postQuantum', 'verify-addr', 'wrong-net']) {
     const p = new FakeElement('button', `pill-${sc}`, [
       'pill-btn',
       ...(sc === 'shielded' ? ['is-active'] : []),
@@ -351,8 +351,8 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(appReal.getStep()).toBe(2);
     expect(domReal.byId.get('connectedAccountMeta')!.innerHTML).toContain('Post-quantum');
 
-    // Note fixture was built for 0.25 ZEC with empty memo under quantum scenario:
-    appReal.selectScenario('quantum');
+    // Note fixture was built for 0.25 ZEC with empty memo under the post-quantum scenario:
+    appReal.selectScenario('postQuantum');
     domReal.byId.get('amountInput')!.value = '0.25';
     domReal.byId.get('memoInput')!.value = '';
     domReal.byId.get('amountInput')!.dispatch('input');
@@ -369,7 +369,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     appReal.destroy();
   });
 
-  it('adds verified Quantum-Safe keys only for the connected account and supports cancellation', () => {
+  it('adds verified post-quantum keys only for the connected account and supports cancellation', () => {
     const dom = createFakeCompanionDocument();
     const app = mountCompanionApp({
       doc: dom.doc,
@@ -392,11 +392,11 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       .finish();
     scan(shielded);
     const original = app.getConnectedAccount();
-    app.selectScenario('quantum');
+    app.selectScenario('postQuantum');
     expect(app.getActiveRequest()).toBeNull();
     dom.byId.get('guardSwitchBtn')!.click();
     expect(app.getStep()).toBe(1);
-    expect(dom.byId.get('quantumGuide')!.hidden).toBe(false);
+    expect(dom.byId.get('postQuantumGuide')!.hidden).toBe(false);
     scan(shielded);
     expect(dom.byId.get('connectError')!.textContent).toContain('Shielded + post-quantum');
     const other = JSON.parse(
@@ -406,22 +406,22 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(dom.byId.get('connectError')!.textContent).toContain('Different account');
     expect(app.getConnectedAccount()).toBe(original);
     expect(app.canEnterStep(3)).toBe(false);
-    dom.byId.get('cancelQuantum')!.click();
+    dom.byId.get('cancelPostQuantum')!.click();
     expect(app.getScenario()).toBe('shielded');
     expect(app.getConnectedAccount()).toBe(original);
     expect(app.getActiveRequest()).not.toBeNull();
-    app.selectScenario('quantum');
+    app.selectScenario('postQuantum');
     dom.byId.get('guardSwitchBtn')!.click();
     scan(account);
-    expect(app.getScenario()).toBe('quantum');
+    expect(app.getScenario()).toBe('postQuantum');
     expect(app.getStep()).toBe(2);
     expect(app.getConnectedAccount()?.pqKeys?.bindingVerified).toBe(true);
     expect(app.canEnterStep(3)).toBe(true);
-    expect(dom.byId.get('quantumGuide')!.hidden).toBe(true);
+    expect(dom.byId.get('postQuantumGuide')!.hidden).toBe(true);
     app.destroy();
   });
 
-  it('rejects forged PQ account QR at Step 1 and blocks Quantum-Safe UI when bindingVerified !== true', () => {
+  it('rejects forged PQ account QR at Step 1 and blocks post-quantum UI when bindingVerified !== true', () => {
     const vector = JSON.parse(
       readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
     );
@@ -464,13 +464,13 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(dom.byId.get('connectError')!.hidden).toBe(false);
     expect(dom.byId.get('connectError')!.textContent).toMatch(/post-quantum key binding/);
 
-    // Defense-in-depth: an in-memory account with bindingVerified: false or null is blocked from Quantum-Safe.
+    // Defense-in-depth: an in-memory account with bindingVerified: false or null is blocked from post-quantum.
     app.setConnectedAccountForTest({
       ...validAccount,
       pqKeys: { ...validAccount.pqKeys!, bindingVerified: false },
     });
     expect(dom.byId.get('connectedAccountMeta')!.innerHTML).toContain('PQ unverified');
-    app.selectScenario('quantum');
+    app.selectScenario('postQuantum');
     expect(dom.byId.get('stageGuardCard')!.hidden).toBe(false);
     expect(dom.byId.get('guardTitle')!.textContent).toBe('Unverified post-quantum key');
     expect(app.getActiveRequest()).toBeNull();
@@ -533,7 +533,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     const density = byId.get('qrControls')!;
     const scan = byId.get('scanResponseBtn')!;
     app.connectCallbacks.onFrame(hexToBytes(SAMPLE_TESTNET_ACCOUNT_FRAME_HEX));
-    for (const scenario of ['quantum', 'verify-addr']) {
+    for (const scenario of ['postQuantum', 'verify-addr']) {
       edit.click();
       expect(editor.classList.contains('is-open')).toBe(true);
       pillBtns.find((btn) => btn.dataset.scenario === scenario)!.click();
@@ -542,8 +542,8 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       expect(editor.classList.contains('is-open')).toBe(false);
       expect(density.hidden).toBe(true);
       expect(scan.hidden).toBe(true);
-      expect(byId.get('stageGuardCard')!.hidden).toBe(scenario !== 'quantum');
-      expect(byId.get('qrPlate')!.hidden).toBe(scenario === 'quantum');
+      expect(byId.get('stageGuardCard')!.hidden).toBe(scenario !== 'postQuantum');
+      expect(byId.get('qrPlate')!.hidden).toBe(scenario === 'postQuantum');
 
       app.selectScenario('wrong-net');
       expect(edit.hidden).toBe(false);
@@ -555,7 +555,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     app.destroy();
   });
 
-  it('offers no memo for Quantum-Safe and keeps the shielded memo across scenario switches', () => {
+  it('offers no memo for post-quantum and keeps the shielded memo across scenario switches', () => {
     const { doc, byId } = createFakeCompanionDocument();
     const app = mountCompanionApp({
       doc,
@@ -590,12 +590,12 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     const rent = operation();
     expect(rent).not.toBe(defaultMemo);
 
-    app.selectScenario('quantum');
+    app.selectScenario('postQuantum');
     expectMemoOffered(false);
     expect(byId.get('editDisclosureBtn')!.hidden).toBe(false);
-    const quantum = digest();
+    const postQuantumDigest = digest();
     setMemo('Never part of this request');
-    expect(digest()).toBe(quantum);
+    expect(digest()).toBe(postQuantumDigest);
     setMemo('Rent');
 
     for (const scenario of ['wrong-net', 'shielded'] as const) {
@@ -797,7 +797,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(guide).toContain('stage-guide');
     expect(guide).toContain('id="connectedAccountBar"');
     expect([...guide.matchAll(/data-scenario="([^"]+)"/g)].map((m) => m[1])).toEqual([
-      'shielded', 'quantum', 'verify-addr', 'wrong-net',
+      'shielded', 'postQuantum', 'verify-addr', 'wrong-net',
     ]);
     for (const id of [
       'stepInstruction', 'editDisclosureBtn', 'inlineEditor', 'requestError', 'scanResponseBtn',

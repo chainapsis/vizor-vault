@@ -24,43 +24,43 @@ abstract final class ScreenCopy {
   static const rotateAddress = 'Rotate address';
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
-  static String quantumSafeReceiveWallet(String wallet) =>
+  static String postQuantumReceiveWallet(String wallet) =>
       '$wallet · transparent';
   static const shieldedAddressKind = 'Shielded';
-  static const quantumSafeAddressKind = 'Post-quantum';
-  static const quantumSafeKeys = 'Shielded + post-quantum keys';
-  static const quantumSafePublic = 'Post-quantum payments are public on chain.';
+  static const postQuantumAddressKind = 'Post-quantum';
+  static const postQuantumKeys = 'Shielded + post-quantum keys';
+  static const postQuantumPublic = 'Post-quantum payments are public on chain.';
   static const showQr = 'Show QR';
   static const shieldedOnly = 'Shielded only';
   static const addKeysLater = 'You can add post-quantum keys later.';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
   static const carriesShielded = 'Shielded';
-  static const carriesQuantumSafeKeys = 'Post-quantum keys';
+  static const carriesPostQuantumKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address signing';
-  static const quantumSafeAddress = 'Post-quantum address';
-  static const moveToQuantumSafeFunds = 'Move to post-quantum funds';
-  static const withdrawFromQuantumSafeFunds =
+  static const postQuantumAddress = 'Post-quantum address';
+  static const moveToPostQuantumFunds = 'Move to post-quantum funds';
+  static const withdrawFromPostQuantumFunds =
       'Withdraw from post-quantum funds';
-  static const sendFromQuantumSafeFunds = 'Send from post-quantum funds';
+  static const sendFromPostQuantumFunds = 'Send from post-quantum funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
   static const sendFromMixedFunds = 'Send from mixed funds';
   static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
   static const mixed = 'Mixed';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
-  static const quantumSafeOwnPaymentCheckedAtSigning =
+  static const postQuantumOwnPaymentCheckedAtSigning =
       'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
-  static const quantumSafeAddressNotOwnedTitle =
+  static const postQuantumAddressNotOwnedTitle =
       "Post-quantum address doesn't match";
-  static const quantumSafeFundsMoveInNote =
+  static const postQuantumFundsMoveInNote =
       'Post-quantum funds are public. Moving them out costs a higher fee.';
-  static const quantumSafeFundsShieldNote =
+  static const postQuantumFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
-  static const quantumSafeFundsMoveOutNote =
+  static const postQuantumFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
-  static const quantumSafeFundsPaymentNote =
+  static const postQuantumFundsPaymentNote =
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';

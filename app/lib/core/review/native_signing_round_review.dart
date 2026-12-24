@@ -292,7 +292,7 @@ final class NativeSigningRoundReview {
       );
 
   /// Whether any member contains a verified externally owned payment output,
-  /// or a Quantum-Safe payment claimed as this vault's that still counts as
+  /// or a post-quantum payment claimed as this vault's that still counts as
   /// leaving until signing proves its key.
   ///
   /// Output role, rather than its amount, distinguishes a zero-value external

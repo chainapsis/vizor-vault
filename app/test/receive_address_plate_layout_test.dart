@@ -31,7 +31,7 @@ Future<RetirementRig> _open(WidgetTester tester) async {
   rig.account.onReceiveAddressReveal = () async => receiveDisplayFixture({
     'ok': true,
     'kind': 'receiveAddress',
-    'quantumSafe': quantumSafeHalfFixture(),
+    'quantumSafe': postQuantumHalfFixture(),
     'network': kSignerNetwork,
     'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
     'frameSize': 41,
@@ -165,7 +165,7 @@ void main() {
         for (final target in [
           qr,
           vaultControl(VaultSemanticIds.receiveAddressShielded),
-          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+          vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
           vaultControl(VaultSemanticIds.actionClose),
           vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
           done,

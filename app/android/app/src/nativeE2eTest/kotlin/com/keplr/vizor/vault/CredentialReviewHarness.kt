@@ -218,7 +218,7 @@ internal class CredentialReviewHarness(
                 body()
                 timings.put(JSONObject().put("kind", kind).put("run", index).put("seconds", seconds(ms(started))))
             }
-            // Account QR with Quantum-Safe keys; default Connect Wallet choice.
+            // Account QR with post-quantum keys; default Connect Wallet choice.
             repeat(2) { index ->
                 stepRecord("account-qr-quantum-safe", index + 1) {
                     awaitHome()

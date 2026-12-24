@@ -12,8 +12,8 @@ import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/product_review_harness.dart';
 
-/// Payments from Ironwood to Quantum-Safe addresses: the own-address label on
-/// the review's recipient card, and the Quantum-Safe type in details, where
+/// Payments from Ironwood to post-quantum addresses: the own-address label on
+/// the review's recipient card, and the post-quantum type in details, where
 /// the product opens its own page rather than the review's details widget.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,8 +80,8 @@ void main() {
       .map((badge) => badge.kind);
 
   for (final viewport in viewports) {
-    for (final scenario in ['quantum-safe-own', 'quantum-safe-external']) {
-      final own = scenario == 'quantum-safe-own';
+    for (final scenario in ['post-quantum-own', 'post-quantum-external']) {
+      final own = scenario == 'post-quantum-own';
       testWidgets('$scenario review and details at ${viewport.name}', (
         tester,
       ) async {
@@ -101,7 +101,7 @@ void main() {
           own ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text(ScreenCopy.quantumSafeAddress, skipOffstage: false),
+          find.text(ScreenCopy.postQuantumAddress, skipOffstage: false),
           own ? findsNothing : findsOneWidget,
         );
         await captureDesignSurface(
@@ -115,7 +115,7 @@ void main() {
         );
 
         await openDetails(tester);
-        expect(detailBadges(tester), [ReviewInputAddressKind.quantumSafe]);
+        expect(detailBadges(tester), [ReviewInputAddressKind.postQuantum]);
         await Scrollable.ensureVisible(
           tester.element(
             find.descendant(
@@ -140,14 +140,14 @@ void main() {
     }
   }
 
-  testWidgets('details badges every Quantum-Safe output and nothing else', (
+  testWidgets('details badges every post-quantum output and nothing else', (
     tester,
   ) async {
-    await pumpReview(tester, GlobalKey(), 'quantum-safe', viewports.first);
+    await pumpReview(tester, GlobalKey(), 'post-quantum', viewports.first);
     await openDetails(tester);
     expect(detailBadges(tester), [
-      ReviewInputAddressKind.quantumSafe,
-      ReviewInputAddressKind.quantumSafe,
+      ReviewInputAddressKind.postQuantum,
+      ReviewInputAddressKind.postQuantum,
     ]);
     expect(tester.takeException(), isNull);
   });

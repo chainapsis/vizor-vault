@@ -28,18 +28,21 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-String _quantumSafe(String seed) =>
+String _postQuantum(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
 String _shielded(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 104}';
 
-Map<String, Object> _receipt({String shielded = 'q', String quantum = 'p'}) => {
+Map<String, Object> _receipt({
+  String shielded = 'q',
+  String postQuantum = 'p',
+}) => {
   'ok': true,
   'kind': 'receiveAddress',
   'network': kSignerNetwork,
   'address': _shielded(shielded),
   'frameSize': 21,
-  'quantumSafe': {'address': _quantumSafe(quantum), 'frameSize': 21},
+  'quantumSafe': {'address': _postQuantum(postQuantum), 'frameSize': 21},
 };
 
 class _Presentation implements QrPresentationClient {
@@ -180,28 +183,28 @@ void main() {
   setUp(() => _selectNetwork(2));
   tearDown(() => _selectNetwork(1));
 
-  test('one receipt carries a bounded Quantum-Safe address beside the shielded one', () {
+  test('one receipt carries a bounded post-quantum address beside the shielded one', () {
     final valid = receiveDisplayFixture(_receipt());
     expect(valid.receiveAddress, _shielded('q'));
-    expect(valid.quantumSafe!.address, _quantumSafe('p'));
-    expect(valid.quantumSafe!.frames, hasLength(1));
+    expect(valid.postQuantum!.address, _postQuantum('p'));
+    expect(valid.postQuantum!.frames, hasLength(1));
     valid.close();
     AccountDisplay withHalf(Object? half) =>
         receiveDisplayFixture({..._receipt(), 'quantumSafe': ?half});
     // Rust encodes the address. Keep the presentation bounds independent of its alphabet.
     for (final address in ['b' * 8, 'b' * 128]) {
       final display = withHalf({'address': address, 'frameSize': 21});
-      expect(display.quantumSafe!.address, address);
+      expect(display.postQuantum!.address, address);
       display.close();
     }
     for (final half in <Object>[
       'address',
-      {'address': _quantumSafe('p')},
+      {'address': _postQuantum('p')},
       {'address': 1, 'frameSize': 21},
       {'address': 'b' * 7, 'frameSize': 21},
       {'address': 'b' * 129, 'frameSize': 21},
-      {'address': _quantumSafe('p'), 'frameSize': 21, 'height': 1},
-      {'address': _quantumSafe('p'), 'frameSize': 22},
+      {'address': _postQuantum('p'), 'frameSize': 21, 'height': 1},
+      {'address': _postQuantum('p'), 'frameSize': 22},
     ]) {
       expect(() => withHalf(half), throwsA(isA<Exception>()), reason: '$half');
     }
@@ -226,8 +229,8 @@ void main() {
       expect(h.account.receiveAddressReveals, hasLength(1));
       expect(_page(_shielded('q')), findsOneWidget);
       // Handed over with the display, but not on screen until it is chosen.
-      expect(_page(_quantumSafe('p')), findsNothing);
-      expect(h.controller.accountDisplay!.quantumSafe, isNotNull);
+      expect(_page(_postQuantum('p')), findsNothing);
+      expect(h.controller.accountDisplay!.postQuantum, isNotNull);
       expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -239,15 +242,15 @@ void main() {
     ) async {
       final h = await _open(tester, reduced: reduced);
       final display = h.controller.accountDisplay!;
-      final addresses = {false: _shielded('q'), true: _quantumSafe('p')};
+      final addresses = {false: _shielded('q'), true: _postQuantum('p')};
       final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
       // Each page keeps its own plate on every return.
       final plates = {false: tester.getRect(qr)};
-      for (final quantum in [true, false, true, false]) {
+      for (final postQuantum in [true, false, true, false]) {
         await tester.tap(
           vaultControl(
-            quantum
-                ? VaultSemanticIds.receiveAddressQuantumSafe
+            postQuantum
+                ? VaultSemanticIds.receiveAddressPostQuantum
                 : VaultSemanticIds.receiveAddressShielded,
           ),
         );
@@ -260,16 +263,16 @@ void main() {
           expect(shown, hasLength(1), reason: 'frame $frame');
           _expectFilled(tester, shown.single, 'frame $frame');
           expect(_opacity(tester, shown.single), 1, reason: 'frame $frame');
-          if (reduced) expect(_page(addresses[!quantum]!), findsNothing);
+          if (reduced) expect(_page(addresses[!postQuantum]!), findsNothing);
         }
-        expect(h.controller.receiveQuantumSafe, quantum);
-        expect(_opacity(tester, addresses[quantum]!), 1);
-        expect(_page(addresses[!quantum]!), findsNothing);
+        expect(h.controller.receivePostQuantum, postQuantum);
+        expect(_opacity(tester, addresses[postQuantum]!), 1);
+        expect(_page(addresses[!postQuantum]!), findsNothing);
         final plate = tester.getRect(qr);
-        expect(plate, plates.putIfAbsent(quantum, () => plate));
+        expect(plate, plates.putIfAbsent(postQuantum, () => plate));
         expect(
           vaultControl(VaultSemanticIds.receiveAddressRotate).hitTestable(),
-          quantum ? findsNothing : findsOneWidget,
+          postQuantum ? findsNothing : findsOneWidget,
         );
       }
       // One read, one lease and one shielded address for every switch.
@@ -290,7 +293,7 @@ void main() {
       final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
       for (final frame in [
         display.frames.single,
-        display.quantumSafe!.frames.single,
+        display.postQuantum!.frames.single,
       ]) {
         await tester.tap(qr);
         await tester.pumpAndSettle();
@@ -307,10 +310,10 @@ void main() {
         await tester.tap(qr);
         await tester.pumpAndSettle();
         expect(vaultControl(VaultSemanticIds.qrCloseFullscreen), findsNothing);
-        if (!h.controller.receiveQuantumSafe) {
+        if (!h.controller.receivePostQuantum) {
           final center = tester.getCenter(qr);
           await tester.tap(
-            vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+            vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
           );
           // A tap on the departing plate must never open the old address.
           await tester.pump();
@@ -346,22 +349,22 @@ void main() {
     // Both QR plates are filled, with one stationary address underneath.
     expect(find.byType(QrFramePlayer), findsNWidgets(2));
     _expectFilled(tester, _shielded('q'), 'leaving');
-    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(h.controller.receivePostQuantum, isFalse);
     expect(ticks, isEmpty);
     for (var step = 0; step < 14; step++) {
       await finger.moveBy(const Offset(-25, 0));
       await tester.pump(const Duration(milliseconds: 16));
       _expectFilled(
         tester,
-        h.controller.receiveQuantumSafe ? _quantumSafe('p') : _shielded('q'),
+        h.controller.receivePostQuantum ? _postQuantum('p') : _shielded('q'),
         'incoming $step',
       );
     }
-    expect(h.controller.receiveQuantumSafe, isTrue);
+    expect(h.controller.receivePostQuantum, isTrue);
     expect(ticks, ['HapticFeedbackType.mediumImpact']);
     await finger.up();
     await tester.pumpAndSettle();
-    expect(_opacity(tester, _quantumSafe('p')), 1);
+    expect(_opacity(tester, _postQuantum('p')), 1);
     expect(_page(_shielded('q')), findsNothing);
     expect(ticks, hasLength(1));
 
@@ -372,7 +375,7 @@ void main() {
       1200,
     );
     await tester.pumpAndSettle();
-    expect(h.controller.receiveQuantumSafe, isTrue);
+    expect(h.controller.receivePostQuantum, isTrue);
     expect(ticks, hasLength(1));
 
     // A short flick is enough to go back, and a tap ticks once too.
@@ -382,10 +385,10 @@ void main() {
       1200,
     );
     await tester.pumpAndSettle();
-    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(h.controller.receivePostQuantum, isFalse);
     expect(_opacity(tester, _shielded('q')), 1);
     expect(ticks, hasLength(2));
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressPostQuantum));
     await tester.pumpAndSettle();
     expect(ticks, hasLength(3));
     expect(h.account.receiveAddressReveals, hasLength(1));
@@ -421,7 +424,7 @@ void main() {
           tester.widget<AddressBlock>(text).address,
           identical(nearest.frames, display.frames)
               ? display.receiveAddress
-              : display.quantumSafe!.address,
+              : display.postQuantum!.address,
         );
       }
 
@@ -435,7 +438,7 @@ void main() {
       await drag.up();
       await tester.pumpAndSettle();
       expectFixed();
-      expect(_page(_quantumSafe('p')), findsOneWidget);
+      expect(_page(_postQuantum('p')), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.receiveAddressShielded));
       for (var i = 0; i < 22; i++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -460,9 +463,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await finger.up();
     await tester.pumpAndSettle();
-    expect(h.controller.receiveQuantumSafe, isFalse);
+    expect(h.controller.receivePostQuantum, isFalse);
     expect(_opacity(tester, _shielded('q')), 1);
-    expect(_page(_quantumSafe('p')), findsNothing);
+    expect(_page(_postQuantum('p')), findsNothing);
     expect(ticks, isEmpty);
   });
 
@@ -476,18 +479,18 @@ void main() {
       await finger.moveBy(const Offset(-25, 0));
       await tester.pump(const Duration(milliseconds: 16));
       expect(tester.getRect(qr), plate, reason: 'step $step');
-      expect(_page(_quantumSafe('p')), findsNothing);
+      expect(_page(_postQuantum('p')), findsNothing);
     }
     await finger.up();
     await tester.pump();
-    expect(h.controller.receiveQuantumSafe, isTrue);
-    expect(_opacity(tester, _quantumSafe('p')), 1);
+    expect(h.controller.receivePostQuantum, isTrue);
+    expect(_opacity(tester, _postQuantum('p')), 1);
     expect(_page(_shielded('q')), findsNothing);
     expect(ticks, hasLength(1));
   });
 
   testWidgets(
-    'only Rotate reads again, and it keeps the Quantum-Safe address',
+    'only Rotate reads again, and it keeps the post-quantum address',
     (tester) async {
       final h = await _open(tester);
       await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
@@ -495,10 +498,10 @@ void main() {
       expect(h.account.receiveAddressReveals, hasLength(2));
       expect(_page(_shielded('z')), findsOneWidget);
       await tester.tap(
-        vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+        vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
       );
       await tester.pumpAndSettle();
-      expect(_page(_quantumSafe('p')), findsOneWidget);
+      expect(_page(_postQuantum('p')), findsOneWidget);
       expect(find.textContaining('· transparent'), findsOneWidget);
       await h.controller.rotateReceiveAddress();
       expect(h.account.receiveAddressReveals, hasLength(2));
@@ -516,12 +519,12 @@ void main() {
     final semantics = tester.ensureSemantics();
     await _open(tester);
     expect(find.semantics.byLabel(_shielded('q')), findsOne);
-    expect(find.semantics.byLabel(_quantumSafe('p')), findsNothing);
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    expect(find.semantics.byLabel(_postQuantum('p')), findsNothing);
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressPostQuantum));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.semantics.byLabel(_shielded('q')), findsNothing);
-    expect(find.semantics.byLabel(_quantumSafe('p')), findsOne);
+    expect(find.semantics.byLabel(_postQuantum('p')), findsOne);
     await tester.pumpAndSettle();
     semantics.dispose();
   });
@@ -529,12 +532,12 @@ void main() {
   testWidgets('closing erases both addresses at once', (tester) async {
     final h = await _open(tester);
     final display = h.controller.accountDisplay!;
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressPostQuantum));
     await tester.pump(const Duration(milliseconds: 100));
     final closing = h.controller.closeAccountReveal(returnHome: false);
     await tester.pump();
     expect(display.isClosed, isTrue);
-    for (final address in [_shielded('q'), _quantumSafe('p')]) {
+    for (final address in [_shielded('q'), _postQuantum('p')]) {
       expect(
         find.byWidgetPredicate(
           (widget) => widget is AddressBlock && widget.address == address,
@@ -590,7 +593,7 @@ void main() {
 
   if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
     for (final viewport in captureViewports) {
-      testWidgets('capture My address with Quantum-Safe at ${viewport.name}', (
+      testWidgets('capture My address with post-quantum at ${viewport.name}', (
         tester,
       ) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
@@ -608,10 +611,10 @@ void main() {
           primaryControls: const [ScreenCopy.done],
         );
         await tester.tap(
-          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+          vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
         );
         await tester.pumpAndSettle();
-        expect(h.controller.receiveQuantumSafe, isTrue);
+        expect(h.controller.receivePostQuantum, isTrue);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,

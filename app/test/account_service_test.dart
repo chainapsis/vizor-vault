@@ -166,17 +166,17 @@ void main() {
         credentialOperations: const TerminalCredentialRunner(),
       );
       final shielded = await service.reveal(id);
-      expect(shielded.carriesQuantumStorage, isFalse);
+      expect(shielded.carriesPostQuantumKeys, isFalse);
       shielded.close();
       carries = true;
-      final withKeys = await service.revealQuantumSafeAccount(id);
-      expect(withKeys.carriesQuantumStorage, isTrue);
+      final withKeys = await service.revealPostQuantumAccount(id);
+      expect(withKeys.carriesPostQuantumKeys, isTrue);
       withKeys.close();
       // A QR of the other kind is refused on either path.
       await expectLater(service.reveal(id), throwsA(isA<NativeFailure>()));
       carries = false;
       await expectLater(
-        service.revealQuantumSafeAccount(id),
+        service.revealPostQuantumAccount(id),
         throwsA(isA<NativeFailure>()),
       );
       expect(methods, [

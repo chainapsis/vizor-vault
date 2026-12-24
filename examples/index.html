@@ -80,7 +80,7 @@
           </ol>
         </div>
 
-        <div class="stage-guide connect-guide" id="quantumGuide" hidden>
+        <div class="stage-guide connect-guide" id="postQuantumGuide" hidden>
           <h1 class="stage-title connect-title">Connect post-quantum keys</h1>
           <p class="stage-subtitle connect-subtitle">Add keys to your connected account.</p>
           <ol class="connect-steps">
@@ -106,7 +106,7 @@
               </div>
             </li>
           </ol>
-          <button type="button" class="guard-back-link" id="cancelQuantum">Back to Shielded Send</button>
+          <button type="button" class="guard-back-link" id="cancelPostQuantum">Back to Shielded Send</button>
         </div>
 
         <div class="stage-media connect-viewfinder-col">
@@ -147,7 +147,7 @@
             <button type="button" class="pill-btn is-active" data-scenario="shielded" role="tab" aria-selected="true">
               Shielded Send
             </button>
-            <button type="button" class="pill-btn" data-scenario="quantum" role="tab" aria-selected="false">
+            <button type="button" class="pill-btn" data-scenario="postQuantum" role="tab" aria-selected="false">
               Post-quantum
             </button>
             <button type="button" class="pill-btn" data-scenario="verify-addr" role="tab" aria-selected="false">
@@ -193,7 +193,7 @@
         </div>
 
         <div class="stage-media request-media">
-          <!-- Guard / Error Card (Quantum-Safe missing PQ keys or live WASM build failure) -->
+          <!-- Guard / Error Card (post-quantum missing PQ keys or live WASM build failure) -->
           <div class="guard-plate" id="stageGuardCard" hidden>
             <div class="guard-emblem" aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">

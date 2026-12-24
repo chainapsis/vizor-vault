@@ -602,7 +602,9 @@ void main() {
         ..devicePixelRatio = 1
         ..physicalSize = const Size(864, 800);
       addTearDown(tester.view.reset);
-      final quantum = vaultControl(VaultSemanticIds.accountExportQuantumSafe);
+      final postQuantum = vaultControl(
+        VaultSemanticIds.accountExportPostQuantum,
+      );
       final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
       final show = vaultControl(VaultSemanticIds.accountExportApprove);
       void expectChecked(Finder option) => expect(
@@ -632,7 +634,7 @@ void main() {
           find.text('Connect Vizor Wallet'),
           find.text('Scan the QR.'),
           find.text(_connectWarning),
-          quantum,
+          postQuantum,
           shielded,
           show,
         ]) {
@@ -643,7 +645,7 @@ void main() {
         expect(tester.getRect(show).width, right - left - 48);
         expect(show.hitTestable(), findsOneWidget);
         if (left == 0) {
-          expectChecked(quantum);
+          expectChecked(postQuantum);
           await tester.ensureVisible(shielded);
           await tester.pumpAndSettle();
           await tester.tap(shielded);
