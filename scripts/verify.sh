@@ -6,6 +6,10 @@ unset PYTHONOPTIMIZE
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 task_target_dir="${CARGO_TARGET_DIR:-$task_root/target}"
+# Where sccache is in use, share compiled crates with other checkouts, as native-build-rustc.py
+# does for the app libraries. Tests that read their own folder through env! are not shared.
+SCCACHE_BASEDIRS="$(pwd -P)"
+export SCCACHE_BASEDIRS SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 # A successful lane still requires a complete report for the selected scope.

@@ -137,15 +137,19 @@ class NativeCompilerTests(unittest.TestCase):
             base = Path(directory)
             inherited = base / "existing wrapper"
             inherited.write_text('#!/usr/bin/env python3\nimport json,os,sys\n'
-                                 'open(os.environ["CAPTURE"],"w").write(json.dumps(sys.argv[1:]))\n')
+                                 'open(os.environ["CAPTURE"],"w").write(json.dumps([sys.argv[1:],'
+                                 '{k:v for k,v in os.environ.items() if k.startswith("SCCACHE_BASEDIRS")}]))\n')
             inherited.chmod(0o755)
             capture = base / "args.json"
-            env = dict(os.environ, VAULT_NATIVE_INHERITED_RUSTC_WRAPPER=str(inherited), CAPTURE=str(capture))
+            env = dict(os.environ, VAULT_NATIVE_INHERITED_RUSTC_WRAPPER=str(inherited), CAPTURE=str(capture),
+                       SCCACHE_BASEDIRS="/another/checkout", SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS="")
             original = ["workspace wrapper", "rustc", "--cfg", 'getrandom_backend="custom"', "some file.rs"]
             subprocess.run([str(ROOT / "scripts/native-build-rustc.py"), *original], env=env, check=True)
-            actual = json.loads(capture.read_text())
+            actual, cache = json.loads(capture.read_text())
             self.assertEqual(actual[:len(original)], original)
             self.assertIn(str(ROOT) + "=/vizor-offline/source", actual)
+            self.assertEqual(cache, {"SCCACHE_BASEDIRS": str(ROOT),
+                                     "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS": "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"})
 
     def test_android_and_ios_build_wrappers_leave_cargo_flags_untouched(self):
         for lane in ["android", "ios"]:

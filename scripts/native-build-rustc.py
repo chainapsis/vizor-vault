@@ -23,6 +23,18 @@ def remap_flags(source_root, environment):
     return flags
 
 
+def cache_environment(source_root, environment):
+    """Leave this checkout's path out of sccache's key, so checkouts share compiled crates.
+
+    A crate that reads its own folder through env! keeps the path in its key. Otherwise it could
+    be handed a build that points at another checkout's files.
+    """
+    path = Path(source_root).absolute()
+    roots = dict.fromkeys((str(path), str(path.resolve())))
+    return dict(environment, SCCACHE_BASEDIRS=os.pathsep.join(roots),
+                SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS="CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("Cargo must supply the compiler command")
@@ -33,7 +45,7 @@ def main():
         if Path(inherited).absolute() == Path(__file__).absolute():
             raise SystemExit("The native compiler wrapper cannot wrap itself")
         command.insert(0, inherited)
-    os.execvpe(command[0], command, os.environ)
+    os.execvpe(command[0], command, cache_environment(root, os.environ))
 
 
 if __name__ == "__main__":
