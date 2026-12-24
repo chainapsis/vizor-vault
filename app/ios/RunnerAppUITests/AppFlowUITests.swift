@@ -835,7 +835,9 @@ final class AppFlowUITests: XCTestCase {
     // Password helpers below type through the actual system keyboard. Since the
     // Vault password keyboard became the fresh-install default, run as an
     // installation that explicitly turned it off; host tests cover the default.
-    app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
+    // These tests find controls by their English text, and a new simulator
+    // takes its language from the Mac.
+    app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e", "-AppleLanguages", "(en)"]
     if name.contains("testWalletJourney") {
       app.launchArguments.append("--wallet-journey")
       if name.contains("PasswordChange") || name.contains("QuizExposure") || name.contains("SetupWordsExposure") {
