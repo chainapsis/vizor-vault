@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Link synthetic host frames through the actual native scan-to-review C ABI."""
+"""Link synthetic host frames through the actual native scan-to-review C ABI.
+
+Build the library first: cargo rustc --locked -p vault-mobile --lib --crate-type cdylib
+"""
 
 if not __debug__:
     raise SystemExit("Optimized Python is forbidden for this verifier")
