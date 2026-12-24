@@ -13,7 +13,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | `vault_slot` | vault | 금고 | 保险库 | One of up to five local vaults on a phone. Each has its own PIN or password. Avoid 지갑, 보관함 and 钱包 here. |
 | `account` | account | 계정 | 账户 | The account used to receive or sign. Changing accounts and switching vaults are different actions. |
 | `passphrase_account` | passphrase account | 패스프레이즈 계정 | 密码短语账户 | An account opened with an optional BIP39 passphrase. Keep the Settings row and its spoken label neutral in both states. Avoid hidden, active or unlocked indicators. |
-| `quantum_safe_funds` | Quantum-Safe funds | Quantum-Safe 자금 | Quantum-Safe 资金 | Funds at a Quantum-Safe address. Keep the qualifier. A payment address is never a local vault. |
+| `quantum_safe_funds` | post-quantum funds | 포스트퀀텀 자금 | 后量子资金 | Funds at a post-quantum address. Keep the qualifier. A payment address is never a local vault. |
 
 **Wallet overlap.** Wallet also uses 포스트퀀텀 금고 and 后量子金库. When referring to that feature, name the feature or its address explicitly. Reserve bare 금고 in Vizor Vault for a local vault. When directing someone to a specific Wallet control, verify its actual label before quoting it.
 
@@ -27,7 +27,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | `vault_pin` | PIN | PIN | PIN 码 | The six digits set for this vault. Say which vault or app when the context could suggest the phone or Wallet. |
 | `password` | password | 비밀번호 | 密码 | The alternative to a vault PIN. Never use it for the optional BIP39 input. |
 | `device_passcode` | phone passcode | 휴대폰 암호 | 手机锁屏密码 | The phone’s screen lock. Match the platform wording when directing someone to OS settings. |
-| `biometrics` | biometrics | 생체 인증 | 生物识别 | Device authentication. Preserve a specific system name such as Face ID when shown by the device. |
+| `biometrics` | biometrics | 생체 인식 | 生物识别 | Device authentication. Preserve a specific system name such as Face ID when shown by the device. |
 | `auto_lock` | Auto-lock | 자동 잠금 | 自动锁定 | The vault lock setting. Distinguish locking from temporarily covering the screen. |
 | `restore_vault` | restore a vault | 금고 복구 | 恢复保险库 | Restore from a backup. Accessing a passphrase account also requires the original BIP39 passphrase. |
 | `remove_vault` | remove this vault from this phone | 이 휴대폰에서 금고 삭제 | 从这部手机移除此保险库 | Identify the local scope. Avoid “delete account” or language implying that funds are destroyed. |
@@ -53,7 +53,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | `sign` | sign | 서명 | 签名 | Sign the reviewed request on Vizor Vault. Avoid 보내기 and 发送. |
 | `slide_to_sign` | Slide to sign | 밀어서 서명 | 滑动签名 | Name both the gesture and its consequence. For assistive input, describe the available action. |
 | `signing_response` | signing response | 서명 응답 | 签名响应 | Shown by Vizor Vault for Vizor Wallet to scan. Never claim the transaction has been sent at this point. |
-| `broadcast` | broadcast transaction | 거래 전파 | 广播交易 | Vizor Wallet submits a transaction to the network. Submission and confirmation are separate events. |
+| `broadcast` | broadcast transaction | 거래 전송 | 广播交易 | Vizor Wallet submits a transaction to the network. Submission and confirmation are separate events. |
 
 ## From a concept to a sentence
 
