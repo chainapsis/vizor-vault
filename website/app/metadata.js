@@ -11,7 +11,7 @@ export const summaries = {
     "Check a Zcash receiving address on the offline phone before sharing it with a sender.",
   send: "Prepare a Zcash payment, review the recipient and fee on Vault, then return the signed response to Wallet.",
   bonsai:
-    "Learn how experimental Quantum-Safe funds work, which transfers are supported and what becomes public.",
+    "Learn how experimental post-quantum funds work, which transfers are supported and what becomes public.",
   voting:
     "Review the voting round and delegated voting power before approving a request on Vizor Vault.",
   vaults:
@@ -38,7 +38,7 @@ export const summaries = {
   "transaction-signing":
     "Prepare and validate a signing request, verify the response and finish a Zcash transaction.",
   "quantum-safe":
-    "Verify Quantum-Safe public keys and implement supported post-quantum payment flows.",
+    "Verify post-quantum public keys and implement supported payment flows.",
   "error-handling":
     "Handle scan errors, signing refusals, invalid responses and interrupted requests.",
   testing:

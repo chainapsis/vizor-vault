@@ -4,7 +4,7 @@
 
 | Direction | Data | What stays behind |
 | --- | --- | --- |
-| Vault → Wallet | Account name, viewing material, derivation information and optional Quantum-Safe public key | Secret passphrase and spending keys |
+| Vault → Wallet | Account name, viewing material, derivation information and optional post-quantum public key | Secret passphrase and spending keys |
 | Wallet → Vault | A receiving address or a signing request | Online sync and broadcast state |
 | Vault → Wallet | Approved response and signatures | Local credentials and spending keys |
 

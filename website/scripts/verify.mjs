@@ -125,6 +125,8 @@ const queries = {
   pairing: "/guide/connect-vizor-wallet#pair-the-phones",
   restore: "/guide/backup-and-recovery#restore-a-vault",
   "verify address": "/guide/receive-zcash#verify-the-receiving-qr",
+  "quantum safe": "/guide/quantum-safe-funds#enable-receiving",
+  "post-quantum": "/guide/quantum-safe-funds#enable-receiving",
   vault_protocol: "/developers/api-reference#vault_protocol",
 };
 for (const [query, expected] of Object.entries(queries)) {
@@ -133,6 +135,8 @@ for (const [query, expected] of Object.entries(queries)) {
   );
   assert.equal(results[0].url, expected);
   assert(results[0].preview);
+  if (expected.startsWith(routes.bonsai + "#"))
+    assert.equal(results[0].title, "Post-quantum funds");
 }
 const filtered = JSON.parse(
   await get("/api/search?query=pairing&section=Developers"),

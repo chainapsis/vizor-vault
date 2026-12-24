@@ -24,7 +24,7 @@ Pair once per account. For every payment, pass a request in one direction and a 
 | Feature | Availability in this build |
 | --- | --- |
 | [Receive](receive.md) and [send ZEC](send.md) | Unified and transparent addresses, shielded spending, shielding and shielded memos. Sapling funds can be spent, but an external Sapling recipient is unsupported. |
-| [Quantum-Safe](bonsai.md) | Experimental. Requires a compatible network upgrade and shared public key. Payments are public. |
+| [Post-quantum funds](bonsai.md) | Experimental. Requires a compatible network upgrade and shared public key. Payments are public. |
 | [Voting](voting.md) | Sign a delegation for a supported round. |
 | Wallet services | Donations, swap deposits and gift cards use Wallet. Private swaps need one-time address signing to spend from those addresses. |
 | Migration | Immediate Ironwood migration is supported. Private migration is unavailable. |
