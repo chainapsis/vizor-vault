@@ -10,6 +10,10 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
 
 ## Documentation
 
+- [Integration guide](book/src/introduction.md): connect another wallet to Vault,
+  with a tested example. Run `mdbook serve book` with mdBook 0.5 and Python 3.
+  The HTML site in `book/book/html` includes per-chapter Markdown,
+  `llms.txt` and `llms-full.txt` with expanded code samples.
 - [Vault simulator](crates/vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,
