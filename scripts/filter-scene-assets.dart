@@ -7,11 +7,11 @@ import 'dart:typed_data';
 import 'package:standard_message_codec/standard_message_codec.dart';
 
 void main(List<String> arguments) {
-  final target = switch (arguments.first) {
-    'android' => 'openglEs,vulkan',
-    'ios' => 'metalIos',
-    _ => throw ArgumentError('Unsupported platform'),
-  };
+  // iOS frameworks are already sealed when Flutter assemble returns.
+  if (arguments.length != 2 || arguments.first != 'android') {
+    throw ArgumentError('Expected android and its private asset directory');
+  }
+  const target = 'openglEs,vulkan';
   final root = Directory(arguments.last);
   File asset(String name) => File('${root.path}/$name');
   const generated = 'flutter_scene_generated';
