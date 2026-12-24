@@ -5,16 +5,24 @@ use vault_store::multi_wallet::{
 };
 
 #[test]
-fn display_identity_is_deterministic_domain_separated_and_bounded() {
-    use sha2::{Digest, Sha256};
+fn display_identity_shows_fingerprint_bytes_in_order_and_keeps_the_avatar() {
     let commitment = std::array::from_fn(|i| i as u8);
-    let projection = display_identity(&commitment);
-    assert_eq!(&projection[..9], b"3BBB E910");
+    let mut fingerprint = [0xff; 32];
+    fingerprint[..4].copy_from_slice(&[0x0a, 0xb1, 0x02, 0xcd]);
+    let projection = display_identity(&fingerprint, &commitment);
+    // Leading zeros stay, and byte order is not reversed.
+    assert_eq!(&projection[..9], b"0AB1 02CD");
     assert_eq!(projection[9], 15);
-    assert_eq!(projection, display_identity(&commitment));
-    let plain_hash = Sha256::digest(commitment);
-    assert_ne!(&projection[..4], &plain_hash[..4]);
-    assert_ne!(projection, display_identity(&[0; 32]));
+    // Only the first four bytes are shown.
+    fingerprint[4..].fill(0);
+    assert_eq!(projection, display_identity(&fingerprint, &commitment));
+    // The ID follows the seed and the avatar follows the account.
+    let other_account = display_identity(&fingerprint, &[0; 32]);
+    assert_eq!(&other_account[..9], &projection[..9]);
+    assert_ne!(other_account[9], projection[9]);
+    let other_seed = display_identity(&[0; 32], &commitment);
+    assert_eq!(&other_seed[..9], b"0000 0000");
+    assert_eq!(other_seed[9], projection[9]);
     assert!(
         projection[..9]
             .iter()
@@ -96,6 +104,8 @@ fn selected_wallet_summary_is_bound_to_the_selected_wallet_across_lock() {
     assert_eq!(selected_wallet_summary(&first), Ok([1, 2]));
     let first_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     let first_display = selected_display_identity(&first, &first_generation).unwrap();
+    // The ZIP 32 fingerprint of the public words' seed, computed outside Rust.
+    assert_eq!(&first_display[..9], b"E628 55DC");
     assert_eq!(lock(), VaultNativeStatus::Ok);
     assert!(selected_display_identity(&first, &first_generation).is_err());
     let other = select(b"234567", 3);

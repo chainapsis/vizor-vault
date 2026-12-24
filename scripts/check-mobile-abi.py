@@ -1930,10 +1930,11 @@ def main():
     projection = wallet_call(27, token=display_session, kind=display_generation)
     display_account, _ = decode_account_export(expected_mobile_export)
     # AccountExport Protobuf field 6 is the account commitment; field 4 is the seed fingerprint.
+    # The vault ID shows the fingerprint; only the avatar uses the digest.
     display_digest = hashlib.sha256(
         b"vizor-vault/display-identity/v1\x00" + display_account[6]
     ).digest()
-    display_hex = display_digest[:4].hex().upper()
+    display_hex = display_account[4][:4].hex().upper()
     expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1]) + selected_name
     assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
                           "counter": b"", "document": b"", "extra": expected_display}

@@ -60,7 +60,7 @@ void main() {
             displayVault!.sessions.current?.context.kind ==
             WalletContextKind.passphrase;
         return DisplayProjectionFixture(
-          shortId: 'ABCD EF01',
+          shortId: hidden ? '89A7 59DE' : 'E628 55DC',
           avatar: 2,
           name: hidden ? 'Valiant Pioneer' : 'Daily spending',
         ).wire;
@@ -326,14 +326,18 @@ void main() {
       await tester.pumpAndSettle();
       final lock = find.byKey(const ValueKey('home-lock-artwork'));
       final before = tester.getRect(lock);
+      expect(find.text('E628 55DC'), findsOneWidget);
       await finish(tester, app.switchNetwork(true));
       expect(find.byType(TestnetBadge), findsOneWidget);
+      expect(find.text('E628 55DC'), findsOneWidget);
       expect(tester.getRect(lock), before);
       await finish(tester, app.openPassphraseWallet());
       expect(app.hasPassphraseWallet, isTrue);
       expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       expect(find.byType(TestnetBadge), findsOneWidget);
       expect(find.text('Hidden vault'), findsNothing);
+      expect(find.text('89A7 59DE'), findsOneWidget);
+      expect(find.text('E628 55DC'), findsNothing);
       expect(tester.getRect(lock), before);
       for (final scroll in tester.stateList<ScrollableState>(
         find.byType(Scrollable),
