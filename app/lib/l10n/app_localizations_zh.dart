@@ -21,7 +21,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get thisAddressTimedOutCloseAnd => '地址显示已超时。请关闭“我的地址”后重新打开。';
 
   @override
-  String get accountQrExpiredChooseAQr => '账户二维码已过期。请重新选择二维码。';
+  String get connectionQrExpiredChooseAQr => '账户二维码已过期。请重新选择二维码。';
 
   @override
   String get vaultSetupCompletedKeepYourSecret => '保险库初始设置已完成。请妥善保管助记词。';
@@ -703,7 +703,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get walletLabel => '保险库';
 
   @override
-  String get accountQrAccessCaution => '任何人扫描此二维码后，都能看到此保险库的活动。';
+  String get connectionQrAccessCaution => '任何人扫描此二维码后，都能看到此保险库的活动。';
 
   @override
   String get walletNameVisibility => '会显示在这部手机上，以及向 Vizor Wallet 出示的账户二维码中。';
@@ -902,7 +902,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get experimentalFeatureIsOff => '实验功能已关闭';
 
   @override
-  String get accountQr => '账户二维码';
+  String get connectionQr => '账户二维码';
 
   @override
   String get addressHidden => '地址已隐藏';

@@ -86,7 +86,7 @@ abstract final class ScreenCopy {
   static String get checkAgain => l10n.checkAgain;
   static String get vaultQrCode => l10n.vaultQrCode;
   static String get walletLabel => l10n.walletLabel;
-  static String get accountQrAccessCaution => l10n.accountQrAccessCaution;
+  static String get connectionQrAccessCaution => l10n.connectionQrAccessCaution;
   static String get walletNameVisibility => l10n.walletNameVisibility;
   static String get later => l10n.later;
   static String get vizorShowsAndSends => l10n.vizorShowsAndSends;
@@ -238,7 +238,7 @@ abstract final class ScreenCopy {
       l10n.accountNumber(number).replaceAll(' ', '\u00a0');
 
   // Account connection.
-  static String get accountQr => l10n.accountQr;
+  static String get connectionQr => l10n.connectionQr;
 
   // Receive-address verification.
   static String get addressHidden => l10n.addressHidden;

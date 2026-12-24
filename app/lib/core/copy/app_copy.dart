@@ -28,7 +28,7 @@ abstract final class AppCopy {
       l10n.nativeCapabilityInspectionIsUnavailable,
 
     AppMessage.accountDisplayExpired => l10n.thisAddressTimedOutCloseAnd,
-    AppMessage.accountDisplayChoiceExpired => l10n.accountQrExpiredChooseAQr,
+    AppMessage.accountDisplayChoiceExpired => l10n.connectionQrExpiredChooseAQr,
     AppMessage.setupCompleted => l10n.vaultSetupCompletedKeepYourSecret,
     AppMessage.appSettingsUnavailable => l10n.couldntOpenAppSettingsOpenThis,
     AppMessage.setupUnverified => l10n.vaultSetupCouldNotBeConfirmed,

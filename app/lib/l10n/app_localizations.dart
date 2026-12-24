@@ -119,11 +119,11 @@ abstract class AppLocalizations {
   /// **'This address timed out. Close and open My address again.'**
   String get thisAddressTimedOutCloseAnd;
 
-  /// No description provided for @accountQrExpiredChooseAQr.
+  /// No description provided for @connectionQrExpiredChooseAQr.
   ///
   /// In en, this message translates to:
   /// **'Account QR expired. Choose a QR again.'**
-  String get accountQrExpiredChooseAQr;
+  String get connectionQrExpiredChooseAQr;
 
   /// No description provided for @vaultSetupCompletedKeepYourSecret.
   ///
@@ -1391,11 +1391,11 @@ abstract class AppLocalizations {
   /// **'Vault'**
   String get walletLabel;
 
-  /// No description provided for @accountQrAccessCaution.
+  /// No description provided for @connectionQrAccessCaution.
   ///
   /// In en, this message translates to:
   /// **'Anyone who scans this can see this vault\'s activity.'**
-  String get accountQrAccessCaution;
+  String get connectionQrAccessCaution;
 
   /// No description provided for @walletNameVisibility.
   ///
@@ -1775,11 +1775,11 @@ abstract class AppLocalizations {
   /// **'Experimental feature is off'**
   String get experimentalFeatureIsOff;
 
-  /// No description provided for @accountQr.
+  /// No description provided for @connectionQr.
   ///
   /// In en, this message translates to:
   /// **'Account QR'**
-  String get accountQr;
+  String get connectionQr;
 
   /// No description provided for @addressHidden.
   ///

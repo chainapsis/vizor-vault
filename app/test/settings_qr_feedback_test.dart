@@ -259,10 +259,10 @@ void main() {
           }
           expect(find.textContaining('Account 0'), findsNothing);
           expect(find.textContaining('Closes in'), findsNothing);
-          await _show(tester, find.text(ScreenCopy.accountQrAccessCaution));
+          await _show(tester, find.text(ScreenCopy.connectionQrAccessCaution));
           await _paint(tester);
           final warning = tester.getRect(
-            find.text(ScreenCopy.accountQrAccessCaution),
+            find.text(ScreenCopy.connectionQrAccessCaution),
           );
           final done = vaultControl(VaultSemanticIds.accountExportHide);
           expect(warning.bottom, lessThanOrEqualTo(tester.getRect(done).top));

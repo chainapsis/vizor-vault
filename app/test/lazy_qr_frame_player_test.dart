@@ -1251,7 +1251,7 @@ void main() {
       final signature = viewport.brightness == Brightness.dark;
       final title = signature
           ? ScreenCopy.signedResponseQr
-          : ScreenCopy.accountQr;
+          : ScreenCopy.connectionQr;
       final source = _FakeSource(2);
       final frame = QrFrame.fromNativeBytes(
         85,
@@ -1278,7 +1278,7 @@ void main() {
                         )
                       : QrFramePlayer(
                           frames: [frame],
-                          label: ScreenCopy.accountQr,
+                          label: ScreenCopy.connectionQr,
                           isClosed: () => frame.isClosed,
                           maxSide: 272,
                           quietZoneInPlate: true,

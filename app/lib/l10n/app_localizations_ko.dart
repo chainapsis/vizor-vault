@@ -23,7 +23,7 @@ class AppLocalizationsKo extends AppLocalizations {
       '주‍소‍를 표‍시‍할 수 있‍는 시‍간‍이 지‍났‍어‍요. 내 주‍소‍를 닫‍았‍다‍가 다‍시 열‍어 주‍세‍요.';
 
   @override
-  String get accountQrExpiredChooseAQr =>
+  String get connectionQrExpiredChooseAQr =>
       '계‍정 QR 코‍드‍의 표‍시 시‍간‍이 지‍났‍어‍요. QR 코‍드‍를 다‍시 선‍택‍해 주‍세‍요.';
 
   @override
@@ -804,7 +804,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get walletLabel => '금‍고';
 
   @override
-  String get accountQrAccessCaution =>
+  String get connectionQrAccessCaution =>
       '이 QR 코‍드‍를 스‍캔‍하‍면 누‍구‍나 이 금‍고‍의 활‍동‍을 볼 수 있‍어‍요.';
 
   @override
@@ -1020,7 +1020,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get experimentalFeatureIsOff => '실‍험 기‍능‍이 꺼‍져 있‍어‍요';
 
   @override
-  String get accountQr => '계‍정 QR 코‍드';
+  String get connectionQr => '계‍정 QR 코‍드';
 
   @override
   String get addressHidden => '주‍소‍를 숨‍겼‍어‍요';

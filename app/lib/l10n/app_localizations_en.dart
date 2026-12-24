@@ -23,7 +23,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'This address timed out. Close and open My address again.';
 
   @override
-  String get accountQrExpiredChooseAQr =>
+  String get connectionQrExpiredChooseAQr =>
       'Account QR expired. Choose a QR again.';
 
   @override
@@ -793,7 +793,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get walletLabel => 'Vault';
 
   @override
-  String get accountQrAccessCaution =>
+  String get connectionQrAccessCaution =>
       'Anyone who scans this can see this vault\'s activity.';
 
   @override
@@ -1005,7 +1005,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get experimentalFeatureIsOff => 'Experimental feature is off';
 
   @override
-  String get accountQr => 'Account QR';
+  String get connectionQr => 'Account QR';
 
   @override
   String get addressHidden => 'Address hidden';

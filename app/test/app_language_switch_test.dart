@@ -263,6 +263,30 @@ void main() {
       });
     }
   }
+
+  testWidgets('every language can be reached at the largest text size', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final language = MemoryAppLanguage(AppLanguageChoice.en);
+    await mountWelcome(tester, language);
+    await tester.tap(vaultControl(VaultSemanticIds.setupLanguage));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    final last = find.text(AppLanguage.zhHans.nativeName);
+    await tester.ensureVisible(last);
+    await tester.pump();
+    expect(last.hitTestable(), findsOneWidget);
+    await tester.tap(last);
+    await _paint(tester);
+    expect(language.value, AppLanguageChoice.zhHans);
+  });
 }
 
 final class _PendingLanguage extends MemoryAppLanguage {
