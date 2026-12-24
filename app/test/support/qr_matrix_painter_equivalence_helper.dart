@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 
+import 'pixel_comparison.dart';
 import 'qr_painter_baseline.dart';
 
 Future<Uint8List> raster(ui.PictureRecorder recorder, int pixels) async {
@@ -58,7 +59,7 @@ void checkQrPainter(int modules) {
               frame,
               quietZoneOutside: quiet,
             ).paint(cb, ui.Size.square(side));
-            expect(
+            expectSamePixels(
               await raster(b, (side * dpr).round()),
               await raster(a, (side * dpr).round()),
               reason: 'modules=$modules side=$side quiet=$quiet dpr=$dpr',
@@ -75,6 +76,10 @@ void checkQrPainter(int modules) {
     BaselineQrMatrixPainter(frame)
         .paint(ui.Canvas(a), const ui.Size.square(200));
     QrMatrixPainter(frame).paint(ui.Canvas(b), const ui.Size.square(200));
-    expect(await raster(b, 200), await raster(a, 200), reason: 'closed frame');
+    expectSamePixels(
+      await raster(b, 200),
+      await raster(a, 200),
+      reason: 'closed frame',
+    );
   });
 }

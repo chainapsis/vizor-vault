@@ -123,11 +123,12 @@ Future<void> captureDesignSurface(
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: devicePixelRatio);
+    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+    // Painting the surface is part of the test. Only a saved capture needs a PNG.
+    if (captureDirectory.isEmpty) return image.dispose();
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     final bytes = png!.buffer.asUint8List();
     image.dispose();
-    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
-    if (captureDirectory.isEmpty) return;
     final directory = Directory(captureDirectory);
     directory.createSync(recursive: true);
     final stem = '$scenario-${viewport.name}';
