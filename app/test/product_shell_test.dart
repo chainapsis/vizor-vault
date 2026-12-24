@@ -362,6 +362,25 @@ void main() {
           if (blocked) {
             expect(find.text('Storage could not be checked'), findsOneWidget);
           }
+          void expectCenteredResult() {
+            final link = vaultControl(VaultSemanticIds.reviewSupportDetails);
+            final viewport = tester.getRect(
+              find
+                  .ancestor(
+                    of: link,
+                    matching: find.byType(SingleChildScrollView),
+                  )
+                  .first,
+            );
+            final group = tester
+                .getRect(find.byType(ResultBadge))
+                .expandToInclude(tester.getRect(link));
+            // Match the plain result's 24 pt top inset and 36 pt footer.
+            final center = (viewport.top + 24 + viewport.bottom - 36) / 2;
+            expect(group.center.dy, closeTo(center, 1));
+          }
+
+          if (blocked && viewport.textScale == 1) expectCenteredResult();
           final inspections = vault.inspections;
           await send('storageFull', {'version': 1, 'message': 'ENOSPC'});
           await send('storageFull', {'version': 2});
@@ -370,6 +389,7 @@ void main() {
           await send('storageFull', {'version': 1});
           expect(find.text(ShellCopy.storageFullTitle), findsOneWidget);
           expect(find.text(ShellCopy.storageFullBody), findsOneWidget);
+          if (blocked && viewport.textScale == 1) expectCenteredResult();
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
