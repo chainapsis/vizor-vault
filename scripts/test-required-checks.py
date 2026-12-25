@@ -13,6 +13,7 @@ import tempfile
 import sys
 import json
 import subprocess
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("required_checks", Path(__file__).with_name("required-checks.py"))
 checks = importlib.util.module_from_spec(spec)
@@ -456,14 +457,61 @@ class FrameworkEvidence(unittest.TestCase):
 
 
 class ReviewRegressions(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-review-")
-        self.addCleanup(self.temporary.cleanup)
-        self.directory = Path(self.temporary.name)
+    @classmethod
+    def setUpClass(cls):
+        seed_temp = tempfile.TemporaryDirectory(prefix="vault-check-review-seed-")
+        cls.addClassCleanup(seed_temp.cleanup)
+        seed_base = Path(seed_temp.name)
 
-    def repo(self, name, registry, files):
-        root = self.directory / name
-        (root / "scripts").mkdir(parents=True)
+        cls._git_seed = seed_base / "empty-git"
+        subprocess.run(["git", "init", "-q", str(cls._git_seed)], check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=cls._git_seed, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=cls._git_seed, check=True)
+
+        scripts = Path(__file__).parent
+        cls._verify_sh_text = (scripts / "verify.sh").read_text()
+        cls._required_checks_text = (scripts / "required-checks.py").read_text()
+        cls._real_registry = checks.load_registry(scripts.parent)
+        cls._signing_step = next(row for row in cls._real_registry["checks"] if row["id"] == "signing-ui.eight-case")
+
+        cls._signing_seed = cls._build_repo(
+            seed_base / "signing-seed",
+            {**cls._real_registry, "checks": [cls._signing_step]},
+            {
+                "scripts/verify.sh": cls._verify_sh_text,
+                "scripts/required-checks.py": cls._required_checks_text,
+                "scripts/verify-signing-ui-gate.py": "raise SystemExit(0)\n",
+            },
+        )
+
+        gradle_task = "testE2eUnitTest"
+        gradle_command = ["./gradlew", ":app:" + gradle_task]
+        cls._gradle_command = gradle_command
+        gradle_registry = {"schema": 1, "contracts": {}, "checks": [{
+            "id": "android.jvm.e2e", "lane": "android-e2e", "cwd": "app/android",
+            "argv": gradle_command, "format": "junit"}]}
+        gradle_script = (
+            "#!" + sys.executable + "\nimport os\nfrom pathlib import Path\n"
+            "state = os.environ['VAULT_TEST_GRADLE_STATE']\n"
+            "xml = ('<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\">"
+            "<testcase classname=\"Example\" name=\"one\"><failure message=\"expected 7\"/></testcase></testsuite>'"
+            " if state == 'FAILED' else '<testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\">"
+            "<testcase classname=\"Example\" name=\"one\"/></testsuite>')\n"
+            "p = Path('../build/app/test-results/testE2eUnitTest/TEST-example.xml')\n"
+            "p.parent.mkdir(parents=True, exist_ok=True)\n"
+            "p.write_text(xml)\n"
+            "line = 'BUILD SUCCESSFUL' if state == 'missing' else ('> Task :app:testE2eUnitTest' + ('' if state == 'EXECUTED' else ' ' + state))\n"
+            "print(line)\n"
+            "if state == 'FAILED': raise SystemExit(7)\n"
+        )
+        cls._gradle_seed = cls._build_repo(
+            seed_base / "gradle-seed", gradle_registry, {"app/android/gradlew": gradle_script},
+        )
+
+    @classmethod
+    def _build_repo(cls, root, registry, files):
+        shutil.copytree(cls._git_seed, root)
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts/required-checks.json").write_text(json.dumps(registry))
         (root / ".gitignore").write_text("app/build/\n")
         for name, content in files.items():
@@ -472,27 +520,36 @@ class ReviewRegressions(unittest.TestCase):
             path.write_text(content)
             if name.endswith("gradlew"):
                 path.chmod(0o755)
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "add", "."], cwd=root, check=True)
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                        "commit", "-qm", "fixture"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
         return root
 
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-review-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def repo(self, name, registry, files):
+        return self._build_repo(self.directory / name, registry, files)
+
     def test_verify_propagates_incomplete_reports_without_masking_lane_failures(self):
-        scripts = Path(__file__).parent
-        registry = checks.load_registry(scripts.parent)
-        step = next(row for row in registry["checks"] if row["id"] == "signing-ui.eight-case")
+        registry = self._real_registry
+        step = self._signing_step
         for case, lane_exit, expected_exit in (("clean", 0, 0), ("omitted", 0, 1),
                                                ("bad-baseline", 0, 1), ("failed", 42, 42)):
             with self.subTest(case=case):
-                rows = [step]
+                root = self.directory / case
+                shutil.copytree(self._signing_seed, root)
+                dirty = False
                 if case == "omitted":
-                    rows.append({**step, "id": "signing-ui.omitted"})
-                root = self.repo(case, {**registry, "checks": rows}, {
-                    "scripts/verify.sh": (scripts / "verify.sh").read_text(),
-                    "scripts/required-checks.py": (scripts / "required-checks.py").read_text(),
-                    "scripts/verify-signing-ui-gate.py": f"raise SystemExit({lane_exit})\n",
-                })
+                    rows = [step, {**step, "id": "signing-ui.omitted"}]
+                    (root / "scripts/required-checks.json").write_text(json.dumps({**registry, "checks": rows}))
+                    dirty = True
+                if lane_exit != 0:
+                    (root / "scripts/verify-signing-ui-gate.py").write_text(f"raise SystemExit({lane_exit})\n")
+                    dirty = True
+                if dirty:
+                    subprocess.run(["git", "commit", "-qam", "mutate"], cwd=root, check=True)
                 run = self.directory / ("run-" + case)
                 env = {key: value for key, value in os.environ.items() if key not in checks.RUN_ENVIRONMENT}
                 env.update(VAULT_REQUIRED_CHECK_RUN=str(run),
@@ -521,7 +578,7 @@ class ReviewRegressions(unittest.TestCase):
         registry = {"schema": 1, "contracts": {}, "checks": [
             {"id": check_id, "lane": "host", "argv": command, "format": "rust"}]}
         root = self.repo("comparison", registry, {
-            "scripts/required-checks.py": Path(__file__).with_name("required-checks.py").read_text(),
+            "scripts/required-checks.py": self._required_checks_text,
         })
         run = self.directory / "run"
         checks.initialize(root, run, "HEAD", "host")
@@ -550,15 +607,16 @@ class ReviewRegressions(unittest.TestCase):
         registry = {"schema": 1, "contracts": {"wire": ["fixtures/*"], "tooling": ["scripts/*"]}, "checks": [
             {"id": "host.one", "lane": "host", "argv": ["true"], "contracts": ["tooling"]},
             {"id": "android.jvm.debug", "lane": "android", "argv": ["true"], "contracts": ["wire"]}]}
+        rename_seed = self.repo("rename-seed", registry, {"fixtures/example.txt": "same"})
+        subprocess.run(["git", "config", "diff.renames", "true"], cwd=rename_seed, check=True)
+        base = checks.git(rename_seed, "rev-parse", "HEAD").decode().strip()
         for committed in (False, True):
             with self.subTest(committed=committed):
-                root = self.repo("rename-" + str(committed), registry, {"fixtures/example.txt": "same"})
-                subprocess.run(["git", "config", "diff.renames", "true"], cwd=root, check=True)
-                base = checks.git(root, "rev-parse", "HEAD").decode().strip()
+                root = self.directory / ("rename-" + str(committed))
+                shutil.copytree(rename_seed, root)
                 subprocess.run(["git", "mv", "fixtures/example.txt", "scripts/example.txt"], cwd=root, check=True)
                 if committed:
-                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                                    "commit", "-qm", "rename"], cwd=root, check=True)
+                    subprocess.run(["git", "commit", "-qm", "rename"], cwd=root, check=True)
                 manifest = checks.initialize(root, self.directory / ("run-" + str(committed)), base, "host")
                 self.assertIn("fixtures/example.txt", manifest["changedPaths"])
                 self.assertIn("scripts/example.txt", manifest["changedPaths"])
@@ -567,23 +625,12 @@ class ReviewRegressions(unittest.TestCase):
     def test_fresh_xml_from_unexecuted_gradle_task_is_not_coverage(self):
         for state in ("FROM-CACHE", "UP-TO-DATE", "SKIPPED", "NO-SOURCE", "missing", "EXECUTED", "FAILED"):
             with self.subTest(state=state):
-                task = "testE2eUnitTest"
-                command = ["./gradlew", ":app:" + task]
-                registry = {"schema": 1, "contracts": {}, "checks": [{
-                    "id": "android.jvm.e2e", "lane": "android-e2e", "cwd": "app/android",
-                    "argv": command, "format": "junit"}]}
-                line = "> Task :app:" + task + ("" if state == "EXECUTED" else " " + state) if state != "missing" else "BUILD SUCCESSFUL"
-                xml = ('<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase classname="Example" name="one"><failure message="expected 7"/></testcase></testsuite>'
-                       if state == "FAILED" else '<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="Example" name="one"/></testsuite>')
-                stand_in = ("#!" + sys.executable + "\nfrom pathlib import Path\n" +
-                    "p=Path('../build/app/test-results/testE2eUnitTest/TEST-example.xml')\n" +
-                    "p.parent.mkdir(parents=True,exist_ok=True)\n" +
-                    "p.write_text(" + repr(xml) + ")\n" +
-                    "print(" + repr(line) + ")\n" + ("raise SystemExit(7)\n" if state == "FAILED" else ""))
-                root = self.repo("gradle-" + state, registry, {"app/android/gradlew": stand_in})
+                root = self.directory / ("gradle-" + state)
+                shutil.copytree(self._gradle_seed, root)
                 directory = self.directory / ("receipt-" + state)
                 manifest = checks.initialize(root, directory, "HEAD", "android-e2e")
-                receipt = checks.run_registered(root, directory, "android.jvm.e2e", command, root / "app/android")
+                with mock.patch.dict(os.environ, {"VAULT_TEST_GRADLE_STATE": state}):
+                    receipt = checks.run_registered(root, directory, "android.jvm.e2e", self._gradle_command, root / "app/android")
                 self.assertEqual(receipt["exitCode"], 7 if state == "FAILED" else 0, "keep the actual command exit")
                 report = checks.finish_run(directory, manifest, receipt["exitCode"], checks.source_identity(root))
                 self.assertEqual(report["checks"]["android.jvm.e2e"]["status"], "FAILED" if state == "FAILED" else "PASSED")
@@ -991,6 +1038,13 @@ class DisplayCoverage(unittest.TestCase):
         cls.test_cache = cache
         cls.addClassCleanup(setattr, anchor_sources, "rust_tests", original_tests)
         anchor_sources.rust_tests = cached_tests
+        cls._file_caches = []
+        for name in ("rust_source", "chain_holds", "string_list", "produces", "DartSource"):
+            original = getattr(anchor_sources, name)
+            cls.addClassCleanup(setattr, anchor_sources, name, original)
+            wrapped = functools.cache(original)
+            setattr(anchor_sources, name, wrapped)
+            cls._file_caches.append(wrapped)
         temporary = tempfile.TemporaryDirectory(prefix="vault-check-coverage-")
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
@@ -1005,14 +1059,7 @@ class DisplayCoverage(unittest.TestCase):
                         for path in directory.rglob("*") if path.is_file()}
 
     def uncovered(self, rows=None):
-        # One inventory visits each producer for many fixture/anchor pairs.
-        # Keep parsed files only for the duration of this immutable observation.
-        with contextlib.ExitStack() as stack:
-            for name in ("rust_source", "chain_holds", "string_list"):
-                original = getattr(anchor_sources, name)
-                stack.callback(setattr, anchor_sources, name, original)
-                setattr(anchor_sources, name, functools.cache(original))
-            return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
+        return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
 
     def every(self, side, fixtures=None):
         return {side + " " + name for name in (self.fixtures if fixtures is None else fixtures)}
@@ -1026,6 +1073,8 @@ class DisplayCoverage(unittest.TestCase):
         path = self.root / name
         original = path.read_text()
         def invalidate():
+            for cached in self._file_caches:
+                cached.cache_clear()
             for key, (_, files) in list(self.test_cache.items()):
                 if path in files:
                     del self.test_cache[key]
@@ -1036,6 +1085,7 @@ class DisplayCoverage(unittest.TestCase):
         finally:
             invalidate()
             path.write_text(original)
+            invalidate()
 
     def calls(self, name, pattern):
         found = [match.span() for match in re.finditer(pattern, (self.root / name).read_text(), re.S)]
@@ -1149,9 +1199,15 @@ class WalletEvidence(unittest.TestCase):
     def setUpClass(cls):
         temporary = tempfile.TemporaryDirectory(prefix="vault-check-template-")
         cls.addClassCleanup(temporary.cleanup)
-        cls.template = Path(temporary.name) / "vault"
+        base = Path(temporary.name)
+        cls.template = base / "vault"
         cls.older = cls.commit(cls.template, {"source.txt": "older"})
         cls.head = cls.commit(cls.template, {"source.txt": "head"})
+        cls.wallet_template = base / "wallet-head"
+        cls.wallet_head_commit = cls.commit(cls.wallet_template, {
+            checks.WALLET_PEER_PIN: "# pin\nrepository=example\ncommit=" + cls.head + "\n",
+            checks.WALLET_SDK_PROVENANCE: json.dumps({"source_revision": "a" * 40, "source_tree": "b" * 40}),
+        })
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-wallet-")
@@ -1174,10 +1230,18 @@ class WalletEvidence(unittest.TestCase):
 
     def evidence(self, name, *, peer=None, log=None, scope="full", exit_code=0):
         wallet = self.directory / ("wallet-" + name)
-        commit = self.commit(wallet, {
-            checks.WALLET_PEER_PIN: "# pin\nrepository=example\ncommit=" + (peer or self.head) + "\n",
-            checks.WALLET_SDK_PROVENANCE: json.dumps({"source_revision": "a" * 40, "source_tree": "b" * 40}),
-        })
+        target_peer = peer or self.head
+        if target_peer == type(self).head:
+            shutil.copytree(self.wallet_template, wallet)
+            commit = self.wallet_head_commit
+        else:
+            shutil.copytree(self.wallet_template, wallet)
+            (wallet / checks.WALLET_PEER_PIN).write_text(
+                "# pin\nrepository=example\ncommit=" + target_peer + "\n"
+            )
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qam", "fixture"], cwd=wallet, check=True)
+            commit = checks.git(wallet, "rev-parse", "HEAD").decode().strip()
         output = self.directory / (name + ".log")
         output.write_text(self.PASSED_LOG if log is None else log)
         path = self.directory / (name + ".json")

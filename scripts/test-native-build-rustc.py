@@ -29,6 +29,21 @@ class NativeCompilerTests(unittest.TestCase):
             self.assertIn(str(alias) + "=/cargo", flags)
             self.assertIn(str(real.resolve()) + "=/cargo", flags)
 
+    @staticmethod
+    def sanitized_cargo_env(base_env, wrapper, cache, supplied=None):
+        env = dict(base_env)
+        # Keep final and intermediate artifacts inside this disposable fixture.
+        for key in list(env):
+            if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                       "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER", "VAULT_NATIVE_INHERITED_RUSTC_WRAPPER",
+                       "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"} or (
+                key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS")
+            ):
+                env.pop(key)
+        env.update(CARGO_HOME=str(cache), CARGO_NET_OFFLINE="true", RUSTC_WRAPPER=str(wrapper))
+        env.update(supplied or {})
+        return env
+
     def cargo_case(self, config="", supplied=None, denied=False, nested_cache=False):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -52,17 +67,7 @@ class NativeCompilerTests(unittest.TestCase):
             (cargo_dir / "config.toml").write_text(config)
             cache = (project if nested_cache else base) / "cargo home"
             cache.mkdir()
-            env = dict(os.environ)
-            # Keep final and intermediate artifacts inside this disposable fixture.
-            for key in list(env):
-                if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
-                           "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER", "VAULT_NATIVE_INHERITED_RUSTC_WRAPPER",
-                           "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"} or (
-                    key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS")
-                ):
-                    env.pop(key)
-            env.update(CARGO_HOME=str(cache), CARGO_NET_OFFLINE="true", RUSTC_WRAPPER=str(wrapper))
-            env.update(supplied or {})
+            env = self.sanitized_cargo_env(os.environ, wrapper, cache, supplied)
             result = subprocess.run(["cargo", "build", "--offline", "--target", HOST], cwd=project,
                                     env=env, capture_output=True, text=True)
             if denied:
@@ -79,22 +84,26 @@ class NativeCompilerTests(unittest.TestCase):
 
     def test_cargo_fixture_ignores_inherited_output_directories(self):
         variables = ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR")
+        for selected in [(key,) for key in variables] + [variables]:
+            with self.subTest(variables=selected):
+                inherited = {key: f"/outer/{key}" for key in selected}
+                cleaned = self.sanitized_cargo_env({**os.environ, **inherited}, Path("/wrapper"), Path("/cache"))
+                for key in selected:
+                    self.assertNotIn(key, cleaned)
         with tempfile.TemporaryDirectory() as directory:
-            for scenario, selected in enumerate([(key,) for key in variables] + [variables]):
-                with self.subTest(variables=selected):
-                    outputs = {}
-                    for key in selected:
-                        output = Path(directory) / str(scenario) / key
-                        output.mkdir(parents=True)
-                        (output / "keep.txt").write_text("outer build output must stay untouched")
-                        outputs[key] = str(output)
-                    with patch.dict(os.environ, outputs):
-                        self.cargo_case('[build]\nrustflags=["--cfg", "kept_config"]\n')
-                        for key, output in outputs.items():
-                            self.assertEqual(os.environ[key], output)
-                            self.assertEqual(sorted(path.name for path in Path(output).iterdir()), ["keep.txt"])
-                            self.assertEqual((Path(output) / "keep.txt").read_text(),
-                                             "outer build output must stay untouched")
+            outputs = {}
+            for key in variables:
+                output = Path(directory) / key
+                output.mkdir(parents=True)
+                (output / "keep.txt").write_text("outer build output must stay untouched")
+                outputs[key] = str(output)
+            with patch.dict(os.environ, outputs):
+                self.cargo_case('[build]\nrustflags=["--cfg", "kept_config"]\n')
+                for key, output in outputs.items():
+                    self.assertEqual(os.environ[key], output)
+                    self.assertEqual(sorted(path.name for path in Path(output).iterdir()), ["keep.txt"])
+                    self.assertEqual((Path(output) / "keep.txt").read_text(),
+                                     "outer build output must stay untouched")
 
     def test_real_cargo_preserves_target_config_flags(self):
         self.cargo_case('[target.' + HOST + ']\nrustflags=["--cfg", "kept_config"]\n')
