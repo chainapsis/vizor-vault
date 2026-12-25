@@ -26,6 +26,8 @@ final class IOSRustCredentialRelay {
     let retireBiometric: (IOSWalletCredentialIdentity) throws -> Void
     let ensureSecurityLog: () -> Bool
     let onDeleteCompleted: () -> Void
+    var observePostDeleteInventory: () -> IOSAppPrivacyCover.Inventory = { .deferred }
+    var onPostDeleteInventory: (IOSAppPrivacyCover.Inventory) -> Void = { _ in }
     let biometryDisplayName: () -> String
     let lockAfterCancelledUnlock: () throws -> Void
     let unlockCompletedPayload: () -> [String: Any]?
@@ -1239,7 +1241,11 @@ final class IOSRustCredentialRelay {
       guard let self else { return }
       var cleanupUncertain = outcome == VAULT_CREDENTIAL_OUTCOME_STORAGE || outcome == VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
       var handedGrant = Data()
+      var postDeleteInventory: IOSAppPrivacyCover.Inventory = .deferred
       if Self.isCompleted(outcome) {
+        if kind == VAULT_CREDENTIAL_KIND_DELETE {
+          postDeleteInventory = self.effects.observePostDeleteInventory()
+        }
         if handoffGrant && wasCancelled == nil {
           if !verificationOnly {
             let grant = IOSWalletBytes(count: 32)
@@ -1268,14 +1274,15 @@ final class IOSRustCredentialRelay {
       DispatchQueue.main.async {
         self.finalizeOnMain(flow, outcome: outcome, revision: revision,
                             wasCancelled: wasCancelled, cleanupUncertain: cleanupUncertain,
-                            handedGrant: handedGrant)
+                            handedGrant: handedGrant, postDeleteInventory: postDeleteInventory)
       }
     }
   }
 
   private func finalizeOnMain(_ flow: ActiveFlow, outcome: UInt32, revision: UInt32,
                               wasCancelled: UInt32?, cleanupUncertain: Bool,
-                              handedGrant: Data = Data()) {
+                              handedGrant: Data = Data(),
+                              postDeleteInventory: IOSAppPrivacyCover.Inventory = .deferred) {
     guard active === flow else { return }
     setPendingPIN(nil)
     setCandidatePIN(nil)
@@ -1412,6 +1419,7 @@ final class IOSRustCredentialRelay {
     } else if flow.kind == VAULT_CREDENTIAL_KIND_DELETE, let requestId = flow.requestId {
       if Self.isCompleted(outcome) {
         effects.onDeleteCompleted()
+        effects.onPostDeleteInventory(postDeleteInventory)
         rawTerminal = IOSCredentialOperationOwner.donePayload(
           flow.id, outcome: "completed", selectionSession: effects.selectedSession(),
           value: ["version": 1, "id": requestId, "status": "removed"], retired: Self.isRetired(outcome))
