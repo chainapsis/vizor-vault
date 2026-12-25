@@ -5968,7 +5968,7 @@ final class AppFlowUITests: XCTestCase {
     basicRecoveryCheckpoint("faultInjected")
     openRemoval()
     slideToApprove(identifier: "vault.retirement.approve")
-    wait("Enter your PIN")
+    wait("Enter this vault’s PIN")
     wait(identifier: "vault.credential.pin.key.1")
     basicRecoveryCheckpoint("faultPending")
     authenticate("Allow")
