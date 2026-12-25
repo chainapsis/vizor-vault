@@ -3,6 +3,7 @@
 
 import ctypes
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -29,18 +30,22 @@ class ExportContractTests(unittest.TestCase):
                     QR.mobile_abi.packed_display(invalid)
 
     def test_qr_review_requires_current_bound_member_and_ordinal(self):
-        member = {"ordinal": 0, "review": {"review_hash": QR.APP_MEMBER_HASH}}
-        value = {"review_binding": QR.APP_BINDING, "content": {"members": [member]}}
-        QR.check_app_binding(value, QR.APP_BINDING)
+        frozen = json.loads(QR.FROZEN_REVIEW.read_text())
+        binding, [expected] = frozen["aggregateReviewBinding"], frozen["memberReviewHashes"]
+        member = {"ordinal": 0, "review": {"review_hash": expected["reviewHash"]}}
+        value = {"review_binding": binding, "content": {"members": [member]}}
+        QR.check_review_binding(value, binding, frozen)
         with self.assertRaises(AssertionError):
-            QR.check_app_binding(value, "00" * 32)
+            QR.check_review_binding(value, "00" * 32, frozen)
+        with self.assertRaises(AssertionError):
+            QR.check_review_binding(dict(value, review_binding="00" * 32), "00" * 32, frozen)
         member["ordinal"] = 1
         with self.assertRaises(AssertionError):
-            QR.check_app_binding(value, QR.APP_BINDING)
+            QR.check_review_binding(value, binding, frozen)
         member["ordinal"] = 0
         member["review"]["review_hash"] = "00" * 32
         with self.assertRaises(AssertionError):
-            QR.check_app_binding(value, QR.APP_BINDING)
+            QR.check_review_binding(value, binding, frozen)
 
     def test_unguarded_c_and_jni_bodies_cannot_borrow_a_neighboring_guard(self):
         for abi in ("C", "system"):

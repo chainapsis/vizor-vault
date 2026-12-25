@@ -84,17 +84,17 @@ def check_round_frame(value):
         value.status == 0 and value.frame_state == 3)
 
 
-# package_signing_round_app_e2e projects the stored round onto the current
-# account and wire format. Pin the projected review independently of the
-# supplied frames, while still checking payment facts against the source.
-APP_BINDING = "8b5883d5ba364f30c9a69a47d653fea471a1e14ec4e1a50075ac59a2a04df09b"
-APP_MEMBER_HASH = "c579b1effd56490595717d056d3d2012273abef9bdb94bac0d2d2cc205c50ee0"
+# The frozen review of the stored round. `vault-test-host round-qr-fixture` writes the frames of
+# that round to artifacts/qr-fixture. Frames from package_signing_round_app_e2e do not match it:
+# each build folder gets a new round with a new random signature on its dummy input, and the
+# review hashes cover that signature.
+FROZEN_REVIEW = ROOT / "fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json"
 
 
-def check_app_binding(value, binding):
-    assert value["review_binding"] == binding == APP_BINDING
-    members = value["content"]["members"]
-    assert [(m["ordinal"], m["review"]["review_hash"]) for m in members] == [(0, APP_MEMBER_HASH)]
+def check_review_binding(value, binding, frozen):
+    assert value["review_binding"] == binding == frozen["aggregateReviewBinding"]
+    assert [{"ordinal": m["ordinal"], "reviewHash": m["review"]["review_hash"]}
+            for m in value["content"]["members"]] == frozen["memberReviewHashes"]
 
 
 def main():
@@ -154,7 +154,7 @@ def main():
         raw = bytes(fragment)
         argument = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
         return library.vault_round_scan_frame(scan, argument, len(argument))
-    frozen = json.loads((ROOT / "fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json").read_text())
+    frozen = json.loads(FROZEN_REVIEW.read_text())
     select_public_testnet_fixture(library)
     cases, baseline = [], None
     active_scan = terminal = active_work = None
@@ -187,7 +187,7 @@ def main():
             finally:
                 library.vault_mobile_free(reviewed.review_json)
             assert value["profile"] == "signing_request"
-            check_app_binding(value, bytes(reviewed.review_binding).hex())
+            check_review_binding(value, bytes(reviewed.review_binding).hex(), frozen)
             content = value["content"]
             assert content["fee_zat"] == frozen["feeZat"]
             assert content["total_leaving_zat"] == frozen["totalLeavingZat"]
