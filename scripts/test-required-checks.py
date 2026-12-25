@@ -173,7 +173,8 @@ class ExecutionReceipts(unittest.TestCase):
 
     def test_doc_gate_requires_executed_examples(self):
         root = Path(__file__).resolve().parents[1]
-        spec = next(r for r in checks.load_registry(root)["checks"] if r["id"] == "host.doc-vault-mobile")
+        rows = {r["id"]: r for r in checks.load_registry(root)["checks"]}
+        spec = rows["host.doc-vault-mobile"]
         self.assertEqual(spec["format"], "rust")
         for count, ignored in [(0, 0), (1, 1), (1, 0)]:
             text = f"Doc-tests vault_mobile\nrunning {count} tests\n"
@@ -183,6 +184,21 @@ class ExecutionReceipts(unittest.TestCase):
             (self.directory / "doc.log").write_text(text)
             parsed = checks.collect_step(self.directory, spec["id"], spec, {"log": "doc.log"})
             self.assertEqual(parsed["complete"], count > ignored)
+
+        store_spec = rows["host.doc-vault-store"]
+        self.assertEqual(store_spec["format"], "rust")
+        for line, expected in [
+            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ok\n", True),
+            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) ... ok\n", False),
+            ("test crates/vault-store/src/lib.rs - (line 5) - compile fail ... ok\n", False),
+            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ignored\n", False),
+        ]:
+            ignored = 1 if line.endswith("ignored\n") else 0
+            text = ("Doc-tests vault_store\nrunning 1 test\n" + line +
+                    f"test result: ok. {1-ignored} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out\n")
+            (self.directory / "store-doc.log").write_text(text)
+            parsed = checks.collect_step(self.directory, store_spec["id"], store_spec, {"log": "store-doc.log"})
+            self.assertEqual(parsed["complete"], expected, line)
 
     def test_host_registry_accounts_for_every_python_test_script(self):
         root = Path(__file__).resolve().parents[1]
@@ -375,6 +391,23 @@ class FrameworkEvidence(unittest.TestCase):
         for bad in (raw.split("Summary")[0], raw.replace("SKIP", "missing"),
                     raw.replace("1 passed", "2 passed"), raw + raw):
             self.assertFalse(checks.parse_rust(bad)["complete"])
+
+        other_crates = (
+            "Nextest run ID workspace\nStarting 3 tests across 3 binaries (1 test skipped)\n"
+            "PASS [ 0.01s] (1/3) vault-core bonsai::preflight::tests::post_quantum_inputs_are_counted\n"
+            "PASS [ 0.02s] (2/3) vault-store::signing_round_verification shared_verifier_rejects_unobserved_binding_before_signing\n"
+            "PASS [ 0.01s] (3/3) vault-core::bin/helper cli_check\n"
+            "SKIP [      ] (───) vault-store::multi-wallet skipped_case\n"
+            "Summary [ 0.03s] 3 tests run: 3 passed, 1 skipped\n"
+        )
+        parsed_other = checks.parse_rust(other_crates)
+        self.assertTrue(parsed_other["complete"], parsed_other["gaps"])
+        self.assertEqual([row["id"] for row in parsed_other["outcomes"]], [
+            "Running unittests src/lib.rs::bonsai::preflight::tests::post_quantum_inputs_are_counted",
+            "Running tests/signing_round_verification.rs::shared_verifier_rejects_unobserved_binding_before_signing",
+            "Running unittests src/bin/helper.rs::cli_check",
+            "Running tests/multi-wallet.rs::skipped_case",
+        ])
 
     def test_rust_needs_individual_tests_and_terminal_summary(self):
         raw = 'Running unittests src/lib.rs (target/debug/deps/example)\ntest owner::required ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n'

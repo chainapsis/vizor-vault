@@ -131,8 +131,9 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
   run_check host.doc-vault-mobile cargo test --locked -p vault-mobile --doc
   run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
-  run_check host.test-vault-core cargo test --locked -p vault-core
-  run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
+  run_check host.test-vault-core cargo nextest run --locked -p vault-core --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.test-vault-store cargo nextest run --locked -p vault-store --features test-authorization --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.doc-vault-store cargo test --locked -p vault-store --features test-authorization --doc
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
   run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_target_dir"

@@ -10,6 +10,7 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -558,10 +559,79 @@ class SigningUiGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             self.exercise_preflight(Path(temporary), events)
             preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
-        builds = [("build", name) for name in ("android", "ios", "RunnerTests")]
-        self.assertEqual(events, builds + [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
+        builds = {("build", name) for name in ("android", "ios", "RunnerTests")}
+        self.assertEqual(set(events[:3]), builds)
+        self.assertLess(events.index(("build", "ios")), events.index(("build", "RunnerTests")))
+        self.assertEqual(set(preflight["builds"].keys()), {"android", "ios", "RunnerTests"})
+        self.assertEqual(events[3:], [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
         self.assertEqual({target for record in preflight["builds"].values() for target in record["targets"]},
                          {":app:assembleE2e", ":app:assembleE2eAndroidTest", "RunnerTests", "RunnerAppUITests"})
+
+    def test_collect_preflight_overlaps_android_with_sequential_ios_and_runner_tests(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "builds"
+            configured = [
+                {"id": case["id"], "adapterOutput": str(Path(temporary) / case["id"]),
+                 "arguments": self.adapter_arguments(case)}
+                for case in sorted(self.cases.values(), key=lambda case: case["id"])
+            ]
+            overlap = threading.Barrier(2, timeout=2)
+            lock = threading.Lock()
+            active_ios = []
+            ios_collisions = []
+            timeline = []
+
+            def adapter_build(command):
+                target = Path(command[command.index("--output") + 1])
+                if target.name == "ios":
+                    with lock:
+                        if active_ios:
+                            ios_collisions.append(("ios", list(active_ios)))
+                        active_ios.append("ios")
+                        timeline.append(("start", "ios"))
+                else:
+                    with lock:
+                        timeline.append(("start", target.name))
+                # Both android and ios must be in flight simultaneously to pass the barrier.
+                overlap.wait()
+                target.mkdir()
+                log = target / "build.log"
+                log.write_text("mock build")
+                GATE["atomic_json"](target / "build-receipt.json", {
+                    "source": self.identity, "build": {
+                        "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                        "logSha256": GATE["digest"](log), "appSha256": "a" * 64, "testArtifactSha256": "b" * 64,
+                    },
+                })
+                with lock:
+                    if target.name == "ios":
+                        active_ios.remove("ios")
+                    timeline.append(("end", target.name))
+                return 0, 1, 2
+
+            def native_build(command, **kwargs):
+                with lock:
+                    if active_ios:
+                        ios_collisions.append(("RunnerTests", list(active_ios)))
+                    active_ios.append("RunnerTests")
+                    timeline.append(("start", "RunnerTests"))
+                derived = Path(command[command.index("-derivedDataPath") + 1])
+                artifact = derived / "Build/Products/Debug-iphonesimulator/Runner.app/PlugIns/RunnerTests.xctest/RunnerTests"
+                artifact.parent.mkdir(parents=True)
+                artifact.write_bytes(b"native test executable")
+                with lock:
+                    active_ios.remove("RunnerTests")
+                    timeline.append(("end", "RunnerTests"))
+                return mock.Mock(returncode=0)
+
+            with mock.patch.dict(GATE["collect_preflight"].__globals__, {"run_command": adapter_build}), \
+                    mock.patch.object(GATE["subprocess"], "run", native_build):
+                GATE["collect_preflight"](directory, configured, self.cases, self.identity)
+
+            self.assertEqual(ios_collisions, [])
+            self.assertLess(timeline.index(("end", "ios")), timeline.index(("start", "RunnerTests")))
+            preflight = GATE["bounded_json"](directory / "preflight.json")
+            self.assertEqual(set(preflight["builds"].keys()), {"android", "ios", "RunnerTests"})
 
     def test_failed_or_unbuilt_later_target_stops_before_any_runtime(self):
         for options in ({"runner_exit": 1}, {"runner_artifact": False}):
@@ -570,7 +640,8 @@ class SigningUiGateTest(unittest.TestCase):
                 with self.assertRaisesRegex(GateError, "required build failed for RunnerTests"):
                     self.exercise_preflight(Path(temporary), events, **options)
                 self.assertEqual(len(events), 3)
-                self.assertEqual(events[-1], ("build", "RunnerTests"))
+                self.assertEqual(set(events), {("build", "android"), ("build", "ios"), ("build", "RunnerTests")})
+                self.assertLess(events.index(("build", "ios")), events.index(("build", "RunnerTests")))
                 self.assertTrue(all(phase == "build" for phase, _ in events))
                 preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
                 self.assertNotIn("receiptSha256", preflight["builds"]["RunnerTests"])
