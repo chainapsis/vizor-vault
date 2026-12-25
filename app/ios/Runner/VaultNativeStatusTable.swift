@@ -1247,6 +1247,7 @@ enum IOSWalletOutcome: UInt32, CaseIterable {
   case stale = 6
   case pending = 7
   case invalid = 8
+  case corrupt = 9
 }
 
 enum IOSWalletAttemptKind: UInt8, CaseIterable {

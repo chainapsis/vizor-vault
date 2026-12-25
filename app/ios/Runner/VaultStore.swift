@@ -191,6 +191,12 @@ final class IOSVaultCoordinator {
     boundStorageOwner?.block()
   }
 
+  func invalidateViewingForCustodyFault() -> Bool {
+    precondition(Thread.isMainThread)
+    viewingBootstrap = .invalidated
+    return admission.transition { sessions.viewingInvalidate() == 0 }
+  }
+
   /// Stage a target namespace under the existing custody root. The old network
   /// and its viewing identity remain selected until the final native commit.
   func switchNetwork(

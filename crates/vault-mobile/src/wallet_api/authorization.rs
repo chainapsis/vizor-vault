@@ -51,9 +51,33 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     {
         return Err(MultiWalletError::AttemptInProgress);
     }
-    let document_bytes = crate::storage::with_wallet(|files| files.document_required())
-        .map_err(|_| MultiWalletError::InvalidDocument)?;
-    let document = VaultDocument::open(&root, &document_bytes[..])?;
+    let document_bytes = match crate::storage::with_wallet(|files| {
+        let uncertain = files.is_uncertain();
+        match files.document() {
+            Ok(Some(bytes)) => Ok(Ok(bytes)),
+            Ok(None) => Ok(Err(false)),
+            Err(error)
+                if !uncertain && crate::storage::files::Directory::structural_error(&error) =>
+            {
+                Ok(Err(true))
+            }
+            Err(error) => Err(error),
+        }
+    }) {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(true)) => return Ok(response(CORRUPT, 0, &EMPTY_TOKEN, &[], &[], &[])),
+        _ => return Err(MultiWalletError::InvalidDocument),
+    };
+    let document = match VaultDocument::open(&root, &document_bytes[..]) {
+        Ok(document) => document,
+        Err(
+            MultiWalletError::InvalidDocument
+            | MultiWalletError::UnsupportedFormat
+            | MultiWalletError::AuthenticationFailed
+            | MultiWalletError::InvalidRoot,
+        ) => return Ok(response(CORRUPT, 0, &EMPTY_TOKEN, &[], &[], &[])),
+        Err(error) => return Err(error),
+    };
     // Only after authenticating the document, an unusable counter is treated
     // as lost. Re-read once inside the storage lock before unlinking it.
     let stored_counter = crate::storage::with_wallet(|files| files.counter_or_lost())

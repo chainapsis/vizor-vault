@@ -61,7 +61,7 @@ internal object WalletNative : WalletNativeClient {
         if (source.int != 0) throw VaultFailure(VaultFailureCode.NATIVE)
         val outcome = source.int
         val wait = source.long
-        if (outcome !in 0..8 || wait < 0) throw VaultFailure(VaultFailureCode.NATIVE)
+        if (outcome !in 0..9 || wait < 0) throw VaultFailure(VaultFailureCode.NATIVE)
         val token = ByteArray(32).also { source.get(it) }
         val fields = mutableListOf<ByteArray>()
         try {
@@ -134,6 +134,7 @@ internal fun walletRefusal(outcome: Int, waitMs: Long): VaultFailure = when (out
     6 -> VaultFailure(VaultFailureCode.CANCELLED)
     7 -> VaultFailure(VaultFailureCode.BUSY)
     8 -> VaultFailure(VaultFailureCode.INVALID_INPUT)
+    9 -> VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
     else -> VaultFailure(VaultFailureCode.STORAGE)
 }
 

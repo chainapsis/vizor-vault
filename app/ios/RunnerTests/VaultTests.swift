@@ -684,7 +684,8 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       credentialChallenge = nil
       let codes = ["invalidRequest": "invalid_argument", "staleOperation": "vault_cancelled",
         "cleanupUncertain": "vault_storage", "busy": "vault_busy", "inactive": "vault_inactive",
-        "expired": "vault_expired", "unavailable": "vault_unavailable", "denied": "vault_unavailable"]
+        "expired": "vault_expired", "unavailable": "vault_unavailable", "denied": "vault_unavailable",
+        "custodyMissing": "vault_custody_missing", "custodyCorrupt": "vault_custody_corrupt"]
       current.completion(FlutterError(code: codes[step["code"] as? String ?? ""] ?? "vault_unavailable",
         message: nil, details: nil))
     default: break

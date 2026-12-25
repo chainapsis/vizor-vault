@@ -1,10 +1,12 @@
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
+import '../../../core/native/custody_fault.dart';
 
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
+import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/native/retirement_diagnostic.dart';
 
@@ -68,6 +70,13 @@ class PlatformRetirementClient implements RetirementClient {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
+      if (CustodyFault.fromCode(
+            error.code,
+            diagnostic: NativeSupportDiagnostic.tryParse(error.details),
+          )
+          case final fault?) {
+        throw fault;
+      }
       throw NativeFailure(
         const {
               'vault_storage',

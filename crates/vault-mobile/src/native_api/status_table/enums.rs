@@ -87,6 +87,7 @@ fn enums() -> [Enum; 9] {
                 ("STALE", wallet_api::STALE.into()),
                 ("PENDING", wallet_api::PENDING.into()),
                 ("INVALID", wallet_api::INVALID.into()),
+                ("CORRUPT", wallet_api::CORRUPT.into()),
             ],
         },
         Enum {

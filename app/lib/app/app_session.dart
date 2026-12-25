@@ -126,7 +126,9 @@ extension _SessionEvents on AppController {
           closingRead.cleanupRoute = _privateRouteEpoch;
         }
         if (custodyFault != null) {
-          _dispatch(AppEvent.storageFault);
+          if (stage != AppStage.recoveryGuide || !guideFromStorage) {
+            _dispatch(AppEvent.storageFault);
+          }
         } else {
           _dispatch(AppEvent.walletEntryClosed);
           _inventoryReads.queueColdEntry();

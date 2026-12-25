@@ -139,6 +139,7 @@ final class NativeBridge {
     effects: .init(
       readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(reportAuthDenial: true, body) },
       prepareSetupStore: { [multiWallet] in try multiWallet.prepareEmptyStoreForRecoveryEntry() },
+      invalidateViewing: { [weak self] in self?.vault.invalidateViewingForCustodyFault() ?? true },
       readPolicy: { [multiWallet] identity in try multiWallet.readPolicyForRust(identity) },
       evaluateBiometric: { [multiWallet] identity, current in
         multiWallet.evaluateBiometricForRust(identity, current: current)

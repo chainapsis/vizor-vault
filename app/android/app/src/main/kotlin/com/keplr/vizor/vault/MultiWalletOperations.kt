@@ -37,7 +37,10 @@ internal sealed class MultiWalletOperations(
     protected fun hasCustodyUncertainty(): Boolean = WalletCustody.uncertain(wallet, keys)
     private fun validateRoot(root: ByteArray) {
         wallet.call(8, *WalletPackets.validateRoot(root, clock())).use { reply ->
-            if (reply.outcome != 0) throw walletRefusal(reply)
+            if (reply.outcome != 0) throw when (reply.outcome) {
+                8, 9 -> VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                else -> walletRefusal(reply)
+            }
         }
     }
     protected fun commitStaged(token: ByteArray, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): WalletCommit {

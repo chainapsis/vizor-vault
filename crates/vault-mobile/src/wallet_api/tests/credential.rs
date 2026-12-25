@@ -4106,7 +4106,7 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
         &[],
         NOW,
     );
-    assert_eq!(moved.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    assert_eq!(moved.reply, VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING);
     let current = snapshot(ticket);
     assert!(current.revision > first.revision);
     let old = crate::vault_credential_ack_action(ticket, first.revision, NOW);
@@ -5720,4 +5720,135 @@ fn cancel_during_paused_unlock_retry_release_ends_cancelled_not_prompt() {
     assert_eq!(end.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
     crate::wallet_api::reset_cleanup_test_hooks();
     end_ticket(ticket);
+}
+
+#[test]
+fn corrupt_custody_document_and_root_read_report_custody_corrupt_while_io_failure_stays_storage() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
+
+    // 1. ROOT_READ status and malformed-bytes classification.
+    for (label, status, payload, expected) in [
+        (
+            "unreadable",
+            VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE,
+            Vec::new(),
+            VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT,
+        ),
+        (
+            "mismatch",
+            VAULT_CREDENTIAL_WORK_RESULT_MISMATCH,
+            Vec::new(),
+            VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT,
+        ),
+        (
+            "malformed-root-bytes",
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            vec![0xffu8; 64],
+            VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT,
+        ),
+        (
+            "lost",
+            VAULT_CREDENTIAL_WORK_RESULT_LOST,
+            Vec::new(),
+            VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING,
+        ),
+        (
+            "uncertain",
+            VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN,
+            Vec::new(),
+            VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        ),
+        (
+            "storage-failed",
+            VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+            Vec::new(),
+            VAULT_CREDENTIAL_OUTCOME_STORAGE,
+        ),
+    ] {
+        let (ticket, began) = begin(
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &[],
+            &[],
+        );
+        assert_eq!(began.reply, VAULT_CREDENTIAL_OUTCOME_NONE, "{label}");
+        drive_to_prompt(ticket, &root, &[]);
+        let issued = token(ticket);
+        assert_eq!(
+            submit(ticket, &issued, NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE,
+            "{label}"
+        );
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_ROOT_READ,
+            "{label}"
+        );
+        let done = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_ROOT_READ,
+            status,
+            &payload,
+            NOW,
+        );
+        assert_eq!(done.reply, expected, "{label}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, expected, "{label}");
+        assert_eq!(snap.action, 0, "{label}");
+        let _ = crate::vault_credential_ack_action(ticket, snap.revision, NOW);
+        end_ticket(ticket);
+    }
+
+    // 2. Offset-12 wallets.bin corruption returns CORRUPT from command 8 and
+    // VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT from reserve/probe without charging attempts.
+    let original = crate::storage::with_wallet(|files| Ok(files.document()?.unwrap().to_vec()))
+        .expect("seeded wallet document");
+    let mut corrupted = original.clone();
+    corrupted[12] ^= 1;
+    crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &corrupted)).unwrap();
+    let validate_clock = crate::wallet_api::steps::clock_bytes(NOW, &[1u8; 16]);
+    assert_eq!(
+        call(8, [&root, &[], &[], &[], &[], &validate_clock, &[], &[]]).code,
+        crate::wallet_api::CORRUPT
+    );
+
+    let (ticket, began) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(began.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    let probed = probe(ticket, PIN, &[], NOW);
+    assert_eq!(probed.reply, VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT);
+    assert_eq!(snap.action, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    let _ = crate::vault_credential_ack_action(ticket, snap.revision, NOW);
+    end_ticket(ticket);
+
+    // Uncertain storage stays fail-closed STORAGE even with a corrupted file on disk.
+    crate::storage::with_wallet(|files| {
+        files.latch_uncertainty();
+        files.set_test_file("wallets.bin", &[0u8; 12])
+    })
+    .unwrap();
+    assert_eq!(
+        call(8, [&root, &[], &[], &[], &[], &validate_clock, &[], &[]]).code,
+        crate::wallet_api::STORAGE
+    );
+    crate::storage::with_wallet(|files| {
+        files.set_test_file("wallets.bin", &original)?;
+        files.reconcile_authenticated();
+        Ok(())
+    })
+    .unwrap();
 }

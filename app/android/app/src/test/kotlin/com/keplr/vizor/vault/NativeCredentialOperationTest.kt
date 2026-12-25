@@ -36,6 +36,7 @@ class NativeCredentialOperationTest {
         var releaseGrantResult = true
         val releasedGrants = mutableListOf<ByteArray>()
         var readRootCalls = 0
+        var readRootFailure: Exception? = null
         val rootProfiles = mutableListOf<AndroidVaultProfile?>()
         val rootSource = ByteArray(64) { 1 }
         var lastRoot: ByteArray? = null
@@ -85,6 +86,7 @@ class NativeCredentialOperationTest {
         override fun readRoot(profile: AndroidVaultProfile?): ByteArray {
             readRootCalls++
             rootProfiles += profile
+            readRootFailure?.let { throw it }
             return rootSource.copyOf().also { lastRoot = it }
         }
         override fun readPolicy(identity: ByteArray): ByteArray {
@@ -1621,6 +1623,66 @@ class NativeCredentialOperationTest {
             f.start(f.owner())
             assertEquals(listOf(CredentialOutcome.STORAGE), f.terminals)
             assertEquals(status, f.effects.applied.single().status)
+        }
+    }
+
+    @Test fun rootReadMapsCustodyCorruptAndMissingToTypedWorkResultsWhileStorageStaysFailed() {
+        val cases = listOf(
+            Triple(
+                VaultFailure(VaultFailureCode.CUSTODY_CORRUPT),
+                CredentialWorkResult.UNREADABLE,
+                CredentialOutcome.CUSTODY_CORRUPT,
+            ),
+            Triple(
+                VaultFailure(VaultFailureCode.CUSTODY_MISSING),
+                CredentialWorkResult.LOST,
+                CredentialOutcome.CUSTODY_MISSING,
+            ),
+            Triple(
+                VaultFailure(VaultFailureCode.STORAGE),
+                CredentialWorkResult.FAILED,
+                CredentialOutcome.STORAGE,
+            ),
+        )
+        for ((failure, expectedWorkStatus, expectedOutcome) in cases) {
+            val f = Fixture()
+            val owner = f.owner()
+            f.effects.readRootFailure = failure
+            f.start(owner)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(
+                    ticket, CredentialAction.ROOT_READ, 2, CredentialOutcome.NONE,
+                )
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            f.backend.workBehavior = {
+                NativeCredentialWork(VaultStatusCode.OK, CredentialWork.ROOT_READ, 2, 0, ByteArray(0))
+            }
+            f.backend.workDoneBehavior = { ticket, work, status, revision, bytes, _ ->
+                assertEquals(CredentialWork.ROOT_READ, work)
+                assertEquals(expectedWorkStatus, status)
+                assertEquals(2, revision)
+                assertEquals(0, bytes.size)
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, expectedOutcome)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            f.submit(owner) {}
+            f.drain()
+            assertEquals(1, f.effects.readRootCalls)
+            assertEquals(listOf(expectedOutcome), f.terminals)
+            owner.settledFailure(
+                when (expectedOutcome) {
+                    CredentialOutcome.CUSTODY_CORRUPT -> CredentialOperationFailure.CUSTODY_CORRUPT
+                    CredentialOutcome.CUSTODY_MISSING -> CredentialOperationFailure.CUSTODY_MISSING
+                    else -> CredentialOperationFailure.CLEANUP_UNCERTAIN
+                }
+            )
+            assertTrue(f.work.pending.isEmpty())
+            assertEquals(
+                expectedOutcome == CredentialOutcome.STORAGE,
+                f.work.faulted,
+            )
+            owner.close()
         }
     }
 }

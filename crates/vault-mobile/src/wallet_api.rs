@@ -48,6 +48,7 @@ pub(crate) const STORAGE: u32 = 5;
 pub(crate) const STALE: u32 = 6;
 pub(crate) const PENDING: u32 = 7;
 pub(crate) const INVALID: u32 = 8;
+pub(crate) const CORRUPT: u32 = 9;
 const EMPTY_TOKEN: [u8; 32] = [0; 32];
 pub(crate) const VAULT_AVATAR_COUNT: usize = 15;
 
@@ -1443,10 +1444,26 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             if f.iter().any(|field| !field.is_empty()) {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let record = crate::storage::with_wallet(|files| files.read_root_record())
-                .map_err(|_| MultiWalletError::InvalidDocument)?
-                .ok_or(MultiWalletError::InvalidDocument)?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record[..]))
+            let outcome = crate::storage::with_wallet(|files| {
+                let uncertain = files.is_uncertain();
+                match files.read_root_record() {
+                    Ok(Some(record)) => {
+                        Ok(Some(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record[..])))
+                    }
+                    Ok(None) => Ok(None),
+                    Err(error)
+                        if !uncertain
+                            && crate::storage::files::Directory::structural_error(&error) =>
+                    {
+                        Ok(Some(response(CORRUPT, 0, &EMPTY_TOKEN, &[], &[], &[])))
+                    }
+                    Err(error) => Err(error),
+                }
+            });
+            match outcome {
+                Ok(Some(reply)) => Ok(reply),
+                _ => Err(MultiWalletError::InvalidDocument),
+            }
         }
         2 => authorization::reserve(f),
         3 => authorization::probe(f),
@@ -1721,9 +1738,17 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _exclusive = storage_writer_exclusion()?;
             let outcome = crate::storage::with_wallet(
                 |files| -> std::io::Result<Result<Vec<u8>, MultiWalletError>> {
+                    let uncertain = files.is_uncertain();
                     let document = match files.document() {
                         Ok(value) => value,
-                        Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
+                        Err(error) => {
+                            if !uncertain
+                                && crate::storage::files::Directory::structural_error(&error)
+                            {
+                                return Ok(Ok(response(CORRUPT, 0, &EMPTY_TOKEN, &[], &[], &[])));
+                            }
+                            return Ok(Err(MultiWalletError::InvalidDocument));
+                        }
                     };
                     // Without a custody document there is nothing to authenticate;
                     // do not discard a counter or clear the uncertainty latch.
@@ -1732,6 +1757,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     };
                     let occupied = match VaultDocument::open(&root, &document[..]) {
                         Ok(document) => document.occupied() != 0,
+                        Err(
+                            MultiWalletError::InvalidDocument
+                            | MultiWalletError::UnsupportedFormat
+                            | MultiWalletError::AuthenticationFailed
+                            | MultiWalletError::InvalidRoot,
+                        ) => {
+                            return Ok(Ok(response(CORRUPT, 0, &EMPTY_TOKEN, &[], &[], &[])));
+                        }
                         Err(error) => return Ok(Err(error)),
                     };
                     let stored_counter = match files.counter_or_lost() {
