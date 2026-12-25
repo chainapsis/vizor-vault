@@ -385,4 +385,46 @@ void main() {
       expect(find.byKey(_cardKey), findsNothing);
     },
   );
+
+  testWidgets('keyboard viewInsets changes do not rebuild VaultToastHost', (
+    tester,
+  ) async {
+    final media = ValueNotifier<MediaQueryData>(
+      const MediaQueryData(
+        size: Size(390, 844),
+        padding: EdgeInsets.fromLTRB(0, 24, 0, 20),
+      ),
+    );
+    addTearDown(media.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ValueListenableBuilder<MediaQueryData>(
+          valueListenable: media,
+          builder: (context, data, child) =>
+              MediaQuery(data: data, child: child!),
+          child: const VaultToastHost(child: SizedBox.expand()),
+        ),
+      ),
+    );
+    Stack currentStack() => tester.widget<Stack>(
+      find.descendant(
+        of: find.byType(VaultToastHost),
+        matching: find.byType(Stack),
+      ),
+    );
+    final initialStack = currentStack();
+    for (final bottom in [100.0, 240.0, 300.0, 0.0]) {
+      media.value = media.value.copyWith(
+        viewInsets: EdgeInsets.only(bottom: bottom),
+      );
+      await tester.pump();
+      expect(currentStack(), same(initialStack));
+    }
+    media.value = media.value.copyWith(
+      padding: const EdgeInsets.fromLTRB(0, 47, 0, 20),
+    );
+    await tester.pump();
+    expect(currentStack(), isNot(same(initialStack)));
+  });
 }

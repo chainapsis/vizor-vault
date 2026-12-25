@@ -823,4 +823,48 @@ void main() {
     expect(sideOf(_next), BorderSide.none);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'playback timer pauses during preparing or muted TickerMode and resumes cleanly',
+    (tester) async {
+      final frames = _frames(3);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      Widget buildPlayer({required bool preparing, required bool tickers}) =>
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: TickerMode(
+                enabled: tickers,
+                child: QrFramePlayer(
+                  frames: frames,
+                  preparing: preparing,
+                  isClosed: () => false,
+                  label: 'Account QR',
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildPlayer(preparing: true, tickers: true));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+
+      await tester.pumpWidget(buildPlayer(preparing: false, tickers: true));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Part 2 of 3'), findsOneWidget);
+
+      await tester.pumpWidget(buildPlayer(preparing: false, tickers: false));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Part 2 of 3'), findsOneWidget);
+
+      await tester.pumpWidget(buildPlayer(preparing: false, tickers: true));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Part 3 of 3'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
