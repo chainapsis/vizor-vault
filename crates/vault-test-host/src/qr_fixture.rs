@@ -76,7 +76,14 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 /// native-vault policy. This is a frozen synthetic acceptance
 /// oracle, not a producer-seed shortcut or a live-account export.
 pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
-    let bytes = synthetic_vault_account_context()?;
+    write_vault_account_context_fixture_named(destination, None)
+}
+
+pub fn write_vault_account_context_fixture_named(
+    destination: &Path,
+    display_name: Option<&str>,
+) -> Result<()> {
+    let bytes = synthetic_vault_account_context_named(display_name)?;
     let message = Message::decode_for_kind(MessageKind::Account, &bytes)?;
     let fragment_bytes = bytes.len().div_ceil(ACCOUNT_PRIMARY_FRAME_COUNT);
     let mut encoder = QrFrameEncoder::for_account_multipart(&message, fragment_bytes)?;
@@ -606,7 +613,15 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
 /// protected-vault account export. Supplying a different, otherwise valid
 /// account export as the expected value is deliberately rejected.
 pub fn verify_vault_account_context_frames(path: &Path, expected: &[u8]) -> Result<()> {
-    let known = synthetic_vault_account_context()?;
+    verify_vault_account_context_frames_named(path, expected, None)
+}
+
+pub fn verify_vault_account_context_frames_named(
+    path: &Path,
+    expected: &[u8],
+    display_name: Option<&str>,
+) -> Result<()> {
+    let known = synthetic_vault_account_context_named(display_name)?;
     ensure!(
         expected == known,
         "expected account PROTOBUF differs from the public entropy-zero protected-vault context"
@@ -614,11 +629,21 @@ pub fn verify_vault_account_context_frames(path: &Path, expected: &[u8]) -> Resu
     verify_account_export_frames(path, &known)
 }
 
+#[cfg(test)]
 fn synthetic_vault_account_context() -> Result<Vec<u8>> {
+    synthetic_vault_account_context_named(None)
+}
+
+fn synthetic_vault_account_context_named(display_name: Option<&str>) -> Result<Vec<u8>> {
     let material = synthetic_vault_material()?;
-    let paired_account = material
+    let mut paired_account = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public account export"))?;
+    if let Some(name) = display_name {
+        paired_account = paired_account
+            .with_display_name(Some(name.to_owned()))
+            .map_err(|_| anyhow::anyhow!("attach public account export display name"))?;
+    }
     Ok(Message::AccountExport(paired_account).encode()?)
 }
 

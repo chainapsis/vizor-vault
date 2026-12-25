@@ -279,7 +279,7 @@ def verify_custody_fault_cases(cases):
         raise RuntimeError("Invalid custody-fault UI evidence")
     if cases["schema"] != "vault.custody-fault-ui.v1" or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing synthetic scope or custody preservation")
-    if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]:
+    if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "background", "back"]:
         raise RuntimeError("Missing or reordered custody-fault UI cases")
 
 

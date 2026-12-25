@@ -6185,8 +6185,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     }, stopUnified: { [weak self] stopped in
       guard let self else { stopped(); return }
-      self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { ok in
-        if ok { stopped() } else { self.coordinator.invalidate() }
+      self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { [weak self] ok in
+        guard let self else { stopped(); return }
+        if ok {
+          if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
+          stopped()
+        } else { self.coordinator.invalidate() }
       }
     })
   }
