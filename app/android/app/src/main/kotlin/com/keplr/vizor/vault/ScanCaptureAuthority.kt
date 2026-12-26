@@ -219,36 +219,31 @@ internal class ScanCaptureRecord(
     }
 
     fun acknowledgeHidden(id: String, handle: String, kind: String): Boolean = synchronized(gate) {
-        if (id != source.id || cleanupFault || !isClosedLocked()) return false
-        if (!presentationReleasedReceipt) {
-            val owner = resources ?: return false
-            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
-            presentationReleasedReceipt = true
-            resources = null
-        }
-        true
+        id == source.id && releasePresentationLocked()
     }
+
     fun acknowledgeCancelledHidden(expected: ScanCaptureSource): Boolean = synchronized(gate) {
-        if (expected != source || cleanupFault || !isClosedLocked()) return false
-        if (!presentationReleasedReceipt) {
-            val owner = resources ?: return false
-            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
-            presentationReleasedReceipt = true
-            resources = null
-        }
-        true
+        expected == source && releasePresentationLocked()
     }
 
     /** Existing direct scan routes carry their own exact hidden acknowledgement. */
     fun acknowledgeDirectHidden(expected: ScanCaptureSource): Boolean = synchronized(gate) {
-        if (expected != source || purpose == CameraPurpose.UNIFIED || cleanupFault || !isClosedLocked()) return false
-        if (!presentationReleasedReceipt) {
-            val owner = resources ?: return false
-            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
-            presentationReleasedReceipt = true
-            resources = null
+        expected == source && purpose != CameraPurpose.UNIFIED && releasePresentationLocked()
+    }
+
+    private fun releasePresentationLocked(): Boolean {
+        if (!isClosedLocked()) return false
+        if (presentationReleasedReceipt) return true
+        val owner = resources ?: return false
+        try {
+            owner.releasePresentation(this)
+        } catch (_: Exception) {
+            failCleanup()
+            return false
         }
-        true
+        presentationReleasedReceipt = true
+        resources = null
+        return true
     }
     private fun progress() {
         val actions = mutableListOf<() -> Unit>()
