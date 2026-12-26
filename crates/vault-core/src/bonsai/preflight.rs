@@ -115,16 +115,7 @@ pub(crate) fn round_payment(
         return Err(PqError::Unsupported);
     }
     for _ in 0..pq_outputs {
-        r.varint()?; // value
-        r.take(2)?; // format, scheme
-        r.take(32)?; // commitment
-        if r.option()? && r.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
-            return Err(PqError::Unsupported); // body
-        }
-        for _ in 0..r.count(MAX_OUTPUT_KEY_ORIGINS)? {
-            r.take(PQ_PUBLIC_KEY_BYTES)?;
-            r.key_origin()?;
-        }
+        r.pq_output_prefix()?;
         if r.option()? {
             r.blob(crate::MAX_REVIEW_ADDRESS_BYTES)?; // user_address
         }
@@ -236,16 +227,7 @@ fn parse_coin_member(
     }
     let pq_outputs = r.count(MAX_OUTPUTS - transparent_outputs)?;
     for _ in 0..pq_outputs {
-        r.varint()?; // value
-        r.take(2)?; // format, scheme
-        r.take(32)?; // commitment
-        if r.option()? && r.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
-            return Err(PqError::Unsupported); // body
-        }
-        for _ in 0..r.count(MAX_OUTPUT_KEY_ORIGINS)? {
-            r.take(PQ_PUBLIC_KEY_BYTES)?;
-            r.key_origin()?;
-        }
+        r.pq_output_prefix()?;
         // Upstream checks a user address only when it signs, which a move-in never does.
         r.absent_option()?; // user_address
         r.absent_collection()?; // proprietary
@@ -367,6 +349,21 @@ impl<'a> Reader<'a> {
         let length = self.count(max)?;
         self.take(length)?;
         Ok(length)
+    }
+
+    /// The caller decides whether the output may declare a user address.
+    fn pq_output_prefix(&mut self) -> Result<(), PqError> {
+        self.varint()?; // value
+        self.take(2)?; // format, scheme
+        self.take(32)?; // commitment
+        if self.option()? && self.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
+            return Err(PqError::Unsupported); // body
+        }
+        for _ in 0..self.count(MAX_OUTPUT_KEY_ORIGINS)? {
+            self.take(PQ_PUBLIC_KEY_BYTES)?;
+            self.key_origin()?;
+        }
+        Ok(())
     }
 
     fn final_sequence(&mut self) -> Result<(), PqError> {
