@@ -970,6 +970,17 @@ fn with_wake(
     result
 }
 
+pub(super) fn protected_transition_lock()
+-> Result<super::lifecycle::TransitionLock, VaultLifecycleResult> {
+    crate::ensure_custody_healthy()
+        .and_then(|()| super::lifecycle::transition_lock())
+        .map_err(|_| {
+            let mut result = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
+            result.status = VaultNativeStatus::Internal;
+            result
+        })
+}
+
 fn refused_result(outcome: u32) -> VaultLifecycleResult {
     VaultLifecycleResult {
         reply: outcome,
