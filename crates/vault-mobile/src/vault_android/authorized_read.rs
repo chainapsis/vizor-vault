@@ -3,22 +3,6 @@
 use super::*;
 use zeroize::Zeroizing;
 
-fn bounded_array(
-    env: &JNIEnv<'_>,
-    array: &JByteArray<'_>,
-    limit: usize,
-) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let length = env
-        .get_array_length(array)
-        .map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if length < 0 || length as usize > limit {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    env.convert_byte_array(array)
-        .map(Zeroizing::new)
-        .map_err(|_| VaultNativeStatus::InvalidInput)
-}
-
 fn work_packet(env: &JNIEnv<'_>, work: VaultCredentialWork) -> jbyteArray {
     let mut payload = Zeroizing::new(Vec::with_capacity(16 + work.bytes.len));
     payload.extend_from_slice(&(work.status as u32).to_be_bytes());

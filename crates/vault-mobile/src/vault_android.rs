@@ -85,6 +85,53 @@ impl Drop for NativeBuffer {
     }
 }
 
+fn bounded_array(
+    env: &JNIEnv<'_>,
+    array: &JByteArray<'_>,
+    limit: usize,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    let length = env
+        .get_array_length(array)
+        .map_err(|_| VaultNativeStatus::InvalidInput)?;
+    if length < 0 || length as usize > limit {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    env.convert_byte_array(array)
+        .map(Zeroizing::new)
+        .map_err(|_| VaultNativeStatus::InvalidInput)
+}
+
+fn bounded_direct<'local>(
+    env: &JNIEnv<'local>,
+    buffer: &JByteBuffer<'local>,
+    length: jint,
+    limit: usize,
+) -> Result<&'local [u8], VaultNativeStatus> {
+    let length = usize::try_from(length).map_err(|_| VaultNativeStatus::InvalidInput)?;
+    if length > limit {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    let capacity = env
+        .get_direct_buffer_capacity(buffer)
+        .map_err(|_| VaultNativeStatus::InvalidInput)?;
+    if capacity < length {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    if length == 0 {
+        return Ok(&[]);
+    }
+    let address = env
+        .get_direct_buffer_address(buffer)
+        .map_err(|_| VaultNativeStatus::InvalidInput)?;
+    if address.is_null() {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    // SAFETY: Kotlin owns this direct allocation and wipes it after this
+    // synchronous call. Rust copies only this bounded prefix into zeroizing
+    // storage before returning.
+    Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), length) })
+}
+
 fn direct_payload<'local>(
     env: &JNIEnv<'local>,
     buffer: &JByteBuffer<'local>,
