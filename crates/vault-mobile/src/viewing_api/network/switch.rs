@@ -69,8 +69,8 @@ pub unsafe extern "C" fn vault_network_switch_begin(
                         && authorization_is_current(&owner, proof)
                         && authorization == Some(proof.token.as_slice())
                 })
+                .and_then(|proof| proof.opened_at)
                 .ok_or(VaultNativeStatus::InvalidLease)?
-                .opened_at
         } else {
             Instant::now()
         };

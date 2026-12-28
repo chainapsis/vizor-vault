@@ -101,7 +101,7 @@ struct PendingSwitch {
 
 struct SwitchAuthorization {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
-    opened_at: Instant,
+    opened_at: Option<Instant>,
     source_epoch: u64,
     source_generation: u64,
     source_wallet_epoch: u64,
@@ -319,7 +319,12 @@ fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthoriz
         && authorization.source_generation == owner.selection.generation
         && authorization.source_wallet_epoch == owner.selection.wallet_epoch
         && owner.flows.network.active_custody_generation == Some(authorization.custody_generation)
-        && authorization.opened_at.elapsed() < crate::SESSION_TIMEOUT
+        && match authorization.opened_at {
+            Some(start) => start.elapsed() < crate::SESSION_TIMEOUT,
+            None => {
+                !authorization.verified && owner.flows.network.switch_flow.waiting_for_credential()
+            }
+        }
 }
 
 /// Creates a bounded Testnet intent without staging or changing either network.
@@ -358,7 +363,8 @@ pub unsafe extern "C" fn vault_network_authorization_begin(
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         owner.flows.network.authorization = Some(SwitchAuthorization {
             token: Zeroizing::new(token.bytes),
-            opened_at: Instant::now(),
+            opened_at: (!owner.flows.network.switch_flow.waiting_for_credential())
+                .then(Instant::now),
             source_epoch: activation_epoch(),
             source_generation: owner.selection.generation,
             source_wallet_epoch: owner.selection.wallet_epoch,
@@ -398,7 +404,7 @@ pub(crate) fn capture_switch_authorization(
     }
     Ok(NetworkSwitchAuthorization {
         token: Zeroizing::new(*authorization.token),
-        deadline: authorization.opened_at + crate::SESSION_TIMEOUT,
+        deadline: authorization.opened_at.unwrap_or_else(Instant::now) + crate::SESSION_TIMEOUT,
     })
 }
 
@@ -417,13 +423,14 @@ pub(crate) fn authorize_switch(proof: NetworkSwitchAuthorization) -> Result<(), 
     {
         return Err(VaultNativeStatus::InvalidLease);
     }
-    owner
+    let authorization = owner
         .flows
         .network
         .authorization
         .as_mut()
-        .expect("checked exact authorization")
-        .verified = true;
+        .expect("checked exact authorization");
+    authorization.opened_at = Some(proof.deadline - crate::SESSION_TIMEOUT);
+    authorization.verified = true;
     Ok(())
 }
 
@@ -554,7 +561,7 @@ fn begin_with_verified_fixture_at(
         let token = random_handle().unwrap();
         owner.flows.network.authorization = Some(SwitchAuthorization {
             token: Zeroizing::new(token.bytes),
-            opened_at,
+            opened_at: Some(opened_at),
             source_epoch: activation_epoch(),
             source_generation: owner.selection.generation,
             source_wallet_epoch: owner.selection.wallet_epoch,

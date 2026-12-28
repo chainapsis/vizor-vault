@@ -16,10 +16,10 @@ enum IOSSelectedWalletVerificationPurpose: UInt8 { case account = 8, networkSwit
 
 struct IOSSelectedWalletVerificationRequest {
   let lease: Data
-  let deadline: TimeInterval
+  let deadline: TimeInterval?
   let isCurrent: () -> Bool
   let purpose: IOSSelectedWalletVerificationPurpose
-  init(lease: Data, deadline: TimeInterval, isCurrent: @escaping () -> Bool,
+  init(lease: Data, deadline: TimeInterval?, isCurrent: @escaping () -> Bool,
        purpose: IOSSelectedWalletVerificationPurpose = .account) {
     self.lease = lease; self.deadline = deadline; self.isCurrent = isCurrent; self.purpose = purpose
   }

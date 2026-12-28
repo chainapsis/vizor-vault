@@ -247,7 +247,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             result.error(androidVaultChannelCode(failure), null, null)
             return
         }
-        switchWork.protectedDeadline = true
+        switchWork.protectedDeadline = relay::submittedDeadline
         relay.onFailure = { ticket, code -> activity.window.decorView.post { activity.nativeVault.protectedFailed(ticket, code) } }
         fun advance(step: Int) = relay.step(step, SwitchStepStatus.OK).acceptedFor(relay.ticket)
         val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, Admit.OWNED, existingWork = switchWork) }
@@ -260,7 +260,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 return
             }
         val epoch = runtimeNetworkState()["epoch"] as Long
-        val deadline = protectedActionDeadline(android.os.SystemClock.elapsedRealtime()) ?: Long.MIN_VALUE
+        var deadline = protectedActionDeadline(android.os.SystemClock.elapsedRealtime()) ?: Long.MIN_VALUE
         var token: ByteArray? = null
         var generation: ByteArray? = null
         var cancelled = false
@@ -407,9 +407,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     }
                     token = authorization.copyOfRange(4, 36)
                 } finally { authorization.fill(0) }
+                // The shared credential also calls current() while awaiting input.
+                deadline = AndroidVaultLifetime.NO_DEADLINE
                 activity.nativeVault.authorizeNetworkSwitch(checkNotNull(token), deadline) { outcome ->
                     if (outcome.isFailure) finish(outcome.exceptionOrNull())
                     else {
+                        deadline = relay.submittedDeadline()
                         if (!advance(SwitchStep.AUTHORIZED)) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@authorizeNetworkSwitch }
                         beginSwitch()
                     }

@@ -4467,8 +4467,8 @@ final class VaultTests: XCTestCase {
   }
 
   func testActualAccountRevealWaitsForFreshCredentialAndPreservesAuthenticationInactivity() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions, now: clock.now)
     defer { try? FileManager.default.removeItem(at: directory) }
     var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -4495,7 +4495,8 @@ final class VaultTests: XCTestCase {
     wait(for: [handlerEntered], timeout: 8)
     let captured = try XCTUnwrap(request)
     XCTAssertEqual(captured.lease.count, 32)
-    XCTAssertTrue(captured.deadline.isFinite)
+    XCTAssertNil(captured.deadline)
+    clock.set(clock.now() + IOSProtectedAction.seconds + 1)
     XCTAssertTrue(captured.isCurrent())
     XCTAssertEqual(sessions.pairingExports, 0)
     XCTAssertEqual(sessions.pairingRenders, 0)
@@ -4509,10 +4510,12 @@ final class VaultTests: XCTestCase {
     var revealTicket: UInt64 = 0
     onMain { revealTicket = coordinator.protectedRelay.activeTicket }
     XCTAssertNotEqual(revealTicket, 0)
+    XCTAssertEqual(vault_protected_reveal_snapshot(revealTicket).deadline_ms, 0)
     let verified = try Self.rustAuthorizeSelected(
       store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
       material: captured.lease, pin: pin, policy: .credential, verificationOnly: true, slotTicket: revealTicket)
     XCTAssertTrue(verified.isEmpty)
+    XCTAssertGreaterThan(vault_protected_reveal_snapshot(revealTicket).deadline_ms, IOSMonotonicClock.milliseconds())
     onMain { complete?(.success(())) }
     wait(for: [authorized], timeout: 8)
     XCTAssertNotNil(handle?.withBytes { $0.count })
@@ -7867,8 +7870,9 @@ final class VaultTests: XCTestCase {
 
   func testNetworkSwitchRejectsCancelledDeniedAndUnverifiedAuthorization() throws {
     for refusal: IOSVaultFailure? in [.cancelled, .denied, nil] {
+      let clock = VaultTestClock()
       let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
-        sessions: FaultVaultSessions())
+        sessions: FaultVaultSessions(), now: clock.now)
       defer {
         XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
         try? FileManager.default.removeItem(at: directory)
@@ -7878,6 +7882,8 @@ final class VaultTests: XCTestCase {
       let finished = expectation(description: "network refusal retains Mainnet")
       onMain {
         coordinator.installSelectedVerification { request, completion in
+          XCTAssertNil(request.deadline)
+          clock.set(clock.now() + IOSProtectedAction.seconds + 1)
           XCTAssertTrue(request.isCurrent())
           XCTAssertEqual(request.lease.count, 32)
           XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)

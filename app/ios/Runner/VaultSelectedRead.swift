@@ -110,7 +110,12 @@ extension IOSVaultCoordinator.RequestContext {
               operation, intent: intent, result: .failure(.storage))
             return
           }
-            dispatchRead(request.intent, grant)
+          if request.purpose == .pqAccountQr, ticket.deadline == nil,
+             !self.lifetime.bindSubmission(ticket, slot: revealTicket ?? 0) {
+            self.finishTerminalSelectedReauthorization(operation, result: result)
+            return
+          }
+          dispatchRead(request.intent, grant)
         case .failure(let failure):
           // Selected reauthorization authenticates the same fixed Root64 and
           // wallet document as useProtected. Preserve its custody taxonomy so

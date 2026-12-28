@@ -141,9 +141,10 @@ pub(super) unsafe fn credential_probe_impl(
             flow.root = None;
             flow.delay_ms = 0;
             flow.delay_until = 0;
-            flow.feedback = VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH;
-            flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_SET;
-            flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
+            flow.set_prompt(
+                VAULT_CREDENTIAL_PURPOSE_SET,
+                VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH,
+            );
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         let kind_field = wallet_kind_field(flow);
@@ -243,17 +244,11 @@ pub(super) unsafe fn credential_probe_impl(
             }
             steps::STEP_DELAYED => {
                 flow.root = None;
-                if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
-                    && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT
-                {
-                    flow.deadline_started = false;
-                }
-                flow.feedback = VAULT_CREDENTIAL_FEEDBACK_MISMATCH;
                 flow.delay_ms = reserved.wait.min(3_600_000);
                 flow.delay_until = now_ms.saturating_add(flow.delay_ms);
                 let purpose = flow.prompt_purpose;
                 flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
-                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+                return attempt_result(&mut owner, ticket, now_ms);
             }
             steps::STEP_PENDING => {
                 flow.repeat_action(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE, now_ms);

@@ -284,14 +284,14 @@ extension IOSVaultCoordinator {
         return failure
       }
       guard let actionDeadline = IOSProtectedAction.deadline(now: requests.now()),
-        let ticket = requests.lifetime.reserve(deadline: actionDeadline)
+        let ticket = requests.lifetime.reserve(deadline: kind == .account ? nil : actionDeadline)
       else {
         _ = requests.sessions.cancelAccountExport(begin.lease)
         return .expired
       }
       let owner = IOSAccountExportOwner(
         Self.storeAccess,
-        id: id, kind: kind, deadline: actionDeadline, token: &begin.lease,
+        id: id, kind: kind, token: &begin.lease,
         cancel: requests.sessions.cancelAccountExport
       )
       discloseAccount(ticket: ticket, owner: owner, custody: custody, relay: relay,
@@ -339,7 +339,8 @@ extension IOSVaultCoordinator {
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = requests.admission.transitionWithTicket { admissionTicket in
-      guard let ticket = requests.lifetime.reserve(deadline: actionDeadline) else { return .inactive }
+      let protected = custody.owner.privateWork?.ticket == protectedRelay.activeTicket
+      guard let ticket = requests.lifetime.reserve(deadline: protected ? nil : actionDeadline) else { return .inactive }
       requests.read(ticket: ticket, intent: makeIntent(token), custody: custody,
            admissionTicket: admissionTicket) { result in
         switch result {
@@ -368,7 +369,7 @@ extension IOSVaultCoordinator {
       self.requests.worker.async {
         let result: Result<IOSVaultReadResult, IOSVaultFailure> = {
           guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
-                self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
+                self.requests.admission.isCurrent(admissionTicket)
           else { return .failure(.cancelled) }
           guard let finished = owner.finish({ self.requests.sessions.finishAccountExport($0) })
           else { return .failure(.cancelled) }
@@ -377,14 +378,14 @@ extension IOSVaultCoordinator {
           guard pairing.status == 0 else { return pairing.publicResult(Self.storeAccess) }
           if owner.kind != .account {
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
-                  self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
+                  self.requests.admission.isCurrent(admissionTicket)
             else { return .failure(.cancelled) }
             return pairing.publicResult(Self.storeAccess, maximumBytes: 96 * 1024)
           }
           defer { pairing.close() }
           return pairing.withBytes { bytes in
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
-                  self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
+                  self.requests.admission.isCurrent(admissionTicket)
             else { return .failure(.cancelled) }
             // S6d rule (b): store raw canonical account QR payload bytes
             // (<= 1,536 bytes) in reveal_store, read once via reveal_read, and
@@ -404,7 +405,7 @@ extension IOSVaultCoordinator {
             defer { raw.erase() }
             display = raw.withBytes { IOSNativeVaultBuffer(self.requests.sessions.renderAccount($0)) }
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
-                  self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
+                  self.requests.admission.isCurrent(admissionTicket)
             else { display.close(); return .failure(.cancelled) }
             return display.publicResult(Self.storeAccess, maximumBytes: 96 * 1024)
           } ?? .failure(.native)
@@ -454,13 +455,15 @@ extension IOSVaultCoordinator {
           return
         }
         guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
-              self.requests.admission.isCurrent(admissionTicket), owner.permitsAuthorization,
-              self.requests.now() < owner.deadline else {
+              self.requests.admission.isCurrent(admissionTicket), owner.permitsAuthorization else {
           self.requests.retire(operation, failure: .cancelled)
           return
         }
         switch result {
         case .success:
+          guard self.requests.lifetime.bindSubmission(ticket, slot: slotTicket) else {
+            self.requests.retire(operation, failure: .expired); return
+          }
           if let failure = relay.authorizeReveal(ticket: slotTicket) {
             self.requests.retire(operation, failure: failure); return
           }
@@ -480,7 +483,7 @@ extension IOSVaultCoordinator {
       return
     }
     let request = IOSSelectedWalletVerificationRequest(
-      lease: lease, deadline: min(owner.deadline, ticket.deadline ?? owner.deadline),
+      lease: lease, deadline: ticket.deadline,
       isCurrent: { [lifetime = self.requests.lifetime, admission = self.requests.admission] in
         lifetime.isCurrent(ticket) && custody.isCurrent &&
           admission.isCurrent(admissionTicket) && owner.permitsAuthorization
