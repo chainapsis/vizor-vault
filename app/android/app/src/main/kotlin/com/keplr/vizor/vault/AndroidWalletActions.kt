@@ -376,7 +376,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         }
         val target = signingPolicy?.wire?.toInt() ?: 0
         val op = try {
-            admission.admitSlot<NativeSettingsOperation> { workEffects, effects, current, settled, reply ->
+            admission.admitSettings { workEffects, effects, current, settled, reply, settingsFinished ->
                 NativeSettingsOperation(
                     workEffects = workEffects,
                     operationId = admission.operation,
@@ -384,7 +384,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     current = { current() && nativeScope === scope && scope.owner.isCurrent },
                     safe = { isForeground && screenIsInteractive() },
                     protect = { appPrivacyCover.reconsiderSafety() },
-                    revoked = { _, _ -> },
+                    settingsFinished = settingsFinished,
                     cancelParent = {},
                     settled = {
                         settingsEffects.close()
