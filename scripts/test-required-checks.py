@@ -1206,6 +1206,15 @@ class WalletEvidence(unittest.TestCase):
         cls.wallet_template = base / "wallet-head"
         cls.wallet_head_commit = cls.commit(cls.wallet_template, {
             checks.WALLET_PEER_PIN: "# pin\nrepository=example\ncommit=" + cls.head + "\n",
+            "rust/Cargo.toml": (
+                '[dependencies]\n'
+                'vizor-vault-core = { path = "vendor/vault/crates/vizor-vault-core" }\n'
+                'vizor-vault-protocol = { path = "vendor/vault/crates/vizor-vault-protocol" }\n'
+                '[dev-dependencies]\n'
+                'vizor-vault-store = { path = "vendor/vault-host/crates/vizor-vault-store" }\n'
+            ),
+            "rust/Cargo.lock": "".join(f'[[package]]\nname = "vizor-vault-{name}"\n'
+                                      for name in ("core", "protocol", "store")),
             checks.WALLET_SDK_PROVENANCE: json.dumps({"source_revision": "a" * 40, "source_tree": "b" * 40}),
         })
 
@@ -1271,6 +1280,82 @@ class WalletEvidence(unittest.TestCase):
         for value in (commit, self.head, "a" * 40):
             self.assertIn(value, markdown)
         self.assertTrue(report["complete"])
+
+    def test_vendored_wallet_before_crate_rename(self):
+        wallet = self.directory / "wallet-legacy"
+        shutil.copytree(self.wallet_template, wallet)
+        commit = self.commit(wallet, {
+            path: (wallet / path).read_text().replace("vizor-vault-", "vault-")
+            for path in ("rust/Cargo.toml", "rust/Cargo.lock")
+        })
+        self.assertEqual(checks.wallet_sdk(wallet, commit)["source_revision"], "a" * 40)
+
+    def git_sdk_files(self):
+        url = "https://github.com/chainapsis/vizor-vault.git"
+        spec = f'git = "{url}", rev = "{self.older}"'
+        manifest = f"""[dependencies]
+vizor-vault-core = {{ {spec} }}
+vizor-vault-protocol = {{ {spec} }}
+[dev-dependencies.vizor-vault-store]
+git = "{url}"
+rev = "{self.older}"
+features = ["test-authorization"]
+"""
+        packages = [f'[[package]]\nname = "vizor-vault-{name}"\nversion = "0.1.0"\n'
+                    f'source = "git+{url}?rev={self.older}#{self.older}"\n'
+                    for name in ("core", "protocol", "store")]
+        return {checks.WALLET_PEER_PIN: "commit=" + self.head + "\n",
+                "rust/Cargo.toml": manifest, "rust/Cargo.lock": "".join(packages)}
+
+    def test_git_sdk_uses_the_committed_lock_and_resolves_the_sdk_tree_separately(self):
+        wallet = self.directory / "wallet"
+        commit = self.commit(wallet, self.git_sdk_files())
+        (wallet / "rust/Cargo.toml").write_text("uncommitted")
+        (wallet / "rust/Cargo.lock").unlink()
+        log = self.directory / "run.log"
+        log.write_text(self.PASSED_LOG)
+        path = self.directory / "evidence.json"
+        with mock.patch.object(checks, "ROOT", self.vault):
+            checks.collect_wallet(wallet, commit, log, "full", 0, path)
+        _, row, _ = self.finish("git", path)
+        self.assertEqual(row["status"], "PASSED")
+        self.assertEqual((row["peerCommit"], row["sdkSourceRevision"]), (self.head, self.older))
+        self.assertEqual(row["sdkSourceTree"], checks.git(self.vault, "rev-parse", self.older + "^{tree}").decode().strip())
+
+    def test_git_sdk_rejects_leftover_provenance(self):
+        wallet = self.directory / "wallet"
+        files = self.git_sdk_files()
+        files[checks.WALLET_SDK_PROVENANCE] = json.dumps({"source_revision": self.head})
+        commit = self.commit(wallet, files)
+        with self.assertRaisesRegex(ValueError, "conflicts with vendored provenance"):
+            checks.wallet_sdk(wallet, commit)
+
+    def test_git_sdk_rejects_individually_locked_but_mixed_revisions(self):
+        wallet = self.directory / "wallet"
+        files = self.git_sdk_files()
+        files["rust/Cargo.toml"] = files["rust/Cargo.toml"].replace(self.older, self.head, 1)
+        files["rust/Cargo.lock"] = files["rust/Cargo.lock"].replace(self.older, self.head, 2)
+        commit = self.commit(wallet, files)
+        with self.assertRaisesRegex(ValueError, "different Vault revisions"):
+            checks.wallet_sdk(wallet, commit)
+
+    def test_git_sdk_rejects_inconsistent_or_incomplete_pins(self):
+        wallet = self.directory / "wallet"
+        for name, change, error in (
+            ("Cargo.toml", lambda s: s.replace(self.older, "abcd", 1), "full Vault commit"),
+            ("Cargo.toml", lambda s: s.replace("chainapsis/", "elsewhere/"), "must use"),
+            ("Cargo.toml", lambda s: s.replace("dev-dependencies.", "dependencies."), "dev-dependencies"),
+            ("Cargo.lock", lambda s: s.replace("#" + self.older, "#" + self.head), "matching Git source"),
+            ("Cargo.lock", lambda s: s.rsplit("[[package]]", 1)[0], "matching Git source"),
+            ("Cargo.lock", lambda s: s + s, "matching Git source"),
+        ):
+            with self.subTest(case=error, file=name):
+                files = self.git_sdk_files()
+                key = "rust/" + name
+                files[key] = change(files[key])
+                commit = self.commit(wallet, files)
+                with self.assertRaisesRegex(ValueError, error):
+                    checks.wallet_sdk(wallet, commit)
 
     def test_evidence_that_did_not_validate_this_source_is_never_a_pass(self):
         cases = (("stale", {"peer": self.older}, "NOT_RUN", "stale: peer pin differs"),
